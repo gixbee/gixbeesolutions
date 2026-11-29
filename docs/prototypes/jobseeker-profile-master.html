@@ -222,6 +222,12 @@
   .cb.live{background:var(--soft);color:#065F46;border:1px solid #BBF7D0}
   .cb.alerts{background:#FFF7ED;color:#C2410C;border:1px solid #FED7AA}
   .cb.interest{background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE}
+  .cb.emp{padding:5px 10px;font-size:11px;letter-spacing:.01em}
+  .cb.emp-ft{background:#ECFDF3;color:#065F46;border:1px solid #86EFAC}
+  .cb.emp-pt{background:#EFF6FF;color:#1D4ED8;border:1px solid #93C5FD}
+  .cb.emp-gig{background:#FFF7ED;color:#C2410C;border:1px solid #FDBA74}
+  .cb.emp-intern{background:#F5F3FF;color:#6D28D9;border:1px solid #C4B5FD}
+  .cb.emp-contract{background:#F3F4F6;color:#374151;border:1px solid #D1D5DB}
   .career-meta{padding:0 14px 10px;font-size:12px;line-height:1.5;color:#4B5563}
   .career-meta .sal{float:right;color:var(--gn2);font-weight:800;font-size:13px}
   .career-meta .sal.warn{color:#EA580C}
@@ -619,7 +625,7 @@
         <p class="sub">This is saved on this device (demo). The live app syncs to your Gixbee account and matches you to hiring posts.</p>
         <div class="fld">
           <label>Profile name <span style="font-weight:600;color:#9CA3AF">(optional)</span></label>
-          <p class="hint" style="margin:0 0 6px">Filled automatically from your <strong>sector</strong> (short label) — edit if you want your own name.</p>
+          <p class="hint" style="margin:0 0 6px">Auto-filled from your <strong>sector</strong> — this is the title on your career card. Edit only if you want a custom label.</p>
           <input id="profileName" placeholder="e.g. Technology &amp; IT">
         </div>
         <div class="sum">
@@ -5368,15 +5374,19 @@ function homeCardHtml(pr) {
   const alerts = pr.alertsNew != null ? pr.alertsNew : 3 + (str % 5);
   const interested = pr.interestedCount != null ? pr.interestedCount : 1 + (str % 3);
   const profileTitle = escapeHtml(resolvedProfileName(pr));
-  const roleLine = escapeHtml(
-    [pr.position?.label, pr.employmentType?.label].filter(Boolean).join(' · ') || '—',
-  );
+  const roleLine = escapeHtml(pr.position?.label || '—');
+  const empCode = pr.employmentType?.code || 'FT';
+  const empLabel = escapeHtml(pr.employmentType?.label || 'Full Time');
+  const empClass =
+    { FT: 'emp-ft', PT: 'emp-pt', GIG: 'emp-gig', INTERN: 'emp-intern', CONTRACT: 'emp-contract' }[empCode] ||
+    'emp-ft';
   return `<article class="career-card" data-id="${pr.id}">
     <div class="career-card hd">
       <div class="ttl"><b>${profileTitle}</b><span>${roleLine}</span></div>
       <button type="button" class="sw ${on ? 'on' : ''}" data-match="${pr.id}" aria-label="Matching on/off"><i></i></button>
     </div>
     <div class="career-badges">
+      <span class="cb emp ${empClass}">${empLabel}</span>
       <span class="cb live">${!seekerOk ? '○ Finish matching details' : on ? '● Matching active' : '○ Matching paused'}</span>
       <span class="cb alerts">${alerts} new alerts →</span>
       <span class="cb interest">${interested} interested →</span>
