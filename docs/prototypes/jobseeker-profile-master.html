@@ -277,6 +277,8 @@
   .eco-foot{margin-top:20px;padding:12px;background:#F9FAFB;border-radius:12px;font-size:11px;color:var(--mut);line-height:1.45}
   .seeker-banner{background:#FFF7ED;border:1px solid #FED7AA;border-radius:12px;padding:12px;margin-bottom:12px;font-size:12px;line-height:1.45;color:#9A3412}
   .seeker-banner button{margin-top:8px;border:0;background:var(--gn);color:#fff;font-weight:800;font-size:12px;padding:8px 12px;border-radius:10px;cursor:pointer;font:inherit}
+  .seeker-hint{background:#F0FDF4;border:1px solid #BBF7D0;border-radius:12px;padding:12px;margin-bottom:12px;font-size:12px;line-height:1.45;color:#166534}
+  .seeker-hint button{margin-top:8px;border:0;background:none;color:var(--gn2);font-weight:800;font-size:12px;padding:0;cursor:pointer;font:inherit;text-decoration:underline;text-align:left}
   .shift-pick.seeker-schedule{grid-template-columns:1fr 1fr}
   .shift-pick.seeker-schedule .wide-col{grid-column:1/-1}
   .hub-link{border:0;background:none;color:var(--navy);font-size:13px;font-weight:800;cursor:pointer;padding:0;display:inline-flex;align-items:center;gap:4px;margin-bottom:10px}
@@ -418,6 +420,10 @@
           <div id="homeSeekerBanner" class="seeker-banner" hidden>
             Complete <strong>job matching details</strong> (gender, date of birth &amp; languages) to turn on matching and get alerts.
             <button type="button" id="homeSeekerCta">Complete now</button>
+          </div>
+          <div id="homeSeekerHint" class="seeker-hint" hidden>
+            <strong>Matching is on.</strong> Gender, age &amp; languages are saved on your account and used for every career profile. Learned a new language later? Update under <strong>Profiles → My details</strong>.
+            <button type="button" id="homeSeekerHintEdit">Edit matching details</button>
           </div>
           <div class="home-hdr-row">
             <h2 class="home-kicker-title">My Career Profiles</h2>
