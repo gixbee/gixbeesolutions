@@ -215,7 +215,8 @@
   .career-card.hd{padding:14px 14px 10px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
   .career-card .ttl{flex:1;min-width:0;border-left:3px solid var(--gn);padding-left:11px;padding-right:8px}
   .career-card .ttl b{font-size:15px;color:#111827;font-weight:800;line-height:1.25;display:block}
-  .career-position{font-size:12px;color:#4B5563;font-weight:700;line-height:1.35;display:block;margin-top:4px}
+  .career-position{font-size:12px;color:#111827;font-weight:800;line-height:1.35;display:block;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .career-worktypes{font-size:11px;color:var(--mut);font-weight:600;line-height:1.35;display:block;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
   .career-hd-right{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex:none}
   .emp-chip{display:inline-flex;align-items:center;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:.06em;padding:5px 9px;border-radius:8px;flex:none;line-height:1}
   .career-card .sw{flex:none;margin:0}
@@ -5365,6 +5366,12 @@ function emptySlotHtml(slotIndex, profileCount) {
     <button type="button" class="btn slot-cta" data-choose-slot="${n}" ${locked ? 'disabled' : ''}>Choose job type</button>
   </article>`;
 }
+function summarizeWorkTypes(types, maxShow = 2) {
+  const list = (types || []).filter(Boolean);
+  if (!list.length) return '';
+  if (list.length <= maxShow) return list.join(', ');
+  return list.slice(0, maxShow).join(', ') + '…';
+}
 function homeCardHtml(pr) {
   const str = profileStrength(pr);
   const seekerOk = isJobSeekerComplete();
@@ -5376,6 +5383,10 @@ function homeCardHtml(pr) {
   const interested = pr.interestedCount != null ? pr.interestedCount : 1 + (str % 3);
   const profileTitle = escapeHtml(resolvedProfileName(pr));
   const roleLine = escapeHtml(pr.position?.label || '—');
+  const workTypesLine = summarizeWorkTypes(pr.types, 2);
+  const workTypesHtml = workTypesLine
+    ? `<span class="career-worktypes">${escapeHtml(workTypesLine)}</span>`
+    : '';
   const empCode = pr.employmentType?.code || 'FT';
   const empLabel = escapeHtml(pr.employmentType?.label || 'Full Time');
   const empClass =
@@ -5384,13 +5395,14 @@ function homeCardHtml(pr) {
   return `<article class="career-card" data-id="${pr.id}">
     <div class="career-card hd">
       <div class="ttl">
-        <div class="career-hd-top">
-          <span class="emp-chip ${empClass}">${empLabel}</span>
-          <b>${profileTitle}</b>
-        </div>
+        <b>${profileTitle}</b>
         <span class="career-position">${roleLine}</span>
+        ${workTypesHtml}
       </div>
-      <button type="button" class="sw ${on ? 'on' : ''}" data-match="${pr.id}" aria-label="Matching on/off"><i></i></button>
+      <div class="career-hd-right">
+        <span class="emp-chip ${empClass}">${empLabel}</span>
+        <button type="button" class="sw ${on ? 'on' : ''}" data-match="${pr.id}" aria-label="Matching on/off"><i></i></button>
+      </div>
     </div>
     <div class="career-badges">
       <span class="cb live">${!seekerOk ? '○ Finish matching details' : on ? '● Matching active' : '○ Matching paused'}</span>
