@@ -254,13 +254,13 @@
   .job-tab-bar{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:430px;z-index:250;box-sizing:border-box}
   .job-tab-bar[hidden]{display:none!important}
   #sHome .home-scroll{padding-bottom:76px}
-  #sAlerts.scr.on,#sMyDetails.scr.on,#sProfileAccount.scr.on{padding-bottom:76px}
+  #sAlerts.scr.on,#sMyDetails.scr.on,#sProfileAccount.scr.on,#sStatus.scr.on{padding-bottom:76px}
   #sProfileAccount.scr.on .profile-account-pad{padding:14px 16px 8px}
   #s1 .top{display:flex}
   #s1 .top .back{display:block}
   #s1 .top h1{font-size:17px}
   /* —— Ecosystem hub —— */
-  #sLogin,#sOnboard,#sEco,#sSeeker,#sMyDetails,#sProfileAccount{background:#fff}
+  #sLogin,#sOnboard,#sEco,#sSeeker,#sMyDetails,#sProfileAccount,#sStatus{background:#fff}
   .eco-scroll{padding:8px 16px 24px}
   .eco-brand{margin:0 0 4px;font-size:22px;font-weight:900;color:var(--navy);letter-spacing:-.02em}
   .eco-tag{margin:0 0 18px;font-size:13px;color:var(--mut);line-height:1.45}
@@ -289,6 +289,16 @@
   .alert-card b{display:block;font-size:15px;margin-bottom:4px}
   .alert-card .meta{font-size:12px;color:var(--mut);line-height:1.45}
   .alert-card .pay{margin-top:8px;font-size:13px;font-weight:800;color:var(--gn2)}
+  .alert-timer{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:800;color:#B45309;background:#FFFBEB;border:1px solid #FDE68A;border-radius:99px;padding:4px 10px;margin-bottom:8px}
+  .alert-timer.urgent{color:#DC2626;background:#FEF2F2;border-color:#FECACA}
+  .alert-card .btn{margin-top:10px;width:100%}
+  .status-card{border:1.5px solid #E5E7EB;border-radius:16px;padding:14px;margin-bottom:12px;background:#fff}
+  .status-card.accepted{border-color:#86EFAC;background:#F0FDF4}
+  .status-card b{display:block;font-size:15px;margin-bottom:4px}
+  .status-card .meta{font-size:12px;color:var(--mut);line-height:1.45}
+  .status-pill{display:inline-block;font-size:10px;font-weight:800;border-radius:99px;padding:4px 8px;margin-top:8px}
+  .status-pill.applied{color:#1D4ED8;background:#DBEAFE}
+  .status-pill.accepted{color:#065F46;background:#D1FAE5}
 </style>
 </head>
 <body>
@@ -393,9 +403,17 @@
     <section class="scr" id="sAlerts">
       <div class="top"><button type="button" class="back" id="alertsBack">←</button><h1>Job alerts</h1></div>
       <div class="pad" style="padding-top:8px">
-        <p class="sub">Matched to your active career profiles. Tap <strong>Apply</strong> only if you meet the role and your profile is truthful.</p>
+        <p class="sub">Matched to your active career profiles. Each alert stays for <strong>15 minutes</strong> — then it is removed. Tap <strong>Apply</strong> only if you meet the role and your profile is truthful.</p>
         <div id="alertsList"></div>
         <div class="policy-warn"><strong>Honest profiles only.</strong> Misrepresentation can result in employer blacklist and permanent block on Gixbee after verification.</div>
+      </div>
+    </section>
+
+    <section class="scr" id="sStatus">
+      <div class="top"><button type="button" class="back" id="statusBack">←</button><h1>Status</h1></div>
+      <div class="pad" style="padding-top:8px">
+        <p class="sub">Jobs you applied to from alerts. When an employer <strong>accepts</strong> you, the role appears here with status <strong>Accepted</strong>.</p>
+        <div id="statusList"></div>
       </div>
     </section>
 
@@ -658,7 +676,7 @@
     </div>
     <nav class="home-bottom job-tab-bar" id="jobTabBar" aria-label="Find a Job" hidden>
       <button type="button" class="on" id="navProfiles">👤<br/>Profiles</button>
-      <button type="button" id="navAlerts">🔔<br/>Alerts <span class="badge">7</span></button>
+      <button type="button" id="navAlerts">🔔<br/>Alerts <span class="badge" id="navAlertsBadge" hidden>0</span></button>
       <button type="button" id="navStatus">📊<br/>Status</button>
     </nav>
     <div class="toast" id="toast"></div>
@@ -4333,6 +4351,26 @@ const C = window.GIXBEE_HIRE_CATALOG;
 const STORAGE_KEY = 'GIXBEE_JOB_PROFILES';
 const SEEKER_ACCOUNT_KEY = 'GIXBEE_JOB_SEEKER';
 const SESSION_KEY = 'GIXBEE_USER_SESSION';
+const ALERTS_KEY = 'GIXBEE_JOB_ALERTS';
+const ALERT_GONE_KEY = 'GIXBEE_JOB_ALERT_GONE';
+const APPLICATIONS_KEY = 'GIXBEE_JOB_APPLICATIONS';
+const ALERT_TTL_MS = 15 * 60 * 1000;
+const DEMO_ALERT_CATALOG = [
+  {
+    id: 'demo-1',
+    title: 'Software Developer',
+    meta:
+      'Technology &amp; IT · Kochi, Kerala<br/>Full time · Day job · ₹28,000 – ₹35,000/mo<br/>Graduate · 2+ years · React, Node.js',
+    matchNote: 'Matched to your active profile',
+  },
+  {
+    id: 'demo-2',
+    title: 'Electrician',
+    meta: 'Electrical · Thrissur<br/>Gig · Shift OK · ₹18,000/mo',
+    matchNote: 'Matched to profile slot 2 (if active)',
+  },
+];
+let alertsTickTimer = null;
 const DEMO_OTP = '1234';
 const DEMO_DISPLAY_NAME = 'Nithin';
 const SEEKER_BUILD = '2026-11-29-seeker-eco-v3';
@@ -5027,29 +5065,184 @@ function enterFindAJob() {
     return;
   }
   renderHome();
+  updateAlertsBadge();
   show('sHome');
   if (!isJobSeekerComplete()) {
     toast('Add gender, date of birth & languages when you want matching or apply.');
   }
 }
+function loadAlertsRaw() {
+  try {
+    const raw = localStorage.getItem(ALERTS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (_err) {
+    return [];
+  }
+}
+function saveAlerts(list) {
+  localStorage.setItem(ALERTS_KEY, JSON.stringify(list));
+}
+function loadApplications() {
+  try {
+    const raw = localStorage.getItem(APPLICATIONS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (_err) {
+    return [];
+  }
+}
+function saveApplications(list) {
+  localStorage.setItem(APPLICATIONS_KEY, JSON.stringify(list));
+}
+function loadAlertGone() {
+  try {
+    const raw = localStorage.getItem(ALERT_GONE_KEY);
+    return raw ? new Set(JSON.parse(raw)) : new Set();
+  } catch (_err) {
+    return new Set();
+  }
+}
+function markAlertGone(id) {
+  const gone = loadAlertGone();
+  gone.add(id);
+  localStorage.setItem(ALERT_GONE_KEY, JSON.stringify([...gone]));
+}
+function pruneExpiredAlerts(list) {
+  const now = Date.now();
+  const out = [];
+  for (const a of list || []) {
+    if (a.expiresAt > now) out.push(a);
+    else markAlertGone(a.id);
+  }
+  return out;
+}
+function seedMissingDemoAlerts(list) {
+  const now = Date.now();
+  const gone = loadAlertGone();
+  const appliedIds = new Set(
+    loadApplications()
+      .map((a) => a.alertId)
+      .filter(Boolean),
+  );
+  const have = new Set((list || []).map((a) => a.id));
+  const out = [...(list || [])];
+  for (const seed of DEMO_ALERT_CATALOG) {
+    if (have.has(seed.id) || appliedIds.has(seed.id) || gone.has(seed.id)) continue;
+    out.push({
+      ...seed,
+      expiresAt: now + ALERT_TTL_MS,
+      createdAt: now,
+    });
+  }
+  return out;
+}
+function activeAlerts() {
+  let list = pruneExpiredAlerts(loadAlertsRaw());
+  list = seedMissingDemoAlerts(list);
+  saveAlerts(list);
+  return list;
+}
+function alertCountdownLabel(expiresAt) {
+  const sec = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+function updateAlertsBadge() {
+  const n = activeAlerts().length;
+  const badge = el('navAlertsBadge');
+  if (!badge) return;
+  if (n <= 0) {
+    badge.hidden = true;
+    return;
+  }
+  badge.hidden = false;
+  badge.textContent = n > 9 ? '9+' : String(n);
+}
+function stopAlertsTicker() {
+  if (alertsTickTimer) {
+    clearInterval(alertsTickTimer);
+    alertsTickTimer = null;
+  }
+}
+function startAlertsTicker() {
+  stopAlertsTicker();
+  alertsTickTimer = setInterval(() => {
+    const alertsOn = el('sAlerts')?.classList.contains('on');
+    if (!alertsOn) return;
+    renderAlerts();
+    updateAlertsBadge();
+  }, 1000);
+}
 function renderAlerts() {
   const root = el('alertsList');
   if (!root) return;
-  root.innerHTML = `
-    <article class="alert-card">
-      <b>Software Developer</b>
-      <div class="meta">Technology &amp; IT · Kochi, Kerala<br/>Full time · Day job · ₹28,000 – ₹35,000/mo<br/>Graduate · 2+ years · React, Node.js</div>
-      <p class="pay">Matched to your active profile</p>
-      <button type="button" class="btn" data-apply-job="demo-1">Apply for this job</button>
-    </article>
-    <article class="alert-card">
-      <b>Electrician</b>
-      <div class="meta">Electrical · Thrissur<br/>Gig · Shift OK · ₹18,000/mo</div>
-      <p class="pay">Matched to profile slot 2 (if active)</p>
-      <button type="button" class="btn" data-apply-job="demo-2">Apply for this job</button>
+  const list = activeAlerts();
+  updateAlertsBadge();
+  if (!list.length) {
+    root.innerHTML =
+      '<div class="empty">No active alerts.<br/>New matches appear here when employers post — each alert stays for 15 minutes.</div>';
+    return;
+  }
+  root.innerHTML = list
+    .map((a) => {
+      const urgent = a.expiresAt - Date.now() < 3 * 60 * 1000;
+      const timer = alertCountdownLabel(a.expiresAt);
+      return `<article class="alert-card" data-alert-id="${escapeHtml(a.id)}">
+      <span class="alert-timer ${urgent ? 'urgent' : ''}" data-expires="${a.expiresAt}">⏱ Respond in ${timer}</span>
+      <b>${escapeHtml(a.title)}</b>
+      <div class="meta">${a.meta}</div>
+      <p class="pay">${escapeHtml(a.matchNote)}</p>
+      <button type="button" class="btn" data-apply-job="${escapeHtml(a.id)}">Apply for this job</button>
     </article>`;
+    })
+    .join('');
 }
-function tryApplyForJob() {
+function renderStatus() {
+  const root = el('statusList');
+  if (!root) return;
+  const apps = loadApplications().sort((a, b) => (b.appliedAt || '').localeCompare(a.appliedAt || ''));
+  if (!apps.length) {
+    root.innerHTML =
+      '<div class="empty">No applications yet.<br/>Apply from <strong>Job alerts</strong> within 15 minutes. Accepted roles show here when the employer accepts you.</div>';
+    return;
+  }
+  const accepted = apps.filter((a) => a.status === 'accepted');
+  const applied = apps.filter((a) => a.status !== 'accepted');
+  const row = (a) => {
+    const isAcc = a.status === 'accepted';
+    const when = a.acceptedAt || a.appliedAt;
+    const whenLbl = when ? new Date(when).toLocaleString() : '';
+    return `<article class="status-card ${isAcc ? 'accepted' : ''}">
+      <b>${escapeHtml(a.title)}</b>
+      <div class="meta">${a.meta}</div>
+      <span class="status-pill ${isAcc ? 'accepted' : 'applied'}">${isAcc ? 'Accepted · Employer selected you' : 'Applied · Waiting for employer'}</span>
+      <p class="hint" style="margin:8px 0 0">${escapeHtml(a.matchNote || '')}${whenLbl ? `<br/><small>${escapeHtml(whenLbl)}</small>` : ''}</p>
+    </article>`;
+  };
+  let html = '';
+  if (accepted.length) {
+    html += '<h3 style="font-size:14px;margin:0 0 10px">Accepted</h3>';
+    html += accepted.map(row).join('');
+  }
+  if (applied.length) {
+    html += `<h3 style="font-size:14px;margin:${accepted.length ? '16px' : '0'} 0 10px">Applied</h3>`;
+    html += applied.map(row).join('');
+  }
+  root.innerHTML = html;
+}
+function scheduleEmployerAcceptDemo(appId) {
+  setTimeout(() => {
+    const apps = loadApplications();
+    const idx = apps.findIndex((x) => x.id === appId);
+    if (idx < 0 || apps[idx].status === 'accepted') return;
+    apps[idx].status = 'accepted';
+    apps[idx].acceptedAt = new Date().toISOString();
+    saveApplications(apps);
+    toast('Employer accepted your application (demo). See Status.');
+    if (el('sStatus')?.classList.contains('on')) renderStatus();
+  }, 8000);
+}
+function tryApplyForJob(jobId) {
   if (!requireAppReady()) return;
   if (!isJobSeekerComplete()) {
     renderSeekerSetupUI();
@@ -5064,7 +5257,32 @@ function tryApplyForJob() {
     show('sHome');
     return;
   }
-  toast('Application submitted (demo). False data may lead to employer blacklist and Gixbee block.');
+  const list = activeAlerts();
+  const alert = list.find((a) => a.id === jobId);
+  if (!alert) {
+    toast('This alert expired or was removed. Wait for new matches.');
+    renderAlerts();
+    return;
+  }
+  saveAlerts(list.filter((a) => a.id !== jobId));
+  markAlertGone(jobId);
+  const appId = uid();
+  saveApplications([
+    ...loadApplications(),
+    {
+      id: appId,
+      alertId: alert.id,
+      title: alert.title,
+      meta: alert.meta,
+      matchNote: alert.matchNote,
+      appliedAt: new Date().toISOString(),
+      status: 'applied',
+    },
+  ]);
+  scheduleEmployerAcceptDemo(appId);
+  renderAlerts();
+  updateAlertsBadge();
+  toast('Application submitted. Track it under Status. Employer may accept you there (demo ~8s).');
 }
 const FREE_PROFILE_LIMIT = 2;
 const PRO_PROFILE_LIMIT = 3;
@@ -5143,7 +5361,11 @@ function renderHome() {
   const used = el('homeFreePill');
   if (used) used.textContent = list.length + ' of ' + FREE_PROFILE_LIMIT + ' free used';
   const banner = el('homeSeekerBanner');
-  if (banner) banner.hidden = isJobSeekerComplete() || list.length === 0;
+  const hint = el('homeSeekerHint');
+  const hasProfiles = list.length > 0;
+  const matchingComplete = isJobSeekerComplete();
+  if (banner) banner.hidden = !hasProfiles || matchingComplete;
+  if (hint) hint.hidden = !hasProfiles || !matchingComplete;
   const root = el('homeProfileList');
   if (!root) return;
   const slots = [];
@@ -5180,8 +5402,9 @@ const JOB_MODULE_SCREENS = new Set([
   's7',
   'sMyDetails',
   'sProfileAccount',
+  'sStatus',
 ]);
-const JOB_TAB_BAR_SCREENS = new Set(['sHome', 'sAlerts', 'sMyDetails', 'sProfileAccount']);
+const JOB_TAB_BAR_SCREENS = new Set(['sHome', 'sAlerts', 'sMyDetails', 'sProfileAccount', 'sStatus']);
 function syncJobTabBar(screenId) {
   const bar = el('jobTabBar');
   if (!bar) return;
@@ -5190,6 +5413,7 @@ function syncJobTabBar(screenId) {
   if (!visible) return;
   bar.querySelectorAll('button').forEach((b) => b.classList.remove('on'));
   if (screenId === 'sAlerts') el('navAlerts')?.classList.add('on');
+  else if (screenId === 'sStatus') el('navStatus')?.classList.add('on');
   else if (screenId === 'sProfileAccount' || screenId === 'sMyDetails') el('navProfiles')?.classList.add('on');
 }
 function show(id) {
@@ -5209,6 +5433,8 @@ function show(id) {
   }
   document.querySelectorAll('.scr').forEach((s) => s.classList.toggle('on', s.id === id));
   syncJobTabBar(id);
+  if (id === 'sAlerts') startAlertsTicker();
+  else stopAlertsTicker();
 }
 function toast(m) {
   const t = document.getElementById('toast');
@@ -6201,6 +6427,7 @@ el('homeSeekerCta')?.addEventListener('click', () => {
   renderSeekerSetupUI();
   show('sSeeker');
 });
+el('homeSeekerHintEdit')?.addEventListener('click', openMyDetailsEdit);
 el('myDetailsBack')?.addEventListener('click', () => {
   renderProfileAccountView();
   show('sProfileAccount');
@@ -6259,9 +6486,19 @@ el('alertsBack')?.addEventListener('click', () => {
   show('sHome');
 });
 el('alertsList')?.addEventListener('click', (e) => {
-  if (e.target.closest('[data-apply-job]')) tryApplyForJob();
+  const btn = e.target.closest('[data-apply-job]');
+  if (!btn) return;
+  tryApplyForJob(btn.getAttribute('data-apply-job'));
 });
-el('navStatus')?.addEventListener('click', () => toast('Status — demo.'));
+el('navStatus')?.addEventListener('click', () => {
+  if (!requireAppReady()) return;
+  renderStatus();
+  show('sStatus');
+});
+el('statusBack')?.addEventListener('click', () => {
+  renderHome();
+  show('sHome');
+});
 el('homeProfileList')?.addEventListener('click', (e) => {
   const choose = e.target.closest('[data-choose-slot]');
   if (choose && !choose.disabled) {
