@@ -292,7 +292,7 @@
   <div class="phone" id="phone">
     <div class="notch"><span>9:41</span><span>●●●</span></div>
 
-    <section class="scr on" id="sLogin">
+    <section class="scr" id="sLogin">
       <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
       <div class="pad" style="padding-top:12px">
         <h2 class="login-hero">Sign in</h2>
@@ -331,13 +331,13 @@
       <div class="cta"><button type="button" class="btn" id="onboardSubmit">Go to home</button></div>
     </section>
 
-    <section class="scr" id="sEco">
+    <section class="scr on" id="sEco">
       <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
       <div class="eco-scroll pad">
         <p class="eco-brand" id="ecoWelcome">Welcome</p>
         <p class="eco-tag">One login for hall booking, hiring staff, finding work, and more.</p>
         <div class="eco-grid">
-          <button type="button" class="eco-tile" id="ecoFindJob"><span class="ico" aria-hidden="true">💼</span><b>Find a Job</b><span>Career profiles &amp; job alerts</span></button>
+          <button type="button" class="eco-tile on" id="ecoFindJob"><span class="ico" aria-hidden="true">💼</span><b>Find a Job</b><span>Career profiles &amp; job alerts</span></button>
           <button type="button" class="eco-tile" id="ecoHall"><span class="ico" aria-hidden="true">🏛</span><b>Hall</b><span>Book halls &amp; venues</span></button>
           <button type="button" class="eco-tile" id="ecoHire"><span class="ico" aria-hidden="true">👥</span><b>Hire staff</b><span>Post jobs &amp; match candidates</span></button>
           <button type="button" class="eco-tile" id="ecoMore"><span class="ico" aria-hidden="true">✦</span><b>More</b><span>Other Gixbee businesses</span></button>
@@ -4362,6 +4362,7 @@ if (!C || !C.employmentTypes) {
 const state = {
   editId: null,
   editFromHome: false,
+  pendingFindJob: false,
   emp: 'FT',
   sectorId: null,
   positionId: null,
@@ -4751,6 +4752,11 @@ function routeAfterAuth() {
     show('sOnboard');
     return;
   }
+  if (state.pendingFindJob) {
+    state.pendingFindJob = false;
+    enterFindAJob();
+    return;
+  }
   renderEcoWelcome();
   show('sEco');
 }
@@ -4889,11 +4895,21 @@ function collectSeekerForm({ genderRootId, dobId, consentId, integrityId, requir
   };
 }
 function enterFindAJob() {
-  if (!requireAppReady('Sign in to use Find a Job.')) return;
+  if (!isLoggedIn()) {
+    state.pendingFindJob = true;
+    toast('Sign in to open Find a Job.');
+    show('sLogin');
+    return;
+  }
+  if (!isOnboarded()) {
+    state.pendingFindJob = true;
+    routeAfterAuth();
+    return;
+  }
   renderHome();
   show('sHome');
   if (!isJobSeekerComplete()) {
-    toast('Add gender & date of birth when you want matching or apply (Find a Job only).');
+    toast('Add gender & date of birth when you want matching or apply.');
   }
 }
 function renderAlerts() {
@@ -6010,8 +6026,7 @@ el('onboardSubmit')?.addEventListener('click', () => {
     email: email || null,
     termsAcceptedAt: new Date().toISOString(),
   });
-  renderEcoWelcome();
-  show('sEco');
+  routeAfterAuth();
   toast('Welcome to Gixbee.');
 });
 el('settingsSaveAccount')?.addEventListener('click', () => {
@@ -6224,14 +6239,8 @@ function boot() {
           ' (full generated file). Shell-only HTML has empty scripts until you run _gen_seeker_profile_html.py',
       );
     }
-    if (isLoggedIn() && isOnboarded()) {
-      renderEcoWelcome();
-      show('sEco');
-    } else if (isLoggedIn()) {
-      routeAfterAuth();
-    } else {
-      show('sLogin');
-    }
+    renderEcoWelcome();
+    show('sEco');
     renderS1();
     renderS4();
     const tag = el('buildTag');
