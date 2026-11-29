@@ -391,7 +391,7 @@
     </section>
 
     <section class="scr" id="sProfileAccount">
-      <div class="top"><h1 style="font-size:18px">Profiles</h1></div>
+      <div class="top"><button type="button" class="back" id="profileAccountBack">←</button><h1>Profiles</h1></div>
       <div class="profile-account-pad">
         <div class="home-details-card sum" style="margin-bottom:0">
           <div class="home-details-hd">
@@ -6143,6 +6143,10 @@ el('homeSeekerCta')?.addEventListener('click', () => {
 el('myDetailsBack')?.addEventListener('click', () => {
   renderProfileAccountView();
   show('sProfileAccount');
+});
+el('profileAccountBack')?.addEventListener('click', () => {
+  renderHome();
+  show('sHome');
 });
 el('profileAccountEdit')?.addEventListener('click', openMyDetailsEdit);
 el('navProfiles')?.addEventListener('click', openProfileAccountTab);
