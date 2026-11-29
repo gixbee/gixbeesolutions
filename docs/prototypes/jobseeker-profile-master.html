@@ -6108,6 +6108,7 @@ el('homeProfileList')?.addEventListener('click', (e) => {
   }
   const match = e.target.closest('[data-match]');
   if (match) {
+  if (!requireAppReady()) return;
   if (!isJobSeekerComplete()) {
     renderSeekerSetupUI();
     show('sSeeker');
