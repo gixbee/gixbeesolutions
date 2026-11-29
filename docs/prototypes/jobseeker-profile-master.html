@@ -252,7 +252,7 @@
   #s1 .top .back{display:block}
   #s1 .top h1{font-size:17px}
   /* —— Ecosystem hub —— */
-  #sEco,#sSeeker,#sSettings{background:#fff}
+  #sLogin,#sOnboard,#sEco,#sSeeker,#sSettings{background:#fff}
   .eco-scroll{padding:8px 16px 24px}
   .eco-brand{margin:0 0 4px;font-size:22px;font-weight:900;color:var(--navy);letter-spacing:-.02em}
   .eco-tag{margin:0 0 18px;font-size:13px;color:var(--mut);line-height:1.45}
@@ -271,6 +271,7 @@
   .shift-pick.seeker-schedule{grid-template-columns:1fr 1fr}
   .shift-pick.seeker-schedule .wide-col{grid-column:1/-1}
   .hub-link{border:0;background:none;color:var(--navy);font-size:13px;font-weight:800;cursor:pointer;padding:0;display:inline-flex;align-items:center;gap:4px;margin-bottom:10px}
+  .login-hero{margin:0 0 6px;font-size:20px;font-weight:800;color:#0F172A}
   .policy-warn{background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;padding:12px;font-size:11.5px;line-height:1.5;color:#991B1B;margin:12px 0}
   .policy-warn strong{color:#7F1D1D}
   .alert-card{border:1.5px solid #E5E7EB;border-radius:16px;padding:14px;margin-bottom:12px;background:#fff}
@@ -291,10 +292,50 @@
   <div class="phone" id="phone">
     <div class="notch"><span>9:41</span><span>●●●</span></div>
 
-    <section class="scr on" id="sEco">
+    <section class="scr on" id="sLogin">
+      <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
+      <div class="pad" style="padding-top:12px">
+        <h2 class="login-hero">Sign in</h2>
+        <p class="sub">OTP on your mobile — same login for Hall, Hire, Find a Job, and more.</p>
+        <div class="fld">
+          <label class="req" for="loginPhone">Mobile number</label>
+          <input type="tel" id="loginPhone" inputmode="numeric" placeholder="e.g. 9876543210" maxlength="10" autocomplete="tel">
+        </div>
+        <div class="fld">
+          <label class="req" for="loginOtp">OTP</label>
+          <input type="text" id="loginOtp" inputmode="numeric" placeholder="Enter OTP" maxlength="6" autocomplete="one-time-code">
+          <p class="hint" style="margin-top:6px">Demo OTP: <strong>1234</strong> · Live app sends SMS.</p>
+        </div>
+      </div>
+      <div class="cta"><button type="button" class="btn" id="loginSubmit">Verify &amp; continue</button></div>
+    </section>
+
+    <section class="scr" id="sOnboard">
+      <div class="top"><h1 style="font-size:18px">Welcome</h1></div>
+      <div class="pad" style="padding-top:12px">
+        <h2 class="login-hero">Your Gixbee account</h2>
+        <p class="sub">First time only after login. <strong>Name</strong> and <strong>terms</strong> are required. Email, age, and date of birth are <strong>not</strong> asked here — only when you use <strong>Find a Job</strong>.</p>
+        <div class="fld">
+          <label class="req" for="onboardName">Full name</label>
+          <input type="text" id="onboardName" placeholder="As on your ID / resume" autocomplete="name">
+        </div>
+        <div class="fld">
+          <label for="onboardEmail">Email (optional)</label>
+          <input type="email" id="onboardEmail" placeholder="For receipts &amp; alerts" autocomplete="email">
+        </div>
+        <label class="ck" style="border:1px solid #E5E7EB;border-radius:12px;padding:12px;margin:8px 0 0">
+          <input type="checkbox" id="onboardTerms">
+          <span>I accept Gixbee <strong>Terms &amp; Conditions</strong> and <strong>Privacy Policy</strong>.</span>
+        </label>
+        <div class="ok" style="margin-top:12px">Hall and other services work after this step. Job matching asks for gender &amp; date of birth later — not on every login.</div>
+      </div>
+      <div class="cta"><button type="button" class="btn" id="onboardSubmit">Go to home</button></div>
+    </section>
+
+    <section class="scr" id="sEco">
       <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
       <div class="eco-scroll pad">
-        <p class="eco-brand">Welcome</p>
+        <p class="eco-brand" id="ecoWelcome">Welcome</p>
         <p class="eco-tag">One login for hall booking, hiring staff, finding work, and more.</p>
         <div class="eco-grid">
           <button type="button" class="eco-tile" id="ecoFindJob"><span class="ico" aria-hidden="true">💼</span><b>Find a Job</b><span>Career profiles &amp; job alerts</span></button>
@@ -302,7 +343,7 @@
           <button type="button" class="eco-tile" id="ecoHire"><span class="ico" aria-hidden="true">👥</span><b>Hire staff</b><span>Post jobs &amp; match candidates</span></button>
           <button type="button" class="eco-tile" id="ecoMore"><span class="ico" aria-hidden="true">✦</span><b>More</b><span>Other Gixbee businesses</span></button>
         </div>
-        <p class="eco-foot">Demo: Gixbee app login happens in the main app. <strong>Find a Job</strong> opens the candidate module here.</p>
+        <p class="eco-foot">You are signed in. <strong>Find a Job</strong> may ask for gender &amp; date of birth once for matching.</p>
       </div>
     </section>
 
@@ -310,7 +351,7 @@
       <div class="top"><button type="button" class="back" id="seekerBack">←</button><h1>Find a Job</h1></div>
       <div class="pad" style="padding-top:8px">
         <h2 style="font-size:18px;margin-bottom:6px">Details for job matching</h2>
-        <p class="sub">Asked once for your account — not on every login, and not on each career profile. Employers may filter by gender and age range.</p>
+        <p class="sub"><strong>Job module only.</strong> Not at login, not on Gixbee home. Asked once per account when you use Find a Job. Employers may filter by gender and age (from date of birth).</p>
         <div class="fld">
           <label class="req">Gender</label>
           <div class="chips" id="seekerGenderChips"></div>
@@ -389,8 +430,19 @@
     <section class="scr" id="sSettings">
       <div class="top"><button type="button" class="back" id="settingsBack">←</button><h1>Settings</h1></div>
       <div class="pad" style="padding-top:8px">
-        <h2 style="font-size:17px">Job matching (account)</h2>
-        <p class="sub">Same for all career profiles. Not asked at login or per profile.</p>
+        <h2 style="font-size:17px">Gixbee account</h2>
+        <p class="sub">From first-time setup after login.</p>
+        <div class="fld">
+          <label>Name</label>
+          <input type="text" id="settingsName" autocomplete="name">
+        </div>
+        <div class="fld">
+          <label>Email</label>
+          <input type="email" id="settingsEmail" autocomplete="email">
+        </div>
+        <button type="button" class="btn ghost" id="settingsSaveAccount" style="margin-bottom:18px">Save account</button>
+        <h2 style="font-size:17px">Job matching (Find a Job)</h2>
+        <p class="sub">Same for all career profiles. Mandatory only for job alerts and apply — not at login.</p>
         <div class="fld">
           <label class="req">Gender</label>
           <div class="chips" id="settingsGenderChips"></div>
@@ -4256,6 +4308,8 @@ window.GIXBEE_HIRE_CATALOG = {
 const C = window.GIXBEE_HIRE_CATALOG;
 const STORAGE_KEY = 'GIXBEE_JOB_PROFILES';
 const SEEKER_ACCOUNT_KEY = 'GIXBEE_JOB_SEEKER';
+const SESSION_KEY = 'GIXBEE_USER_SESSION';
+const DEMO_OTP = '1234';
 const SEEKER_BUILD = '2026-11-29-seeker-eco-v3';
 const GENDERS = ['Male', 'Female', 'Transgender'];
 const WORK_SCHEDULES_SEEKER = [
@@ -4668,6 +4722,55 @@ function loadProfiles() {
 function saveProfiles(list) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
 }
+function loadSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_err) {
+    return null;
+  }
+}
+function saveSession(data) {
+  localStorage.setItem(SESSION_KEY, JSON.stringify(data));
+}
+function isLoggedIn() {
+  return !!(loadSession() && loadSession().phone);
+}
+function isOnboarded() {
+  const s = loadSession();
+  return !!(s && s.name && s.termsAcceptedAt);
+}
+function routeAfterAuth() {
+  if (!isOnboarded()) {
+    const s = loadSession() || {};
+    const name = el('onboardName');
+    const email = el('onboardEmail');
+    if (name) name.value = s.name || '';
+    if (email) email.value = s.email || '';
+    show('sOnboard');
+    return;
+  }
+  renderEcoWelcome();
+  show('sEco');
+}
+function renderEcoWelcome() {
+  const s = loadSession();
+  const eco = el('ecoWelcome');
+  if (eco) eco.textContent = s?.name ? `Hi, ${s.name}` : 'Welcome';
+}
+function requireAppReady(message) {
+  if (!isLoggedIn()) {
+    toast(message || 'Sign in with OTP first.');
+    show('sLogin');
+    return false;
+  }
+  if (!isOnboarded()) {
+    toast(message || 'Complete your name and terms to continue.');
+    routeAfterAuth();
+    return false;
+  }
+  return true;
+}
 function loadJobSeeker() {
   try {
     const raw = localStorage.getItem(SEEKER_ACCOUNT_KEY);
@@ -4737,6 +4840,11 @@ function renderSeekerSetupUI() {
   syncSeekerAgeHint('seekerDob', 'seekerAgeHint');
 }
 function renderSettingsUI() {
+  const s = loadSession() || {};
+  const name = el('settingsName');
+  const email = el('settingsEmail');
+  if (name) name.value = s.name || '';
+  if (email) email.value = s.email || '';
   const j = loadJobSeeker();
   renderSeekerGenderChips('settingsGenderChips', j.gender);
   const dob = el('settingsDob');
@@ -4780,10 +4888,11 @@ function collectSeekerForm({ genderRootId, dobId, consentId, integrityId, requir
   };
 }
 function enterFindAJob() {
+  if (!requireAppReady('Sign in to use Find a Job.')) return;
   renderHome();
   show('sHome');
   if (!isJobSeekerComplete()) {
-    toast('Complete job matching details when you are ready to turn matching on.');
+    toast('Add gender & date of birth when you want matching or apply (Find a Job only).');
   }
 }
 function renderAlerts() {
@@ -4804,6 +4913,7 @@ function renderAlerts() {
     </article>`;
 }
 function tryApplyForJob() {
+  if (!requireAppReady()) return;
   if (!isJobSeekerComplete()) {
     renderSeekerSetupUI();
     show('sSeeker');
@@ -4910,6 +5020,7 @@ function renderHome() {
   root.innerHTML = slots.join('');
 }
 function startCreateProfile() {
+  if (!requireAppReady()) return;
   if (loadProfiles().length >= FREE_PROFILE_LIMIT) {
     toast('Free plan: delete a profile or upgrade for unlimited.');
     return;
@@ -5508,6 +5619,7 @@ function escapeHtml(s) {
 }
 
 function persistProfile() {
+  if (!requireAppReady()) return;
   const payload = buildPayload();
   if (!payload.sector?.id || !payload.position?.id) {
     toast('Complete sector and position before saving.');
@@ -5833,11 +5945,69 @@ document.getElementById('s3Back').onclick = () => {
   show('s2');
   renderS2();
 };
+el('loginSubmit')?.addEventListener('click', () => {
+  const phone = (el('loginPhone')?.value || '').replace(/\D/g, '');
+  const otp = (el('loginOtp')?.value || '').trim();
+  if (phone.length < 10) {
+    toast('Enter a valid 10-digit mobile number.');
+    return;
+  }
+  if (otp !== DEMO_OTP) {
+    toast('Incorrect OTP. Demo: 1234.');
+    return;
+  }
+  const prev = loadSession() || {};
+  saveSession({ ...prev, phone, lastLoginAt: new Date().toISOString() });
+  routeAfterAuth();
+});
+el('onboardSubmit')?.addEventListener('click', () => {
+  const name = (el('onboardName')?.value || '').trim();
+  const email = (el('onboardEmail')?.value || '').trim();
+  if (!name) {
+    toast('Enter your name.');
+    return;
+  }
+  if (!el('onboardTerms')?.checked) {
+    toast('Accept Terms & Conditions to continue.');
+    return;
+  }
+  const prev = loadSession() || {};
+  saveSession({
+    ...prev,
+    name,
+    email: email || null,
+    termsAcceptedAt: new Date().toISOString(),
+  });
+  renderEcoWelcome();
+  show('sEco');
+  toast('Welcome to Gixbee.');
+});
+el('settingsSaveAccount')?.addEventListener('click', () => {
+  const name = (el('settingsName')?.value || '').trim();
+  if (!name) {
+    toast('Name cannot be empty.');
+    return;
+  }
+  const prev = loadSession() || {};
+  saveSession({
+    ...prev,
+    name,
+    email: (el('settingsEmail')?.value || '').trim() || null,
+  });
+  renderEcoWelcome();
+  toast('Account updated.');
+});
 el('ecoFindJob')?.addEventListener('click', enterFindAJob);
-el('ecoHall')?.addEventListener('click', () => toast('Hall booking — separate app (demo).'));
+el('ecoHall')?.addEventListener('click', () => {
+  if (!requireAppReady()) return;
+  toast('Hall booking — separate app (demo). No job age/DOB needed.');
+});
 el('ecoHire')?.addEventListener('click', () => toast('Hire staff — open employer hire flow (demo).'));
 el('ecoMore')?.addEventListener('click', () => toast('More Gixbee businesses — coming soon.'));
-el('seekerBack')?.addEventListener('click', () => show('sEco'));
+el('seekerBack')?.addEventListener('click', () => {
+  renderHome();
+  show('sHome');
+});
 el('seekerDob')?.addEventListener('change', () => syncSeekerAgeHint('seekerDob', 'seekerAgeHint'));
 el('settingsDob')?.addEventListener('change', () => syncSeekerAgeHint('settingsDob', 'settingsAgeHint'));
 el('seekerGenderChips')?.addEventListener('click', (e) => {
@@ -5895,6 +6065,7 @@ el('settingsToEco')?.addEventListener('click', () => show('sEco'));
 el('homeUpgradePro')?.addEventListener('click', () => toast('Pro — ₹99/month, up to 3 profiles (demo only).'));
 el('homeUpgradeProPlus')?.addEventListener('click', () => toast('Pro Plus — ₹199/month, up to 8 profiles (demo only).'));
 el('navAlerts')?.addEventListener('click', () => {
+  if (!requireAppReady()) return;
   renderAlerts();
   show('sAlerts');
 });
@@ -5909,6 +6080,7 @@ el('navStatus')?.addEventListener('click', () => toast('Status — demo.'));
 el('homeProfileList')?.addEventListener('click', (e) => {
   const choose = e.target.closest('[data-choose-slot]');
   if (choose && !choose.disabled) {
+    if (!requireAppReady()) return;
     const slot = +choose.getAttribute('data-choose-slot');
     const len = loadProfiles().length;
     if (slot > 1 && len < 1) {
@@ -5928,6 +6100,7 @@ el('homeProfileList')?.addEventListener('click', (e) => {
   }
   const edit = e.target.closest('[data-edit]');
   if (edit) {
+    if (!requireAppReady()) return;
     const pr = loadProfiles().find((x) => x.id === edit.getAttribute('data-edit'));
     if (!pr) return;
     openProfileEdit(pr, true);
@@ -5938,7 +6111,7 @@ el('homeProfileList')?.addEventListener('click', (e) => {
   if (!isJobSeekerComplete()) {
     renderSeekerSetupUI();
     show('sSeeker');
-    toast('Complete job matching details first.');
+    toast('Gender and date of birth are required to apply (Find a Job).');
     return;
   }
     const id = match.getAttribute('data-match');
@@ -6018,7 +6191,14 @@ function boot() {
           ' (full generated file). Shell-only HTML has empty scripts until you run _gen_seeker_profile_html.py',
       );
     }
-    show('sEco');
+    if (isLoggedIn() && isOnboarded()) {
+      renderEcoWelcome();
+      show('sEco');
+    } else if (isLoggedIn()) {
+      routeAfterAuth();
+    } else {
+      show('sLogin');
+    }
     renderS1();
     renderS4();
     const tag = el('buildTag');
