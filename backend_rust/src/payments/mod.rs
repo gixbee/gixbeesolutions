@@ -169,6 +169,11 @@ struct HiringMatchBody {
     skillIds: Option<Vec<String>>,
     qualificationId: Option<String>,
     qualificationRequired: Option<bool>,
+    minimumMarksBps: Option<i32>,
+    qualificationCourseStatus: Option<String>,
+    hiringTerms: Option<Value>,
+    candidatePackage: Option<i32>,
+    packageTermsAccepted: Option<bool>,
     salaryPeriod: Option<String>,
     locationId: Option<String>,
     addressText: Option<String>,
@@ -269,7 +274,13 @@ async fn create_hiring_match_order(
     }
     let vacancies = body.vacancies.unwrap_or(1).max(1);
     let (fee, credit_applied, amount_due) =
-        quote_match_fee(&state, &user.user_id, vacancies).await?;
+        quote_match_fee(
+            &state, &user.user_id, vacancies,
+            crate::matching::candidate_package(&json!({
+                "candidatePackage": body.candidatePackage,
+                "packageTermsAccepted": body.packageTermsAccepted,
+            }))?,
+        ).await?;
     if amount_due <= 0 {
         return Err(AppError::BadRequest(
             "No payment due — create the hiring request directly (credit covers the fee).".into(),
@@ -298,6 +309,11 @@ async fn create_hiring_match_order(
         "skillIds": body.skillIds.unwrap_or_default(),
         "qualificationId": body.qualificationId,
         "qualificationRequired": body.qualificationRequired.unwrap_or(false),
+        "minimumMarksBps": body.minimumMarksBps,
+        "qualificationCourseStatus": body.qualificationCourseStatus,
+        "hiringTerms": body.hiringTerms,
+        "candidatePackage": body.candidatePackage,
+        "packageTermsAccepted": body.packageTermsAccepted,
         "salaryPeriod": body.salaryPeriod,
         "locationId": body.locationId,
         "addressText": body.addressText,
@@ -305,7 +321,7 @@ async fn create_hiring_match_order(
         "description": body.description,
         "languageIds": body.languageIds.unwrap_or_default(),
     });
-    crate::matching::validate_request(&meta)?;
+    crate::matching::validate_new_request(&meta)?;
     crate::matching::validate_catalogue(&state, &meta).await?;
     meta["businessId"]=json!(crate::matching::resolve_business(&state,&user.user_id,&meta).await?);
     let Json(mut response) = create_razorpay_order(

@@ -58,6 +58,11 @@ pub(super) struct SeekerDetails {
     available_on: Option<chrono::NaiveDate>,
     resume_id: Option<Uuid>,
     resume_name: Option<String>,
+    qualification_marks_bps: Option<i32>,
+    qualification_course_status: Option<String>,
+    work_schedule: Option<String>,
+    #[serde(default)]
+    accept_unpaid_internships: bool,
 }
 
 #[derive(Clone, Deserialize, serde::Serialize)]
@@ -206,6 +211,23 @@ impl Preference {
         input.expected_salary_period = Some(period);
         if let Some(details) = input.seeker_details.as_mut() {
             details.validate(notice)?;
+            if details.work_schedule.as_deref().is_some_and(|schedule| !super::terms::valid_schedule(schedule))
+                || (details.accept_unpaid_internships && input.employment_type.as_deref() != Some("INTERN"))
+            {
+                return Err(AppError::BadRequest("Invalid work schedule or unpaid internship preference".into()));
+            }
+            let marks = details.qualification_marks_bps;
+            let status = details.qualification_course_status.as_deref();
+            if marks.is_some() || status.is_some() {
+                if input.qualification_id.as_deref().is_none_or(|id| id.trim().is_empty())
+                    || !matches!(status, Some("PURSUING" | "COMPLETED"))
+                    || !marks.is_some_and(super::valid_marks)
+                {
+                    return Err(AppError::BadRequest(
+                        "Choose a qualification and course status and enter marks from 0 to 100%".into(),
+                    ));
+                }
+            }
             if input.sector_id.as_deref().unwrap_or("").trim().is_empty()
                 || input.position_id.as_deref().unwrap_or("").trim().is_empty()
                 || input.employment_type.is_none()
@@ -441,6 +463,24 @@ pub(super) async fn update(
         if !fields.contains_key(key) {
             if let Some(value) = preserved.get(key) {
                 merged[key] = value.clone();
+            }
+        }
+    }
+    let same_qualification = merged["qualificationId"] == preserved["qualificationId"];
+    if let Some(details) = merged["seekerDetails"].as_object_mut() {
+        let has_marks_update = fields.get("seekerDetails")
+            .and_then(Value::as_object)
+            .is_some_and(|details| {
+                details.contains_key("qualificationMarksBps")
+                    || details.contains_key("qualificationCourseStatus")
+            });
+        if !has_marks_update {
+            for key in ["qualificationMarksBps", "qualificationCourseStatus"] {
+                if same_qualification {
+                    details.insert(key.to_owned(), preserved["seekerDetails"][key].clone());
+                } else {
+                    details.remove(key);
+                }
             }
         }
     }

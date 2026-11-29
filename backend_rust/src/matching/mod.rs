@@ -18,6 +18,7 @@ use rust_decimal::prelude::ToPrimitive;
 mod engine;
 mod flow;
 mod profiles;
+mod terms;
 mod progress;
 pub(crate) mod saved_offers;
 pub use engine::run_scheduler;
@@ -115,6 +116,7 @@ async fn catalog() -> Json<Value> {
 async fn pricing(State(state): State<AppState>) -> AppResult<Json<Value>> {
     Ok(Json(json!({
         "tiers": [{"maxVacancies":1,"fee":49},{"maxVacancies":5,"fee":99},{"maxVacancies":10,"fee":199},{"maxVacancies":25,"fee":399}],
+        "candidatePackages": HIRING_PACKAGES.map(|(candidates, fee)| json!({"candidates": candidates, "fee": fee})),
         "guaranteeHours": 24,
         "extraJobTypeFee": crate::master_admin::plan_value(&state.db, "extra_profile_fee").await?,
         "extraJobTypeDays": crate::master_admin::plan_value(&state.db, "extra_profile_days").await?,
@@ -145,6 +147,9 @@ struct EstimateQuery {
     skill_ids: Option<String>,
     qualification_id: Option<String>,
     qualification_required: Option<String>,
+    minimum_marks_bps: Option<i32>,
+    qualification_course_status: Option<String>,
+    hiring_terms: Option<String>,
     salary_period: Option<String>,
     location_id: Option<String>,
     salary: Option<String>,
@@ -203,6 +208,16 @@ async fn estimate(
         ));
     }
     let employment = profiles::employment_type(q.employment_type.as_deref())?;
+    validate_marks_requirement(
+        q.qualification_id.as_deref(),
+        employment.as_deref(),
+        q.minimum_marks_bps,
+        q.qualification_course_status.as_deref(),
+        false,
+    )?;
+    let terms: Value = q.hiring_terms.as_deref().map(serde_json::from_str).transpose()
+        .map_err(|_| AppError::BadRequest("Invalid hiring preferences".into()))?.unwrap_or(Value::Null);
+    let hiring_terms = terms::HiringTerms::parse(&terms, employment.as_deref())?;
     let skills = q
         .skills
         .unwrap_or_default()
@@ -225,6 +240,9 @@ async fn estimate(
         skill_ids: &skill_ids,
         qualification_id: q.qualification_id.as_deref(),
         qualification_required: matches!(q.qualification_required.as_deref(), Some("true" | "1")),
+        minimum_marks_bps: q.minimum_marks_bps,
+        qualification_course_status: q.qualification_course_status.as_deref(),
+        hiring_terms: hiring_terms.as_ref(),
         salary_period: q.salary_period.as_deref().unwrap_or("MONTHLY"),
         salary: &salary,
         employment_type: employment.as_deref(),
@@ -245,6 +263,9 @@ async fn estimate(
             &skill_ids.join(","),
             query.qualification_id.unwrap_or(""),
             if query.qualification_required { "1" } else { "0" },
+            &query.minimum_marks_bps.map(|marks| marks.to_string()).unwrap_or_default(),
+            query.qualification_course_status.unwrap_or(""),
+            &terms.to_string(),
             query.salary_period,
             &format!("{}:{}:{}", salary.salary_min, salary.salary_max, salary.salary_negotiable),
             query.employment_type.unwrap_or(""),
@@ -266,6 +287,9 @@ async fn estimate(
         let skill_ids = skill_ids.clone();
         let qualification_id = query.qualification_id.map(str::to_owned);
         let qualification_required = query.qualification_required;
+        let minimum_marks_bps = query.minimum_marks_bps;
+        let qualification_course_status = query.qualification_course_status.map(str::to_owned);
+        let hiring_terms = hiring_terms.clone();
         let salary_period = query.salary_period.to_string();
         let salary = salary.clone();
         let employment_type = query.employment_type.map(str::to_owned);
@@ -282,6 +306,9 @@ async fn estimate(
                 skill_ids: &skill_ids,
                 qualification_id: qualification_id.as_deref(),
                 qualification_required,
+                minimum_marks_bps,
+                qualification_course_status: qualification_course_status.as_deref(),
+                hiring_terms: hiring_terms.as_ref(),
                 salary_period: &salary_period,
                 salary: &salary,
                 employment_type: employment_type.as_deref(),
@@ -311,6 +338,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
     let rows = sqlx::query(r#"SELECT hi.id, hi."requestId", hi.response::text AS response, hi.decision::text AS decision, hi."notifiedAt",
         hi.progress, hi."savedOfferUntil", hr."employerId", hr."jobType", hr.description, hr.location, hr."salaryOffered", hr."salaryMin", hr."salaryMax", hr."salaryNegotiable", hr."salaryPeriod",
         hr."employmentType"::text AS "employmentType", hr.skills, b.name AS "businessName",
+        hr."hiringTerms" - 'genders' - 'minimumAge' - 'maximumAge' AS "hiringTerms",
         (hr.status::text = 'COLLECTING' AND hr."deadlineAt" > NOW() AND hi.response::text = 'PENDING') AS open
         FROM hiring_interests hi JOIN hiring_requests hr ON hr.id = hi."requestId"
         LEFT JOIN businesses b ON b.id = hr."businessId"
@@ -342,6 +370,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
         "salaryMin": r.get::<rust_decimal::Decimal, _>("salaryMin").to_f64(),
         "salaryMax": r.get::<rust_decimal::Decimal, _>("salaryMax").to_f64(),
         "salaryNegotiable": r.get::<bool, _>("salaryNegotiable"),
+        "hiringTerms": r.get::<Option<Value>, _>("hiringTerms"),
         "salaryPeriod": r.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
         "employmentType": r.get::<Option<String>, _>("employmentType"),
         "skills": crate::common::pg::string_list(r, "skills"), "open": r.get::<bool, _>("open"),
@@ -416,7 +445,8 @@ async fn respond_offer(
 
     let mut tx = state.db.begin().await?;
     let interest = sqlx::query(
-        r#"SELECT hi.id, hi.response::text AS response, hr.status::text AS request_status, hr."deadlineAt" > NOW() AS open
+        r#"SELECT hi.id, hi.response::text AS response, hr.status::text AS request_status, hr."deadlineAt" > NOW() AS open,
+                  hr."candidatePackage"
            FROM hiring_interests hi
            JOIN hiring_requests hr ON hr.id = hi."requestId"
            WHERE hi."requestId" = $1 AND hi."candidateId" = $2 FOR UPDATE OF hr, hi"#,
@@ -438,6 +468,19 @@ async fn respond_offer(
         return Err(AppError::BadRequest(
             "This opening is no longer accepting responses".into(),
         ));
+    }
+    if body.interested {
+        if let Some(limit) = interest.get::<Option<i32>, _>("candidatePackage") {
+            let count: i64 = sqlx::query_scalar(
+                r#"SELECT COUNT(*) FROM hiring_interests WHERE "requestId"=$1 AND response='INTERESTED'"#,
+            )
+            .bind(rid)
+            .fetch_one(&mut *tx)
+            .await?;
+            if count >= i64::from(limit) {
+                return Err(AppError::Conflict("This hiring package is full".into()));
+            }
+        }
     }
 
     let response = if body.interested {
@@ -487,12 +530,12 @@ async fn create_request(
     user: AuthUser,
     Json(body): Json<Value>,
 ) -> AppResult<Json<Value>> {
-    validate_request(&body)?;
+    validate_new_request(&body)?;
     validate_catalogue(&state, &body).await?;
     let business=resolve_business(&state,&user.user_id,&body).await?;
     let vacancies = body.get("vacancies").and_then(Value::as_i64).unwrap_or(1) as i32;
     let (fee, credit_applied, amount_due) =
-        quote_match_fee(&state, &user.user_id, vacancies).await?;
+        quote_match_fee(&state, &user.user_id, vacancies, candidate_package(&body)?).await?;
     if amount_due > 0 {
         return Ok(Json(
             json!({"needsPayment":true,"fee":fee,"creditApplied":credit_applied,"amountDue":amount_due}),
@@ -776,6 +819,10 @@ fn request_json(row: &sqlx::postgres::PgRow) -> Value {
         "skillIds": crate::common::pg::string_list(row, "skillIds"),
         "qualificationId": row.try_get::<Option<String>, _>("qualificationId").ok().flatten(),
         "qualificationRequired": row.try_get::<bool, _>("qualificationRequired").unwrap_or(false),
+        "minimumMarksBps": row.get::<Option<i32>, _>("minimumMarksBps"),
+        "hiringTerms": row.get::<Option<Value>, _>("hiringTerms"),
+        "candidatePackage": row.get::<Option<i32>, _>("candidatePackage"),
+        "qualificationCourseStatus": row.get::<Option<String>, _>("qualificationCourseStatus"),
         "salaryPeriod": row.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
         "locationId": row.try_get::<Option<String>, _>("locationId").ok().flatten(),
         "addressText": row.try_get::<Option<String>, _>("addressText").ok().flatten(),
@@ -847,13 +894,38 @@ async fn assert_verified_hiring_business(state: &AppState, employer_id: &str) ->
     Ok(())
 }
 
+const HIRING_PACKAGES: [(i32, i32); 3] = [(5, 40), (10, 70), (15, 90)];
+
+pub(crate) fn candidate_package(meta: &Value) -> AppResult<Option<i32>> {
+    match meta.get("candidatePackage").filter(|value| !value.is_null()) {
+        None => Ok(None),
+        Some(value) => {
+            let count = value.as_i64().filter(|count| matches!(*count, 5 | 10 | 15))
+                .ok_or_else(|| AppError::BadRequest("Choose a candidate package of 5, 10 or 15".into()))?;
+            if meta["packageTermsAccepted"].as_bool() != Some(true) {
+                return Err(AppError::BadRequest("Accept the hiring coin credit terms".into()));
+            }
+            Ok(Some(count as i32))
+        }
+    }
+}
+
+fn request_fee(vacancies: i32, package: Option<i32>) -> AppResult<i32> {
+    match package {
+        None => fee_for_vacancies(vacancies),
+        Some(count) => HIRING_PACKAGES.iter().find_map(|(size, fee)| (*size == count).then_some(*fee))
+            .ok_or_else(|| AppError::BadRequest("Invalid candidate package".into())),
+    }
+}
+
 pub async fn quote_match_fee(
     state: &AppState,
     employer_id: &str,
     vacancies: i32,
+    package: Option<i32>,
 ) -> AppResult<(i32, i32, i32)> {
     assert_verified_hiring_business(state, employer_id).await?;
-    let fee = fee_for_vacancies(vacancies.max(1))?;
+    let fee = request_fee(vacancies, package)?;
     let uid = Uuid::parse_str(employer_id)?;
     let credit: rust_decimal::Decimal =
         sqlx::query_scalar(r#"SELECT "hiringCreditBalance" FROM users WHERE id = $1"#)
@@ -912,7 +984,50 @@ where
         .bind(user_id).bind(except).fetch_one(executor).await
 }
 
-pub fn validate_request(meta: &Value) -> AppResult<()> {
+pub(super) fn valid_marks(marks: i32) -> bool {
+    (0..=10000).contains(&marks)
+}
+
+fn validate_marks_requirement(
+    qualification_id: Option<&str>,
+    employment_type: Option<&str>,
+    marks: Option<i32>,
+    course_status: Option<&str>,
+    required: bool,
+) -> AppResult<()> {
+    if !required && marks.is_none() && course_status.is_none() {
+        return Ok(());
+    }
+    if qualification_id.is_none_or(|id| id.trim().is_empty()) {
+        return Err(AppError::BadRequest("Choose a qualification".into()));
+    }
+    if !marks.is_some_and(valid_marks) {
+        return Err(AppError::BadRequest("Enter minimum marks from 0 to 100% with up to two decimal places".into()));
+    }
+    match (employment_type, course_status) {
+        (Some("INTERN"), Some("PURSUING" | "COMPLETED")) => Ok(()),
+        (Some("INTERN"), _) => Err(AppError::BadRequest("Choose the intern's course status".into())),
+        (_, None) => Ok(()),
+        _ => Err(AppError::BadRequest("Course status applies to internship requests".into())),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarksRequirement {
+    minimum_marks_bps: Option<i32>,
+    qualification_course_status: Option<String>,
+    #[serde(skip)]
+    hiring_terms: Option<terms::HiringTerms>,
+    #[serde(skip)]
+    candidate_package: Option<i32>,
+}
+
+pub fn validate_new_request(meta: &Value) -> AppResult<()> {
+    validate_request(meta, true).map(|_| ())
+}
+
+fn validate_request(meta: &Value, require_marks: bool) -> AppResult<MarksRequirement> {
     profiles::Preference::parse(&json!({
         "jobType": meta.get("jobType"), "skills": meta.get("skills").cloned().unwrap_or(json!([])),
         "expectedSalary": meta.get("salaryMax").or_else(||meta.get("salaryOffered")).cloned().unwrap_or(json!(0)),
@@ -931,12 +1046,33 @@ pub fn validate_request(meta: &Value) -> AppResult<()> {
         .or_else(|| meta.get("salaryOffered"))
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    if min < 0.0 || max <= 0.0 || min > max {
+    let employment = profiles::employment_type(meta["employmentType"].as_str())?;
+    let hiring_terms = terms::HiringTerms::parse(&meta["hiringTerms"], employment.as_deref())?;
+    let unpaid = hiring_terms.as_ref().is_some_and(terms::HiringTerms::unpaid);
+    let is_intern = employment.as_deref() == Some("INTERN");
+    if (unpaid && (min != 0.0 || max != 0.0
+        || meta["salaryOffered"].as_f64().unwrap_or_default() != 0.0
+        || meta["salaryNegotiable"].as_bool() == Some(true)))
+        || (!unpaid && (min < 0.0 || max <= 0.0 || min > max))
+        || (hiring_terms.is_some() && is_intern
+            && (meta["salaryPeriod"].as_str() != Some("MONTHLY") || (!unpaid && min < 1.0)))
+    {
         return Err(AppError::BadRequest(
-            "Provide a positive salary maximum and a valid salary range".into(),
+            "Provide a valid salary or monthly stipend for the selected compensation type".into(),
         ));
     }
-    Ok(())
+    let mut criteria: MarksRequirement = serde_json::from_value(meta.clone())
+        .map_err(|_| AppError::BadRequest("Invalid qualification marks or course status".into()))?;
+    criteria.hiring_terms = hiring_terms;
+    criteria.candidate_package = candidate_package(meta)?;
+    validate_marks_requirement(
+        meta["qualificationId"].as_str(),
+        employment.as_deref(),
+        criteria.minimum_marks_bps,
+        criteria.qualification_course_status.as_deref(),
+        require_marks,
+    )?;
+    Ok(criteria)
 }
 
 pub async fn validate_catalogue(state: &AppState, meta: &Value) -> AppResult<()> {
@@ -1076,7 +1212,7 @@ async fn validate_position_set(
             r#"SELECT EXISTS(
                  SELECT 1 FROM hiring_position_skills ps
                  JOIN hiring_skills s ON s.id = ps."skillId"
-                 WHERE s.id = $1 AND s."isActive" AND ps."positionId" = ANY($2)
+                 WHERE s.id = $1 AND s."isActive" AND ps."isActive" AND ps."positionId" = ANY($2)
                )"#,
         )
         .bind(skill_id)
@@ -1210,6 +1346,17 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
         }
     }
     let spec_ids = id_values(meta.get("specializationIds"));
+    if required && spec_ids.len() > 1 {
+        let allows_multiple: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM hiring_positions WHERE id=$1 AND "fieldPattern"='specializationMulti')"#,
+        )
+        .bind(&position_id)
+        .fetch_one(&state.db)
+        .await?;
+        if !allows_multiple {
+            return Err(AppError::BadRequest("Choose at most one position type".into()));
+        }
+    }
     if !spec_ids.is_empty() {
         let found: i64 = sqlx::query_scalar(
             r#"SELECT COUNT(*) FROM hiring_specializations
@@ -1230,7 +1377,7 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
         let found: i64 = sqlx::query_scalar(
             r#"SELECT COUNT(*) FROM hiring_position_skills ps
                JOIN hiring_skills s ON s.id = ps."skillId"
-               WHERE ps."positionId" = $1 AND s."isActive" AND s.id = ANY($2)"#,
+               WHERE ps."positionId" = $1 AND s."isActive" AND ps."isActive" AND s.id = ANY($2)"#,
         )
         .bind(&position_id)
         .bind(&skill_ids)
@@ -1328,7 +1475,7 @@ async fn start_request(
             return Ok(existing);
         }
     }
-    validate_request(meta)?;
+    let qualification = validate_request(meta, payment_order_id.is_none())?;
     // The order was checked before Razorpay opened. A later catalogue
     // deactivation must not strand a captured payment.
     if payment_order_id.is_none() {
@@ -1409,7 +1556,7 @@ async fn start_request(
     if description.len() > 10000 {
         return Err(AppError::BadRequest("Description is too long".into()));
     }
-    let target_interested = vacancies * 3;
+    let target_interested = qualification.candidate_package.unwrap_or(vacancies * 3);
     let fee_dec = rust_decimal::Decimal::from(fee);
     let credit_dec = rust_decimal::Decimal::from(credit_applied);
 
@@ -1444,7 +1591,7 @@ async fn start_request(
         crate::plans::check_hiring_limit(&mut tx, employer, business, basic).await?;
     }
     let other_reserved = reserved_hiring_credit(&mut *tx, employer, payment_order_id).await?;
-    if fee != fee_for_vacancies(vacancies)?
+    if fee != request_fee(vacancies, qualification.candidate_package)?
         || credit_applied < 0
         || credit_applied > fee
         || balance - other_reserved < credit_dec
@@ -1474,7 +1621,8 @@ async fn start_request(
     let specialization_ids = id_list(meta.get("specializationIds"));
     let skill_ids = id_list(meta.get("skillIds"));
     let qualification_id = meta.get("qualificationId").and_then(|v| v.as_str()).map(str::to_owned);
-    let qualification_required = meta.get("qualificationRequired").and_then(|v| v.as_bool()).unwrap_or(false);
+    let qualification_required = qualification.minimum_marks_bps.is_some()
+        || meta["qualificationRequired"].as_bool().unwrap_or(false);
     let salary_period = meta.get("salaryPeriod").and_then(|v| v.as_str()).unwrap_or("MONTHLY");
     let location_id = meta.get("locationId").and_then(|v| v.as_str()).map(str::to_owned);
     let address_text = meta.get("addressText").and_then(|v| v.as_str()).map(str::to_owned);
@@ -1492,11 +1640,12 @@ async fn start_request(
             "salaryNegotiable", "employmentType", "experienceMinYears", vacancies, "targetInterested",
             "feeAmount", "creditApplied", "paymentOrderId", "razorpayPaymentId", status, "deadlineAt", "businessId", description,
             "sectorId", "positionId", "specializationIds", "skillIds", "qualificationId", "qualificationRequired",
-            "salaryPeriod", "locationId", "addressText", "locationMatchStatus", "workMode", "languageIds"
+            "salaryPeriod", "locationId", "addressText", "locationMatchStatus", "workMode", "languageIds",
+            "minimumMarksBps", "qualificationCourseStatus", "hiringTerms", "candidatePackage"
         ) VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::hiring_requests_employmenttype_enum, $11, $12, $13, $14, $15, $16, $17, 'COLLECTING',
             NOW() + INTERVAL '24 hours', $18, $19,
-            $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31
+            $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35
         )"#,
     )
     .bind(request_id)
@@ -1530,6 +1679,10 @@ async fn start_request(
     .bind(location_status)
     .bind(work_mode)
     .bind(language_ids)
+    .bind(qualification.minimum_marks_bps)
+    .bind(qualification.qualification_course_status)
+    .bind(qualification.hiring_terms.map(sqlx::types::Json))
+    .bind(qualification.candidate_package)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

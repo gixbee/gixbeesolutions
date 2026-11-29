@@ -181,3 +181,13 @@ CREATE TABLE IF NOT EXISTS seeker_resume_uploads (
 ALTER TABLE hiring_interests
   ADD COLUMN IF NOT EXISTS "savedOfferUntil" timestamptz,
   ADD COLUMN IF NOT EXISTS "savedOfferReminderId" uuid;
+
+-- Percentages are stored in hundredths of a percent. NULL preserves old requests.
+ALTER TABLE hiring_requests
+  ADD COLUMN IF NOT EXISTS "minimumMarksBps" int CHECK ("minimumMarksBps" BETWEEN 0 AND 10000),
+  ADD COLUMN IF NOT EXISTS "qualificationCourseStatus" text CHECK ("qualificationCourseStatus" IN ('PURSUING', 'COMPLETED'));
+
+ALTER TABLE hiring_requests
+  ADD COLUMN IF NOT EXISTS "hiringTerms" jsonb,
+  ADD COLUMN IF NOT EXISTS "candidatePackage" int CHECK ("candidatePackage" IN (5, 10, 15));
+ALTER TABLE hiring_position_skills ADD COLUMN IF NOT EXISTS "isActive" boolean NOT NULL DEFAULT true;

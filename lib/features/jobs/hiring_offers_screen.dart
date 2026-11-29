@@ -276,6 +276,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                               final savedUntil = _savedUntil(o);
                               final requestId = o['requestId'] as String?;
                               final salaryLine = formatOfferSalary(o);
+                              final terms = o['hiringTerms'] as Map?;
                               final empLabel = catalog
                                   .labelForCode(o['employmentType']?.toString());
                               final notified = DateTime.tryParse(
@@ -333,6 +334,10 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                               '${o['businessName']}',
                                             if (empLabel.isNotEmpty) empLabel,
                                             if (salaryLine.isNotEmpty) salaryLine,
+                                            if (terms?['workSchedule'] == 'DAY') 'Day-time job',
+                                            if (terms?['workSchedule'] == 'SHIFT') 'Shift job',
+                                            if (terms?['accommodation'] == true) 'Accommodation provided',
+                                            if (terms?['food'] == true) 'Food provided',
                                             if ((o['location'] ?? '')
                                                 .toString()
                                                 .isNotEmpty)

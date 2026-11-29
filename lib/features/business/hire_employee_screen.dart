@@ -12,6 +12,7 @@ import '../../providers/hiring_catalogue_provider.dart';
 import '../../repositories/matching_repository.dart';
 import '../jobs/hiring_catalog.dart';
 import '../jobs/hiring_master_picker.dart';
+import '../jobs/qualification_marks.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
@@ -34,7 +35,13 @@ class HireEmployeeScreen extends ConsumerStatefulWidget {
 }
 
 class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
-  static const _stepLabels = ['Type & sector', 'Position', 'Requirements', 'Location & pay', 'Review'];
+  static const _stepLabels = [
+    'Type & sector',
+    'Position',
+    'Requirements',
+    'Location & pay',
+    'Review'
+  ];
 
   int _step = 0;
 
@@ -43,10 +50,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   String? _positionId;
   String? _positionLabel;
   String? _qualificationId;
+  String? _qualificationCourseStatus;
   String _salaryPeriod = 'MONTHLY';
   String _workMode = 'ONSITE';
   String _typeLabel = 'Type';
   String _fieldPattern = 'typeChips';
+  bool get _allowsMultipleTypes => _fieldPattern == 'specializationMulti';
   List<Map<String, dynamic>> _specializationChoices = [];
   List<Map<String, dynamic>> _skillChoices = [];
   bool _skillSheetShowAll = false;
@@ -54,7 +63,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   String? _locationLabel;
   final List<String> _specializationIds = [];
   final List<String> _skillIds = [];
-  bool _qualificationRequired = false;
+  final _minimumMarksCtrl = TextEditingController();
   String? _category;
   final _jobTypeCtrl = TextEditingController();
   final _locationCtrl = TextEditingController();
@@ -71,7 +80,58 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   int _estimateGen = 0;
 
   int? _estimated;
-  int? _fee;
+  final _packages = <int, int>{};
+  int? _candidatePackage;
+  bool _packageTermsAccepted = false;
+  bool _loadingPackages = false;
+  bool _packageLoadFailed = false;
+  int? get _fee => _packages[_candidatePackage];
+  bool _paidInternship = true;
+  bool get _unpaidInternship => _isIntern && !_paidInternship;
+  String _workSchedule = 'DAY';
+  final _preferredGenders = {'MALE', 'FEMALE'};
+  RangeValues _ageRange = const RangeValues(30, 50);
+  bool _accommodation = false;
+  bool _food = false;
+
+  Map<String, Object?> get _hiringTerms => {
+        if (_isIntern) 'internshipPay': _paidInternship ? 'PAID' : 'UNPAID',
+        'workSchedule': _workSchedule,
+        'genders': _preferredGenders.toList(),
+        'minimumAge': _ageRange.start.round(),
+        'maximumAge': _ageRange.end.round(),
+        'accommodation': _accommodation,
+        'food': _food,
+      };
+
+  Future<void> _loadPackages() async {
+    if (_loadingPackages) return;
+    setState(() {
+      _loadingPackages = true;
+      _packageLoadFailed = false;
+    });
+    try {
+      final pricing = await ref.read(matchingRepositoryProvider).pricing();
+      if (!mounted) return;
+      final rows =
+          (pricing['candidatePackages'] as List?)?.whereType<Map>() ?? [];
+      setState(() {
+        _packages.clear();
+        for (final row in rows) {
+          if (row['candidates'] is int && row['fee'] is int) {
+            _packages[row['candidates'] as int] = row['fee'] as int;
+          }
+        }
+        _candidatePackage = _packages.keys.firstOrNull;
+        _packageLoadFailed = _packages.isEmpty;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _packageLoadFailed = true);
+    } finally {
+      if (mounted) setState(() => _loadingPackages = false);
+    }
+  }
+
   int _creditBalance = 0;
   bool _estimating = false;
   String? _estimateError;
@@ -96,6 +156,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     _salaryMinCtrl.dispose();
     _expCtrl.dispose();
     _descriptionCtrl.dispose();
+    _minimumMarksCtrl.dispose();
     super.dispose();
   }
 
@@ -103,6 +164,29 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     final custom = _jobTypeCtrl.text.trim();
     if (custom.isNotEmpty) return custom;
     return _category ?? '';
+  }
+
+  bool get _isIntern => _employmentType == 'INTERN';
+  bool get _isPursuing => _isIntern && _qualificationCourseStatus == 'PURSUING';
+  int? get _minimumMarks => parseQualificationMarks(_minimumMarksCtrl.text);
+  bool get _hasQualificationRequirement =>
+      _qualificationId != null &&
+      _minimumMarks != null &&
+      (!_isIntern || _qualificationCourseStatus != null);
+
+  void _chooseEmployment(String code) {
+    if (_employmentType == code) return;
+    setState(() {
+      final wasIntern = _isIntern;
+      _employmentType = code;
+      if (wasIntern != _isIntern) {
+        _qualificationCourseStatus = null;
+        _minimumMarksCtrl.clear();
+        _salaryMinCtrl.text = _isIntern ? '' : '25000';
+        _salaryCtrl.clear();
+        _paidInternship = true;
+      }
+    });
   }
 
   Future<void> _loadCredit() async {
@@ -129,10 +213,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     final jobType = _resolvedJobType;
     final pay = _salaryRange;
     final gen = ++_estimateGen;
-    if (jobType.isEmpty || pay == null || _locationId == null) {
+    if (jobType.isEmpty ||
+        pay == null ||
+        _locationId == null ||
+        !_hasQualificationRequirement) {
       setState(() {
         _estimated = null;
-        _fee = null;
         _estimating = false;
       });
       return;
@@ -148,7 +234,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         salary: pay.max,
         salaryMin: pay.min,
         salaryMax: pay.max,
-        salaryNegotiable: _salaryNegotiable,
+        salaryNegotiable: !_unpaidInternship && _salaryNegotiable,
         employmentType: _employmentType,
         location: _locationCtrl.text.trim(),
         experienceMin: int.tryParse(_expCtrl.text.trim()) ?? 0,
@@ -157,27 +243,18 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         specializationIds: _specializationIds,
         skillIds: _skillIds,
         qualificationId: _qualificationId,
-        qualificationRequired: _qualificationRequired,
-        salaryPeriod: _salaryPeriod,
+        qualificationRequired: true,
+        minimumMarksBps: _minimumMarks,
+        qualificationCourseStatus: _qualificationCourseStatus,
+        salaryPeriod: _isIntern ? 'MONTHLY' : _salaryPeriod,
+        hiringTerms: _hiringTerms,
         locationId: _locationId,
         workMode: _workMode,
         languageIds: _languageIds,
       );
       if (!mounted || gen != _estimateGen) return;
-      final pricing = await repo.pricing();
-      final tiers = (pricing['tiers'] as List?) ?? [];
-      var fee = 49;
-      for (final t in tiers) {
-        final maxV = (t['maxVacancies'] as num?)?.toInt() ?? 1;
-        if (_vacancies <= maxV) {
-          fee = (t['fee'] as num?)?.toInt() ?? fee;
-          break;
-        }
-      }
-      if (!mounted || gen != _estimateGen) return;
       setState(() {
         _estimated = (est['estimated'] as num?)?.toInt() ?? 0;
-        _fee = fee;
         _estimating = false;
       });
     } catch (_) {
@@ -191,8 +268,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   String? _salaryIssue() {
-    bool valid(num? value) => value != null && value.isFinite &&
-        value >= 0.01 && value <= 99999999;
+    if (_unpaidInternship) return null;
+    bool valid(num? value) =>
+        value != null && value.isFinite && value >= (_isIntern ? 1 : 0.01) && value <= 99999999;
     final min = num.tryParse(_salaryMinCtrl.text.trim());
     if (!valid(min)) return 'Enter a valid minimum salary';
     final maxText = _salaryCtrl.text.trim();
@@ -204,6 +282,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   ({num min, num max})? get _salaryRange {
+    if (_unpaidInternship) return (min: 0, max: 0);
     if (_salaryIssue() != null) return null;
     final min = num.parse(_salaryMinCtrl.text.trim());
     return (min: min, max: num.tryParse(_salaryCtrl.text.trim()) ?? min);
@@ -216,26 +295,34 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       if (widget.businessId != null) 'businessId': widget.businessId,
       'skills': _skills.toList(),
       'location': [
-        if (_locationLabel != null && _locationLabel!.isNotEmpty) _locationLabel!,
+        if (_locationLabel != null && _locationLabel!.isNotEmpty)
+          _locationLabel!,
         if (_locationCtrl.text.trim().isNotEmpty) _locationCtrl.text.trim(),
       ].join(' · '),
       'workMode': _workMode,
       'salaryOffered': pay.max,
       'salaryMin': pay.min,
       'salaryMax': pay.max,
-      'salaryNegotiable': _salaryNegotiable,
+      'salaryNegotiable': !_unpaidInternship && _salaryNegotiable,
       if (_employmentType != null) 'employmentType': _employmentType,
       'experienceMinYears': int.tryParse(_expCtrl.text.trim()) ?? 0,
       'vacancies': _vacancies,
-      'salaryPeriod': _salaryPeriod,
+      'salaryPeriod': _isIntern ? 'MONTHLY' : _salaryPeriod,
+      'hiringTerms': _hiringTerms,
+      'candidatePackage': _candidatePackage,
+      'packageTermsAccepted': _packageTermsAccepted,
       if (_sectorId != null) 'sectorId': _sectorId,
       if (_positionId != null) 'positionId': _positionId,
-      if (_specializationIds.isNotEmpty) 'specializationIds': _specializationIds,
+      if (_specializationIds.isNotEmpty)
+        'specializationIds': _specializationIds,
       if (_skillIds.isNotEmpty) 'skillIds': _skillIds,
       if (_qualificationId != null) 'qualificationId': _qualificationId,
-      'qualificationRequired': _qualificationRequired,
+      'qualificationRequired': true,
+      'minimumMarksBps': _minimumMarks,
+      if (_isIntern) 'qualificationCourseStatus': _qualificationCourseStatus,
       if (_locationId != null) 'locationId': _locationId,
-      if (_locationCtrl.text.trim().isNotEmpty) 'addressText': _locationCtrl.text.trim(),
+      if (_locationCtrl.text.trim().isNotEmpty)
+        'addressText': _locationCtrl.text.trim(),
       if (_descriptionCtrl.text.trim().isNotEmpty)
         'description': _descriptionCtrl.text.trim(),
       if (_languageIds.isNotEmpty) 'languageIds': _languageIds,
@@ -243,6 +330,11 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   Future<void> _submit() async {
+    if (_fee == null || !_packageTermsAccepted) return;
+    if (!_hasQualificationRequirement) {
+      setState(() => _step = 2);
+      return;
+    }
     if (_resolvedJobType.isEmpty) {
       showGxSnack(context, 'Job Type is required', type: GxSnackType.error);
       return;
@@ -262,8 +354,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         return;
       }
       if (!mounted) return;
-      showGxSnack(context, 'Matching started',
-          type: GxSnackType.success);
+      showGxSnack(context, 'Matching started', type: GxSnackType.success);
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
@@ -275,8 +366,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           ? (e.response!.data['message']?.toString() ?? e.message)
           : e.message;
       if (!mounted) return;
-      showGxSnack(context, _friendlyPayMessage(msg),
-          type: GxSnackType.error);
+      showGxSnack(context, _friendlyPayMessage(msg), type: GxSnackType.error);
       setState(() => _submitting = false);
     } catch (e) {
       if (!mounted) return;
@@ -335,8 +425,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           ? (e.response!.data['message']?.toString() ?? e.message)
           : e.message;
       if (!mounted) return;
-      showGxSnack(context, _friendlyPayMessage(msg),
-          type: GxSnackType.error);
+      showGxSnack(context, _friendlyPayMessage(msg), type: GxSnackType.error);
       setState(() => _submitting = false);
     }
   }
@@ -344,22 +433,37 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   Future<void> _onPaid(PaymentSuccessResponse payment) async {
     if (!mounted) return;
     try {
-      if (payment.orderId == null || payment.paymentId == null) throw StateError('Missing payment reference');
-      final status = await ref.read(matchingRepositoryProvider)
+      if (payment.orderId == null || payment.paymentId == null)
+        throw StateError('Missing payment reference');
+      final status = await ref
+          .read(matchingRepositoryProvider)
           .verifyPayment(payment.orderId!, payment.paymentId!);
       if (mounted) {
-        showGxSnack(context, switch (status) {
-          'CREDITED' => 'Payment confirmed — matching started',
-          'REFUND_REQUIRED' || 'REFUND_PENDING' =>
-            'This checkout expired. Your refund is being processed.',
-          'REFUNDED' => 'This checkout expired and your payment was refunded.',
-          _ => 'Payment confirmation is pending.',
-        }, type: status == 'CREDITED' ? GxSnackType.success : GxSnackType.info);
+        showGxSnack(
+            context,
+            switch (status) {
+              'CREDITED' => 'Payment confirmed — matching started',
+              'REFUND_REQUIRED' ||
+              'REFUND_PENDING' =>
+                'This checkout expired. Your refund is being processed.',
+              'REFUNDED' =>
+                'This checkout expired and your payment was refunded.',
+              _ => 'Payment confirmation is pending.',
+            },
+            type:
+                status == 'CREDITED' ? GxSnackType.success : GxSnackType.info);
       }
     } catch (_) {
-      if (mounted) showGxSnack(context, 'Payment confirmation is pending. Open Pending payments to check it.');
+      if (mounted)
+        showGxSnack(context,
+            'Payment confirmation is pending. Open Pending payments to check it.');
     }
-    if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => HiringRequestsScreen(businessId: widget.businessId)));
+    if (mounted)
+      Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+              builder: (_) =>
+                  HiringRequestsScreen(businessId: widget.businessId)));
   }
 
   void _onPayFail(PaymentFailureResponse r) {
@@ -376,25 +480,27 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       case 1:
         return _positionId != null;
       case 2:
-        if (_languageIds.isEmpty) return false;
-        if (_specializationChoices.isNotEmpty && _specializationIds.isEmpty) {
-          return false;
-        }
+        if (_languageIds.isEmpty || !_hasQualificationRequirement) return false;
         return true;
       case 3:
-        if (_locationId == null || _salaryIssue() != null) return false;
+        if (_locationId == null ||
+            _salaryIssue() != null ||
+            _preferredGenders.isEmpty) return false;
         return true;
       case 4:
         return true;
+      case 5:
+        return _fee != null && _packageTermsAccepted && !_loadingPackages;
       default:
         return false;
     }
   }
 
   void _onContinue() {
-    if (_step < 4) {
+    if (_step < 5) {
       setState(() => _step++);
       if (_step == 3) _scheduleEstimate();
+      if (_step == 5 && _packages.isEmpty) _loadPackages();
       return;
     }
     _submit();
@@ -412,10 +518,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   Widget build(BuildContext context) {
     final catalog =
         ref.watch(hiringCatalogProvider).value ?? HiringCatalog.fallback;
-    final creditApplied =
-        (_fee != null) ? (_creditBalance.clamp(0, _fee!)) : 0;
-    final due =
-        (_fee != null) ? (_fee! - creditApplied).clamp(0, _fee!) : null;
+    final creditApplied = (_fee != null) ? (_creditBalance.clamp(0, _fee!)) : 0;
+    final due = (_fee != null) ? (_fee! - creditApplied).clamp(0, _fee!) : null;
 
     return Scaffold(
       backgroundColor: context.gx.bg,
@@ -437,7 +541,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   1 => _stepPosition(),
                   2 => _hj2Details(),
                   3 => _hj3Compensation(due, creditApplied),
-                  _ => _hj4Preview(due, creditApplied, catalog),
+                  4 => _hj4Preview(due, creditApplied, catalog),
+                  _ => _packageStep(due, creditApplied),
                 },
               ),
             ),
@@ -475,13 +580,14 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => HiringRequestsScreen(businessId: widget.businessId),
+                builder: (_) =>
+                    HiringRequestsScreen(businessId: widget.businessId),
               ),
             ),
             child: const Text('My requests'),
           ),
           Text(
-            '${_step + 1}/5',
+            _step < 5 ? '${_step + 1}/5' : 'Checkout',
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
@@ -509,9 +615,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                     child: Container(
                       height: 4,
                       decoration: BoxDecoration(
-                        color: i <= _step
-                            ? context.gx.accent
-                            : context.gx.border,
+                        color:
+                            i <= _step ? context.gx.accent : context.gx.border,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -523,7 +628,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            _stepLabels[_step].toUpperCase(),
+            _step < 5 ? _stepLabels[_step].toUpperCase() : 'PACKAGE',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
@@ -604,7 +709,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             HiringEmploymentCards(
               types: types,
               selectedCode: _employmentType,
-              onSelect: (code) => setState(() => _employmentType = code),
+              onSelect: _chooseEmployment,
+              showMinimumHours: true,
             ),
             const SizedBox(height: 28),
             _sectionTitle(
@@ -644,7 +750,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionTitle('Position', 'Search the shared catalogue. The same id is used for candidates.'),
+        _sectionTitle('Position',
+            'Search the shared catalogue. The same id is used for candidates.'),
         HiringPositionSearch(
           sectorId: _sectorId,
           selectedId: _positionId,
@@ -662,8 +769,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             });
             final detailGen = ++_positionDetailGen;
             try {
-              final detail = await ref.read(matchingRepositoryProvider).hiringPosition(pick.id);
-              if (!mounted || _positionId != pick.id || detailGen != _positionDetailGen) return;
+              final detail = await ref
+                  .read(matchingRepositoryProvider)
+                  .hiringPosition(pick.id);
+              if (!mounted ||
+                  _positionId != pick.id ||
+                  detailGen != _positionDetailGen) return;
               final specs = ((detail['specializations'] as List?) ?? [])
                   .map((e) => Map<String, dynamic>.from(e as Map))
                   .where((row) => row['isActive'] != false)
@@ -676,17 +787,17 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                     .map((e) => Map<String, dynamic>.from(e as Map))
                     .where((row) => row['isActive'] != false)
                     .toList();
-                if (specs.isNotEmpty && _specializationIds.isEmpty) {
-                  _specializationIds.add('${specs.first['id']}');
-                }
               });
             } catch (_) {
-              if (!mounted || _positionId != pick.id || detailGen != _positionDetailGen) return;
+              if (!mounted ||
+                  _positionId != pick.id ||
+                  detailGen != _positionDetailGen) return;
               setState(() {
                 _specializationChoices = [];
                 _skillChoices = [];
               });
-              showGxSnack(context, 'Unable to load position details', type: GxSnackType.error);
+              showGxSnack(context, 'Unable to load position details',
+                  type: GxSnackType.error);
             }
           },
         ),
@@ -718,7 +829,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           children: [
             for (final t in catalog.employmentTypes)
               _chip(t.label, _employmentType == t.code, () {
-                setState(() => _employmentType = t.code);
+                _chooseEmployment(t.code);
                 _scheduleEstimate();
               }),
           ],
@@ -786,7 +897,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         if (_specializationChoices.isNotEmpty) ...[
           Text(
             '${_typeLabel}${_specializationIds.isNotEmpty ? ' (${_specializationIds.length} selected)' : ''}',
-            style: TextStyle(fontWeight: FontWeight.w800, color: context.gx.ink),
+            style:
+                TextStyle(fontWeight: FontWeight.w800, color: context.gx.ink),
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -794,13 +906,15 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             runSpacing: 8,
             children: [
               for (final spec in _specializationChoices.take(6))
-                _chip('${spec['label']}', _specializationIds.contains(spec['id']), () {
+                _chip(
+                    '${spec['label']}', _specializationIds.contains(spec['id']),
+                    () {
                   final id = '${spec['id']}';
                   setState(() {
                     if (_specializationIds.contains(id)) {
-                      if (_specializationIds.length <= 1) return;
                       _specializationIds.remove(id);
                     } else {
+                      if (!_allowsMultipleTypes) _specializationIds.clear();
                       _specializationIds.add(id);
                     }
                   });
@@ -811,65 +925,92 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   InputChip(
                     label: Text('${spec['label']}'),
                     onDeleted: () {
-                      setState(() => _specializationIds.remove('${spec['id']}'));
+                      setState(
+                          () => _specializationIds.remove('${spec['id']}'));
                       _scheduleEstimate();
                     },
                   ),
             ],
           ),
-          if (_specializationChoices.length > 6)
-            TextButton(onPressed: _openSpecializationSheet, child: const Text('Show more')),
+          if (_allowsMultipleTypes || _specializationChoices.length > 6)
+            TextButton(
+                onPressed: _openSpecializationSheet,
+                child: const Text('Show more')),
         ],
         const SizedBox(height: 16),
-        _fieldCaption('Qualification (optional)'),
+        _fieldCaption('Qualification (required)'),
         DropdownButtonFormField<String>(
-          value: _qualificationId,
+          key: ValueKey(_qualificationId),
+          initialValue: _qualificationId,
           isExpanded: true,
           decoration: InputDecoration(
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           ),
+          hint: const Text('Select a qualification'),
           items: [
-            const DropdownMenuItem(value: null, child: Text('No qualification')),
             for (final qual in qualifications)
-              DropdownMenuItem(value: '${qual['id']}', child: Text('${qual['label']}')),
+              DropdownMenuItem(
+                  value: '${qual['id']}', child: Text('${qual['label']}')),
           ],
-          onChanged: (value) => setState(() {
-            _qualificationId = value;
-            if (value == null) _qualificationRequired = false;
-          }),
+          onChanged: (value) {
+            if (value == _qualificationId) return;
+            setState(() {
+              _qualificationId = value;
+              _qualificationCourseStatus = null;
+              _minimumMarksCtrl.clear();
+            });
+          },
         ),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Text(
-                  'Qualification is required',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                    color: _qualificationId == null
-                        ? context.gxMutedInk
-                        : context.gx.ink,
-                  ),
-                ),
-              ),
-              Switch(
-                value: _qualificationRequired,
-                onChanged: _qualificationId == null
-                    ? null
-                    : (value) => setState(() => _qualificationRequired = value),
-              ),
+        if (_qualificationId != null && _isIntern) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            key: ValueKey(('course status', _qualificationId)),
+            initialValue: _qualificationCourseStatus,
+            decoration:
+                const InputDecoration(labelText: 'Course status (required)'),
+            items: [
+              for (final option in qualificationCourseStatuses.entries)
+                DropdownMenuItem(value: option.key, child: Text(option.value)),
             ],
+            onChanged: (value) {
+              if (value == _qualificationCourseStatus) return;
+              setState(() {
+                _qualificationCourseStatus = value;
+                _minimumMarksCtrl.clear();
+              });
+            },
           ),
-        ),
+        ],
+        if (_qualificationId != null &&
+            (!_isIntern || _qualificationCourseStatus != null)) ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: _minimumMarksCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: _isPursuing
+                  ? 'Latest year marks (minimum %)'
+                  : 'Minimum marks (%)',
+              helperText: _isPursuing
+                  ? 'Use the last completed year or semester.'
+                  : 'Candidates must score at or above this percentage.',
+              helperMaxLines: 2,
+              errorText:
+                  _minimumMarksCtrl.text.isNotEmpty && _minimumMarks == null
+                      ? qualificationMarksHelp
+                      : null,
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
         const SizedBox(height: 8),
         Row(
           children: [
-            Text('Minimum experience (years)', style: TextStyle(fontWeight: FontWeight.w800, color: context.gx.ink)),
+            Text('Minimum experience (years)',
+                style: TextStyle(
+                    fontWeight: FontWeight.w800, color: context.gx.ink)),
             const Spacer(),
             IconButton(
               onPressed: _experienceYears > 0
@@ -881,7 +1022,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   : null,
               icon: const Icon(Icons.remove),
             ),
-            Text('$_experienceYears', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+            Text('$_experienceYears',
+                style:
+                    const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
             IconButton(
               onPressed: () {
                 setState(() => _experienceYears += 1);
@@ -984,7 +1127,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               return skill['tier'] != 'more';
             }).toList();
             return Padding(
-              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+              padding:
+                  EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
               child: SafeArea(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -996,10 +1140,13 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                           Expanded(
                             child: Text(
                               'Add skills (${draftIds.length} selected)',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w800, fontSize: 17),
                             ),
                           ),
-                          IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                          IconButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              icon: const Icon(Icons.close)),
                         ],
                       ),
                     ),
@@ -1007,7 +1154,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: TextField(
                         controller: qCtrl,
-                        decoration: const InputDecoration(hintText: 'Search skills'),
+                        decoration:
+                            const InputDecoration(hintText: 'Search skills'),
                         onChanged: (_) => setSheet(() {}),
                       ),
                     ),
@@ -1019,7 +1167,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                             CheckboxListTile(
                               value: draftIds.contains('${skill['id']}'),
                               title: Text('${skill['label']}'),
-                              subtitle: skill['tier'] == 'more' ? const Text('Additional skill') : null,
+                              subtitle: skill['tier'] == 'more'
+                                  ? const Text('Additional skill')
+                                  : null,
                               onChanged: (v) {
                                 setSheet(() {
                                   final id = '${skill['id']}';
@@ -1034,10 +1184,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                         ],
                       ),
                     ),
-                    if (_skillChoices.any((s) => s['tier'] == 'more') && q.isEmpty)
+                    if (_skillChoices.any((s) => s['tier'] == 'more') &&
+                        q.isEmpty)
                       TextButton(
                         onPressed: () => setSheet(() => showAll = !showAll),
-                        child: Text(showAll ? 'Fewer skills' : 'Show more skills'),
+                        child:
+                            Text(showAll ? 'Fewer skills' : 'Show more skills'),
                       ),
                     Padding(
                       padding: const EdgeInsets.all(16),
@@ -1088,7 +1240,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                     padding: const EdgeInsets.all(16),
                     child: Text(
                       '${_typeLabel} (${draft.length} selected)',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 17),
                     ),
                   ),
                   Flexible(
@@ -1103,8 +1256,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                               setSheet(() {
                                 final id = '${spec['id']}';
                                 if (v == true) {
+                                  if (!_allowsMultipleTypes) draft.clear();
                                   draft.add(id);
-                                } else if (draft.length > 1) {
+                                } else {
                                   draft.remove(id);
                                 }
                               });
@@ -1140,7 +1294,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   // ── step 4/5: location, pay, live estimate ───────────────────────────────
   Widget _hj3Compensation(int? due, int creditApplied) {
     final catalogue = ref.watch(hiringCatalogueSnapshotProvider);
-    final salaryUnit = hiringSalaryUnitLabel(_salaryPeriod);
+    final salaryUnit =
+        hiringSalaryUnitLabel(_isIntern ? 'MONTHLY' : _salaryPeriod);
     final salaryRangeError = _salaryIssue();
 
     return catalogue.when(
@@ -1170,11 +1325,13 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.location_on_outlined, color: context.gxAccentInk, size: 22),
+                      Icon(Icons.location_on_outlined,
+                          color: context.gxAccentInk, size: 22),
                       const SizedBox(width: 8),
                       Text(
                         'Job location',
-                        style: TextStyle(fontWeight: FontWeight.w800, color: context.gx.ink),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800, color: context.gx.ink),
                       ),
                     ],
                   ),
@@ -1204,7 +1361,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
                         'Choose a location from search results',
-                        style: TextStyle(fontSize: 12, color: context.gxMutedInk),
+                        style:
+                            TextStyle(fontSize: 12, color: context.gxMutedInk),
                       ),
                     ),
                   const SizedBox(height: 16),
@@ -1213,7 +1371,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                     decoration: const InputDecoration(
                       hintText: 'Street address (optional)',
                       prefixIcon: Icon(Icons.home_outlined),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.all(Radius.circular(12))),
                       filled: true,
                     ),
                   ),
@@ -1229,78 +1388,161 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               },
             ),
             const SizedBox(height: 24),
-            HiringSalaryPeriodChips(
-              periods: periods.isNotEmpty
-                  ? periods
-                  : [
-                      {'code': 'HOURLY', 'label': 'Hourly'},
-                      {'code': 'DAILY', 'label': 'Daily'},
-                      {'code': 'WEEKLY', 'label': 'Weekly'},
-                      {'code': 'MONTHLY', 'label': 'Monthly'},
-                      {'code': 'PER_JOB', 'label': 'Per job'},
-                    ],
-              selectedCode: _salaryPeriod,
-              onSelect: (code) {
-                setState(() => _salaryPeriod = code);
+            if (_isIntern)
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: true, label: Text('Paid')),
+                  ButtonSegment(value: false, label: Text('Unpaid')),
+                ],
+                selected: {_paidInternship},
+                onSelectionChanged: (selection) {
+                  setState(() => _paidInternship = selection.single);
+                  _scheduleEstimate();
+                },
+              ),
+            if (_unpaidInternship)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('Unpaid internship · Experience and certificate'),
+              ),
+            if (!_isIntern)
+              HiringSalaryPeriodChips(
+                periods: periods.isNotEmpty
+                    ? periods
+                    : [
+                        {'code': 'HOURLY', 'label': 'Hourly'},
+                        {'code': 'DAILY', 'label': 'Daily'},
+                        {'code': 'WEEKLY', 'label': 'Weekly'},
+                        {'code': 'MONTHLY', 'label': 'Monthly'},
+                        {'code': 'PER_JOB', 'label': 'Per job'},
+                      ],
+                selectedCode: _salaryPeriod,
+                onSelect: (code) {
+                  setState(() => _salaryPeriod = code);
+                  _scheduleEstimate();
+                },
+              ),
+            const SizedBox(height: 24),
+            if (!_unpaidInternship) ...[
+              Text(
+                _isIntern ? 'Monthly stipend range' : 'Salary range',
+                style: TextStyle(
+                    fontWeight: FontWeight.w800, color: context.gx.ink),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _fieldCaption('Min (₹/$salaryUnit) · required'),
+                        TextField(
+                          controller: _salaryMinCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: InputDecoration(
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                            filled: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 14),
+                          ),
+                          onChanged: (_) => _scheduleEstimate(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _fieldCaption('Max (₹/$salaryUnit) · optional'),
+                        TextField(
+                          controller: _salaryCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: InputDecoration(
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                            filled: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 14),
+                          ),
+                          onChanged: (_) => _scheduleEstimate(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (salaryRangeError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    salaryRangeError,
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.error),
+                  ),
+                ),
+            ],
+            const SizedBox(height: 16),
+            _fieldCaption('Preferred gender'),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final (code, label) in const [
+                  ('MALE', 'Male'),
+                  ('FEMALE', 'Female'),
+                  ('TRANSGENDER', 'Transgender'),
+                  ('OTHER', 'Other'),
+                ])
+                  FilterChip(
+                    label: Text(label),
+                    selected: _preferredGenders.contains(code),
+                    onSelected: (selected) {
+                      if (!selected && _preferredGenders.length == 1) return;
+                      setState(() {
+                        if (selected) {
+                          _preferredGenders.add(code);
+                        } else {
+                          _preferredGenders.remove(code);
+                        }
+                      });
+                      _scheduleEstimate();
+                    },
+                  ),
+              ],
+            ),
+            _fieldCaption(
+                'Age range · ${_ageRange.start.round()}–${_ageRange.end.round()} years'),
+            RangeSlider(
+              values: _ageRange,
+              min: 18,
+              max: 65,
+              divisions: 47,
+              labels: RangeLabels(
+                  '${_ageRange.start.round()}', '${_ageRange.end.round()}'),
+              onChanged: (value) {
+                setState(() => _ageRange = value);
                 _scheduleEstimate();
               },
             ),
-            const SizedBox(height: 24),
-            Text(
-              'Salary range',
-              style: TextStyle(fontWeight: FontWeight.w800, color: context.gx.ink),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _fieldCaption('Min (₹/$salaryUnit) · required'),
-                      TextField(
-                        controller: _salaryMinCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                          filled: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                        ),
-                        onChanged: (_) => _scheduleEstimate(),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _fieldCaption('Max (₹/$salaryUnit) · optional'),
-                      TextField(
-                        controller: _salaryCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                          filled: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                        ),
-                        onChanged: (_) => _scheduleEstimate(),
-                      ),
-                    ],
-                  ),
-                ),
+            _fieldCaption('Work schedule'),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'DAY', label: Text('Day-time job')),
+                ButtonSegment(value: 'SHIFT', label: Text('Shift job')),
               ],
+              selected: {_workSchedule},
+              onSelectionChanged: (selection) {
+                setState(() => _workSchedule = selection.single);
+                _scheduleEstimate();
+              },
             ),
-            if (salaryRangeError != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  salaryRangeError,
-                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error),
-                ),
-              ),
             const SizedBox(height: 16),
             HiringMatchEstimateCard(
               estimating: _estimating,
@@ -1309,30 +1551,33 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               onRetry: _scheduleEstimate,
             ),
             const SizedBox(height: 12),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                'Salary negotiable',
-                style: TextStyle(fontWeight: FontWeight.w600, color: context.gx.ink),
+            if (!_unpaidInternship)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  _isIntern ? 'Stipend negotiable' : 'Salary negotiable',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w600, color: context.gx.ink),
+                ),
+                subtitle: Text(
+                  'Widens matcher overlap for candidates below your minimum',
+                  style: TextStyle(fontSize: 12, color: context.gxMutedInk),
+                ),
+                value: _salaryNegotiable,
+                activeThumbColor: context.gx.onAccent,
+                activeTrackColor: Theme.of(context).colorScheme.primary,
+                onChanged: (v) {
+                  setState(() => _salaryNegotiable = v);
+                  _scheduleEstimate();
+                },
               ),
-              subtitle: Text(
-                'Widens matcher overlap for candidates below your minimum',
-                style: TextStyle(fontSize: 12, color: context.gxMutedInk),
-              ),
-              value: _salaryNegotiable,
-              activeThumbColor: context.gx.onAccent,
-              activeTrackColor: Theme.of(context).colorScheme.primary,
-              onChanged: (v) {
-                setState(() => _salaryNegotiable = v);
-                _scheduleEstimate();
-              },
-            ),
             const SizedBox(height: 8),
             Row(
               children: [
                 Text(
                   'Vacancies',
-                  style: TextStyle(fontWeight: FontWeight.w800, color: context.gx.ink),
+                  style: TextStyle(
+                      fontWeight: FontWeight.w800, color: context.gx.ink),
                 ),
                 const Spacer(),
                 IconButton(
@@ -1344,7 +1589,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                       : null,
                   icon: const Icon(Icons.remove),
                 ),
-                Text('$_vacancies', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+                Text('$_vacancies',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w900, fontSize: 16)),
                 IconButton(
                   onPressed: _vacancies < 25
                       ? () {
@@ -1371,7 +1618,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               Text(
                 creditApplied > 0
                     ? 'Match fee ₹$_fee · $creditApplied coins applied · pay ₹$due'
-                    : 'Match fee: ₹$_fee (based on vacancies)',
+                    : 'Match fee: ₹$_fee for ${_candidatePackage ?? 0} candidates',
                 style: TextStyle(fontSize: 12, color: context.gxMutedInk),
               ),
             ],
@@ -1398,10 +1645,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 : _estimateError != null
                     ? _estimateError!
                     : _estimated == null
-                    ? 'Enter position, location and salary for an estimate'
-                    : _estimated == 0
-                        ? 'No candidates match these requirements yet'
-                        : '≈ $_estimated matching candidates',
+                        ? 'Enter position, location and salary for an estimate'
+                        : _estimated == 0
+                            ? 'No candidates match these requirements yet'
+                            : '≈ $_estimated matching candidates',
             style: TextStyle(
               fontWeight: FontWeight.w800,
               color: context.gx.ink,
@@ -1412,7 +1659,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             Text(
               creditApplied > 0
                   ? 'Fee ₹$_fee · $creditApplied coins applied · pay ₹$due'
-                  : 'Match fee: ₹$_fee (based on vacancies)',
+                  : 'Match fee: ₹$_fee for ${_candidatePackage ?? 0} candidates',
               style: TextStyle(
                 fontSize: 13,
                 color: context.gx.ink.withValues(alpha: 0.6),
@@ -1432,12 +1679,14 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       if (_locationCtrl.text.trim().isNotEmpty) _locationCtrl.text.trim(),
     ].join(' · ');
     final exp = _expCtrl.text.trim();
-    final unit = hiringSalaryUnitLabel(_salaryPeriod);
-    final salaryLabel = pay == null
-        ? 'Salary TBD'
-        : pay.min == pay.max
-            ? '₹${pay.min} / $unit'
-            : '₹${pay.min}–₹${pay.max} / $unit';
+    final unit = hiringSalaryUnitLabel(_isIntern ? 'MONTHLY' : _salaryPeriod);
+    final salaryLabel = _unpaidInternship
+        ? 'Unpaid internship'
+        : pay == null
+            ? 'Salary TBD'
+            : pay.min == pay.max
+                ? '₹${pay.min} / $unit'
+                : '₹${pay.min}–₹${pay.max} / $unit';
     final empLabel = catalog.labelForCode(_employmentType);
     final catalogue = ref.watch(hiringCatalogueSnapshotProvider).value;
     final qualifications = ((catalogue?['qualifications'] as List?) ?? [])
@@ -1453,13 +1702,28 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         .map((s) => '${s['label']}')
         .firstOrNull;
     final specText = _specializationIds.map(_specLabel).join(', ');
-    final langText = _languageIds.map(HiringLanguageCatalog.labelFor).join(', ');
+    final langText =
+        _languageIds.map(HiringLanguageCatalog.labelFor).join(', ');
     final skillsText = _skills.join(', ');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionTitle('Review & publish', 'Confirm details and pay the Smart Hiring fee.'),
+        _sectionTitle('Review & publish',
+            'Confirm the job details before choosing a package.'),
+        _fieldCaption('Employee benefits (optional)'),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Providing accommodation'),
+          value: _accommodation,
+          onChanged: (value) => setState(() => _accommodation = value == true),
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Providing food'),
+          value: _food,
+          onChanged: (value) => setState(() => _food = value == true),
+        ),
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(16),
@@ -1473,17 +1737,31 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             children: [
               Row(
                 children: [
-                  Text('Job summary', style: TextStyle(fontWeight: FontWeight.w900, color: context.gx.ink)),
+                  Text('Job summary',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w900, color: context.gx.ink)),
                   const Spacer(),
-                  TextButton(onPressed: () => setState(() => _step = 2), child: const Text('Edit')),
+                  TextButton(
+                      onPressed: () => setState(() => _step = 2),
+                      child: const Text('Edit')),
                 ],
               ),
               const SizedBox(height: 8),
-              _summaryRow('Employment type', empLabel.isNotEmpty ? empLabel : '—'),
+              _summaryRow(
+                  'Employment type', empLabel.isNotEmpty ? empLabel : '—'),
               _summaryRow('Sector', sectorLabel ?? '—'),
               _summaryRow('Position', _positionLabel ?? _resolvedJobType),
-              if (specText.isNotEmpty) _summaryRow('Types / specializations', specText),
+              if (specText.isNotEmpty)
+                _summaryRow('Types / specializations', specText),
               if (qualLabel != null) _summaryRow('Qualification', qualLabel),
+              if (_isIntern && _qualificationCourseStatus != null)
+                _summaryRow('Course status',
+                    qualificationCourseStatuses[_qualificationCourseStatus]!),
+              if (_minimumMarks case final marks?)
+                _summaryRow(
+                  _isPursuing ? 'Latest year marks (minimum)' : 'Minimum marks',
+                  '${formatQualificationMarks(marks)}%',
+                ),
               _summaryRow('Experience', '${exp.isEmpty ? '0' : exp}+ years'),
               if (skillsText.isNotEmpty) _summaryRow('Skills', skillsText),
               if (langText.isNotEmpty) _summaryRow('Languages', langText),
@@ -1491,7 +1769,17 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 _summaryRow('Description', _descriptionCtrl.text.trim()),
               _summaryRow('Work mode', hiringWorkModeLabel(_workMode)),
               if (location.isNotEmpty) _summaryRow('Location', location),
-              _summaryRow('Salary', '$salaryLabel${_salaryNegotiable ? ' (negotiable)' : ''}'),
+              _summaryRow(_isIntern ? 'Stipend' : 'Salary',
+                  '$salaryLabel${!_unpaidInternship && _salaryNegotiable ? ' (negotiable)' : ''}'),
+              _summaryRow('Work schedule',
+                  _workSchedule == 'DAY' ? 'Day-time job' : 'Shift job'),
+              _summaryRow(
+                  'Preferred gender',
+                  _preferredGenders
+                      .map((g) => g[0] + g.substring(1).toLowerCase())
+                      .join(', ')),
+              _summaryRow('Age range',
+                  '${_ageRange.start.round()}–${_ageRange.end.round()} years'),
               _summaryRow('Vacancies', '$_vacancies'),
             ],
           ),
@@ -1606,9 +1894,11 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    if (exp.isNotEmpty && exp != '0') _previewTag('$exp+ yrs exp'),
+                    if (exp.isNotEmpty && exp != '0')
+                      _previewTag('$exp+ yrs exp'),
                     _previewTag(hiringWorkModeLabel(_workMode)),
-                    _previewTag('$_vacancies vacancy${_vacancies > 1 ? 'ies' : ''}'),
+                    _previewTag(
+                        '$_vacancies vacancy${_vacancies > 1 ? 'ies' : ''}'),
                     for (final s in _skills) _previewTag(s),
                   ],
                 ),
@@ -1652,11 +1942,16 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         children: [
           Expanded(
             flex: 2,
-            child: Text(label, style: TextStyle(fontSize: 13, color: context.gxMutedInk)),
+            child: Text(label,
+                style: TextStyle(fontSize: 13, color: context.gxMutedInk)),
           ),
           Expanded(
             flex: 3,
-            child: Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: context.gx.ink)),
+            child: Text(value,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: context.gx.ink)),
           ),
         ],
       ),
@@ -1682,8 +1977,55 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     );
   }
 
+  Widget _packageStep(int? due, int creditApplied) {
+    if (_loadingPackages)
+      return const Center(child: CircularProgressIndicator());
+    if (_packageLoadFailed) {
+      return Column(
+        children: [
+          const Text('Could not load hiring packages.'),
+          TextButton(onPressed: _loadPackages, child: const Text('Retry')),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionTitle('Choose your package',
+            'Set how many interested candidates you want to receive.'),
+        for (final package in _packages.entries)
+          ListTile(
+            selected: package.key == _candidatePackage,
+            leading: Icon(package.key == _candidatePackage
+                ? Icons.radio_button_checked
+                : Icons.radio_button_unchecked),
+            title: Text('Up to ${package.key} interested candidates'),
+            subtitle: Text('${package.value} Hiring Coins'),
+            onTap: _submitting || package.key == _candidatePackage
+                ? null
+                : () => setState(() {
+                      _candidatePackage = package.key;
+                      _packageTermsAccepted = false;
+                    }),
+          ),
+        _summaryRow('Coins applied', '$creditApplied'),
+        _summaryRow('Amount due', due == null ? '—' : '₹$due'),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _packageTermsAccepted,
+          title: const Text(
+              'I agree that unused candidate value returns as Hiring Coins at the matching deadline.'),
+          onChanged: _submitting
+              ? null
+              : (value) =>
+                  setState(() => _packageTermsAccepted = value == true),
+        ),
+      ],
+    );
+  }
+
   Widget _footer(int? due) {
-    final isLast = _step == 4;
+    final isLast = _step == 5;
     String label;
     if (isLast) {
       if (_submitting) {
@@ -1694,7 +2036,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         label = 'Pay & start matching';
       }
     } else {
-      label = 'Continue';
+      label = _step == 4 ? 'Choose package' : 'Continue';
     }
 
     return Padding(
@@ -1714,7 +2056,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 12,
-                    color: Theme.of(context).colorScheme.error.withValues(alpha: 0.85),
+                    color: Theme.of(context)
+                        .colorScheme
+                        .error
+                        .withValues(alpha: 0.85),
                   ),
                 ),
               ),

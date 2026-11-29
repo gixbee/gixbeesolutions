@@ -369,7 +369,7 @@ async fn load_position_detail(state: &AppState, id: &str) -> AppResult<Value> {
     .fetch_all(&state.db)
     .await?;
     let skills = sqlx::query(
-        r#"SELECT s.id, s.label, ps.tier, s."isActive" FROM hiring_skills s
+        r#"SELECT s.id, s.label, ps.tier, (s."isActive" AND ps."isActive") AS "isActive" FROM hiring_skills s
            JOIN hiring_position_skills ps ON ps."skillId" = s.id
            WHERE ps."positionId" = $1
            ORDER BY CASE ps.tier WHEN 'suggested' THEN 0 ELSE 1 END, ps."sortOrder", s.label"#,
@@ -506,10 +506,10 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         }
         sqlx::query(
             r#"INSERT INTO hiring_positions (id, label, subtitle, "fieldPattern", "typeLabel", shared, "isActive")
-               VALUES ($1,$2,$3,$4,$5,$6,true)
+               VALUES ($1,$2,$3,$4,$5,$6,$7)
                ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label, subtitle=EXCLUDED.subtitle,
                  "fieldPattern"=EXCLUDED."fieldPattern", "typeLabel"=EXCLUDED."typeLabel",
-                 shared=EXCLUDED.shared, "isActive"=true, "updatedAt"=NOW()"#,
+                 shared=EXCLUDED.shared, "isActive"=EXCLUDED."isActive", "updatedAt"=NOW()"#,
         )
         .bind(&id)
         .bind(text(position, "label"))
@@ -517,6 +517,7 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         .bind(text(position, "fieldPattern"))
         .bind(text(position, "typeLabel"))
         .bind(position.get("shared").and_then(|v| v.as_bool()).unwrap_or(false))
+        .bind(position.get("isActive").and_then(Value::as_bool).unwrap_or(true))
         .execute(&mut *tx)
         .await?;
         for sector_id in position["sectorIds"].as_array().into_iter().flatten() {
@@ -531,36 +532,42 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         }
         for (index, spec) in position["specializations"].as_array().into_iter().flatten().enumerate() {
             sqlx::query(
-                r#"INSERT INTO hiring_specializations (id, "positionId", label, "sortOrder")
-                   VALUES ($1,$2,$3,$4)
-                   ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label, "sortOrder"=EXCLUDED."sortOrder""#,
+                r#"INSERT INTO hiring_specializations (id, "positionId", label, "sortOrder", "isActive")
+                   VALUES ($1,$2,$3,$4,COALESCE($5,true))
+                   ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label, "sortOrder"=EXCLUDED."sortOrder",
+                     "isActive"=COALESCE($5,hiring_specializations."isActive")"#,
             )
             .bind(text(spec, "id"))
             .bind(&id)
             .bind(text(spec, "label"))
             .bind(index as i32)
+            .bind(spec.get("isActive").and_then(Value::as_bool))
             .execute(&mut *tx)
             .await?;
         }
         for (index, skill) in position["skills"].as_array().into_iter().flatten().enumerate() {
             let skill_id = text(skill, "id");
+            let active = skill.get("isActive").and_then(Value::as_bool);
             sqlx::query(
                 r#"INSERT INTO hiring_skills (id, label) VALUES ($1,$2)
-                   ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label"#,
+                   ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label WHERE COALESCE($3,true)"#,
             )
             .bind(&skill_id)
             .bind(text(skill, "label"))
+            .bind(active)
             .execute(&mut *tx)
             .await?;
             sqlx::query(
-                r#"INSERT INTO hiring_position_skills ("positionId","skillId",tier,"sortOrder")
-                   VALUES ($1,$2,$3,$4)
-                   ON CONFLICT ("positionId","skillId") DO UPDATE SET tier=EXCLUDED.tier, "sortOrder"=EXCLUDED."sortOrder""#,
+                r#"INSERT INTO hiring_position_skills ("positionId","skillId",tier,"sortOrder","isActive")
+                   VALUES ($1,$2,$3,$4,COALESCE($5,true))
+                   ON CONFLICT ("positionId","skillId") DO UPDATE SET tier=EXCLUDED.tier, "sortOrder"=EXCLUDED."sortOrder",
+                     "isActive"=COALESCE($5,hiring_position_skills."isActive")"#,
             )
             .bind(&id)
             .bind(&skill_id)
             .bind(skill.get("tier").and_then(|v| v.as_str()).unwrap_or("suggested"))
             .bind(index as i32)
+            .bind(active)
             .execute(&mut *tx)
             .await?;
         }

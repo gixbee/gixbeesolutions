@@ -65,6 +65,10 @@ class EmploymentTypeOption {
 
 /// Formats employer offer salary for Alerts cards.
 String formatOfferSalary(Map<String, dynamic> offer) {
+  final terms = offer['hiringTerms'];
+  if (terms is Map && terms['internshipPay'] == 'UNPAID') {
+    return 'Unpaid internship';
+  }
   final min = (offer['salaryMin'] as num?)?.toInt();
   final max = (offer['salaryMax'] as num?)?.toInt() ??
       (offer['salaryOffered'] as num?)?.toInt();

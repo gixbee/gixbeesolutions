@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -104,6 +106,9 @@ class MatchingRepository {
     List<String> skillIds = const [],
     String? qualificationId,
     bool qualificationRequired = false,
+    int? minimumMarksBps,
+    String? qualificationCourseStatus,
+    Map<String, Object?>? hiringTerms,
     String? salaryPeriod,
     String? locationId,
     String? workMode,
@@ -126,6 +131,9 @@ class MatchingRepository {
       if (skillIds.isNotEmpty) 'skillIds': skillIds.join(','),
       if (qualificationId != null && qualificationId.isNotEmpty) 'qualificationId': qualificationId,
       if (qualificationRequired) 'qualificationRequired': 'true',
+      if (minimumMarksBps != null) 'minimumMarksBps': minimumMarksBps,
+      if (qualificationCourseStatus != null) 'qualificationCourseStatus': qualificationCourseStatus,
+      if (hiringTerms != null) 'hiringTerms': jsonEncode(hiringTerms),
       if (salaryPeriod != null && salaryPeriod.isNotEmpty) 'salaryPeriod': salaryPeriod,
       if (locationId != null && locationId.isNotEmpty) 'locationId': locationId,
       if (workMode != null && workMode.isNotEmpty) 'workMode': workMode,

@@ -13,7 +13,9 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../jobs/hiring_progress_screen.dart';
 import '../jobs/hiring_flow.dart';
+import '../jobs/hiring_catalog.dart';
 import '../jobs/pending_payments_screen.dart';
+import '../jobs/qualification_marks.dart';
 import '../messages/chat_thread_screen.dart';
 import 'hiring_location_pay.dart';
 
@@ -271,13 +273,23 @@ class _HiringRequestDetailScreenState
                         '${d['jobStatus'] ?? status}'.replaceAll('_', ' '),
                         '${d['interestedCount'] ?? 0} interested',
                         '${d['notifiedCount'] ?? 0} recommended',
-                        '₹${d['salaryOffered']}/mo',
+                        if (formatOfferSalary(d).isNotEmpty) formatOfferSalary(d),
                       ].join(' · '),
                       style: TextStyle(
                         fontSize: 13,
                         color: context.gxMutedInk,
                       ),
                     ),
+                    if (d['minimumMarksBps'] case final int marks) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '${d['qualificationCourseStatus'] == 'PURSUING' ? 'Latest year marks (minimum)' : 'Minimum marks'}: ${formatQualificationMarks(marks)}%',
+                        style: TextStyle(color: context.gxMutedInk),
+                      ),
+                      if (qualificationCourseStatuses[d['qualificationCourseStatus']]
+                          case final String courseStatus)
+                        Text(courseStatus, style: TextStyle(color: context.gxMutedInk)),
+                    ],
                     if (returned > 0) ...[
                       const SizedBox(height: 14),
                       Card(
@@ -287,7 +299,7 @@ class _HiringRequestDetailScreenState
                             '${NumberFormat('0.##').format(returned)} Hiring Coins credited',
                           ),
                           subtitle: const Text(
-                            'No candidates expressed interest by the matching deadline. '
+                            'Unused matching value was returned to your balance. '
                             'Use these coins toward your next Hire Employee fee.',
                           ),
                         ),

@@ -18,22 +18,32 @@ const _icons = {
   'GIG': Icons.flash_on_outlined,
 };
 
-/// Employment type cards for Hire Employee step 1 (catalogue-driven codes).
+const _minimumDailyHours = {'FT': 8, 'PT': 4};
+
+/// Employment type cards backed by the hiring catalogue.
 class HiringEmploymentCards extends StatelessWidget {
   const HiringEmploymentCards({
     super.key,
     required this.types,
     required this.selectedCode,
     required this.onSelect,
+    this.showMinimumHours = false,
+    this.includeInactiveSelection = false,
   });
 
   final List<Map<String, dynamic>> types;
   final String? selectedCode;
   final ValueChanged<String> onSelect;
+  final bool showMinimumHours;
+  final bool includeInactiveSelection;
 
   @override
   Widget build(BuildContext context) {
-    final active = types.where((t) => t['isActive'] != false).toList();
+    final active = types
+        .where((type) =>
+            type['isActive'] != false ||
+            (includeInactiveSelection && type['code'] == selectedCode))
+        .toList();
     if (active.isEmpty) {
       return Text(
         'No employment types available.',
@@ -50,48 +60,46 @@ class HiringEmploymentCards extends StatelessWidget {
       return _EmploymentCard(
         label: label,
         description: desc,
+        minimumDailyHours: showMinimumHours ? _minimumDailyHours[code] : null,
         icon: icon,
         selected: selected,
         onTap: () => onSelect(code),
       );
     }
 
-    if (active.length <= 3) {
-      return Row(
-        children: [
-          for (var i = 0; i < active.length; i++) ...[
-            if (i > 0) const SizedBox(width: 10),
-            Expanded(child: card(active[i])),
-          ],
-        ],
-      );
-    }
-
-    final firstRow = active.take(3).toList();
-    final secondRow = active.skip(3).toList();
-
-    return Column(
-      children: [
-        Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final minimumWidth =
+            88 * MediaQuery.textScalerOf(context).scale(13) / 13;
+        final columns = ((constraints.maxWidth + 10) / (minimumWidth + 10))
+            .floor()
+            .clamp(1, 3)
+            .toInt();
+        return Column(
           children: [
-            for (var i = 0; i < firstRow.length; i++) ...[
-              if (i > 0) const SizedBox(width: 10),
-              Expanded(child: card(firstRow[i])),
+            for (var start = 0; start < active.length; start += columns) ...[
+              if (start > 0) const SizedBox(height: 10),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var offset = 0; offset < columns; offset++)
+                      if (start + offset < active.length ||
+                          showMinimumHours) ...[
+                        if (offset > 0) const SizedBox(width: 10),
+                        Expanded(
+                          child: start + offset < active.length
+                              ? card(active[start + offset])
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
+                  ],
+                ),
+              ),
             ],
           ],
-        ),
-        if (secondRow.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              for (var i = 0; i < secondRow.length; i++) ...[
-                if (i > 0) const SizedBox(width: 10),
-                Expanded(child: card(secondRow[i])),
-              ],
-            ],
-          ),
-        ],
-      ],
+        );
+      },
     );
   }
 }
@@ -100,6 +108,7 @@ class _EmploymentCard extends StatelessWidget {
   const _EmploymentCard({
     required this.label,
     required this.description,
+    required this.minimumDailyHours,
     required this.icon,
     required this.selected,
     required this.onTap,
@@ -107,6 +116,7 @@ class _EmploymentCard extends StatelessWidget {
 
   final String label;
   final String? description;
+  final int? minimumDailyHours;
   final IconData icon;
   final bool selected;
   final VoidCallback onTap;
@@ -127,6 +137,7 @@ class _EmploymentCard extends StatelessWidget {
             border: Border.all(color: border, width: selected ? 2 : 1),
           ),
           child: Stack(
+            alignment: Alignment.topCenter,
             clipBehavior: Clip.none,
             children: [
               if (selected)
@@ -140,7 +151,8 @@ class _EmploymentCard extends StatelessWidget {
                       color: GixbeeTheme.greenAction,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.check, size: 14, color: Colors.white),
+                    child:
+                        const Icon(Icons.check, size: 14, color: Colors.white),
                   ),
                 ),
               Column(
@@ -155,7 +167,8 @@ class _EmploymentCard extends StatelessWidget {
                         shape: BoxShape.circle,
                       ),
                       child: Center(
-                        child: Icon(icon, color: context.gxSuccessInk, size: 22),
+                        child:
+                            Icon(icon, color: context.gxSuccessInk, size: 22),
                       ),
                     ),
                   ),
@@ -163,8 +176,6 @@ class _EmploymentCard extends StatelessWidget {
                   Text(
                     label,
                     textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
@@ -177,12 +188,33 @@ class _EmploymentCard extends StatelessWidget {
                     Text(
                       description!,
                       textAlign: TextAlign.center,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 10.5,
                         height: 1.25,
                         color: context.gxMutedInk,
+                      ),
+                    ),
+                  ],
+                  if (minimumDailyHours case final hours?) ...[
+                    const SizedBox(height: 8),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: context.gxSuccessInk.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 5, vertical: 5),
+                        child: Text(
+                          'Minimum $hours hours per day',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: context.gxSuccessInk,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            height: 1.2,
+                          ),
+                        ),
                       ),
                     ),
                   ],

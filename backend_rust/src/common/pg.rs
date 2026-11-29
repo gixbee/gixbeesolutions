@@ -99,6 +99,7 @@ pub const HIRING_REQUEST_COLS: &str = r#"
     "salaryNegotiable", "employmentType"::text AS "employmentType", "experienceMinYears", vacancies,
     "targetInterested", "feeAmount", "creditApplied", "noResponseCredit", status::text AS status, "deadlineAt", "createdAt", "updatedAt",
     "sectorId", "positionId", "specializationIds", "skillIds", "qualificationId", "qualificationRequired",
+    "minimumMarksBps", "qualificationCourseStatus", "hiringTerms", "candidatePackage",
     "salaryPeriod", "locationId", "addressText", "locationMatchStatus", "workMode", "languageIds"
 "#;
 

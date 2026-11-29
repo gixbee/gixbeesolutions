@@ -75,7 +75,8 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
                   "employmentType"::text AS "employmentType", "experienceMinYears",
                   "targetInterested", "batchesSent", "deadlineAt" > NOW() AS open,
                   "positionId", "specializationIds", "skillIds", "qualificationId",
-                  "qualificationRequired", "salaryPeriod", "locationId", "workMode", "languageIds"
+                  "qualificationRequired", "salaryPeriod", "locationId", "workMode", "languageIds",
+                  "minimumMarksBps", "qualificationCourseStatus", "hiringTerms"
            FROM hiring_requests WHERE id = $1 FOR UPDATE SKIP LOCKED"#,
     )
     .bind(rid)
@@ -123,6 +124,8 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
     let skill_ids = split_ids(request.try_get::<String, _>("skillIds").unwrap_or_default());
     let qualification_id = request.try_get::<Option<String>, _>("qualificationId").ok().flatten();
     let qualification_required = request.try_get::<bool, _>("qualificationRequired").unwrap_or(false);
+    let qualification_course_status: Option<String> = request.get("qualificationCourseStatus");
+    let hiring_terms: Option<sqlx::types::Json<super::terms::HiringTerms>> = request.try_get("hiringTerms")?;
     let salary_period = request.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into());
     let location_id = request.try_get::<Option<String>, _>("locationId").ok().flatten();
     let work_mode = request.try_get::<String, _>("workMode").unwrap_or_else(|_| "ONSITE".into());
@@ -134,6 +137,9 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         skill_ids: &skill_ids,
         qualification_id: qualification_id.as_deref(),
         qualification_required,
+        minimum_marks_bps: request.get("minimumMarksBps"),
+        qualification_course_status: qualification_course_status.as_deref(),
+        hiring_terms: hiring_terms.as_ref().map(|terms| &terms.0),
         salary_period: &salary_period,
         salary: &salary,
         employment_type: employment_type.as_deref(),
@@ -215,7 +221,7 @@ async fn finish_request(state: &AppState, request_id: Uuid, at_deadline: bool) -
     let mut tx = state.db.begin().await?;
     let row = sqlx::query(
         r#"SELECT "employerId","jobType",status::text AS status,"feeAmount","targetInterested",
-        "deadlineAt"<=NOW() AS expired FROM hiring_requests WHERE id=$1 FOR UPDATE"#,
+        "candidatePackage", "deadlineAt"<=NOW() AS expired FROM hiring_requests WHERE id=$1 FOR UPDATE"#,
     )
     .bind(request_id)
     .fetch_optional(&mut *tx)
@@ -242,10 +248,15 @@ async fn finish_request(state: &AppState, request_id: Uuid, at_deadline: bool) -
     // The request row is locked until the balance, request and notification
     // commit together. Another scheduler run will see DELIVERED and exit.
     let employer_id: Uuid = row.get("employerId");
-    let coins = if expired && count == 0 {
-        row.get::<rust_decimal::Decimal, _>("feeAmount")
-    } else {
-        rust_decimal::Decimal::ZERO
+    let fee = row.get::<rust_decimal::Decimal, _>("feeAmount");
+    let coins = match (expired, row.get::<Option<i32>, _>("candidatePackage")) {
+        (true, Some(package)) if package > 0 => {
+            let unused = (i64::from(package) - count).max(0);
+            (fee * rust_decimal::Decimal::from(unused) / rust_decimal::Decimal::from(package))
+                .round_dp(2)
+        }
+        (true, None) if count == 0 => fee,
+        _ => rust_decimal::Decimal::ZERO,
     };
     if coins > rust_decimal::Decimal::ZERO {
         sqlx::query(
@@ -320,6 +331,9 @@ pub struct MatchQuery<'a> {
     pub skill_ids: &'a [String],
     pub qualification_id: Option<&'a str>,
     pub qualification_required: bool,
+    pub minimum_marks_bps: Option<i32>,
+    pub qualification_course_status: Option<&'a str>,
+    pub(super) hiring_terms: Option<&'a super::terms::HiringTerms>,
     pub salary_period: &'a str,
     pub salary: &'a EmployerSalary,
     pub employment_type: Option<&'a str>,
@@ -388,6 +402,7 @@ pub(super) async fn find_matching_preferences(
           COALESCE(career.active, false) AS career_priority,
           p."createdAt" AS pref_created
         FROM job_preferences p
+        JOIN users candidate ON candidate.id = p."userId"
         LEFT JOIN LATERAL (
             SELECT true AS active FROM platform_plan_grants g
             WHERE g.user_id=p."userId" AND g.family='CAREER' AND g.valid_until>NOW()
@@ -419,8 +434,18 @@ pub(super) async fn find_matching_preferences(
           AND (NOT p."requiresCareerPlan" OR career.active = true)
           AND COALESCE(p."matchingPaused", false) = false
           AND p."experienceYears" >= $1 AND NOT (p."userId" = ANY($2))
-          AND COALESCE(p."expectedSalaryPeriod", 'MONTHLY') = $3
-          AND p."expectedSalary" <= $4 AND (p."salaryNegotiable" OR p."expectedSalary" >= $5)
+          AND CASE WHEN $20::jsonb->>'internshipPay' = 'UNPAID' THEN
+                p."seekerDetails"->'acceptUnpaidInternships' = 'true'::jsonb
+              ELSE COALESCE(p."expectedSalaryPeriod", 'MONTHLY') = $3
+                AND p."expectedSalary" <= $4 AND (p."salaryNegotiable" OR p."expectedSalary" >= $5)
+              END
+          AND ($20::jsonb IS NULL OR (
+                (p."seekerDetails"->>'workSchedule' IS NULL
+                  OR p."seekerDetails"->>'workSchedule' = $20::jsonb->>'workSchedule')
+                AND ($20::jsonb->'genders') ? candidate.gender::text
+                AND EXTRACT(YEAR FROM age((now() AT TIME ZONE 'Asia/Kolkata')::date, candidate."dateOfBirth"))
+                    BETWEEN ($20::jsonb->>'minimumAge')::int AND ($20::jsonb->>'maximumAge')::int
+              ))
           AND (NOT p."isPaid" OR p."paidUntil" IS NULL OR p."paidUntil" > NOW())
           AND (t.id IS NULL OR (t."profileStatus" <> 'PAUSED' AND t."jobAlertsEnabled" = true))
           AND ($6::text IS NULL OR p."employmentType" IS NULL OR p."employmentType"::text = $6
@@ -473,6 +498,15 @@ pub(super) async fn find_matching_preferences(
               (SELECT rank FROM hiring_qualifications WHERE id = COALESCE(
                 p."qualificationId", CASE WHEN p."seekerDetails" IS NULL THEN t."qualificationId" END))
               >= (SELECT rank FROM hiring_qualifications WHERE id = $11)
+            )
+          )
+          AND (
+            $18::int IS NULL
+            OR (
+              p."qualificationId" = $11
+              AND p."seekerDetails"->>'qualificationCourseStatus' = COALESCE($19::text, 'COMPLETED')
+              AND jsonb_typeof(p."seekerDetails"->'qualificationMarksBps') = 'number'
+              AND p."seekerDetails"->'qualificationMarksBps' >= to_jsonb($18::int)
             )
           )
           AND (
@@ -548,6 +582,9 @@ pub(super) async fn find_matching_preferences(
     .bind(i64::from(limit.max(1)))
     .bind(query.work_mode)
     .bind(&language_ids)
+    .bind(query.minimum_marks_bps)
+    .bind(query.qualification_course_status)
+    .bind(query.hiring_terms.map(sqlx::types::Json))
     .fetch_all(&state.db)
     .await?;
     Ok(rows
