@@ -3,6 +3,7 @@ pub mod audit;
 pub mod availability;
 mod policy;
 mod customer;
+mod saved;
 pub(crate) use customer::requested_slot;
 
 use axum::{
@@ -10,7 +11,7 @@ use axum::{
     routing::{delete, get, post, put},
     Json, Router,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
@@ -29,6 +30,8 @@ use self::policy::{enforce_booking_window, validate_deduction_basis, validate_po
 pub fn public_routes() -> Router<AppState> {
     Router::new()
         .route("/discover", get(discover_halls))
+        .route("/saved", get(saved::list))
+        .route("/{hall_id}/saved", put(saved::save).delete(saved::remove))
         .route("/{hall_id}/customer", get(customer::detail))
 }
 
@@ -1318,6 +1321,7 @@ fn parse_ts(value: &str) -> AppResult<DateTime<Utc>> {
 #[serde(rename_all = "camelCase")]
 struct DiscoverQuery {
     city_id: Option<Uuid>,
+    day: Option<NaiveDate>,
 }
 
 /// Customer discovery: active halls with a saved package on verified HALL businesses.
@@ -1343,7 +1347,8 @@ async fn discover_halls(
              'events', pr.package->'events',
              'slotOffers', pr.package->'slotOffers',
              'parking', COALESCE(v."commonParking", '{}'::jsonb)
-           ) AS data
+           ) AS data, h.id AS hall_id, b.id AS business_id,
+             CASE WHEN $2::date IS NOT NULL THEN pr.package END AS package
            FROM business_halls h
            JOIN businesses b ON b.id = h."businessId"
            JOIN business_hall_package_revisions pr ON pr.id = h."packageRevisionId"
@@ -1361,7 +1366,54 @@ async fn discover_halls(
            LIMIT 100"#,
     )
     .bind(q.city_id)
+    .bind(q.day)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows.iter().map(|r| r.get("data")).collect()))
+    let Some(day) = q.day else {
+        return Ok(Json(rows.iter().map(|r| r.get("data")).collect()));
+    };
+
+    let mut slots = Vec::new();
+    let mut offers = Vec::new();
+    let mut halls = Vec::<Value>::with_capacity(rows.len());
+    for row in rows {
+        let hall_id = row.get("hall_id");
+        let business_id = row.get("business_id");
+        let package: Value = row.get("package");
+        for offer in package["slotOffers"].as_array().into_iter().flatten() {
+            let Some(interval) = customer::slot_interval(offer, day) else {
+                continue;
+            };
+            match customer::check_slot_window(&package, interval) {
+                Ok(()) => {
+                    slots.push((business_id, hall_id, interval));
+                    offers.push((halls.len(), offer.clone()));
+                }
+                Err(AppError::Conflict(_) | AppError::BadRequest(_)) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        let mut hall: Value = row.get("data");
+        hall["slotOffers"] = json!([]);
+        halls.push(hall);
+    }
+    if slots.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let mut conn = state.db.acquire().await?;
+    let conflicts = availability::hall_conflicts(&mut conn, &slots, None).await?;
+    for ((hall_index, offer), conflict) in offers.into_iter().zip(conflicts) {
+        if conflict == 0 {
+            halls[hall_index]["slotOffers"]
+                .as_array_mut()
+                .expect("discovery slot offers are initialized as an array")
+                .push(offer);
+        }
+    }
+    halls.retain(|hall| {
+        hall["slotOffers"]
+            .as_array()
+            .is_some_and(|offers| !offers.is_empty())
+    });
+    Ok(Json(halls))
 }

@@ -7,6 +7,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
 import '../../theme.dart';
 import 'event_quote_milestones.dart';
+import 'photography_discussion.dart';
 import '../business/business_unit_dashboard.dart';
 
 class EventPlanDetailScreen extends ConsumerStatefulWidget {
@@ -298,6 +299,7 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
     final services =
         (plan?['services'] as List? ?? []).map((s) => s.toString()).toList();
     final request = plan?['serviceRequest'] as Map?;
+    final discussion = plan?['photographyDiscussion'] as Map?;
     final active = plan != null &&
         plan['cancelledAt'] == null &&
         (DateTime.tryParse('${plan['startTime']}')?.isAfter(DateTime.now()) ??
@@ -363,6 +365,15 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
                   Text('Requested estimate ${eventMoney(request['estimate'])}'),
                 ],
                 if (plan['cancelledAt'] != null) const Text('Event cancelled'),
+                if (discussion != null)
+                  _button(
+                    customer ? 'Message photographer' : 'Message customer',
+                    () => openPhotographyDiscussion(
+                      context,
+                      discussion,
+                      fallbackName: customer ? 'Photographer' : 'Customer',
+                    ),
+                  ),
                 if ('${plan['notes'] ?? ''}'.isNotEmpty)
                   Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),

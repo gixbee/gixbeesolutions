@@ -46,6 +46,25 @@ class BusinessRepository {
         .toList();
   }
 
+  Future<Map<String, dynamic>> claimShopOffer(String offerId) async {
+    final res = await _dio.post('/businesses/shop-offers/$offerId/claim');
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> shopOfferClaims({String? businessId}) async {
+    final path = businessId == null
+        ? '/businesses/shop-offer-claims'
+        : '/businesses/$businessId/offer-claims';
+    final res = await _dio.get(path);
+    return (res.data as List)
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList();
+  }
+
+  Future<void> redeemShopOffer(String businessId, String claimId) async {
+    await _dio.post('/businesses/$businessId/offer-claims/$claimId/redeem');
+  }
+
   Future<void> createShopOffer(
       String businessId, Map<String, dynamic> body) async {
     await _dio.post('/businesses/$businessId/offers', data: body);
@@ -67,8 +86,36 @@ class BusinessRepository {
     return (res.data as List).map((json) => Business.fromJson(json)).toList();
   }
 
-  Future<void> addOperator(String businessId, String userId, String role) async {
-    await _dio.post('/businesses/$businessId/operators', data: {'userId': userId, 'role': role});
+  Future<void> inviteOperator(String businessId, String phone, String role) async {
+    await _dio.post('/businesses/$businessId/operators', data: {'phone': phone, 'role': role});
+  }
+
+  Future<List<Map<String, dynamic>>> listOperators({String? businessId}) async {
+    final path = businessId == null
+        ? '/businesses/my-operator-access'
+        : '/businesses/$businessId/operators';
+    final res = await _dio.get(path);
+    return (res.data as List)
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList();
+  }
+
+  Future<void> removeOperator(String businessId, String userId) async {
+    await _dio.delete('/businesses/$businessId/operators/$userId');
+  }
+
+  Future<Map<String, dynamic>> operatorSchedule(String businessId) async {
+    final response = await _dio.get('/businesses/$businessId/operator-schedule');
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  Future<void> respondToOperatorInvite(String businessId, {required bool accept}) async {
+    await _dio.patch('/businesses/$businessId/operator-invitation', data: {'accept': accept});
+  }
+
+  Future<String> redeemAsOperator(String businessId, String code) async {
+    final res = await _dio.post('/businesses/$businessId/operator-redemptions', data: {'code': code});
+    return res.data['offerTitle'] as String;
   }
 
   /// Compatibility adapter. The server writes an interval, not the day column.

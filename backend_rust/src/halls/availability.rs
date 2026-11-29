@@ -132,143 +132,114 @@ pub async fn availability_check(
 }
 
 async fn reservation_blocks(
-    tx: &mut PgConnection,
+    conn: &mut PgConnection,
     business_id: Uuid,
-    hall_id: Option<Uuid>,
     interval: Interval,
     exclude_reservation_id: Option<Uuid>,
 ) -> AppResult<bool> {
-    // HELD only while expiresAt > NOW(); CONFIRMED always blocks.
-    let blocked: bool = if let Some(hid) = hall_id {
-        sqlx::query_scalar(
-            r#"SELECT EXISTS(
-                SELECT 1 FROM hall_reservations r
-                WHERE r."businessId" = $1 AND r."hallId" = $2
-                  AND r."startAt" < $4 AND r."endAt" > $3
-                  AND ($5::uuid IS NULL OR r.id <> $5)
-                  AND (
-                    r.status = 'CONFIRMED'
-                    OR (r.status = 'HELD' AND r."expiresAt" > NOW())
-                  )
-            )"#,
-        )
-        .bind(business_id)
-        .bind(hid)
-        .bind(interval.start)
-        .bind(interval.end)
-        .bind(exclude_reservation_id)
-        .fetch_one(&mut *tx)
-        .await?
-    } else {
-        sqlx::query_scalar(
-            r#"SELECT EXISTS(
-                SELECT 1 FROM hall_reservations r
-                WHERE r."businessId" = $1
-                  AND r."startAt" < $3 AND r."endAt" > $2
-                  AND ($4::uuid IS NULL OR r.id <> $4)
-                  AND (
-                    r.status = 'CONFIRMED'
-                    OR (r.status = 'HELD' AND r."expiresAt" > NOW())
-                  )
-            )"#,
-        )
-        .bind(business_id)
-        .bind(interval.start)
-        .bind(interval.end)
-        .bind(exclude_reservation_id)
-        .fetch_one(&mut *tx)
-        .await?
-    };
-    Ok(blocked)
+    Ok(sqlx::query_scalar(
+        r#"SELECT EXISTS(
+            SELECT 1 FROM hall_reservations r
+            WHERE r."businessId" = $1
+              AND r."startAt" < $3 AND r."endAt" > $2
+              AND ($4::uuid IS NULL OR r.id <> $4)
+              AND (r.status = 'CONFIRMED' OR (r.status = 'HELD' AND r."expiresAt" > NOW()))
+        )"#,
+    )
+    .bind(business_id)
+    .bind(interval.start)
+    .bind(interval.end)
+    .bind(exclude_reservation_id)
+    .fetch_one(conn)
+    .await?)
 }
 
 async fn active_blocks_overlap(
-    tx: &mut PgConnection,
+    conn: &mut PgConnection,
     business_id: Uuid,
-    hall_id: Option<Uuid>,
-    include_venue_wide: bool,
-    include_any_hall: bool,
     interval: Interval,
 ) -> AppResult<bool> {
-    let blocked: bool = sqlx::query_scalar(
+    Ok(sqlx::query_scalar(
         r#"SELECT EXISTS(
             SELECT 1 FROM hall_calendar_blocks b
-            WHERE b."businessId" = $1
-              AND b."releasedAt" IS NULL
+            WHERE b."businessId" = $1 AND b."releasedAt" IS NULL
               AND b."startAt" < $3 AND b."endAt" > $2
-              AND (
-                ($4::uuid IS NOT NULL AND b."hallId" = $4)
-                OR ($5 AND b."hallId" IS NULL)
-                OR ($6 AND b."hallId" IS NOT NULL)
-              )
         )"#,
     )
     .bind(business_id)
     .bind(interval.start)
     .bind(interval.end)
-    .bind(hall_id)
-    .bind(include_venue_wide)
-    .bind(include_any_hall)
-    .fetch_one(&mut *tx)
-    .await?;
-    Ok(blocked)
+    .fetch_one(conn)
+    .await?)
 }
 
-async fn legacy_null_hall_quotes_overlap(
-    tx: &mut PgConnection,
-    business_id: Uuid,
-    interval: Interval,
-) -> AppResult<bool> {
-    let blocked: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(
-            SELECT 1 FROM event_quotes q
-            JOIN event_plans p ON p.id = q."planId"
-            WHERE q."businessId" = $1
-              AND q."serviceType" = 'HALL'
-              AND q."hallId" IS NULL
-              AND q.status IN ('CONFIRMED','CANCEL_REQUESTED')
-              AND p."startTime" < $3 AND p."endTime" > $2
-        )"#,
+/// Availability for concrete halls, shared by discovery and booking validation.
+pub(super) async fn hall_conflicts(
+    conn: &mut PgConnection,
+    slots: &[(Uuid, Uuid, Interval)],
+    exclude_reservation_id: Option<Uuid>,
+) -> AppResult<Vec<i32>> {
+    if slots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let businesses: Vec<_> = slots.iter().map(|slot| slot.0).collect();
+    let halls: Vec<_> = slots.iter().map(|slot| slot.1).collect();
+    let starts: Vec<_> = slots.iter().map(|slot| slot.2.start).collect();
+    let ends: Vec<_> = slots.iter().map(|slot| slot.2.end).collect();
+    let conflicts = sqlx::query_scalar(
+        r#"SELECT CASE
+              WHEN EXISTS (
+                SELECT 1 FROM hall_reservations r
+                WHERE r."businessId" = s.business AND r."hallId" = s.hall
+                  AND r."startAt" < s.ends_at AND r."endAt" > s.starts_at
+                  AND ($5::uuid IS NULL OR r.id <> $5)
+                  AND (r.status = 'CONFIRMED' OR (r.status = 'HELD' AND r."expiresAt" > NOW()))
+              ) THEN 1
+              WHEN EXISTS (
+                SELECT 1 FROM hall_calendar_blocks b
+                WHERE b."businessId" = s.business AND (b."hallId" = s.hall OR b."hallId" IS NULL)
+                  AND b."releasedAt" IS NULL
+                  AND b."startAt" < s.ends_at AND b."endAt" > s.starts_at
+              ) THEN 2
+              WHEN EXISTS (
+                SELECT 1 FROM event_quotes q
+                JOIN event_plans p ON p.id = q."planId"
+                WHERE q."businessId" = s.business AND q."serviceType" = 'HALL'
+                  AND q."hallId" IS NULL AND q.status IN ('CONFIRMED', 'CANCEL_REQUESTED')
+                  AND p."startTime" < s.ends_at AND p."endTime" > s.starts_at
+              ) THEN 3
+              ELSE 0
+            END
+            FROM UNNEST($1::uuid[], $2::uuid[], $3::timestamptz[], $4::timestamptz[])
+            WITH ORDINALITY AS s(business, hall, starts_at, ends_at, position)
+            ORDER BY s.position"#,
     )
-    .bind(business_id)
-    .bind(interval.start)
-    .bind(interval.end)
-    .fetch_one(&mut *tx)
+    .bind(&businesses)
+    .bind(&halls)
+    .bind(&starts)
+    .bind(&ends)
+    .bind(exclude_reservation_id)
+    .fetch_all(conn)
     .await?;
-    Ok(blocked)
+    Ok(conflicts)
 }
 
 async fn check_hall_path(
-    tx: &mut PgConnection,
+    conn: &mut PgConnection,
     business_id: Uuid,
     hall_id: Uuid,
     interval: Interval,
     exclude_reservation_id: Option<Uuid>,
 ) -> AppResult<()> {
-    if reservation_blocks(
-        tx,
-        business_id,
-        Some(hall_id),
-        interval,
-        exclude_reservation_id,
-    )
-    .await?
-    {
-        return Err(AppError::Conflict(
-            "This hall already has a booking or hold in that time window".into(),
-        ));
-    }
-    if active_blocks_overlap(tx, business_id, Some(hall_id), true, false, interval).await? {
-        return Err(AppError::Conflict(
-            "This hall or venue is blocked in that time window".into(),
-        ));
-    }
-    if legacy_null_hall_quotes_overlap(tx, business_id, interval).await? {
-        return Err(AppError::Conflict(
-            "The business has a legacy hall booking covering that time".into(),
-        ));
-    }
-    Ok(())
+    let conflicts =
+        hall_conflicts(conn, &[(business_id, hall_id, interval)], exclude_reservation_id).await?;
+    let message = match conflicts[0] {
+        0 => return Ok(()),
+        1 => "This hall already has a booking or hold in that time window",
+        2 => "This hall or venue is blocked in that time window",
+        _ => "The business has a legacy hall booking covering that time",
+    };
+    Err(AppError::Conflict(message.into()))
 }
 
 async fn check_legacy_path(
@@ -277,13 +248,13 @@ async fn check_legacy_path(
     interval: Interval,
     exclude_reservation_id: Option<Uuid>,
 ) -> AppResult<()> {
-    if reservation_blocks(tx, business_id, None, interval, exclude_reservation_id).await? {
+    if reservation_blocks(tx, business_id, interval, exclude_reservation_id).await? {
         return Err(AppError::Conflict(
             "A hall under this business is already reserved in that time window".into(),
         ));
     }
     // Venue-wide + any hall-specific block.
-    if active_blocks_overlap(tx, business_id, None, true, true, interval).await? {
+    if active_blocks_overlap(tx, business_id, interval).await? {
         return Err(AppError::Conflict(
             "The venue has a calendar block in that time window".into(),
         ));

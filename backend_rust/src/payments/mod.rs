@@ -88,7 +88,7 @@ async fn admin_refund_failures(
 ) -> AppResult<Json<Value>> {
     require_admin(&user)?;
     let rows = sqlx::query(
-        r#"SELECT id, "userId", amount, purpose::text AS purpose, status::text AS status,
+        r#"SELECT id, "userId", amount, COALESCE("refundAmount", amount) AS "refundAmount", purpose::text AS purpose, status::text AS status,
                   "razorpayOrderId", "razorpayPaymentId", meta, "refundFailure",
                   "createdAt", "updatedAt", "refundedAt", "razorpayRefundId"
            FROM payment_orders
@@ -106,6 +106,7 @@ async fn admin_refund_failures(
                 "id": r.get::<Uuid, _>("id"),
                 "userId": r.get::<Uuid, _>("userId"),
                 "amount": r.get::<rust_decimal::Decimal, _>("amount"),
+                "refundAmount": r.get::<rust_decimal::Decimal, _>("refundAmount"),
                 "purpose": r.get::<String, _>("purpose"),
                 "status": r.get::<String, _>("status"),
                 "razorpayOrderId": r.try_get::<Option<String>, _>("razorpayOrderId").ok().flatten(),
@@ -1112,7 +1113,7 @@ pub(crate) async fn process_refund_required(state: &AppState, payload: &Value) -
     let pid = Uuid::parse_str(payload["paymentOrderId"].as_str()
         .ok_or_else(|| AppError::BadRequest("Missing paymentOrderId".into()))?)?;
     let row = sqlx::query(
-        r#"SELECT status::text AS status, purpose::text AS purpose, amount, "razorpayPaymentId", "razorpayRefundId", meta
+        r#"SELECT status::text AS status, purpose::text AS purpose, amount, "refundAmount", "razorpayPaymentId", "razorpayRefundId", meta
            FROM payment_orders WHERE id=$1"#,
     ).bind(pid).fetch_optional(&state.db).await?
         .ok_or_else(|| AppError::NotFound("Payment order not found".into()))?;
@@ -1122,9 +1123,10 @@ pub(crate) async fn process_refund_required(state: &AppState, payload: &Value) -
     let payment_id = row.get::<Option<String>, _>("razorpayPaymentId")
         .ok_or_else(|| AppError::BadRequest("Missing captured payment id for refund".into()))?;
     let refund_id = row.get::<Option<String>, _>("razorpayRefundId");
-    let amount = rust_decimal::prelude::ToPrimitive::to_i64(
-        &(row.get::<rust_decimal::Decimal, _>("amount") * rust_decimal::Decimal::from(100)),
-    ).filter(|amount| *amount > 0)
+    let captured: rust_decimal::Decimal = row.get("amount");
+    let refund_amount = row.get::<Option<rust_decimal::Decimal>, _>("refundAmount").unwrap_or(captured);
+    let amount = rust_decimal::prelude::ToPrimitive::to_i64(&(refund_amount * rust_decimal::Decimal::from(100)))
+        .filter(|amount| *amount > 0 && refund_amount <= captured)
         .ok_or_else(|| AppError::BadRequest("Invalid refund amount".into()))?;
     let meta = row.get::<Option<Value>, _>("meta");
     let reservation_id = match row.get::<String,_>("purpose").as_str() {
@@ -1193,8 +1195,68 @@ pub(crate) async fn process_refund_required(state: &AppState, payload: &Value) -
             r#"UPDATE rental_reservations SET "priceBreakdown"=jsonb_set(
                     COALESCE("priceBreakdown", '{}'::jsonb), '{refundStatus}', to_jsonb($3::text), true),
                     "updatedAt"=NOW()
-               WHERE id=$1 AND "lateCapturePaymentId"=$2"#,
+               WHERE id=$1 AND (
+                 ("lateCapturePaymentId"=$2 AND COALESCE("priceBreakdown"->>'cancellationReason','')
+                     NOT IN ('OWNER_CONFIRMATION_TIMEOUT','OWNER_REJECTED','RENTER_CANCELLED'))
+                 OR COALESCE("priceBreakdown"->>'advanceRefundPaymentId',
+                             "priceBreakdown"->>'ownerAdvanceRefundPaymentId',
+                             "priceBreakdown"->>'ownerTimeoutRefundPaymentId')=$2)"#,
         ).bind(reservation_id).bind(&payment_id).bind(renter_status).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(crate) async fn queue_rental_advance_refund(state: &AppState, payload: &Value) -> AppResult<()> {
+    let reservation = Uuid::parse_str(payload["reservationId"].as_str()
+        .ok_or_else(|| AppError::BadRequest("Missing rental reservation for refund".into()))?)?;
+    let mut tx = state.db.begin().await?;
+    let rented = sqlx::query(
+        r#"SELECT "renterId", "priceBreakdown"->>'razorpayPaymentId' AS capture,
+             "priceBreakdown"->>'cancellationReason' AS reason,
+             CASE WHEN "priceBreakdown"->>'cancellationReason'='RENTER_CANCELLED'
+                  THEN ("priceBreakdown"->>'cancellationRefund')::numeric END AS "refundAmount"
+           FROM rental_reservations WHERE id=$1 AND "paymentStatus"='ADVANCE_PAID'
+             AND ((status='CANCELLED' AND "priceBreakdown"->>'cancellationReason' IN ('OWNER_CONFIRMATION_TIMEOUT','RENTER_CANCELLED'))
+               OR (status='REJECTED' AND "priceBreakdown"->>'cancellationReason'='OWNER_REJECTED'))"#,
+    ).bind(reservation).fetch_optional(&mut *tx).await?;
+    let Some(rented) = rented else { return Ok(()); };
+    let orders = sqlx::query(
+        r#"SELECT id,status::text AS status,"razorpayOrderId","razorpayPaymentId",amount
+           FROM payment_orders WHERE "userId"=$1 AND purpose='RENTAL_ADVANCE'
+             AND meta->>'reservationId'=$2 AND "razorpayPaymentId" IS NOT NULL
+             AND ($3::text IS NULL OR "razorpayPaymentId"=$3)
+             AND status IN ('CREDITED','REFUND_REQUIRED','REFUND_PENDING','REFUNDED')
+           ORDER BY id LIMIT 2 FOR UPDATE"#,
+    ).bind(rented.get::<Uuid, _>("renterId")).bind(reservation.to_string())
+        .bind(rented.get::<Option<String>, _>("capture")).fetch_all(&mut *tx).await?;
+    let [order] = orders.as_slice() else {
+        return Err(AppError::Conflict("Unable to identify the captured rental advance".into()));
+    };
+    let payment_id = order.get::<String, _>("razorpayPaymentId");
+    let order_id: Uuid = order.get("id");
+    let status: String = order.get("status");
+    let requested: Option<rust_decimal::Decimal> = rented.get("refundAmount");
+    if (rented.get::<String, _>("reason") == "RENTER_CANCELLED" && requested.is_none())
+        || requested.is_some_and(|amount| amount <= rust_decimal::Decimal::ZERO
+        || amount > order.get::<rust_decimal::Decimal, _>("amount")) {
+        return Err(AppError::Conflict("Policy refund exceeds the captured advance or is invalid".into()));
+    }
+    let renter_status = if status == "CREDITED" { "REFUND_REQUIRED" } else { &status };
+    sqlx::query(
+        r#"UPDATE rental_reservations SET "priceBreakdown"="priceBreakdown"
+               || jsonb_build_object('advanceRefundPaymentId',$2::text)
+               || CASE WHEN "priceBreakdown"->>'advanceRefundPaymentId' IS NULL
+                       THEN jsonb_build_object('refundStatus',$3::text) ELSE '{}'::jsonb END,
+               "updatedAt"=NOW() WHERE id=$1"#,
+    ).bind(reservation).bind(&payment_id).bind(renter_status).execute(&mut *tx).await?;
+    if status == "CREDITED" {
+        sqlx::query(r#"UPDATE payment_orders SET status='REFUND_REQUIRED',"refundAmount"=$2,"updatedAt"=NOW()
+            WHERE id=$1 AND status='CREDITED'"#)
+            .bind(order_id).bind(requested).execute(&mut *tx).await?;
+        let provider_order = order.get::<Option<String>, _>("razorpayOrderId")
+            .ok_or_else(|| AppError::BadRequest("Missing rental payment order reference".into()))?;
+        enqueue_refund_required(&mut tx, order_id, &provider_order, &json!({"id":payment_id})).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -1241,9 +1303,10 @@ async fn apply_rental_advance(
                SET "lateCapturePaymentId" = $3,
                    status = CASE WHEN status IN ('TEMP_HOLD','PAYMENT_PENDING') THEN 'CANCELLED'::rental_reservations_status_enum ELSE status END,
                    "paymentStatus" = CASE WHEN status IN ('TEMP_HOLD','PAYMENT_PENDING') THEN 'EXPIRED' ELSE "paymentStatus" END,
-                   "priceBreakdown" = jsonb_set(
-                       jsonb_set(COALESCE("priceBreakdown", '{}'::jsonb), '{lateCapturePaymentId}', to_jsonb($3::text), true),
-                       '{refundStatus}', '"REFUND_REQUIRED"'::jsonb, true),
+                   "priceBreakdown" = COALESCE("priceBreakdown", '{}'::jsonb)
+                       || jsonb_build_object('lateCapturePaymentId',$3::text)
+                       || CASE WHEN "priceBreakdown"->>'cancellationReason' IN ('OWNER_CONFIRMATION_TIMEOUT','OWNER_REJECTED','RENTER_CANCELLED')
+                            THEN '{}'::jsonb ELSE jsonb_build_object('refundStatus','REFUND_REQUIRED') END,
                    "updatedAt" = NOW()
                WHERE id = $1 AND "renterId" = $2"#,
         )

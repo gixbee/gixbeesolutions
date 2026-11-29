@@ -13,18 +13,32 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
+mod shop_claims;
+mod operators;
+mod service_schedule;
+pub(crate) use service_schedule::require_schedule_access;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", post(create))
         .route("/my", get(list))
+        .route("/my-operator-access", get(operators::my_access))
         .route("/shop-directory", get(shop_directory))
         .route("/shop-offers", get(list_shop_offers))
+        .route("/shop-offers/{id}/claim", post(shop_claims::claim))
+        .route("/shop-offer-claims", get(shop_claims::mine))
         .route("/shop-enquiries", post(create_shop_enquiry))
         .route("/admin/all", get(admin_list))
         .route("/admin/{id}/status", patch(admin_status))
         .route("/{id}", get(get_one).patch(update).delete(remove))
-        .route("/{id}/operators", post(add_operator))
+        .route("/{id}/operators", get(operators::list).post(operators::invite))
+        .route("/{id}/operators/{user_id}", axum::routing::delete(operators::remove))
+        .route("/{id}/operator-invitation", patch(operators::respond))
+        .route("/{id}/operator-redemptions", post(shop_claims::redeem_as_operator))
+        .route("/{id}/operator-schedule", get(service_schedule::get))
         .route("/{id}/offers", get(list_own_offers).post(create_shop_offer))
+        .route("/{id}/offer-claims", get(shop_claims::list))
+        .route("/{id}/offer-claims/{claim_id}/redeem", post(shop_claims::redeem))
         .route("/{id}/enquiries", get(list_shop_enquiries))
         .route(
             "/{id}/calendar/offline",
@@ -321,52 +335,6 @@ async fn remove(
     Ok(Json(json!({ "message": "Deleted" })))
 }
 
-async fn add_operator(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<String>,
-    Json(body): Json<Value>,
-) -> AppResult<Json<Value>> {
-    let bid = Uuid::parse_str(&id)?;
-    let operator_id = body
-        .get("userId")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| AppError::BadRequest("userId required".into()))?;
-    let _uid = Uuid::parse_str(operator_id)?;
-    let mut tx = state.db.begin().await?;
-    let row = sqlx::query_scalar::<_, Option<String>>(
-        r#"SELECT "operatorIds" FROM businesses WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#,
-    )
-    .bind(bid)
-    .bind(Uuid::parse_str(&user.user_id)?)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Business not found".into()))?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
-        .bind(_uid)
-        .fetch_one(&mut *tx)
-        .await?;
-    if !exists {
-        return Err(AppError::BadRequest("Operator account not found".into()));
-    }
-    let mut ops: Vec<String> = row
-        .unwrap_or_default()
-        .split(',')
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if !ops.iter().any(|o| o == operator_id) {
-        ops.push(operator_id.to_string());
-        sqlx::query(r#"UPDATE businesses SET "operatorIds" = $1 WHERE id = $2"#)
-            .bind(ops.join(","))
-            .bind(bid)
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
-    get_one(State(state), user, Path(id)).await
-}
-
 #[derive(Deserialize)]
 struct AdminQuery {
     status: Option<String>,
@@ -519,21 +487,8 @@ async fn change_offline_day(
     let bid = Uuid::parse_str(id)?;
     let actor = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    let kind = sqlx::query(
-        r#"SELECT type::text AS type, "serviceType"::text AS service
-           FROM businesses WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#,
-    )
-    .bind(bid)
-    .bind(actor)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
-    if kind.get::<String, _>("type") != "SERVICE" {
-        return Err(AppError::BadRequest(
-            "This business does not use a service calendar".into(),
-        ));
-    }
-    if kind.get::<Option<String>, _>("service").as_deref() == Some("HALL") {
+    let access = require_schedule_access(&mut tx, bid, actor, true).await?;
+    if access.is_hall {
         set_hall_unavailable_day(&mut tx, bid, actor, day, add).await?;
     } else {
         crate::events::set_vendor_unavailable_day(&mut tx, bid, actor, day, add).await?;
@@ -676,7 +631,10 @@ fn business_json(row: &sqlx::postgres::PgRow) -> Value {
 
 /// `offlineDays` in API responses is the IST days covered by interval rows.
 /// The `businesses."offlineDays"` column is not a calendar.
-async fn overlay_offline_days(db: &sqlx::PgPool, items: &mut [Value]) -> AppResult<()> {
+async fn overlay_offline_days<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    items: &mut [Value],
+) -> AppResult<()> {
     let ids: Vec<Uuid> = items
         .iter()
         .filter_map(|item| item.get("id").and_then(Value::as_str))
@@ -1023,7 +981,10 @@ struct ShopCategoryQuery {
 struct ShopOfferBody {
     kind: String,
     title: String,
+    #[serde(default)]
     code: String,
+    claimMode: Option<String>,
+    claimLimit: Option<i32>,
     discount: Option<String>,
     category: Option<String>,
     endsAt: Option<String>,
@@ -1115,7 +1076,7 @@ async fn list_shop_offers(
     Query(q): Query<ShopCategoryQuery>,
 ) -> AppResult<Json<Vec<Value>>> {
     let rows = sqlx::query(
-        r#"SELECT o.id, o.title, o.code, o.discount, o.category, o.kind, o."endsAt", b.name
+        r#"SELECT o.id, o.title, o.code, o.discount, o.category, o.kind, o."endsAt", o."claimMode", b.name
            FROM shop_offers o
            JOIN businesses b ON b.id = o."businessId"
            WHERE o."isActive" = true
@@ -1135,7 +1096,8 @@ async fn list_shop_offers(
             json!({
                 "id": row.get::<Uuid, _>("id").to_string(),
                 "title": row.get::<String, _>("title"),
-                "code": row.get::<String, _>("code"),
+                "code": (row.get::<String, _>("claimMode") == "DISPLAY").then(|| row.get::<String, _>("code")),
+                "claimMode": row.get::<String, _>("claimMode"),
                 "discount": row.get::<Option<String>, _>("discount"),
                 "category": row.get::<String, _>("category"),
                 "kind": row.get::<String, _>("kind"),
@@ -1154,7 +1116,7 @@ async fn list_own_offers(
 ) -> AppResult<Json<Vec<Value>>> {
     let bid = owned_shop(&state, &user, &id).await?;
     let rows = sqlx::query(
-        r#"SELECT id, title, code, discount, category, kind, "endsAt", "isActive"
+        r#"SELECT id, title, code, discount, category, kind, "endsAt", "isActive", "claimMode", "claimLimit"
            FROM shop_offers WHERE "businessId" = $1 ORDER BY "createdAt" DESC"#,
     )
     .bind(bid)
@@ -1171,6 +1133,8 @@ async fn list_own_offers(
                 "category": row.get::<String, _>("category"),
                 "kind": row.get::<String, _>("kind"),
                 "isActive": row.get::<bool, _>("isActive"),
+                "claimMode": row.get::<String, _>("claimMode"),
+                "claimLimit": row.get::<Option<i32>, _>("claimLimit"),
                 "endsAt": crate::common::pg::date_json(row, "endsAt"),
             })
         })
@@ -1193,7 +1157,14 @@ async fn create_shop_offer(
     }
     let title = body.title.trim();
     let code = body.code.trim();
-    if title.is_empty() || title.len() > 120 || code.is_empty() || code.len() > 40 {
+    let mode = body.claimMode.as_deref().unwrap_or("DISPLAY");
+    let claim_mode = mode == "CLAIM";
+    if !matches!(mode, "DISPLAY" | "CLAIM")
+        || (claim_mode && kind == "PACKAGE")
+        || body.claimLimit.is_some_and(|limit| !claim_mode || limit < 1) {
+        return Err(AppError::BadRequest("Choose a valid offer claim mode and limit".into()));
+    }
+    if title.is_empty() || title.len() > 120 || (!claim_mode && code.is_empty()) || code.len() > 40 {
         return Err(AppError::BadRequest(
             "Add a title and a short code".into(),
         ));
@@ -1238,8 +1209,8 @@ async fn create_shop_offer(
     crate::plans::check_limit(count, limit)?;
     let offer_id = Uuid::new_v4();
     sqlx::query(
-        r#"INSERT INTO shop_offers (id, "businessId", kind, title, code, discount, category, "endsAt")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
+        r#"INSERT INTO shop_offers (id, "businessId", kind, title, code, discount, category, "endsAt", "claimMode", "claimLimit")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"#,
     )
     .bind(offer_id)
     .bind(bid)
@@ -1249,6 +1220,8 @@ async fn create_shop_offer(
     .bind(body.discount.as_deref().map(str::trim).filter(|s| !s.is_empty()))
     .bind(category)
     .bind(ends_at)
+    .bind(mode)
+    .bind(body.claimLimit)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

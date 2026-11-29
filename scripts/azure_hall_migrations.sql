@@ -294,3 +294,10 @@ END $$;
 -- cache domains used by the hall module (per-business/hall domains are upserted at runtime).
 INSERT INTO cache_versions (domain, version) VALUES ('halls', 1), ('hall_enquiries', 1)
 ON CONFLICT (domain) DO NOTHING;
+-- Customer bookmarks retain only references. Public listing checks apply on read.
+CREATE TABLE IF NOT EXISTS saved_halls (
+  "userId" uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  "hallId" uuid NOT NULL REFERENCES business_halls(id) ON DELETE CASCADE,
+  "savedAt" timestamptz NOT NULL DEFAULT NOW(),
+  PRIMARY KEY ("userId", "hallId")
+);

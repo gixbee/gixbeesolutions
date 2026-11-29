@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../repositories/business_repository.dart';
 import '../../repositories/cities_repository.dart';
 import '../../theme.dart';
 import '../../shared/widgets/gx_pressable.dart';
@@ -71,25 +72,38 @@ class _TodaysOffersScreenState extends ConsumerState<TodaysOffersScreen> {
                       ),
                     ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: context.gx.card2,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: context.gx.border),
+                  IconButton(
+                    tooltip: 'My coupons',
+                    icon: const Icon(Icons.confirmation_number_outlined),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const _MyCouponsScreen()),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.location_on_rounded, size: 14, color: context.gx.accentSoft),
-                        const SizedBox(width: 4),
-                        Text(
-                          ref.watch(currentCityProvider)?.name ?? 'All cities',
-                          style: TextStyle(fontSize: 12, color: context.gx.ink),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: context.gx.ink.withValues(alpha: 0.54)),
-                      ],
+                  ),
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: context.gx.card2,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: context.gx.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.location_on_rounded, size: 14, color: context.gx.accentSoft),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              ref.watch(currentCityProvider)?.name ?? 'All cities',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: context.gx.ink),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: context.gx.ink.withValues(alpha: 0.54)),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -190,7 +204,7 @@ class _OfferListItem extends StatelessWidget {
       onTap: () {
         showGxSheet(
           context,
-          title: 'Claimed from',
+          title: 'Offer details',
           child: ClaimDealSheet(deal: deal),
         );
       },
@@ -248,6 +262,55 @@ class _OfferListItem extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+final _myCouponsProvider = FutureProvider.autoDispose((ref) {
+  return ref.watch(businessRepositoryProvider).shopOfferClaims();
+});
+
+class _MyCouponsScreen extends ConsumerWidget {
+  const _MyCouponsScreen();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final coupons = ref.watch(_myCouponsProvider);
+    return Scaffold(
+      appBar: AppBar(title: const Text('My coupons')),
+      body: coupons.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (_, __) => Center(
+          child: TextButton(
+            onPressed: () => ref.invalidate(_myCouponsProvider),
+            child: const Text('Could not load coupons. Try again'),
+          ),
+        ),
+        data: (items) => items.isEmpty
+            ? const Center(child: Text('No coupons claimed yet'))
+            : RefreshIndicator(
+                onRefresh: () => ref.refresh(_myCouponsProvider.future),
+                child: ListView.builder(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final coupon = items[index];
+                    final status = switch (coupon['status']) {
+                      'REDEEMED' => 'Redeemed',
+                      'EXPIRED' => 'Expired',
+                      _ => 'Active',
+                    };
+                    return ListTile(
+                      title: Text('${coupon['offerTitle']}'),
+                      subtitle: Text('${coupon['businessName']} · $status'),
+                      trailing: status == 'Active'
+                          ? SelectableText('${coupon['code']}')
+                          : null,
+                    );
+                  },
+                ),
+              ),
       ),
     );
   }

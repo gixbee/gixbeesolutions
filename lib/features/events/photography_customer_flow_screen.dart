@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../shared/media/profile_photo.dart';
+import '../../repositories/events_repository.dart';
 import '../../shared/widgets/gx_calendar.dart';
 import 'photography_customer_interest_screen.dart';
 import 'photography_customer_model.dart';
+import 'photography_discussion.dart';
 
 const _photoNavy = Color(0xFF1B2559);
 const _photoPink = Color(0xFFDB2777);
@@ -27,7 +30,7 @@ Widget photographyImage(String? path, {double height = 185}) {
   );
 }
 
-class PhotographyCustomerProfileScreen extends StatefulWidget {
+class PhotographyCustomerProfileScreen extends ConsumerStatefulWidget {
   const PhotographyCustomerProfileScreen({
     super.key,required this.vendor,required this.cityId,
     required this.eventType,required this.date,required this.guests,
@@ -40,16 +43,40 @@ class PhotographyCustomerProfileScreen extends StatefulWidget {
   final int guests,minBudget,maxBudget;
 
   @override
-  State<PhotographyCustomerProfileScreen> createState() =>
+  ConsumerState<PhotographyCustomerProfileScreen> createState() =>
       _PhotographyCustomerProfileScreenState();
 }
 
 class _PhotographyCustomerProfileScreenState
-    extends State<PhotographyCustomerProfileScreen> {
+    extends ConsumerState<PhotographyCustomerProfileScreen> {
   String _tab='overview';
+  bool _openingDiscussion = false;
   Map get _catalogue=>widget.vendor['catalogue'] as Map? ?? const {};
   List get _photos=>_catalogue['photos'] as List? ?? const [];
   String get _name=>widget.vendor['name']?.toString()??'Photography Studio';
+
+  Future<void> _message() async {
+    if (_openingDiscussion) return;
+    setState(() => _openingDiscussion = true);
+    try {
+      final discussion = await ref.read(eventsRepositoryProvider)
+          .photographyDiscussion(widget.vendor['businessId'] as String);
+      if (!mounted) return;
+      if (discussion == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Send an enquiry to start a conversation with this studio.')),
+        );
+        return;
+      }
+      await openPhotographyDiscussion(context, discussion, fallbackName: _name);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(eventError(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _openingDiscussion = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -113,9 +140,7 @@ class _PhotographyCustomerProfileScreenState
       Padding(padding:const EdgeInsets.fromLTRB(16,8,16,16),
         child:Row(children:[
           Expanded(child:OutlinedButton(
-            onPressed:()=>ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content:Text(
-                'Send an interest to start the enquiry and quotation process.'))),
+            onPressed:_openingDiscussion ? null : _message,
             child:const Text('Message'),
           )),
           const SizedBox(width:8),

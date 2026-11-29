@@ -32,6 +32,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
   bool _loading = true;
   String _filter = 'All';
   int _prefCount = 0;
+  final Set<String> _updatingSaved = {};
 
   @override
   void initState() {
@@ -66,6 +67,8 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
     switch (_filter) {
       case 'New':
         return _offers.where(_isNewInvite).toList();
+      case 'Saved':
+        return _offers.where((offer) => _savedUntil(offer) != null).toList();
       case 'Interested':
         return _offers
             .where((o) => o['response'] == 'INTERESTED')
@@ -86,7 +89,37 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
     final response = offer['response']?.toString() ?? '';
     if (response == 'INTERESTED' || response == 'NOT_INTERESTED') return false;
     if (offer['decision'] == 'REJECTED' || offer['decision'] == 'HIRED') return false;
-    return offer['open'] == true;
+    return offer['open'] == true && _savedUntil(offer) == null;
+  }
+
+  DateTime? _savedUntil(Map<String, dynamic> offer) {
+    final until = DateTime.tryParse(offer['savedUntil']?.toString() ?? '');
+    return offer['open'] == true && until != null && until.isAfter(DateTime.now())
+        ? until
+        : null;
+  }
+
+  Future<void> _setSaved(String requestId, {required bool saved}) async {
+    if (_updatingSaved.contains(requestId)) return;
+    setState(() => _updatingSaved.add(requestId));
+    try {
+      await ref.read(matchingRepositoryProvider).setOfferSaved(requestId, saved: saved);
+      if (!mounted) return;
+      if (saved) setState(() => _filter = 'Saved');
+      await _load();
+    } on DioException catch (error) {
+      if (!mounted) return;
+      final body = error.response?.data;
+      showGxSnack(
+        context,
+        body is Map && body['message'] is String
+            ? body['message'] as String
+            : 'Could not update the saved alert',
+        type: GxSnackType.error,
+      );
+    } finally {
+      if (mounted) setState(() => _updatingSaved.remove(requestId));
+    }
   }
 
   Future<void> _respond(Map<String, dynamic> offer, bool interested) async {
@@ -100,7 +133,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
       if (!mounted) return;
       showGxSnack(
         context,
-        interested ? 'Marked Interested' : 'Marked Not Interested',
+        interested ? 'Marked Interested' : 'Alert skipped',
         type: GxSnackType.success,
       );
       _load();
@@ -158,7 +191,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
   Widget build(BuildContext context) {
     final catalog =
         ref.watch(hiringCatalogProvider).value ?? HiringCatalog.fallback;
-    final filters = ['All', 'New', 'Interested', 'Closed'];
+    final filters = ['All', 'New', 'Saved', 'Interested', 'Closed'];
     return SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -215,10 +248,14 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                               const SizedBox(height: 80),
                               GxEmptyState(
                                 icon: Icons.notifications_active_outlined,
-                                title: _prefCount == 0
+                                title: _filter == 'Saved'
+                                    ? 'No saved alerts'
+                                    : _prefCount == 0
                                     ? 'No job profile yet'
                                     : 'No invites yet',
-                                message: _prefCount == 0
+                                message: _filter == 'Saved'
+                                    ? 'Use Later on an open alert to save it here.'
+                                    : _prefCount == 0
                                     ? 'Create a profile so employers can invite you.'
                                     : 'Employers interested in your profile will appear here.',
                                 actionLabel: _prefCount == 0 &&
@@ -236,6 +273,8 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                             itemCount: _filtered.length,
                             itemBuilder: (_, i) {
                               final o = _filtered[i];
+                              final savedUntil = _savedUntil(o);
+                              final requestId = o['requestId'] as String?;
                               final salaryLine = formatOfferSalary(o);
                               final empLabel = catalog
                                   .labelForCode(o['employmentType']?.toString());
@@ -309,6 +348,11 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                                 .withValues(alpha: 0.55),
                                           ),
                                         ),
+                                        if (savedUntil != null)
+                                          Text(
+                                            'Saved until ${DateFormat.MMMd().add_jm().format(savedUntil.toLocal())}',
+                                            style: Theme.of(context).textTheme.bodySmall,
+                                          ),
                                         if ((o['skills'] as List?)
                                                 ?.isNotEmpty ==
                                             true) ...[
@@ -440,7 +484,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             children: [
                                               Expanded(
                                                 child: GxButton(
-                                                  label: 'Not Interested',
+                                                  label: 'Skip',
                                                   filled: false,
                                                   onTap: () =>
                                                       _respond(o, false),
@@ -472,7 +516,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             children: [
                                               Expanded(
                                                 child: GxButton(
-                                                  label: 'Not Interested',
+                                                  label: 'Skip',
                                                   filled: false,
                                                   onTap: () =>
                                                       _respond(o, false),
@@ -489,6 +533,18 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             ],
                                           ),
                                         ],
+                                        if (o['open'] == true && requestId != null)
+                                          TextButton.icon(
+                                            icon: Icon(savedUntil == null
+                                                ? Icons.schedule
+                                                : Icons.bookmark_remove_outlined),
+                                            label: Text(savedUntil == null
+                                                ? 'Later'
+                                                : 'Remove from saved'),
+                                            onPressed: _updatingSaved.contains(requestId)
+                                                ? null
+                                                : () => _setSaved(requestId, saved: savedUntil == null),
+                                          ),
                                       ],
                                     ),
                                   ),

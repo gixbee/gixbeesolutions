@@ -78,6 +78,15 @@ class MatchingRepository {
     return Map<String, dynamic>.from(res.data as Map);
   }
 
+  Future<void> setOfferSaved(String requestId, {required bool saved}) async {
+    final path = '/hiring/match/offers/$requestId/saved';
+    if (saved) {
+      await _dio.post(path);
+    } else {
+      await _dio.delete(path);
+    }
+  }
+
   // ── Employer: estimate / pricing / requests ────────────────────────────
 
   Future<Map<String, dynamic>> estimate({

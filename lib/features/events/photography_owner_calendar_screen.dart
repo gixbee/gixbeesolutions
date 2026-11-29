@@ -13,6 +13,7 @@ import 'event_plan_detail_screen.dart';
 import 'photography_calendar_math.dart';
 import 'event_plans_screen.dart';
 import 'event_vendor_calendar_screen.dart';
+import 'calendar_booking_history_screen.dart';
 
 /// Owner schedule for photography or catering. Confirmed Gixbee quotes,
 /// outside bookings, and unavailable days all come from the vendor interval
@@ -406,6 +407,7 @@ class _PhotographyOwnerCalendarScreenState
   Widget _bookingCard(Map<String,dynamic> item) {
     final start = _begin(item), end = _finish(item);
     final platform = item['source'] == 'gixbee';
+    final title = item['title']?.toString() ?? _fallbackTitle;
     return Card(
       child: ListTile(
         leading: Icon(
@@ -415,7 +417,7 @@ class _PhotographyOwnerCalendarScreenState
                     ? Icons.restaurant_outlined
                     : Icons.photo_camera_outlined),
             color: context.gx.accent),
-        title: Text(item['title']?.toString() ?? _fallbackTitle,
+        title: Text(title,
           style: const TextStyle(fontWeight: FontWeight.w800)),
         subtitle: Text([
           if (start != null)
@@ -426,7 +428,20 @@ class _PhotographyOwnerCalendarScreenState
           if ((item['location']?.toString() ?? '').isNotEmpty)
             item['location'].toString(),
         ].join('\n')),
-        trailing: platform ? const Icon(Icons.chevron_right) : null,
+        trailing: platform
+            ? const Icon(Icons.chevron_right)
+            : IconButton(
+                icon: const Icon(Icons.history),
+                tooltip: 'Change history',
+                onPressed: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(builder: (_) => CalendarBookingHistoryScreen(
+                    businessId: widget.business.id,
+                    entryId: item['id'] as String,
+                    title: title,
+                  )),
+                ),
+              ),
         onTap: platform ? () => _openPlan(item) : _openOutsideBookings,
       ),
     );

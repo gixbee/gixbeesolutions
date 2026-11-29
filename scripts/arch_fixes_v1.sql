@@ -18,6 +18,11 @@ ALTER TABLE payment_orders
 ALTER TABLE payment_orders
     ADD COLUMN IF NOT EXISTS "razorpayRefundId" text;
 
+-- NULL keeps the full refund used by existing payment recovery paths.
+ALTER TABLE payment_orders
+    ADD COLUMN IF NOT EXISTS "refundAmount" numeric(10,2)
+      CHECK ("refundAmount" > 0 AND "refundAmount" <= amount);
+
 -- Compare enum values directly (casting status::text is not IMMUTABLE for indexes).
 CREATE INDEX IF NOT EXISTS payment_orders_refund_required
     ON payment_orders ("createdAt")

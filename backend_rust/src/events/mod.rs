@@ -10,11 +10,13 @@ use crate::{error::{AppError, AppResult}, middleware::auth::AuthUser, state::App
 mod quotes;
 mod catalogues;
 mod calendar;
+mod calendar_history;
 mod milestones;
 mod commerce_common;
 mod deliveries;
 mod settlement;
 mod payment_evidence;
+pub(crate) mod photography_discussion;
 pub const SERVICES: [&str;8] = ["HALL","CATERING","DECORATION","PHOTOGRAPHY","DJ","MAKEUP","MEHENDI","INVITATIONS"];
 
 /// Photography, catering, and other non-hall services mark a full IST day
@@ -32,6 +34,7 @@ pub async fn set_vendor_unavailable_day(
 pub fn routes() -> Router<AppState> {
     Router::new().route("/",get(my_plans).post(create_plan))
         .route("/vendor/inbox",get(vendor_inbox))
+        .route("/photography/discussion/{business}",get(photography_discussion::vendor))
         .route("/quotes/{id}/{action}",post(quotes::action))
         .route("/{id}",get(detail))
         .route("/{id}/quotes",post(quotes::offer))
@@ -281,6 +284,11 @@ async fn detail(State(state):State<AppState>,user:AuthUser,Path(id):Path<String>
         .bind(id).bind(is_customer).bind(uid).fetch_all(&state.db).await?;
     plan["quotes"]=json!(quotes.iter().map(|r|r.get::<Value,_>("data")).collect::<Vec<_>>());
     plan["isCustomer"]=json!(is_customer);
+    if plan["services"].as_array().is_some_and(|services| {
+        services.iter().any(|service| service.as_str() == Some("PHOTOGRAPHY"))
+    }) {
+        plan["photographyDiscussion"] = json!(photography_discussion::counterpart(&state, id, uid).await?);
+    }
     if !is_customer {
         if plan["services"].as_array().is_some_and(|services| {
             services.iter().any(|service| service.as_str() == Some("HALL"))

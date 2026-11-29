@@ -16,6 +16,9 @@ pub async fn run_scheduler(state:AppState) {
 }
 
 async fn poll(state:&AppState)->Result<(),String> {
+    if let Err(error) = crate::rentals::expire_owner_requests(state).await {
+        warn!(%error, "Rental confirmation deadline processing failed");
+    }
     if let Err(error) = maintain_deadlines(state).await {
         warn!(%error, "Booking deadline maintenance failed");
     }
@@ -104,7 +107,8 @@ async fn maintain_deadlines(state: &AppState) -> Result<(), sqlx::Error> {
     sqlx::query(r#"WITH finished AS (
         SELECT id FROM outbox_events WHERE status='processed' AND "processedAt"<NOW()-INTERVAL '30 days'
           AND type IN ('booking.broadcast_created','booking.accepted','booking.cancelled',
-            'booking.completed','booking.payment_confirmed','booking.gps_progress','marketplace.notify')
+            'booking.completed','booking.payment_confirmed','booking.gps_progress','marketplace.notify',
+            'hiring.saved_offer_reminder','rental.owner_confirmation_refund')
         ORDER BY "processedAt" LIMIT 1000 FOR UPDATE SKIP LOCKED
     ) DELETE FROM outbox_events e USING finished f WHERE e.id=f.id"#)
         .execute(&mut *tx).await?;

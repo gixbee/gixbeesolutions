@@ -7,6 +7,7 @@ import '../../repositories/events_repository.dart';
 import 'event_plan_detail_screen.dart';
 import 'event_plans_screen.dart';
 import 'photography_customer_model.dart';
+import 'photography_discussion.dart';
 
 const _ink = Color(0xFF1B2559);
 const _accent = Color(0xFFDB2777);
@@ -46,6 +47,7 @@ class _PhotographyCustomerInterestScreenState
   bool _sending=false;
   bool _ack=false;
   String? _sentId;
+  Map? _discussion;
 
   @override
   void initState() {
@@ -125,6 +127,7 @@ class _PhotographyCustomerInterestScreenState
       if(!mounted)return;
       setState(() {
         _sentId=saved['id'] as String;
+        _discussion=saved['photographyDiscussion'] as Map?;
         _stage=2;
       });
     } catch(error){
@@ -348,6 +351,11 @@ class _PhotographyCustomerInterestScreenState
         child:const Text('View Interest Details'),
       ),
       const SizedBox(height:8),
+      if (_discussion != null)
+        OutlinedButton(
+          onPressed: () => openPhotographyDiscussion(context, _discussion!, fallbackName: _studio),
+          child: const Text('Message photographer'),
+        ),
       OutlinedButton(
         onPressed:()=>Navigator.of(context).pushReplacement<void,
           void>(MaterialPageRoute(

@@ -11,7 +11,6 @@ import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_snackbar.dart';
-import '../../shared/widgets/gx_text_field.dart';
 import '../../theme.dart';
 import '../jobs/post_job_screen.dart';
 import '../billing/platform_plans_screen.dart';
@@ -30,6 +29,7 @@ import 'hiring_requests_screen.dart';
 import 'recommended_candidates_screen.dart';
 import 'list_business_type_screen.dart';
 import 'shop_offers_screen.dart';
+import 'business_operators_screen.dart';
 import '../../repositories/matching_repository.dart';
 import '../hall_owner/hall_entry.dart';
 import '../hall_owner/hall_enquiries_inbox_screen.dart';
@@ -56,6 +56,16 @@ class BusinessUnitDashboard extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('List My Business'),
         centerTitle: true,
+        actions: [
+          IconButton(
+            tooltip: 'Operator access',
+            icon: const Icon(Icons.badge_outlined),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const OperatorAccessScreen()),
+            ),
+          ),
+        ],
       ),
       body: businessesAsync.when(
         loading: () => ListView.builder(
@@ -298,6 +308,15 @@ class _BusinessCard extends ConsumerWidget {
                   ),
                 ),
               ),
+            if (_isShop) ...[
+              const SizedBox(height: 10),
+              _BizAction(
+                icon: Icons.group_outlined,
+                label: 'Operators',
+                primary: false,
+                onTap: () => _manageOperators(context, ref, business),
+              ),
+            ],
             if (_isHiring) ...[
               if (business.status == 'NEEDS_CHANGES') ...[
                 Container(
@@ -803,11 +822,11 @@ class _BusinessCard extends ConsumerWidget {
 
   Future<void> _manageOperators(
       BuildContext context, WidgetRef ref, Business biz) async {
-    await showGxSheet<void>(
+    await Navigator.push(
       context,
-      title: 'Operators',
-      child: _OperatorsSheet(business: biz),
+      MaterialPageRoute<void>(builder: (_) => BusinessOperatorsScreen(business: biz)),
     );
+    if (context.mounted) ref.invalidate(myBusinessesProvider);
   }
 }
 
@@ -855,294 +874,6 @@ class _StatusChip extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Operators management sheet — current operator ids + add-by-id form. Held as
-/// its own ConsumerStatefulWidget so the busy/loading flag survives rebuilds
-/// (an inline StatefulBuilder local would reset each frame).
-class _OperatorsSheet extends ConsumerStatefulWidget {
-  final Business business;
-  const _OperatorsSheet({required this.business});
-
-  @override
-  ConsumerState<_OperatorsSheet> createState() => _OperatorsSheetState();
-}
-
-class _OperatorsSheetState extends ConsumerState<_OperatorsSheet> {
-  final TextEditingController _idController = TextEditingController();
-  final TextEditingController _searchController = TextEditingController();
-  late List<String> _operators;
-  bool _busy = false;
-
-  // P106 operator picker: name/phone lookup over GET /admin-user-list/search.
-  List<UserLookupResult> _results = const [];
-  bool _searching = false;
-  int _searchSeq = 0; // guards against out-of-order async responses
-
-  @override
-  void initState() {
-    super.initState();
-    _operators = List<String>.from(widget.business.operatorIds);
-  }
-
-  @override
-  void dispose() {
-    _idController.dispose();
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _runSearch(String raw) async {
-    final q = raw.trim();
-    final seq = ++_searchSeq;
-    if (q.isEmpty) {
-      setState(() {
-        _results = const [];
-        _searching = false;
-      });
-      return;
-    }
-    setState(() => _searching = true);
-    try {
-      final hits = await ref.read(businessRepositoryProvider).searchUsers(q);
-      if (!mounted || seq != _searchSeq) return; // a newer query superseded this
-      setState(() {
-        _results = hits;
-        _searching = false;
-      });
-    } catch (_) {
-      if (!mounted || seq != _searchSeq) return;
-      setState(() => _searching = false);
-      showGxSnack(context, 'Could not search users', type: GxSnackType.error);
-    }
-  }
-
-  /// Shared add path — used by both the picked-result tap and the manual-id
-  /// fallback. [label] is the human-readable name (or the id) for the toast.
-  Future<void> _addOperator(String id, String label) async {
-    if (id.isEmpty || _busy) return;
-    if (_operators.contains(id)) {
-      showGxSnack(context, 'Already an operator', type: GxSnackType.info);
-      return;
-    }
-    setState(() => _busy = true);
-    try {
-      await ref
-          .read(businessRepositoryProvider)
-          .addOperator(widget.business.id, id, 'operator');
-      ref.invalidate(myBusinessesProvider);
-      if (!mounted) return;
-      setState(() {
-        _operators.add(id);
-        _idController.clear();
-        _searchController.clear();
-        _results = const [];
-        _busy = false;
-      });
-      showGxSnack(context, 'Added $label', type: GxSnackType.success);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      showGxSnack(context, 'Could not add operator', type: GxSnackType.error);
-    }
-  }
-
-  void _add() {
-    final id = _idController.text.trim();
-    _addOperator(id, id);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          _operators.isEmpty
-              ? 'No operators yet'
-              : '${_operators.length} operator${_operators.length == 1 ? '' : 's'}',
-          style: TextStyle(
-              color: context.gx.ink, fontSize: 13, fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 12),
-        for (final op in _operators)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(
-              children: [
-                Icon(Icons.person_outline,
-                    size: 16, color: GixbeeTheme.accentBlue),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    op,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 12, color: colorScheme.onSurfaceVariant),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        const SizedBox(height: 8),
-        Text('ADD OPERATOR',
-            style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.1,
-                color: colorScheme.onSurfaceVariant)),
-        const SizedBox(height: 8),
-        GxTextField(
-          controller: _searchController,
-          accent: GixbeeTheme.accentBlue,
-          hint: 'Search by name or phone',
-          prefixIcon: Icons.search_rounded,
-          textInputAction: TextInputAction.search,
-          onChanged: _runSearch,
-          onSubmitted: _runSearch,
-          suffix: _searching
-              ? const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: GixbeeTheme.accentBlue),
-                  ),
-                )
-              : null,
-        ),
-        if (_results.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          for (final u in _results)
-            _OperatorResultRow(
-              user: u,
-              alreadyAdded: _operators.contains(u.id),
-              onTap: _busy || _operators.contains(u.id)
-                  ? null
-                  : () => _addOperator(
-                      u.id, u.name.isEmpty ? u.id : u.name),
-            ),
-        ] else if (!_searching && _searchController.text.trim().isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Text('No matching users',
-              style: TextStyle(
-                  fontSize: 12, color: colorScheme.onSurfaceVariant)),
-        ],
-        const SizedBox(height: 14),
-        Text('OR ADD BY USER ID',
-            style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.1,
-                color: colorScheme.onSurfaceVariant)),
-        const SizedBox(height: 8),
-        GxTextField(
-          controller: _idController,
-          accent: GixbeeTheme.accentBlue,
-          hint: 'Operator\'s user ID',
-          prefixIcon: Icons.badge_outlined,
-        ),
-        const SizedBox(height: 14),
-        GxButton(
-          label: 'Add operator',
-          onTap: _add,
-          loading: _busy,
-          accent: GixbeeTheme.accentBlue,
-          gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
-        ),
-      ],
-    );
-  }
-}
-
-/// A single tappable search result in the operator picker — name, phone/role
-/// subtitle, and a +/✓ trailing affordance. Display-only when [onTap] is null
-/// (already an operator or a mutation is in flight).
-class _OperatorResultRow extends StatelessWidget {
-  final UserLookupResult user;
-  final bool alreadyAdded;
-  final VoidCallback? onTap;
-
-  const _OperatorResultRow({
-    required this.user,
-    required this.alreadyAdded,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final subtitle = user.phoneNumber ?? user.role ?? '';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: GxPressable(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: context.gx.ink.withValues(alpha: 0.04),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: context.gx.ink.withValues(alpha: 0.08)),
-          ),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 16,
-                backgroundColor: GixbeeTheme.accentBlue.withValues(alpha: 0.18),
-                child: Text(
-                  (user.name.isNotEmpty ? user.name[0] : '?').toUpperCase(),
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: GixbeeTheme.accentBlue),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      user.name.isEmpty ? 'Unnamed user' : user.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: context.gx.ink),
-                    ),
-                    if (subtitle.isNotEmpty)
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: colorScheme.onSurfaceVariant),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Icon(
-                alreadyAdded
-                    ? Icons.check_circle_rounded
-                    : Icons.add_circle_outline_rounded,
-                size: 20,
-                color: alreadyAdded
-                    ? GixbeeTheme.accentBlue
-                    : colorScheme.onSurfaceVariant,
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

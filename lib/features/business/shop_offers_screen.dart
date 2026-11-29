@@ -22,10 +22,15 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen> {
   final _title = TextEditingController();
   final _code = TextEditingController();
   final _discount = TextEditingController();
+  final _claimLimit = TextEditingController();
   String _kind = 'FLASH';
+  bool _requiresClaim = false;
+  String? _redeemingClaim;
   bool _saving = false;
   List<Map<String, dynamic>> _offers = const [];
   List<Map<String, dynamic>> _enquiries = const [];
+  List<Map<String, dynamic>> _claims = const [];
+  bool _claimsUnavailable = false;
 
   @override
   void initState() {
@@ -38,12 +43,13 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen> {
     _title.dispose();
     _code.dispose();
     _discount.dispose();
+    _claimLimit.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    final repo = ref.read(businessRepositoryProvider);
     try {
-      final repo = ref.read(businessRepositoryProvider);
       final offers = await repo.myShopOffers(widget.business.id);
       final enquiries = await repo.shopEnquiries(widget.business.id);
       if (mounted) {
@@ -53,14 +59,76 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen> {
         });
       }
     } catch (_) {}
+    try {
+      final claims = await repo.shopOfferClaims(businessId: widget.business.id);
+      if (mounted) {
+        setState(() {
+          _claims = claims;
+          _claimsUnavailable = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _claimsUnavailable = true);
+    }
+  }
+
+  Future<void> _redeem(Map<String, dynamic> claim) async {
+    if (_redeemingClaim != null) return;
+    final id = claim['id'] as String;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Redeem coupon?'),
+        content: Text(
+            "Compare the customer's coupon with ${claim['code']} before marking it used."),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Redeem')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _redeemingClaim = id);
+    try {
+      await ref
+          .read(businessRepositoryProvider)
+          .redeemShopOffer(widget.business.id, id);
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      final data = error is DioException ? error.response?.data : null;
+      showGxSnack(
+          context,
+          data is Map && data['message'] is String
+              ? data['message'] as String
+              : 'Could not redeem this coupon',
+          type: GxSnackType.error);
+      await _load();
+    } finally {
+      if (mounted) setState(() => _redeemingClaim = null);
+    }
   }
 
   Future<void> _publish() async {
     if (_saving) return;
     final title = _title.text.trim();
     final code = _code.text.trim();
-    if (title.isEmpty || code.isEmpty) {
-      showGxSnack(context, 'Add a title and a code');
+    final claimMode = _kind != 'PACKAGE' && _requiresClaim;
+    final limitText = _claimLimit.text.trim();
+    final limit = int.tryParse(limitText);
+    if (title.isEmpty || (!claimMode && code.isEmpty)) {
+      showGxSnack(
+          context, claimMode ? 'Add a title' : 'Add a title and a code');
+      return;
+    }
+    if (claimMode &&
+        limitText.isNotEmpty &&
+        (limit == null || limit < 1 || limit > 2147483647)) {
+      showGxSnack(context, 'Enter a valid positive coupon limit');
       return;
     }
     setState(() => _saving = true);
@@ -70,7 +138,9 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen> {
         {
           'kind': _kind,
           'title': title,
-          'code': code,
+          if (!claimMode) 'code': code,
+          if (claimMode) 'claimMode': 'CLAIM',
+          if (claimMode && limit != null) 'claimLimit': limit,
           'discount': _discount.text.trim(),
           if (_kind == 'FLASH')
             'endsAt': DateTime.now()
@@ -82,6 +152,7 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen> {
       _title.clear();
       _code.clear();
       _discount.clear();
+      _claimLimit.clear();
       if (mounted) {
         showGxSnack(context, 'Offer saved', type: GxSnackType.success);
       }
@@ -106,7 +177,16 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen> {
     final category = widget.business.shopCategory ?? 'Shop';
     return Scaffold(
       backgroundColor: context.gx.bg,
-      appBar: AppBar(title: Text(widget.business.name)),
+      appBar: AppBar(
+        title: Text(widget.business.name),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh offers and claims',
+            onPressed: _load,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -129,7 +209,24 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen> {
           const SizedBox(height: 12),
           GxTextField(controller: _title, label: 'Title'),
           const SizedBox(height: 8),
-          GxTextField(controller: _code, label: 'Code'),
+          if (_kind != 'PACKAGE')
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Require a coupon claim'),
+              subtitle: const Text(
+                  'Give each customer a unique code you can mark as used.'),
+              value: _requiresClaim,
+              onChanged: (value) => setState(() => _requiresClaim = value),
+            ),
+          if (_kind != 'PACKAGE' && _requiresClaim)
+            TextField(
+              controller: _claimLimit,
+              keyboardType: TextInputType.number,
+              decoration:
+                  const InputDecoration(labelText: 'Coupon limit (optional)'),
+            )
+          else
+            GxTextField(controller: _code, label: 'Code'),
           const SizedBox(height: 8),
           GxTextField(controller: _discount, label: 'Discount or price'),
           const SizedBox(height: 12),
@@ -152,7 +249,32 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen> {
               contentPadding: EdgeInsets.zero,
               title: Text('${offer['title']}'),
               subtitle: Text(
-                  '${offer['kind']} · ${offer['code']}${offer['discount'] == null ? '' : ' · ${offer['discount']}'}'),
+                  '${offer['kind']} · ${offer['claimMode'] == 'CLAIM' ? 'Coupon claims' : offer['code']}${offer['discount'] == null ? '' : ' · ${offer['discount']}'}'),
+            ),
+          const SizedBox(height: 12),
+          const Text('Coupon claims',
+              style: TextStyle(fontWeight: FontWeight.w800)),
+          if (_claimsUnavailable)
+            ListTile(
+                title: const Text('Could not load claims'),
+                onTap: _load,
+                trailing: const Icon(Icons.refresh))
+          else if (_claims.isEmpty)
+            const ListTile(title: Text('No coupons claimed yet')),
+          for (final claim in _claims)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('${claim['offerTitle']}'),
+              subtitle: Text(
+                  "${claim['customerName'] ?? 'Customer'} · ${claim['code']}"),
+              trailing: claim['status'] == 'ACTIVE'
+                  ? TextButton(
+                      onPressed:
+                          _redeemingClaim == null ? () => _redeem(claim) : null,
+                      child: const Text('Redeem'),
+                    )
+                  : Text(
+                      claim['status'] == 'REDEEMED' ? 'Redeemed' : 'Expired'),
             ),
           const SizedBox(height: 12),
           const Text('Enquiries',

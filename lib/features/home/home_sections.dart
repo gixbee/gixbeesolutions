@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:carousel_slider/carousel_slider.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme.dart';
@@ -10,6 +11,7 @@ import '../../repositories/business_repository.dart';
 import '../../repositories/master_entries_repository.dart';
 import '../../repositories/worker_repository.dart'; // selectedLocationProvider
 import '../../shared/widgets/gx_pressable.dart';
+import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../booking/book_services_split_screen.dart';
@@ -340,6 +342,8 @@ class DealEntry {
   final double? lat;
   final double? lng;
   final String? category;
+  final bool requiresClaim;
+  final DateTime? endsAt;
 
   const DealEntry({
     required this.id,
@@ -352,6 +356,8 @@ class DealEntry {
     this.lat,
     this.lng,
     this.category,
+    this.requiresClaim = false,
+    this.endsAt,
   });
 
   factory DealEntry.fromMap(Map<String, dynamic> map) {
@@ -426,6 +432,8 @@ final dealsProvider = FutureProvider<List<DealEntry>>((ref) async {
         subtitle: row['businessName']?.toString(),
         discount: row['discount']?.toString(),
         category: row['category']?.toString(),
+        requiresClaim: row['claimMode'] == 'CLAIM',
+        endsAt: DateTime.tryParse('${row['endsAt'] ?? ''}'),
       ));
     }
   } catch (e) {
@@ -564,7 +572,7 @@ class _OfferCard extends StatelessWidget {
       child: GxPressable(
         onTap: () => showGxSheet(
           context,
-          title: 'Claimed from',
+          title: 'Offer details',
           child: ClaimDealSheet(deal: deal),
         ),
         child: Container(
@@ -695,7 +703,7 @@ class _FeaturedOffer extends StatelessWidget {
   Future<void> _claim(BuildContext context, DealEntry d) async {
     showGxSheet(
       context,
-      title: 'Claimed from',
+      title: 'Offer details',
       child: ClaimDealSheet(deal: d),
     );
   }
@@ -989,102 +997,80 @@ class CollegeBanner extends StatelessWidget {
 }
 
 // ── Claim Deal Sheet ────────────────────────────────────────────────────────
-class ClaimDealSheet extends StatelessWidget {
+class ClaimDealSheet extends ConsumerStatefulWidget {
   final DealEntry deal;
   const ClaimDealSheet({super.key, required this.deal});
 
   @override
+  ConsumerState<ClaimDealSheet> createState() => _ClaimDealSheetState();
+}
+
+class _ClaimDealSheetState extends ConsumerState<ClaimDealSheet> {
+  Map<String, dynamic>? _claim;
+  String? _error;
+  bool _loading = false;
+
+  Future<void> _claimOffer() async {
+    if (_loading) return;
+    setState(() {
+      _error = null;
+      _loading = true;
+    });
+    try {
+      final claim = await ref.read(businessRepositoryProvider).claimShopOffer(widget.deal.id);
+      if (mounted) setState(() => _claim = claim);
+    } catch (error) {
+      final body = error is DioException ? error.response?.data : null;
+      if (mounted) {
+        setState(() {
+          _error = body is Map && body['message'] is String
+              ? body['message'] as String
+              : 'Could not claim this offer. Try again.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final deal = widget.deal;
+    final claimedCode = _claim?['code'] as String?;
+    final code = deal.requiresClaim ? claimedCode : deal.code;
+    final status = _claim?['status'];
+    final inactive = status == 'REDEEMED' || status == 'EXPIRED';
+    final endsAt = (DateTime.tryParse('${_claim?['endsAt'] ?? ''}') ?? deal.endsAt)?.toLocal();
+    final dates = MaterialLocalizations.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(deal.subtitle ?? 'Gixbee Partner',
             textAlign: TextAlign.center,
-            style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                color: context.gx.ink)),
-        SizedBox(height: 18),
-        Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF22C55E).withValues(alpha: 0.06),
-            border: Border.all(color: const Color(0xFF22C55E), width: 1.5),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            children: [
-              Text('Show this code at the store',
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      color: context.gx.ink.withValues(alpha: 0.55))),
-              SizedBox(height: 9),
-              Text(deal.code,
-                  style: TextStyle(
-                      fontSize: 30,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 3.0,
-                      color: Color(0xFF22C55E))),
-              const SizedBox(height: 9),
-              Text(deal.title,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF22C55E))),
-              const SizedBox(height: 9),
-              Text('Claimed just now',
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: context.gx.ink.withValues(alpha: 0.55))),
-              SizedBox(height: 2),
-              Text('Valid till tonight',
-                  style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: GixbeeTheme.accentGold)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        Container(
-          decoration: BoxDecoration(
-            color: context.gx.ink.withValues(alpha: 0.05),
-            border: Border.all(color: context.gx.border),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          padding: const EdgeInsets.all(13),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.location_on_rounded, color: context.gx.ink.withValues(alpha: 0.55), size: 16),
-              SizedBox(width: 7),
-              Text('Available at nearest outlet',
-                  style: TextStyle(
-                      fontSize: 13,
-                      color: context.gx.ink.withValues(alpha: 0.55))),
-            ],
-          ),
-        ),
-        SizedBox(height: 14),
-        GxPressable(
-          onTap: () => Navigator.pop(context),
-          child: Container(
-            padding: const EdgeInsets.all(15),
-            decoration: BoxDecoration(
-              color: context.gx.ink.withValues(alpha: 0.07),
-              borderRadius: BorderRadius.circular(13),
-            ),
-            child: Text('Done',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: context.gx.ink)),
-          ),
-        ),
-        const SizedBox(height: 24),
+            style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 8),
+        Text(deal.title, textAlign: TextAlign.center),
+        if (!inactive && code != null && code.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          const Text('Show this code at the store', textAlign: TextAlign.center),
+          SelectableText(code, textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.headlineSmall),
+        ],
+        if (inactive)
+          Text(status == 'REDEEMED' ? 'Coupon redeemed' : 'Coupon expired',
+              textAlign: TextAlign.center),
+        if (endsAt != null && !inactive)
+          Text('Valid until ${dates.formatMediumDate(endsAt)} at ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(endsAt))}',
+              textAlign: TextAlign.center),
+        if (_error != null)
+          Text(_error!, textAlign: TextAlign.center,
+              style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        const SizedBox(height: 16),
+        if (deal.requiresClaim && _claim == null)
+          GxButton(label: 'Claim coupon', loading: _loading, onTap: _claimOffer)
+        else
+          GxButton(label: 'Done', onTap: () => Navigator.pop(context)),
       ],
     );
   }

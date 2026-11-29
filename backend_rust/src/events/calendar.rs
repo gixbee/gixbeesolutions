@@ -2,6 +2,8 @@ use super::*;
 use axum::routing::delete;
 use sqlx::PgConnection;
 
+use super::calendar_history;
+
 pub(super) const UNAVAILABLE_TITLE: &str = "Unavailable";
 
 pub(super) fn routes() -> Router<AppState> {
@@ -13,6 +15,7 @@ pub(super) fn routes() -> Router<AppState> {
             post(block_day).delete(release_day),
         )
         .route("/vendor/calendar/{business}/{entry}", delete(cancel).put(edit))
+        .route("/vendor/calendar/{business}/{entry}/history", get(calendar_history::list))
 }
 
 #[derive(Deserialize)]
@@ -28,19 +31,9 @@ struct OverviewQuery {
     service: Option<String>,
 }
 
-async fn owner(conn: &mut PgConnection, business: Uuid, uid: Uuid, lock: bool) -> AppResult<()> {
-    let query = format!(
-        r#"SELECT id FROM businesses WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'
-           AND ("serviceType"::text IN ('PHOTOGRAPHY','CATERING')
-             OR "eventServices" ?| ARRAY['PHOTOGRAPHY','CATERING']) {}"#,
-        if lock { "FOR UPDATE" } else { "" },
-    );
-    let owned: Option<Uuid> = sqlx::query_scalar(&query)
-        .bind(business)
-        .bind(uid)
-        .fetch_optional(&mut *conn)
-        .await?;
-    if owned.is_none() {
+pub(super) async fn require_outside_calendar(conn: &mut PgConnection, business: Uuid, uid: Uuid, lock: bool) -> AppResult<()> {
+    let access = crate::businesses::require_schedule_access(conn, business, uid, lock).await?;
+    if !access.outside_bookings {
         return Err(AppError::NotFound("Business calendar not found".into()));
     }
     Ok(())
@@ -52,7 +45,7 @@ async fn entries(
     Path(business): Path<Uuid>,
 ) -> AppResult<Json<Vec<Value>>> {
     let mut conn = state.db.acquire().await?;
-    owner(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
+    require_outside_calendar(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
     let data = sqlx::query_scalar(
         r#"SELECT to_jsonb(e) FROM event_vendor_calendar e WHERE "businessId"=$1
            AND e.title <> 'Unavailable'
@@ -62,8 +55,8 @@ async fn entries(
     Ok(Json(data))
 }
 
-/// Read-only owner schedule, including existing Gixbee bookings and manually
-/// entered outside shoots. The owner can view only their own business.
+/// Read-only schedule for the assigned business, including Gixbee bookings
+/// and manually entered outside shoots.
 /// No new SQL schema is required; booking rows are projected from event_quotes.
 async fn overview(
     State(state): State<AppState>,
@@ -82,7 +75,7 @@ async fn overview(
         ));
     }
     let mut conn = state.db.acquire().await?;
-    owner(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
+    require_outside_calendar(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
     let mut rows: Vec<Value> = sqlx::query_scalar(
         r#"SELECT to_jsonb(e) || jsonb_build_object('source','offline')
            FROM event_vendor_calendar e
@@ -133,7 +126,8 @@ async fn add(
         ));
     }
     let mut tx = state.db.begin().await?;
-    owner(&mut tx, business, Uuid::parse_str(&user.user_id)?, true).await?;
+    let actor = Uuid::parse_str(&user.user_id)?;
+    require_outside_calendar(&mut tx, business, actor, true).await?;
     check_overlap(&mut tx, business, input.start_at, input.end_at).await?;
     let confirmed: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
@@ -152,17 +146,19 @@ async fn add(
             "A confirmed booking already uses this time".into(),
         ));
     }
-    let entry = sqlx::query_scalar(
+    let entry_id = Uuid::new_v4();
+    let entry: Value = sqlx::query_scalar(
         r#"INSERT INTO event_vendor_calendar (id,"businessId",title,"startAt","endAt")
            VALUES ($1,$2,$3,$4,$5) RETURNING to_jsonb(event_vendor_calendar)"#,
     )
-    .bind(Uuid::new_v4())
+    .bind(entry_id)
     .bind(business)
     .bind(title)
     .bind(input.start_at)
     .bind(input.end_at)
     .fetch_one(&mut *tx)
     .await?;
+    calendar_history::record(&mut tx, entry_id, actor, "CREATED", None, &entry).await?;
     tx.commit().await?;
     Ok(Json(entry))
 }
@@ -187,12 +183,10 @@ async fn edit(
         ));
     }
     let mut tx = state.db.begin().await?;
-    owner(&mut tx, business, Uuid::parse_str(&user.user_id)?, true).await?;
-    let existing: Option<Uuid> = sqlx::query_scalar(
-        r#"SELECT id FROM event_vendor_calendar WHERE "businessId"=$1
-           AND id=$2 AND "cancelledAt" IS NULL FOR UPDATE"#,
-    ).bind(business).bind(entry).fetch_optional(&mut *tx).await?;
-    if existing.is_none() {
+    let actor = Uuid::parse_str(&user.user_id)?;
+    require_outside_calendar(&mut tx, business, actor, true).await?;
+    let previous = outside_booking_for_update(&mut tx, business, entry).await?;
+    if !previous["cancelledAt"].is_null() {
         return Err(AppError::NotFound("Outside booking not found".into()));
     }
     check_overlap_except(&mut tx, business, input.start_at, input.end_at, Some(entry)).await?;
@@ -219,6 +213,9 @@ async fn edit(
     ).bind(business).bind(entry).bind(title)
       .bind(input.start_at).bind(input.end_at)
       .fetch_one(&mut *tx).await?;
+    if result != previous {
+        calendar_history::record(&mut tx, entry, actor, "UPDATED", Some(&previous), &result).await?;
+    }
     tx.commit().await?;
     Ok(Json(result))
 }
@@ -229,22 +226,32 @@ async fn cancel(
     Path((business, entry)): Path<(Uuid, Uuid)>,
 ) -> AppResult<Json<Value>> {
     let mut tx = state.db.begin().await?;
-    owner(&mut tx, business, Uuid::parse_str(&user.user_id)?, true).await?;
-    let updated = sqlx::query(
-        r#"UPDATE event_vendor_calendar SET "cancelledAt"=COALESCE("cancelledAt",NOW())
-           WHERE id=$1 AND "businessId"=$2"#,
-    )
-    .bind(entry)
-    .bind(business)
-    .execute(&mut *tx)
-    .await?;
-    if updated.rows_affected() == 0 {
-        return Err(AppError::NotFound("Calendar booking not found".into()));
+    let actor = Uuid::parse_str(&user.user_id)?;
+    require_outside_calendar(&mut tx, business, actor, true).await?;
+    let previous = outside_booking_for_update(&mut tx, business, entry).await?;
+    if previous["cancelledAt"].is_null() {
+        let current: Value = sqlx::query_scalar(
+            r#"UPDATE event_vendor_calendar e SET "cancelledAt"=NOW()
+               WHERE id=$1 AND "businessId"=$2 RETURNING to_jsonb(e)"#,
+        ).bind(entry).bind(business).fetch_one(&mut *tx).await?;
+        calendar_history::record(&mut tx, entry, actor, "CANCELLED", Some(&previous), &current).await?;
     }
     tx.commit().await?;
     Ok(Json(json!({"cancelled": true})))
 }
 
+async fn outside_booking_for_update(
+    conn: &mut PgConnection,
+    business: Uuid,
+    entry: Uuid,
+) -> AppResult<Value> {
+    sqlx::query_scalar(
+        r#"SELECT to_jsonb(e) FROM event_vendor_calendar e
+           WHERE "businessId"=$1 AND id=$2 AND title<>'Unavailable' FOR UPDATE"#,
+    )
+    .bind(business).bind(entry).fetch_optional(conn).await?
+    .ok_or_else(|| AppError::NotFound("Outside booking not found".into()))
+}
 pub(super) async fn check_overlap(
     conn: &mut PgConnection,
     business: Uuid,
@@ -318,15 +325,8 @@ pub(super) async fn set_unavailable_day(
     day: chrono::NaiveDate,
     add: bool,
 ) -> AppResult<()> {
-    let owned: Option<Uuid> = sqlx::query_scalar(
-        r#"SELECT id FROM businesses WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'
-           AND "serviceType"::text IS DISTINCT FROM 'HALL' FOR UPDATE"#,
-    )
-    .bind(business)
-    .bind(actor)
-    .fetch_optional(&mut *conn)
-    .await?;
-    if owned.is_none() {
+    let access = crate::businesses::require_schedule_access(conn, business, actor, true).await?;
+    if access.is_hall {
         return Err(AppError::NotFound("Business calendar not found".into()));
     }
     let (start, end) = ist_day(day)?;

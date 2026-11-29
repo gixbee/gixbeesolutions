@@ -177,3 +177,7 @@ CREATE TABLE IF NOT EXISTS seeker_resume_uploads (
   content bytea NOT NULL,
   "createdAt" timestamptz NOT NULL DEFAULT NOW()
 );
+-- Candidate-only alert bookmarks. The outbox id identifies the current reminder.
+ALTER TABLE hiring_interests
+  ADD COLUMN IF NOT EXISTS "savedOfferUntil" timestamptz,
+  ADD COLUMN IF NOT EXISTS "savedOfferReminderId" uuid;

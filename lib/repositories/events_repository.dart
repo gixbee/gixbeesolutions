@@ -35,18 +35,27 @@ class EventsRepository {
   Future<Map<String, dynamic>> detail(String id) async =>
       Map<String, dynamic>.from((await _dio.get('/events/$id')).data as Map);
 
+  Future<Map<String, dynamic>?> photographyDiscussion(String businessId) async {
+    final response = await _dio.get('/events/photography/discussion/$businessId');
+    return response.data == null
+        ? null
+        : Map<String, dynamic>.from(response.data as Map);
+  }
+
   Future<Map<String, dynamic>> create(Map<String, dynamic> data) async =>
       Map<String, dynamic>.from(
           (await _dio.post('/events', data: data)).data as Map);
 
   Future<List<Map<String, dynamic>>> discover(
     String service,
-    String cityId,
-  ) async {
+    String cityId, {
+    String? day,
+  }) async {
     final response = await _dio.get(
       service == 'HALL' ? '/halls/discover' : '/events/catalogues',
       queryParameters: {
         'cityId': cityId,
+        if (service == 'HALL' && day != null) 'day': day,
         if (service != 'HALL') 'serviceType': service,
       },
     );
@@ -59,6 +68,22 @@ class EventsRepository {
     final response = await _dio
         .get('/halls/$hallId/customer', queryParameters: {'day': day});
     return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> savedHalls() async {
+    final response = await _dio.get('/halls/saved');
+    return (response.data as List)
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList();
+  }
+
+  Future<void> setHallSaved(String hallId, {required bool saved}) async {
+    final path = '/halls/$hallId/saved';
+    if (saved) {
+      await _dio.put(path);
+    } else {
+      await _dio.delete(path);
+    }
   }
 
   /// Active Indian states and districts from the hiring location master.
@@ -122,6 +147,13 @@ class EventsRepository {
 
   Future<void> cancelCalendarBooking(String businessId, String id) async {
     await _dio.delete('/events/vendor/calendar/$businessId/$id');
+  }
+
+  Future<List<Map<String, dynamic>>> calendarBookingHistory(String businessId, String id) async {
+    final response = await _dio.get('/events/vendor/calendar/$businessId/$id/history');
+    return (response.data as List)
+        .map((entry) => Map<String, dynamic>.from(entry as Map))
+        .toList();
   }
 
   /// Marks or clears one civil day on the vendor interval calendar.

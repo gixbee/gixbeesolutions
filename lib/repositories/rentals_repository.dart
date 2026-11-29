@@ -105,6 +105,7 @@ class RentalsRepository {
     double? dailyRate,
     int minHoursToRent = 1,
     String? description,
+    List<Map<String, String>>? specifications,
     String? imageUrl,
     List<String>? imageUrls,
     required String businessId,
@@ -151,6 +152,7 @@ class RentalsRepository {
       'minHoursToRent': minHoursToRent,
       if (description != null && description.isNotEmpty)
         'description': description,
+      if (specifications != null) 'specifications': specifications,
       if (imageUrl != null) 'imageUrl': imageUrl,
       if (imageUrls != null) 'imageUrls': imageUrls,
     });

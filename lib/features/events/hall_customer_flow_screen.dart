@@ -9,6 +9,7 @@ import '../../shared/widgets/gx_calendar.dart';
 import 'event_plan_create_screen.dart';
 import 'hall_booking_review_screen.dart';
 import 'hall_customer_model.dart';
+import 'hall_bookmark.dart';
 
 const _hallInk=Color(0xFF1B2559);
 const _hallGreen=Color(0xFF12B76A);
@@ -60,7 +61,9 @@ class _HallCustomerProfileScreenState
 
   @override
   Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:const Text('Hall Details')),
+    appBar:AppBar(title:const Text('Hall Details'), actions: [
+      HallBookmarkButton(hallId: widget.hall['hallId'] as String),
+    ]),
     body:FutureBuilder<Map<String,dynamic>>(
       future:_details,builder:(context,snap) {
         if(snap.connectionState!=ConnectionState.done) {

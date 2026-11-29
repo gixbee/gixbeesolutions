@@ -5,6 +5,7 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_empty.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import 'calendar_booking_history_screen.dart';
 
 class EventVendorCalendarScreen extends ConsumerStatefulWidget {
   const EventVendorCalendarScreen({super.key, required this.businessId});
@@ -61,6 +62,44 @@ class _EventVendorCalendarScreenState
     }
   }
 
+  Widget _entryCard(Map<String, dynamic> entry) {
+    final entryId = entry['id'] as String;
+    final title = entry['title']?.toString() ?? 'Booking';
+    final editable = entry['cancelledAt'] == null &&
+        (DateTime.tryParse('${entry['endAt']}')?.isAfter(DateTime.now()) ?? false);
+    return Card(
+      child: ListTile(
+        title: Text(title),
+        subtitle: Text(
+          '${eventDate(entry['startAt'])} – ${eventDate(entry['endAt'])}'
+          '${entry['cancelledAt'] == null ? '' : '\nCancelled'}',
+        ),
+        onTap: editable ? () => _edit(entry) : null,
+        trailing: PopupMenuButton<String>(
+          enabled: !_saving,
+          tooltip: 'Booking actions',
+          onSelected: (action) {
+            if (action == 'history') {
+              Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => CalendarBookingHistoryScreen(
+                  businessId: widget.businessId, entryId: entryId, title: title,
+                )),
+              );
+            } else {
+              _save(() => ref.read(eventsRepositoryProvider)
+                  .cancelCalendarBooking(widget.businessId, entryId));
+            }
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'history', child: Text('Change history')),
+            if (editable) const PopupMenuItem(value: 'release', child: Text('Release time')),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Calendar bookings')),
@@ -89,34 +128,7 @@ class _EventVendorCalendarScreenState
                       title: 'No outside bookings',
                       message: 'Bookings added to your calendar will appear here.',
                     )),
-              for (final entry in entries)
-                Card(
-                    child: ListTile(
-                  title: Text(entry['title']?.toString() ?? 'Booking'),
-                  subtitle: Text(
-                      '${eventDate(entry['startAt'])} – ${eventDate(entry['endAt'])}'
-                      '${entry['cancelledAt'] == null ? '' : '\nCancelled'}'),
-                  onTap: entry['cancelledAt'] == null &&
-                      (DateTime.tryParse('${entry['endAt']}')
-                              ?.isAfter(DateTime.now()) ?? false)
-                    ? () => _edit(entry) : null,
-                  trailing: entry['cancelledAt'] == null &&
-                          (DateTime.tryParse('${entry['endAt']}')
-                                  ?.isAfter(DateTime.now()) ??
-                              false)
-                      ? TextButton(
-                          onPressed: _saving
-                              ? null
-                              : () => _save(() => ref
-                                  .read(eventsRepositoryProvider)
-                                  .cancelCalendarBooking(
-                                    widget.businessId,
-                                    entry['id'] as String,
-                                  )),
-                          child: const Text('Release time'),
-                        )
-                      : null,
-                )),
+              for (final entry in entries) _entryCard(entry),
             ]);
           },
         ),

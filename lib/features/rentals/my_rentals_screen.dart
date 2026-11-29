@@ -80,8 +80,10 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
     final status = '${r['status'] ?? ''}';
     final (color, label) = _statusStyle(status);
     final item = r['item'] as Map? ?? {};
-    final canCancel = (status == 'PENDING' ||
-            status == 'PENDING_OWNER_CONFIRMATION' ||
+    final due = DateTime.tryParse('${r['ownerConfirmationDueAt'] ?? ''}');
+    final awaitingOwner = (status == 'PENDING' || status == 'PENDING_OWNER_CONFIRMATION') &&
+        (due == null || due.isAfter(DateTime.now()));
+    final canCancel = (awaitingOwner ||
             status == 'TEMP_HOLD' ||
             status == 'PAYMENT_PENDING' ||
             status == 'CONFIRMED') &&
@@ -203,7 +205,7 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
   Future<void> _cancel(Map<String, dynamic> r) async {
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
       title: const Text('Cancel reservation?'),
-      content: const Text('This releases your reserved units. Any amount already paid must be refunded directly by the owner and acknowledged by both participants.'),
+      content: const Text('This releases your reserved units. If you paid an advance through Gixbee, the booking’s cancellation policy determines the refund. Any payment made directly to the shop is handled with the shop.'),
       actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep rental')),
         TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Cancel rental'))],
     ));

@@ -69,7 +69,7 @@ pub const RENTAL_ITEM_COLS: &str = r#"
     "businessId", quantity, "pickupAddress", "deliveryAvailable", "deliveryFee", "depositPerUnit",
     "pickupLat", "pickupLng", "advanceAmount", "advancePercent", "pickupInstructions", "lateFeePerHour",
     condition, category, "cancellationPolicy", "availableFrom", "availableUntil", "availableWeekdays",
-    "slotStartMinute", "slotEndMinute",
+    "slotStartMinute", "slotEndMinute", specifications,
     "isAvailable", "createdAt", "updatedAt"
 "#;
 
@@ -77,7 +77,7 @@ pub const RENTAL_RESERVATION_COLS: &str = r#"
     id, "itemId", "renterId", "startTime", "endTime", "totalPrice", status::text AS status,
     quantity, fulfillment, "fulfillmentAddress", "priceBreakdown", "ownerHandedOverAt", "renterCollectedAt",
     "ownerReturnedAt", "renterReturnedAt", "ownerPaidAt", "renterPaidAt", "ownerRefundedAt", "renterRefundedAt",
-    "paymentStatus", "holdExpiresAt", "advanceAmount", "remainingAmount", "lateFee", "damageAmount",
+    "paymentStatus", "holdExpiresAt", "ownerConfirmationDueAt", "advanceAmount", "remainingAmount", "lateFee", "damageAmount",
     "handoverOtp", "returnOtp",
     "createdAt", "updatedAt"
 "#;

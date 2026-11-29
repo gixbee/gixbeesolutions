@@ -1,7 +1,7 @@
 use crate::error::{AppError, AppResult};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Timelike, Utc};
 use rust_decimal::Decimal;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Deserialize)]
@@ -9,6 +9,8 @@ use serde_json::Value;
 pub(super) struct Listing {
     pub name: String,
     pub description: Option<String>,
+    #[serde(default)]
+    pub specifications: Vec<Specification>,
     pub image_url: Option<String>,
     #[serde(default)]
     pub image_urls: Vec<String>,
@@ -57,6 +59,12 @@ pub(super) struct Listing {
     pub slot_start_minute: Option<i32>,
     #[serde(default)]
     pub slot_end_minute: Option<i32>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct Specification {
+    label: String,
+    value: String,
 }
 
 pub const DEFAULT_RENTAL_RADIUS_KM: f64 = 25.0;
@@ -208,6 +216,20 @@ impl Listing {
             .map_err(|_| AppError::BadRequest("Invalid rental listing fields".into()))?;
         value.name = value.name.trim().to_string();
         value.normalize_photos();
+        if value.specifications.len() > 12 {
+            return Err(AppError::BadRequest("Add up to 12 specifications".into()));
+        }
+        let mut labels = std::collections::HashSet::new();
+        for spec in &mut value.specifications {
+            spec.label = spec.label.trim().to_owned();
+            spec.value = spec.value.trim().to_owned();
+            if spec.label.is_empty() || spec.label.chars().count() > 40
+                || spec.value.is_empty() || spec.value.chars().count() > 100
+                || !labels.insert(spec.label.to_lowercase())
+            {
+                return Err(AppError::BadRequest("Use a unique name and a value for each specification".into()));
+            }
+        }
         if value.name.is_empty()
             || value.name.len() > 200
             || !(0.01..=99_999_999.0).contains(&value.hourly_rate)

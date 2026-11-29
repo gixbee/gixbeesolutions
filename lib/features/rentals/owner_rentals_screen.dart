@@ -18,6 +18,7 @@ import '../../shared/models/business.dart';
 import '../booking/location_pin_screen.dart';
 import 'rental_fulfillment_card.dart';
 import 'rental_listing_options.dart';
+import 'rental_specifications.dart';
 import '../../shared/widgets/gx_calendar.dart';
 import '../../shared/widgets/gx_city_field.dart';
 import '../../shared/widgets/gx_time_picker.dart';
@@ -97,6 +98,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
     Map? renter,
   ) {
     final status = '${r['status'] ?? ''}';
+    final due = DateTime.tryParse('${r['ownerConfirmationDueAt'] ?? ''}');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -113,7 +115,8 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
               fontSize: 12.5, color: context.gx.ink.withValues(alpha: 0.6)),
         ),
         const SizedBox(height: 10),
-        if (status == 'PENDING' || status == 'PENDING_OWNER_CONFIRMATION')
+        if ((status == 'PENDING' || status == 'PENDING_OWNER_CONFIRMATION') &&
+            (due == null || due.isAfter(DateTime.now())))
           Row(children: [
             Expanded(
               child: GxButton(
@@ -245,6 +248,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
             : '${existing?['dailyRate'] ?? ''}');
     final descCtrl =
         TextEditingController(text: existing?['description'] ?? '');
+    final specifications = rentalSpecifications(existing?['specifications']);
     var photos = rentalImageUrls(existing);
     var uploading = false;
     var saving = false;
@@ -269,6 +273,25 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
             );
 
         const fieldPad = EdgeInsets.fromLTRB(20, 20, 20, 96);
+
+        Future<void> editSpecification([int? index]) async {
+          final spec = await editRentalSpecification(
+            ctx,
+            existing: index == null ? null : specifications[index],
+            usedLabels: [
+              for (var i = 0; i < specifications.length; i++)
+                if (i != index) specifications[i].label,
+            ],
+          );
+          if (spec == null || !ctx.mounted) return;
+          setSheet(() {
+            if (index == null) {
+              specifications.add(spec);
+            } else {
+              specifications[index] = spec;
+            }
+          });
+        }
 
         Future<void> pickImages() async {
           if (photos.length >= kMaxRentalPhotos) {
@@ -348,6 +371,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
                     .updateBusiness(businessId!, {'cityId': pickupCity!.id});
               } catch (_) {}
             }
+            if (!ctx.mounted) return;
             final repo = ref.read(rentalsRepositoryProvider);
             if (existing == null) {
               if (pickupLat == null || pickupLng == null) {
@@ -361,6 +385,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
                 hourlyRate: hourly,
                 dailyRate: daily,
                 description: descCtrl.text.trim(),
+                specifications: rentalSpecificationsJson(specifications),
                 imageUrl: photos.isEmpty ? null : photos.first,
                 imageUrls: photos,
                 businessId: businessId!, quantity: quantity, minHoursToRent: minimum,
@@ -405,6 +430,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
                 'slotStartMinute': slotStart,
                 'slotEndMinute': slotEnd,
                 'description': descCtrl.text.trim(),
+                'specifications': rentalSpecificationsJson(specifications),
                 'imageUrl': photos.isEmpty ? null : photos.first,
                 'imageUrls': photos,
               });
@@ -499,6 +525,29 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
                 scrollPadding: fieldPad,
                 style: TextStyle(color: ctx.gx.ink, fontSize: 14),
                 decoration: dec('Description (optional)')),
+            const SizedBox(height: 12),
+            const Text('Specifications', style: TextStyle(fontWeight: FontWeight.w800)),
+            for (var i = 0; i < specifications.length; i++)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(specifications[i].label),
+                subtitle: Text(specifications[i].value),
+                onTap: saving ? null : () => editSpecification(i),
+                trailing: IconButton(
+                  tooltip: 'Remove ${specifications[i].label}',
+                  icon: const Icon(Icons.close),
+                  onPressed: saving ? null : () => setSheet(() => specifications.removeAt(i)),
+                ),
+              ),
+            if (specifications.length < maxRentalSpecifications)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: saving ? null : () => editSpecification(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add specification'),
+                ),
+              ),
             const SizedBox(height: 8),
             TextField(controller: quantityCtrl, keyboardType: TextInputType.number, scrollPadding: fieldPad, decoration: dec('Units in stock')),
             const SizedBox(height: 8),

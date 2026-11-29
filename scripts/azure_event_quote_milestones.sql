@@ -5,6 +5,17 @@
 -- This is an additive, idempotent migration. It does not collect money.
 BEGIN;
 
+ALTER TABLE event_plans
+    ADD COLUMN IF NOT EXISTS "targetBusinessId" uuid REFERENCES businesses(id),
+    ADD COLUMN IF NOT EXISTS "serviceRequest" jsonb,
+    ADD COLUMN IF NOT EXISTS "clientRequestId" uuid;
+
+CREATE UNIQUE INDEX IF NOT EXISTS event_plans_customer_request
+    ON event_plans ("customerId", "clientRequestId");
+CREATE INDEX IF NOT EXISTS event_plans_photography_discussion
+    ON event_plans ("customerId", "targetBusinessId")
+    WHERE "cancelledAt" IS NULL AND services ? 'PHOTOGRAPHY';
+
 CREATE TABLE IF NOT EXISTS event_quote_milestones (
     id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
     "quoteId" uuid NOT NULL REFERENCES event_quotes(id) ON DELETE CASCADE,

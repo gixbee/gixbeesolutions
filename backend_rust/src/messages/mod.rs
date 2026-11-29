@@ -143,7 +143,8 @@ async fn send_message(
     if exists == 0 {
         return Err(AppError::NotFound("Recipient not found".into()));
     }
-    let allowed: bool = sqlx::query_scalar(
+    let eligible = crate::events::photography_discussion::ELIGIBLE;
+    let allowed: bool = sqlx::query_scalar(&format!(
         r#"SELECT
             EXISTS(SELECT 1 FROM messages WHERE ("senderId"=$1 AND "recipientId"=$2) OR ("senderId"=$2 AND "recipientId"=$1))
             OR EXISTS(SELECT 1 FROM bookings WHERE ("customerId"=$1 AND "operatorId"=$2) OR ("customerId"=$2 AND "operatorId"=$1))
@@ -164,8 +165,13 @@ async fn send_message(
               JOIN job_posts j ON j.id = e."jobPostId"
               WHERE e."eventType" = 'EMPLOYER_INVITE'
                 AND ((e."candidateId"=$1 AND j."employerId"=$2) OR (e."candidateId"=$2 AND j."employerId"=$1))
+            )
+            OR EXISTS(
+              SELECT 1 FROM event_plans p JOIN businesses b ON b.id=p."targetBusinessId"
+              WHERE ((p."customerId"=$1 AND b."ownerId"=$2)
+                     OR (p."customerId"=$2 AND b."ownerId"=$1)) AND ({eligible})
             )"#,
-    )
+    ))
     .bind(uid)
     .bind(rid)
     .fetch_one(&state.db)

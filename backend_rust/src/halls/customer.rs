@@ -65,7 +65,7 @@ async fn listed_hall(conn: &mut PgConnection, hall: Uuid) -> AppResult<(Value, V
     Ok((row.get("details"), row.get("package")))
 }
 
-fn slot_interval(offer: &Value, day: NaiveDate) -> Option<Interval> {
+pub(super) fn slot_interval(offer: &Value, day: NaiveDate) -> Option<Interval> {
     if offer["enabled"].as_bool() == Some(false) {
         return None;
     }
@@ -95,6 +95,13 @@ fn rent(offer: &Value, with_ac: bool) -> Option<i64> {
         .map(|base| (base * (100 - percent) + 50) / 100)
 }
 
+pub(super) fn check_slot_window(package: &Value, interval: Interval) -> AppResult<()> {
+    if interval.start <= Utc::now() {
+        return Err(AppError::Conflict("That slot has already started".into()));
+    }
+    ensure_package_window(Some(package), interval.start)
+}
+
 async fn check_slot(
     conn: &mut PgConnection,
     business: Uuid,
@@ -102,10 +109,7 @@ async fn check_slot(
     package: &Value,
     interval: Interval,
 ) -> AppResult<()> {
-    if interval.start <= Utc::now() {
-        return Err(AppError::Conflict("That slot has already started".into()));
-    }
-    ensure_package_window(Some(package), interval.start)?;
+    check_slot_window(package, interval)?;
     availability_check(conn, business, Some(hall), interval, None).await
 }
 

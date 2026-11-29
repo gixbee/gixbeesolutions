@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/rentals_repository.dart';
-import '../../repositories/events_repository.dart' show eventMoney, eventError;
+import '../../repositories/events_repository.dart' show eventMoney, eventError, eventDate;
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 
@@ -72,6 +72,8 @@ class _RentalFulfillmentCardState extends ConsumerState<RentalFulfillmentCard> {
     final p = r['priceBreakdown'] as Map? ?? {};
     final owner = widget.isOwner;
     final status = '${r['status']}';
+    final ownerDue = DateTime.tryParse('${r['ownerConfirmationDueAt'] ?? ''}');
+    final pendingOwner = status == 'PENDING' || status == 'PENDING_OWNER_CONFIRMATION';
     final active = status == 'CONFIRMED' || status == 'ACTIVE' || status == 'RETURN_PENDING';
     final handed = r['ownerHandedOverAt'] != null || r['renterCollectedAt'] != null;
     final returned = r['ownerReturnedAt'] != null && r['renterReturnedAt'] != null;
@@ -83,14 +85,26 @@ class _RentalFulfillmentCardState extends ConsumerState<RentalFulfillmentCard> {
       'REFUND_FAILED' => 'Advance refund needs support review',
       _ => null,
     };
+    final policyRefund = num.tryParse('${p['cancellationRefund'] ?? ''}');
+    final advancePaid = r['paymentStatus'] == 'ADVANCE_PAID';
+    final directPayment =
+        num.tryParse('${r[advancePaid ? 'remainingAmount' : 'totalPrice']}') ?? 0;
     final deposit = num.tryParse('${p['deposit'] ?? 0}') ?? 0;
-    final refund = status == 'CANCELLED' && paid ? num.tryParse('${r['totalPrice']}') ?? 0 : returned && paid ? deposit : 0;
+    final refund = status == 'CANCELLED' && paid ? directPayment : returned && paid ? deposit : 0;
     final inWindow = !(DateTime.tryParse('${r['startTime']}')?.isAfter(DateTime.now()) ?? true) &&
       (DateTime.tryParse('${r['endTime']}')?.isAfter(DateTime.now()) ?? false);
     String state(String key) => r[key] == null ? 'pending' : 'confirmed';
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Divider(height: 24),
       Text('${r['quantity'] ?? 1} unit(s) · ${r['fulfillment'] == 'DELIVERY' ? 'Delivery' : 'Pickup'}'),
+      if (p['cancellationReason'] == 'OWNER_CONFIRMATION_TIMEOUT')
+        const Text('Request expired because the shop did not confirm in time.')
+      else if (p['cancellationReason'] == 'OWNER_REJECTED')
+        const Text('The shop declined this rental request.')
+      else if (pendingOwner && ownerDue != null)
+        Text(ownerDue.isAfter(DateTime.now())
+            ? 'Shop confirmation due by ${eventDate(ownerDue.toIso8601String())}'
+            : 'The shop’s response window has ended.'),
       if ('${r['fulfillmentAddress'] ?? ''}'.isNotEmpty) Text('${r['fulfillmentAddress']}'),
       if (p.isNotEmpty) ...[
         const SizedBox(height: 8),
@@ -99,9 +113,13 @@ class _RentalFulfillmentCardState extends ConsumerState<RentalFulfillmentCard> {
         if (r['advanceAmount'] != null) Text('Advance ${eventMoney(r['advanceAmount'])}'),
         if (advanceRefund != null)
           Text(
-            advanceRefund,
+            p['cancellationReason'] == 'RENTER_CANCELLED'
+                ? '$advanceRefund · ${eventMoney(policyRefund)}'
+                : advanceRefund,
             style: Theme.of(context).textTheme.bodySmall,
           ),
+        if (status == 'CANCELLED' && advancePaid && policyRefund == 0 && advanceRefund == null)
+          const Text('The booking policy does not refund the advance for this cancellation.'),
         Text('${p['depositTerms'] ?? ''}'),
       ],
       if (owner && (status == 'CONFIRMED' || status == 'ACTIVE')) ...[
@@ -141,11 +159,13 @@ class _RentalFulfillmentCardState extends ConsumerState<RentalFulfillmentCard> {
             'Confirm all rented units were returned. Inspect the condition together. Both sides must acknowledge the return.'),
         if (r[owner ? 'ownerPaidAt' : 'renterPaidAt'] == null)
           _button('payment', owner ? 'I received full payment' : 'I paid the full amount',
-            'Confirm only after ${owner ? 'receiving' : 'paying'} ${eventMoney(r['totalPrice'])} directly, including any refundable deposit. This records your acknowledgement; it does not transfer money.'),
+            directPayment == 0 && advancePaid
+                ? 'The advance covered the total. Confirm that no balance is due.'
+                : 'Confirm only after ${owner ? 'receiving' : 'paying'} ${eventMoney(directPayment)} directly. This records your acknowledgement.'),
       ],
       if (refund > 0) ...[
         const SizedBox(height: 8),
-        Text('Refund ${eventMoney(refund)}: sent ${state('ownerRefundedAt')}, received ${state('renterRefundedAt')}'),
+        Text('Direct refund ${eventMoney(refund)} · Sent ${state('ownerRefundedAt')} · Received ${state('renterRefundedAt')}'),
         if (r[owner ? 'ownerRefundedAt' : 'renterRefundedAt'] == null)
           _button('refund', owner ? 'I sent the refund' : 'I received the refund',
             'Confirm only after ${owner ? 'sending' : 'receiving'} ${eventMoney(refund)} directly. This does not transfer money.'),

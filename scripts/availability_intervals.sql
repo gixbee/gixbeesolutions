@@ -35,6 +35,19 @@ CREATE INDEX IF NOT EXISTS event_vendor_calendar_active_range
   ON event_vendor_calendar ("businessId", "startAt", "endAt")
   WHERE "cancelledAt" IS NULL;
 
+CREATE TABLE IF NOT EXISTS event_vendor_calendar_history (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  "entryId" uuid NOT NULL REFERENCES event_vendor_calendar(id) ON DELETE CASCADE,
+  "actorId" uuid REFERENCES users(id) ON DELETE SET NULL,
+  "actorName" text,
+  action text NOT NULL CHECK (action IN ('CREATED','UPDATED','CANCELLED')),
+  previous jsonb,
+  current jsonb NOT NULL,
+  "createdAt" timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS event_vendor_calendar_history_entry
+  ON event_vendor_calendar_history ("entryId",id DESC);
+
 -- Hall day list → one venue-wide block per valid IST day. Skip a day already stored.
 INSERT INTO hall_calendar_blocks (
   id, "businessId", "hallId", "startAt", "endAt", reason, notes, "createdBy"

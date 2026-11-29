@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../repositories/rentals_repository.dart';
 import '../../shared/media/profile_photo.dart';
 import 'rental_images.dart';
@@ -13,6 +14,7 @@ import '../../shared/widgets/gx_text_field.dart';
 import '../../theme.dart';
 import 'my_rentals_screen.dart';
 import 'rental_listing_options.dart';
+import 'rental_specifications.dart';
 
 /// Rental item detail: photo, rates, description, already-booked windows,
 /// and a start/end picker → reserve (owner then confirms; both get pushes).
@@ -162,6 +164,12 @@ class _RentalItemDetailScreenState
     final fmt = DateFormat('EEE, d MMM · h:mm a');
     final photos = rentalImageUrls(_item);
     final booked = (_item?['bookedRanges'] as List? ?? []);
+    final specs = rentalSpecifications(_item?['specifications']);
+    final vendorName = _item?['vendorName'] as String?;
+    final digits = (_item?['vendorPhone'] as String? ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+    final vendorNumber = digits.length == 10 ? '91$digits' : digits;
+    final related = (_item?['moreFromVendor'] as List? ?? const [])
+        .whereType<Map>().toList();
 
     return Scaffold(
       backgroundColor: context.gx.bg,
@@ -274,6 +282,8 @@ class _RentalItemDetailScreenState
                                             fontSize: 21,
                                             fontWeight: FontWeight.w900,
                                             color: context.gx.ink)),
+                                    if (vendorName != null && vendorName.isNotEmpty)
+                                      Text(vendorName, style: Theme.of(context).textTheme.bodySmall),
                                     const SizedBox(height: 6),
                                     Row(
                                       children: [
@@ -313,6 +323,47 @@ class _RentalItemDetailScreenState
                                               height: 1.55,
                                               color: context.gx.ink
                                                   .withValues(alpha: 0.65))),
+                                    ],
+                                    if (specs.isNotEmpty) ...[
+                                      const SizedBox(height: 16),
+                                      Text('Specifications', style: Theme.of(context).textTheme.titleMedium),
+                                      const SizedBox(height: 6),
+                                      for (final spec in specs)
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(vertical: 4),
+                                          child: Row(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Expanded(child: Text(spec.label)),
+                                              Expanded(child: Text(spec.value, textAlign: TextAlign.end)),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                    const SizedBox(height: 14),
+                                    Text('How billing works', style: Theme.of(context).textTheme.titleMedium),
+                                    Text(
+                                      _item!['dailyRate'] != null
+                                          ? 'Rentals under 24 hours are prorated at the hourly rate. From 24 hours, the daily rate is charged per 24-hour block, rounded up.'
+                                          : 'Rental time is prorated at the hourly rate.',
+                                    ),
+                                    if (vendorNumber.length >= 10 && vendorNumber.length <= 15) ...[
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 10,
+                                        children: [
+                                          OutlinedButton.icon(
+                                            onPressed: () => _openContact(Uri(scheme: 'tel', path: '+$vendorNumber')),
+                                            icon: const Icon(Icons.call_outlined),
+                                            label: const Text('Call vendor'),
+                                          ),
+                                          OutlinedButton.icon(
+                                            onPressed: () => _openContact(Uri.https('wa.me', '/$vendorNumber')),
+                                            icon: const Icon(Icons.chat_bubble_outline),
+                                            label: const Text('WhatsApp'),
+                                          ),
+                                        ],
+                                      ),
                                     ],
                                     const SizedBox(height: 10),
                                     Text(
@@ -356,6 +407,20 @@ class _RentalItemDetailScreenState
                                                 color: GixbeeTheme.accentGold),
                                           ),
                                         ),
+                                    ],
+                                    if (related.isNotEmpty) ...[
+                                      const SizedBox(height: 20),
+                                      Text('More from this vendor', style: Theme.of(context).textTheme.titleMedium),
+                                      const SizedBox(height: 8),
+                                      SizedBox(
+                                        height: 88 + MediaQuery.textScalerOf(context).scale(70),
+                                        child: ListView.separated(
+                                          scrollDirection: Axis.horizontal,
+                                          itemCount: related.length,
+                                          separatorBuilder: (_, __) => const SizedBox(width: 10),
+                                          itemBuilder: (context, index) => _vendorRental(related[index]),
+                                        ),
+                                      ),
                                     ],
                                     const SizedBox(height: 20),
                                     Row(children: [
@@ -460,6 +525,60 @@ class _RentalItemDetailScreenState
                         ),
                       ],
                     ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openContact(Uri uri) async {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    if (mounted) {
+      showGxSnack(context, 'Could not open vendor contact', type: GxSnackType.error);
+    }
+  }
+
+  Widget _vendorRental(Map item) {
+    final id = item['id'] as String;
+    final image = resolveProfileImageUrl(item['imageUrl'] as String?);
+    final rate = num.tryParse('${item['hourlyRate']}');
+    const placeholder = Icon(Icons.inventory_2_outlined);
+    return SizedBox(
+      width: 154,
+      child: Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => Navigator.push<void>(
+            context,
+            MaterialPageRoute(builder: (_) => RentalItemDetailScreen(itemId: id)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                height: 72,
+                width: double.infinity,
+                child: image == null
+                    ? const Center(child: placeholder)
+                    : Image.network(image, fit: BoxFit.cover, cacheWidth: 400,
+                        errorBuilder: (_, __, ___) => const Center(child: placeholder)),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${item['name']}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                      if (rate != null) Text('₹${NumberFormat('0.##').format(rate)} / hr'),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -80,6 +80,59 @@ pub fn gateway_configured(state: &AppState) -> bool {
         && crate::config::is_real_secret(state.config.razorpay_key_secret.as_deref())
 }
 
+pub(crate) async fn expire_owner_requests(state: &AppState) -> AppResult<()> {
+    let mut tx = state.db.begin().await?;
+    let expired = sqlx::query(
+        r#"WITH due AS (
+             SELECT id FROM rental_reservations WHERE status IN ('PENDING','PENDING_OWNER_CONFIRMATION')
+               AND "ownerConfirmationDueAt"<=NOW()
+             ORDER BY "ownerConfirmationDueAt",id LIMIT 25 FOR UPDATE SKIP LOCKED
+           )
+           UPDATE rental_reservations r SET status='CANCELLED',"updatedAt"=NOW(),
+             "priceBreakdown"=COALESCE("priceBreakdown",'{}'::jsonb)
+               || jsonb_build_object('cancellationReason','OWNER_CONFIRMATION_TIMEOUT')
+               || CASE WHEN "paymentStatus"='ADVANCE_PAID'
+                    THEN jsonb_build_object('refundStatus','REFUND_REQUIRED')
+                    ELSE '{}'::jsonb END
+           FROM due WHERE r.id=due.id RETURNING r.id,r."renterId",r."paymentStatus""#,
+    ).fetch_all(&mut *tx).await?;
+    for row in expired {
+        let reservation: Uuid = row.get("id");
+        let paid = row.get::<String, _>("paymentStatus") == "ADVANCE_PAID";
+        if paid {
+            // Schedule the refund separately so the deadline job never takes
+            // payment-order locks while holding reservation locks.
+            enqueue_advance_refund(&mut tx, reservation).await?;
+        }
+        crate::outbox::notify(
+            &mut tx, reservation, row.get("renterId"), "Rental request expired",
+            if paid {
+                "The shop did not confirm in time. Your advance refund has been queued."
+            } else {
+                "The shop did not confirm in time. You can make a new request."
+            },
+            json!({"type":"rental_status","reservationId":reservation,"status":"CANCELLED","audience":"renter"}),
+        ).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(super) async fn enqueue_advance_refund(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    reservation: Uuid,
+) -> AppResult<()> {
+    sqlx::query(
+        r#"INSERT INTO outbox_events (id,type,"aggregateId",payload)
+           VALUES ($1,'rental.owner_confirmation_refund',$2,$3)"#,
+    )
+    .bind(Uuid::new_v4())
+    .bind(reservation)
+    .bind(json!({"reservationId": reservation}))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
 #[derive(Deserialize)]
 pub(super) struct OtpBody {
     kind: String,

@@ -56,7 +56,13 @@ pub(super) async fn change(state:&AppState,user:&AuthUser,id:&str,action:&str)->
             let breakdown:Value=r.get("priceBreakdown");
             let deposit=breakdown.get("deposit").and_then(|v|v.as_str().map(str::to_owned).or_else(||Some(v.to_string())))
                 .and_then(|s|s.parse::<Decimal>().ok()).unwrap_or_default();
-            if !paid || !(status=="CANCELLED" || (returned && deposit>Decimal::ZERO)) {
+            let direct_payment = if r.get::<String, _>("paymentStatus") == "ADVANCE_PAID" {
+                r.get::<Decimal, _>("remainingAmount")
+            } else {
+                r.get::<Decimal, _>("totalPrice")
+            };
+            if !paid || !((status=="CANCELLED" && direct_payment>Decimal::ZERO)
+                || (returned && deposit>Decimal::ZERO)) {
                 return Err(AppError::Conflict("No recorded payment is due for refund yet".into()));
             }
             if is_owner {

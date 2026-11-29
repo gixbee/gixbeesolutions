@@ -19,7 +19,15 @@ pub async fn handle(state: &AppState, event_type: &str, payload: &Value) -> Resu
         "payment.refund_required" => crate::payments::process_refund_required(state, payload)
             .await
             .map_err(|error| error.to_string()),
-        "marketplace.notify" => {
+        "rental.owner_confirmation_refund" => crate::payments::queue_rental_advance_refund(state, payload)
+            .await
+            .map_err(|error| error.to_string()),
+        "marketplace.notify" | "hiring.saved_offer_reminder" => {
+            if event_type == "hiring.saved_offer_reminder"
+                && !crate::matching::saved_offers::reminder_is_current(state, payload)
+                    .await.map_err(|error| error.to_string())? {
+                return Ok(());
+            }
             let uid = str_field(payload, "userId")?;
             // An account without a registered device still sees the durable offer/status in the app.
             let token: Option<String> = sqlx::query_scalar(r#"SELECT "fcmToken" FROM users WHERE id=$1"#)

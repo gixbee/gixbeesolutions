@@ -19,6 +19,7 @@ mod engine;
 mod flow;
 mod profiles;
 mod progress;
+pub(crate) mod saved_offers;
 pub use engine::run_scheduler;
 #[cfg(test)]
 pub async fn poll_for_tests(state: &AppState) -> AppResult<()> {
@@ -41,6 +42,7 @@ pub fn routes() -> Router<AppState> {
         .route("/estimate", get(estimate))
         .route("/offers", get(list_offers))
         .route("/offers/{request_id}/respond", post(respond_offer))
+        .route("/offers/{request_id}/saved", post(saved_offers::save).delete(saved_offers::remove))
         .route("/requests", get(list_requests).post(create_request))
         .route("/requests/{id}", get(get_request))
         .route("/requests/{id}/close", post(close_request))
@@ -307,7 +309,7 @@ async fn estimate(
 async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(r#"SELECT hi.id, hi."requestId", hi.response::text AS response, hi.decision::text AS decision, hi."notifiedAt",
-        hi.progress, hr."employerId", hr."jobType", hr.description, hr.location, hr."salaryOffered", hr."salaryMin", hr."salaryMax", hr."salaryNegotiable", hr."salaryPeriod",
+        hi.progress, hi."savedOfferUntil", hr."employerId", hr."jobType", hr.description, hr.location, hr."salaryOffered", hr."salaryMin", hr."salaryMax", hr."salaryNegotiable", hr."salaryPeriod",
         hr."employmentType"::text AS "employmentType", hr.skills, b.name AS "businessName",
         (hr.status::text = 'COLLECTING' AND hr."deadlineAt" > NOW() AND hi.response::text = 'PENDING') AS open
         FROM hiring_interests hi JOIN hiring_requests hr ON hr.id = hi."requestId"
@@ -343,6 +345,9 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
         "salaryPeriod": r.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
         "employmentType": r.get::<Option<String>, _>("employmentType"),
         "skills": crate::common::pg::string_list(r, "skills"), "open": r.get::<bool, _>("open"),
+        "savedUntil": if r.get::<bool, _>("open") {
+            crate::common::pg::date_json(r, "savedOfferUntil")
+        } else { Value::Null },
         "boardInvite": false,
     })}).collect();
     let board = sqlx::query(

@@ -20,6 +20,7 @@ mod listing;
 mod policy;
 mod fulfillment;
 mod booking;
+pub(crate) use booking::expire_owner_requests;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -400,6 +401,7 @@ async fn get_item(State(state): State<AppState>, Path(id): Path<String>) -> AppR
         r#"SELECT {RENTAL_RESERVATION_COLS} FROM rental_reservations WHERE "itemId" = $1
            AND status::text IN ('TEMP_HOLD','PAYMENT_PENDING','PENDING','PENDING_OWNER_CONFIRMATION','CONFIRMED','ACTIVE','RETURN_PENDING')
            AND (status::text NOT IN ('TEMP_HOLD','PAYMENT_PENDING') OR "holdExpiresAt" IS NULL OR "holdExpiresAt" > NOW())
+           AND (status NOT IN ('PENDING','PENDING_OWNER_CONFIRMATION') OR "ownerConfirmationDueAt" IS NULL OR "ownerConfirmationDueAt">NOW())
            ORDER BY "startTime" ASC LIMIT 200"#
     ))
     .bind(rid)
@@ -407,6 +409,30 @@ async fn get_item(State(state): State<AppState>, Path(id): Path<String>) -> AppR
     .await?;
 
     let mut item = item_json(&row);
+    if let Some(business) = row.get::<Option<Uuid>, _>("businessId") {
+        let vendor: Option<Value> = sqlx::query_scalar(
+            r#"SELECT jsonb_build_object('name', b.name, 'phone', b.phone, 'items', COALESCE((
+                 SELECT jsonb_agg(a.card ORDER BY a.same_category DESC, a.added DESC, a.id)
+                 FROM (
+                   SELECT jsonb_build_object('id',i.id,'name',i.name,'imageUrl',i."imageUrl",
+                              'hourlyRate',i."hourlyRate",'dailyRate',i."dailyRate") AS card,
+                          i.category=$3 AS same_category,i."createdAt" AS added,i.id
+                   FROM rental_items i
+                   WHERE i."businessId"=b.id AND i.id<>$2 AND i."isAvailable"
+                     AND (i."availableUntil" IS NULL
+                          OR i."availableUntil">=(NOW() AT TIME ZONE 'Asia/Kolkata')::date)
+                   ORDER BY same_category DESC,added DESC,i.id LIMIT 6
+                 ) a
+               ),'[]'::jsonb))
+               FROM businesses b WHERE b.id=$1 AND b.type='RENTAL' AND b.status='VERIFIED'"#,
+        ).bind(business).bind(rid).bind(row.get::<String, _>("category"))
+            .fetch_optional(&state.db).await?;
+        if let Some(vendor) = vendor {
+            item["vendorName"] = vendor["name"].clone();
+            item["vendorPhone"] = vendor["phone"].clone();
+            item["moreFromVendor"] = vendor["items"].clone();
+        }
+    }
     if let Some(obj) = item.as_object_mut() {
         obj.insert(
             "bookedRanges".into(),
@@ -447,8 +473,8 @@ async fn create_item(
         r#"INSERT INTO rental_items (id, "ownerId", name, description, "imageUrl", "imageUrls", "hourlyRate", "dailyRate", "minHoursToRent", "isAvailable",
           "businessId",quantity,"pickupAddress","deliveryAvailable","deliveryFee","depositPerUnit","pickupLat","pickupLng","advanceAmount",
           "advancePercent","pickupInstructions","lateFeePerHour",condition,category,"cancellationPolicy","availableFrom","availableUntil",
-          "availableWeekdays","slotStartMinute","slotEndMinute")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)"#,
+          "availableWeekdays","slotStartMinute","slotEndMinute",specifications)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)"#,
     )
     .bind(id)
     .bind(uid)
@@ -466,6 +492,7 @@ async fn create_item(
     .bind(&input.condition).bind(&input.category).bind(&input.cancellation_policy)
     .bind(input.available_from).bind(input.available_until).bind(&input.available_weekdays)
     .bind(input.slot_start_minute).bind(input.slot_end_minute)
+    .bind(json!(input.specifications))
     .execute(&mut *tx)
     .await?;
     fill_business_city_from_pin(&mut tx, input.business_id, pickup_lat, pickup_lng).await?;
@@ -527,7 +554,8 @@ async fn update_item(
         validate_business(&mut tx,input.business_id,uid).await?;
     }
     if input.quantity<row.get::<i32,_>("quantity") {
-        let booked:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM rental_reservations WHERE "itemId"=$1 AND status::text IN ('TEMP_HOLD','PAYMENT_PENDING','PENDING','PENDING_OWNER_CONFIRMATION','CONFIRMED','ACTIVE','RETURN_PENDING') AND (status::text NOT IN ('TEMP_HOLD','PAYMENT_PENDING') OR "holdExpiresAt" IS NULL OR "holdExpiresAt" > NOW()))"#)
+        let booked:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM rental_reservations WHERE "itemId"=$1 AND status::text IN ('TEMP_HOLD','PAYMENT_PENDING','PENDING','PENDING_OWNER_CONFIRMATION','CONFIRMED','ACTIVE','RETURN_PENDING') AND (status::text NOT IN ('TEMP_HOLD','PAYMENT_PENDING') OR "holdExpiresAt" IS NULL OR "holdExpiresAt" > NOW())
+          AND (status NOT IN ('PENDING','PENDING_OWNER_CONFIRMATION') OR "ownerConfirmationDueAt" IS NULL OR "ownerConfirmationDueAt">NOW()))"#)
             .bind(item_id).fetch_one(&mut *tx).await?;
         if booked {return Err(AppError::Conflict("Resolve confirmed and active rentals before reducing inventory".into()));}
     }
@@ -537,7 +565,7 @@ async fn update_item(
         quantity=$11,"pickupAddress"=$12,"deliveryAvailable"=$13,"deliveryFee"=$14,"depositPerUnit"=$15,
         "pickupLat"=$16,"pickupLng"=$17,"advanceAmount"=$18,"advancePercent"=$19,"pickupInstructions"=$20,
         "lateFeePerHour"=$21,condition=$22,category=$23,"cancellationPolicy"=$24,"availableFrom"=$25,
-        "availableUntil"=$26,"availableWeekdays"=$27,"slotStartMinute"=$28,"slotEndMinute"=$29 WHERE id=$9"#,
+        "availableUntil"=$26,"availableWeekdays"=$27,"slotStartMinute"=$28,"slotEndMinute"=$29,specifications=$30 WHERE id=$9"#,
     )
     .bind(&input.name)
     .bind(&input.description)
@@ -555,6 +583,7 @@ async fn update_item(
     .bind(&input.condition).bind(&input.category).bind(&input.cancellation_policy)
     .bind(input.available_from).bind(input.available_until).bind(&input.available_weekdays)
     .bind(input.slot_start_minute).bind(input.slot_end_minute)
+    .bind(json!(input.specifications))
     .execute(&mut *tx)
     .await?;
     fill_business_city_from_pin(&mut tx, input.business_id, pickup_lat, pickup_lng).await?;
@@ -838,12 +867,34 @@ async fn update_reservation_status(
     .bind(rid)
     .fetch_one(&mut *tx)
     .await?;
+    let prior_status: String = reservation.get("status");
+    let owner = item.get::<Uuid, _>("ownerId") == uid;
+    let renter = reservation.get::<Uuid, _>("renterId") == uid;
+    if owner && status == "REJECTED" && prior_status == "REJECTED"
+        && reservation.get::<Value, _>("priceBreakdown")["cancellationReason"] == "OWNER_REJECTED"
+    {
+        tx.commit().await?;
+        return Ok(Json(reservation_json_view(&reservation, Some(ReservationView::Owner))));
+    }
+    if renter && status == "CANCELLED" && prior_status == "CANCELLED"
+        && reservation.get::<Value, _>("priceBreakdown").get("cancellationRefund").is_some()
+    {
+        tx.commit().await?;
+        return Ok(Json(reservation_json_view(&reservation, Some(ReservationView::Renter))));
+    }
     policy::transition(
-        &reservation.get::<String, _>("status"),
+        &prior_status,
         status,
-        item.get::<Uuid, _>("ownerId") == uid,
-        reservation.get::<Uuid, _>("renterId") == uid,
+        owner,
+        renter,
     )?;
+    if matches!(prior_status.as_str(), "PENDING" | "PENDING_OWNER_CONFIRMATION")
+        && reservation.get::<Option<chrono::DateTime<chrono::Utc>>, _>("ownerConfirmationDueAt")
+            .is_some_and(|due| due <= chrono::Utc::now()) {
+        return Err(AppError::Conflict("The owner's response window has ended".into()));
+    }
+    let refund_on_rejection = status == "REJECTED"
+        && reservation.get::<String, _>("paymentStatus") == "ADVANCE_PAID";
     if status == "CONFIRMED" {
         validate_business(&mut tx,item.get("businessId"),item.get("ownerId")).await?;
         if !item.get::<bool, _>("isAvailable") {
@@ -863,14 +914,14 @@ async fn update_reservation_status(
         return Err(AppError::Conflict("Handover has begun. Record the return to close this rental".into()));
     }
     if status == "CONFIRMED" {
-        sqlx::query(
+        let changed = sqlx::query(
             r#"UPDATE rental_reservations
                SET status = $1::rental_reservations_status_enum,
                    "handoverOtp" = $3,
                    "returnOtp" = $4,
                    "holdExpiresAt" = NULL,
                    "updatedAt" = NOW()
-               WHERE id = $2"#,
+               WHERE id = $2 AND ("ownerConfirmationDueAt" IS NULL OR "ownerConfirmationDueAt">clock_timestamp())"#,
         )
         .bind(status)
         .bind(rid)
@@ -878,10 +929,30 @@ async fn update_reservation_status(
         .bind(booking::otp())
         .execute(&mut *tx)
         .await?;
+        if changed.rows_affected() == 0 {
+            return Err(AppError::Conflict("The owner's response window has ended".into()));
+        }
+    } else if status == "REJECTED" {
+        let changed = sqlx::query(
+            r#"UPDATE rental_reservations SET status='REJECTED',"updatedAt"=NOW(),
+                 "priceBreakdown"=COALESCE("priceBreakdown",'{}'::jsonb)
+                   || jsonb_build_object('cancellationReason','OWNER_REJECTED')
+                   || CASE WHEN $2 THEN jsonb_build_object('refundStatus','REFUND_REQUIRED')
+                           ELSE '{}'::jsonb END
+               WHERE id=$1 AND status IN ('PENDING','PENDING_OWNER_CONFIRMATION')
+                 AND ("ownerConfirmationDueAt" IS NULL OR "ownerConfirmationDueAt">clock_timestamp())"#,
+        ).bind(rid).bind(refund_on_rejection).execute(&mut *tx).await?;
+        if changed.rows_affected() == 0 {
+            return Err(AppError::Conflict("The owner's response window has ended".into()));
+        }
+        if refund_on_rejection {
+            booking::enqueue_advance_refund(&mut tx, rid).await?;
+        }
     } else if status == "CANCELLED" {
-        let policy = item
-            .try_get::<String, _>("cancellationPolicy")
-            .unwrap_or_else(|_| "FLEXIBLE".into());
+        let mut breakdown = reservation.get::<Value, _>("priceBreakdown");
+        let policy = breakdown["cancellationPolicy"].as_str().map(str::to_owned)
+            .or_else(|| item.try_get::<String, _>("cancellationPolicy").ok())
+            .unwrap_or_else(|| "FLEXIBLE".into());
         let start = reservation
             .get::<chrono::NaiveDateTime, _>("startTime")
             .and_utc();
@@ -890,15 +961,20 @@ async fn update_reservation_status(
             .unwrap_or(rust_decimal::Decimal::ZERO);
         let refund = policy::cancel_refund(
             &policy,
-            &reservation.get::<String, _>("status"),
+            &prior_status,
             start,
             chrono::Utc::now(),
             advance,
         );
-        let mut breakdown = reservation.get::<Value, _>("priceBreakdown");
+        let automatic_refund = refund > rust_decimal::Decimal::ZERO
+            && reservation.get::<String, _>("paymentStatus") == "ADVANCE_PAID";
         if let Some(obj) = breakdown.as_object_mut() {
             obj.insert("cancellationRefund".into(), json!(refund));
             obj.insert("cancellationPolicy".into(), json!(policy));
+            if automatic_refund {
+                obj.insert("cancellationReason".into(), json!("RENTER_CANCELLED"));
+                obj.insert("refundStatus".into(), json!("REFUND_REQUIRED"));
+            }
         }
         sqlx::query(
             r#"UPDATE rental_reservations
@@ -912,6 +988,9 @@ async fn update_reservation_status(
         .bind(breakdown)
         .execute(&mut *tx)
         .await?;
+        if automatic_refund {
+            booking::enqueue_advance_refund(&mut tx, rid).await?;
+        }
     } else {
         sqlx::query(r#"UPDATE rental_reservations SET status = $1::rental_reservations_status_enum, "updatedAt" = NOW() WHERE id = $2"#)
             .bind(status)
@@ -930,12 +1009,17 @@ async fn update_reservation_status(
     } else {
         reservation.get("renterId")
     };
+    let message = match status {
+        "REJECTED" if refund_on_rejection => "The shop declined your rental request. Your advance refund has been queued.".to_string(),
+        "REJECTED" => "The shop declined your rental request.".to_string(),
+        _ => format!("Your rental is now {}.", status.to_lowercase()),
+    };
     crate::outbox::notify(
         &mut tx,
         rid,
         recipient,
         "Rental status update",
-        &format!("Your rental is now {}.", status.to_lowercase()),
+        &message,
         json!({"type":"rental_status","reservationId":rid,"status":status,"audience":if status=="CANCELLED" {"owner"} else {"renter"}}),
     )
     .await?;
@@ -966,6 +1050,7 @@ async fn ensure_available(
         FROM rental_reservations WHERE "itemId"=$1
           AND ($4::uuid IS NULL OR id <> $4)
           AND status::text IN ('TEMP_HOLD','PAYMENT_PENDING','PENDING','PENDING_OWNER_CONFIRMATION','CONFIRMED','ACTIVE')
+          AND (status NOT IN ('PENDING','PENDING_OWNER_CONFIRMATION') OR "ownerConfirmationDueAt" IS NULL OR "ownerConfirmationDueAt">NOW())
           AND (status::text NOT IN ('TEMP_HOLD','PAYMENT_PENDING') OR "holdExpiresAt" IS NULL OR "holdExpiresAt" > NOW())
           AND ("ownerReturnedAt" IS NULL OR "renterReturnedAt" IS NULL)),
         points AS (SELECT $2::timestamp AS t UNION SELECT start FROM booked WHERE start>$2 AND start<$3)
@@ -1005,6 +1090,7 @@ fn item_json(row: &sqlx::postgres::PgRow) -> Value {
         "pickupLng": row.try_get::<Option<f64>, _>("pickupLng").ok().flatten(),
         "name": row.get::<String, _>("name"),
         "description": row.get::<Option<String>, _>("description"),
+        "specifications": row.try_get::<Value, _>("specifications").unwrap_or_else(|_| json!([])),
         "imageUrl": row.get::<Option<String>, _>("imageUrl"),
         "imageUrls": row.try_get::<Value, _>("imageUrls").ok().unwrap_or_else(|| json!([])),
         "hourlyRate": row.get::<rust_decimal::Decimal, _>("hourlyRate"),
@@ -1047,6 +1133,7 @@ pub(super) fn reservation_json_view(row: &sqlx::postgres::PgRow, view: Option<Re
         "ownerRefundedAt":crate::common::pg::date_json(row,"ownerRefundedAt"),"renterRefundedAt":crate::common::pg::date_json(row,"renterRefundedAt"),
         "paymentStatus": row.try_get::<String,_>("paymentStatus").ok().or_else(|| row.try_get::<Option<String>,_>("paymentStatus").ok().flatten()),
         "holdExpiresAt": crate::common::pg::date_json(row,"holdExpiresAt"),
+        "ownerConfirmationDueAt": crate::common::pg::date_json(row,"ownerConfirmationDueAt"),
         "advanceAmount": row.try_get::<rust_decimal::Decimal,_>("advanceAmount").ok(),
         "remainingAmount": row.try_get::<rust_decimal::Decimal,_>("remainingAmount").ok(),
         "lateFee": row.try_get::<rust_decimal::Decimal,_>("lateFee").ok(),

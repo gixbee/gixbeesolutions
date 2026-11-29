@@ -12,6 +12,8 @@ import '../../shared/widgets/gx_city_field.dart';
 import 'event_plans_screen.dart';
 import 'hall_customer_flow_screen.dart';
 import 'hall_customer_model.dart';
+import 'hall_bookmark.dart';
+import 'saved_halls_screen.dart';
 
 class HallCustomerSearchScreen extends ConsumerStatefulWidget {
   const HallCustomerSearchScreen({
@@ -87,7 +89,11 @@ class _HallCustomerSearchScreenState
       return;
     }
     setState((){
-      _results=ref.read(eventsRepositoryProvider).discover('HALL',_cityId!);
+      _results = ref.read(eventsRepositoryProvider).discover(
+        'HALL',
+        _cityId!,
+        day: DateFormat('yyyy-MM-dd', 'en').format(_day),
+      );
       _searched=true;
     });
   }
@@ -95,7 +101,20 @@ class _HallCustomerSearchScreenState
   @override
   Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text(_searched?'Available Halls':'Find Halls'),
-      actions:[TextButton(onPressed:()=>Navigator.push(context,
+      actions:[
+        IconButton(
+          tooltip: 'Saved halls',
+          icon: const Icon(Icons.favorite_border),
+          onPressed: () => Navigator.push<void>(
+            context, MaterialPageRoute(builder: (_) => SavedHallsScreen(
+              eventType: _event,
+              date: _day,
+              guests: (int.tryParse(_guests.text.trim()) ?? widget.guests).clamp(1, 100000),
+              acPreference: _ac,
+            )),
+          ),
+        ),
+        TextButton(onPressed:()=>Navigator.push(context,
         MaterialPageRoute<void>(builder:(_)=>
           const EventPlansScreen(interestService:'HALL'))),
         child:const Text('My Events'))]),
@@ -186,7 +205,7 @@ class _HallCustomerSearchScreenState
     Padding(padding:const EdgeInsets.all(12),child:Column(
       crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[
-          Expanded(child:Text('Halls · $_event',
+          Expanded(child:Text('Halls · $_event · ${DateFormat('d MMM').format(_day)}',
             style:const TextStyle(fontSize:19,color:_navy,
               fontWeight:FontWeight.w900))),
           TextButton(onPressed:()=>setState(()=>_searched=false),
@@ -277,7 +296,7 @@ class _HallCustomerSearchScreenState
                             style:const TextStyle(color:_green,
                               fontWeight:FontWeight.w900)),
                         ])),
-                      const Icon(Icons.chevron_right),
+                      HallBookmarkButton(hallId: hall['hallId'] as String),
                     ]),
                     const SizedBox(height:10),
                     Align(alignment:Alignment.centerLeft,
