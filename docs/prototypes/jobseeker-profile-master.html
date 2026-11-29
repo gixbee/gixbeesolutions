@@ -252,7 +252,7 @@
   #s1 .top .back{display:block}
   #s1 .top h1{font-size:17px}
   /* —— Ecosystem hub —— */
-  #sLogin,#sOnboard,#sSeeker,#sSettings{background:#fff}
+  #sLogin,#sOnboard,#sEco,#sSeeker,#sSettings{background:#fff}
   .eco-scroll{padding:8px 16px 24px}
   .eco-brand{margin:0 0 4px;font-size:22px;font-weight:900;color:var(--navy);letter-spacing:-.02em}
   .eco-tag{margin:0 0 18px;font-size:13px;color:var(--mut);line-height:1.45}
@@ -296,7 +296,7 @@
       <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
       <div class="pad" style="padding-top:12px">
         <h2 class="login-hero">Sign in</h2>
-        <p class="sub">Sign in to use <strong>Find a Job</strong> on Gixbee.</p>
+        <p class="sub">OTP on your mobile — same login for Hall, Hire, Find a Job, and more.</p>
         <div class="fld">
           <label class="req" for="loginPhone">Mobile number</label>
           <input type="tel" id="loginPhone" inputmode="numeric" placeholder="e.g. 9876543210" maxlength="10" autocomplete="tel">
@@ -328,7 +328,22 @@
           <span>I accept Gixbee <strong>Terms &amp; Conditions</strong> and <strong>Privacy Policy</strong>.</span>
         </label>
       </div>
-      <div class="cta"><button type="button" class="btn" id="onboardSubmit">Continue to Find a Job</button></div>
+      <div class="cta"><button type="button" class="btn" id="onboardSubmit">Go to home</button></div>
+    </section>
+
+    <section class="scr" id="sEco">
+      <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
+      <div class="eco-scroll pad">
+        <p class="eco-brand" id="ecoWelcome">Welcome</p>
+        <p class="eco-tag">One login for hall booking, hiring staff, finding work, and more.</p>
+        <div class="eco-grid">
+          <button type="button" class="eco-tile" id="ecoFindJob"><span class="ico" aria-hidden="true">💼</span><b>Find a Job</b><span>Career profiles &amp; job alerts</span></button>
+          <button type="button" class="eco-tile" id="ecoHall"><span class="ico" aria-hidden="true">🏛</span><b>Hall</b><span>Book halls &amp; venues</span></button>
+          <button type="button" class="eco-tile" id="ecoHire"><span class="ico" aria-hidden="true">👥</span><b>Hire staff</b><span>Post jobs &amp; match candidates</span></button>
+          <button type="button" class="eco-tile" id="ecoMore"><span class="ico" aria-hidden="true">✦</span><b>More</b><span>Other Gixbee businesses</span></button>
+        </div>
+        <p class="eco-foot"><strong>Find a Job</strong> uses this signed-in account only — same person as login. Guests cannot create profiles or apply.</p>
+      </div>
     </section>
 
     <section class="scr" id="sSeeker">
@@ -372,6 +387,7 @@
     <section class="scr" id="sHome">
       <div class="home-shell">
         <div class="home-scroll" style="padding-top:14px">
+          <button type="button" class="hub-link" id="homeToEco">← Gixbee home</button>
           <p id="homeAccountNote" class="hint" style="margin:0 0 12px;line-height:1.45"></p>
           <div id="homeSeekerBanner" class="seeker-banner" hidden>
             Complete <strong>job matching details</strong> (gender &amp; date of birth) to turn on matching and get alerts.
@@ -438,6 +454,7 @@
           <p class="hint" id="settingsAgeHint"></p>
         </div>
         <button type="button" class="btn" id="settingsSave">Save</button>
+        <button type="button" class="btn ghost" id="settingsToEco">Back to Gixbee home</button>
         <div class="policy-warn" style="margin-top:16px">
           <strong>Trust &amp; safety.</strong> False qualification, experience, or identity data may cause employers to blacklist you. Gixbee may block your account from jobs after verification.
         </div>
@@ -4734,7 +4751,13 @@ function routeAfterAuth() {
     show('sOnboard');
     return;
   }
-  enterFindAJob();
+  renderEcoWelcome();
+  show('sEco');
+}
+function renderEcoWelcome() {
+  const s = loadSession();
+  const eco = el('ecoWelcome');
+  if (eco) eco.textContent = s?.name ? `Hi, ${s.name}` : 'Welcome';
 }
 function requireAppReady(message) {
   if (!isLoggedIn()) {
@@ -4867,13 +4890,11 @@ function collectSeekerForm({ genderRootId, dobId, consentId, integrityId, requir
 }
 function enterFindAJob() {
   if (!requireAppReady('Sign in to use Find a Job.')) return;
-  if (!isJobSeekerComplete()) {
-    renderSeekerSetupUI();
-    show('sSeeker');
-    return;
-  }
   renderHome();
   show('sHome');
+  if (!isJobSeekerComplete()) {
+    toast('Add gender & date of birth when you want matching or apply (Find a Job only).');
+  }
 }
 function renderAlerts() {
   const root = el('alertsList');
@@ -5989,8 +6010,9 @@ el('onboardSubmit')?.addEventListener('click', () => {
     email: email || null,
     termsAcceptedAt: new Date().toISOString(),
   });
-  enterFindAJob();
-  toast('Welcome to Find a Job.');
+  renderEcoWelcome();
+  show('sEco');
+  toast('Welcome to Gixbee.');
 });
 el('settingsSaveAccount')?.addEventListener('click', () => {
   const name = (el('settingsName')?.value || '').trim();
@@ -6004,8 +6026,16 @@ el('settingsSaveAccount')?.addEventListener('click', () => {
     name,
     email: (el('settingsEmail')?.value || '').trim() || null,
   });
+  renderEcoWelcome();
   toast('Account updated.');
 });
+el('ecoFindJob')?.addEventListener('click', enterFindAJob);
+el('ecoHall')?.addEventListener('click', () => {
+  if (!requireAppReady()) return;
+  toast('Hall booking — separate app (demo). No job age/DOB needed.');
+});
+el('ecoHire')?.addEventListener('click', () => toast('Hire staff — open employer hire flow (demo).'));
+el('ecoMore')?.addEventListener('click', () => toast('More Gixbee businesses — coming soon.'));
 el('seekerBack')?.addEventListener('click', () => {
   renderHome();
   show('sHome');
@@ -6037,6 +6067,7 @@ el('seekerSave')?.addEventListener('click', () => {
   show('sHome');
   toast('Job matching details saved.');
 });
+el('homeToEco')?.addEventListener('click', () => show('sEco'));
 el('homeSeekerCta')?.addEventListener('click', () => {
   renderSeekerSetupUI();
   show('sSeeker');
@@ -6062,6 +6093,7 @@ el('settingsSave')?.addEventListener('click', () => {
   show('sHome');
   toast('Job matching details updated.');
 });
+el('settingsToEco')?.addEventListener('click', () => show('sEco'));
 el('homeUpgradePro')?.addEventListener('click', () => toast('Pro — ₹99/month, up to 3 profiles (demo only).'));
 el('homeUpgradeProPlus')?.addEventListener('click', () => toast('Pro Plus — ₹199/month, up to 8 profiles (demo only).'));
 el('navAlerts')?.addEventListener('click', () => {
@@ -6193,7 +6225,8 @@ function boot() {
       );
     }
     if (isLoggedIn() && isOnboarded()) {
-      enterFindAJob();
+      renderEcoWelcome();
+      show('sEco');
     } else if (isLoggedIn()) {
       routeAfterAuth();
     } else {
