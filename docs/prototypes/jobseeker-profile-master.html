@@ -260,6 +260,8 @@
   .home-bottom .badge{position:absolute;top:0;right:10px;min-width:16px;height:16px;border-radius:99px;background:#DC2626;color:#fff;font-size:9px;font-weight:900;display:grid;place-items:center;padding:0 4px}
   .job-tab-bar{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:430px;z-index:250;box-sizing:border-box}
   .job-tab-bar[hidden]{display:none!important}
+  .demo-clear-btn{position:absolute;right:12px;bottom:76px;z-index:280;border:1px solid #E5E7EB;background:rgba(255,255,255,.96);color:#6B7280;font-size:10px;font-weight:800;padding:6px 11px;border-radius:99px;cursor:pointer;font:inherit;box-shadow:0 2px 10px rgba(15,23,42,.1)}
+  .demo-clear-btn:hover{color:#DC2626;border-color:#FECACA;background:#FEF2F2}
   #sHome .home-scroll{padding-bottom:76px}
   #sAlerts.scr.on,#sMyDetails.scr.on,#sProfileAccount.scr.on,#sStatus.scr.on{padding-bottom:76px}
   #sProfileAccount.scr.on .profile-account-pad{padding:14px 16px 8px}
@@ -689,6 +691,7 @@
       <button type="button" id="navAlerts">🔔<br/>Alerts <span class="badge" id="navAlertsBadge" hidden>0</span></button>
       <button type="button" id="navStatus">📊<br/>Status</button>
     </nav>
+    <button type="button" class="demo-clear-btn" id="demoClearData" title="Clear login, profiles, alerts, and status">Clear</button>
     <div class="toast" id="toast"></div>
   </div>
 </div>
@@ -4402,6 +4405,29 @@ function applicationCompany(app) {
   return alertCatalogEntry(app.alertId)?.company || '—';
 }
 let alertsTickTimer = null;
+const DEMO_STORAGE_KEYS = [
+  SESSION_KEY,
+  SEEKER_ACCOUNT_KEY,
+  STORAGE_KEY,
+  ALERTS_KEY,
+  ALERT_GONE_KEY,
+  APPLICATIONS_KEY,
+];
+function clearDemoData() {
+  const ok = window.confirm(
+    'Clear all Find a Job demo data on this device?\n\nLogin, profiles, job matching, alerts, and status will be removed.',
+  );
+  if (!ok) return;
+  DEMO_STORAGE_KEYS.forEach((k) => localStorage.removeItem(k));
+  state.pendingFindJob = false;
+  state.editId = null;
+  state.editFromHome = false;
+  stopAlertsTicker();
+  updateAlertsBadge();
+  renderEcoWelcome();
+  show('sEco');
+  toast('Demo data cleared.');
+}
 const DEMO_OTP = '1234';
 const DEMO_DISPLAY_NAME = 'Nithin';
 const SEEKER_BUILD = '2026-11-29-seeker-eco-v3';
@@ -6517,6 +6543,7 @@ el('seekerSave')?.addEventListener('click', () => {
   toast('Job matching details saved.');
 });
 el('homeToEco')?.addEventListener('click', () => show('sEco'));
+el('demoClearData')?.addEventListener('click', clearDemoData);
 el('homeSeekerCta')?.addEventListener('click', () => {
   renderSeekerSetupUI();
   show('sSeeker');
