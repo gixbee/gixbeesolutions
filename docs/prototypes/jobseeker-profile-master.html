@@ -254,12 +254,13 @@
   .job-tab-bar{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:430px;z-index:250;box-sizing:border-box}
   .job-tab-bar[hidden]{display:none!important}
   #sHome .home-scroll{padding-bottom:76px}
-  #sAlerts.scr.on,#sMyDetails.scr.on{padding-bottom:76px}
+  #sAlerts.scr.on,#sMyDetails.scr.on,#sProfileAccount.scr.on{padding-bottom:76px}
+  #sProfileAccount.scr.on .profile-account-pad{padding:14px 16px 8px}
   #s1 .top{display:flex}
   #s1 .top .back{display:block}
   #s1 .top h1{font-size:17px}
   /* —— Ecosystem hub —— */
-  #sLogin,#sOnboard,#sEco,#sSeeker,#sMyDetails{background:#fff}
+  #sLogin,#sOnboard,#sEco,#sSeeker,#sMyDetails,#sProfileAccount{background:#fff}
   .eco-scroll{padding:8px 16px 24px}
   .eco-brand{margin:0 0 4px;font-size:22px;font-weight:900;color:var(--navy);letter-spacing:-.02em}
   .eco-tag{margin:0 0 18px;font-size:13px;color:var(--mut);line-height:1.45}
@@ -389,18 +390,24 @@
       </div>
     </section>
 
+    <section class="scr" id="sProfileAccount">
+      <div class="top"><h1 style="font-size:18px">Profiles</h1></div>
+      <div class="profile-account-pad">
+        <div class="home-details-card sum" style="margin-bottom:0">
+          <div class="home-details-hd">
+            <b>My details</b>
+            <button type="button" class="see" id="profileAccountEdit">Edit</button>
+          </div>
+          <p class="hint" style="margin:0 0 8px;font-size:11px;line-height:1.4">Your account and job-matching info — same for every career profile.</p>
+          <div id="profileAccountSummary"></div>
+        </div>
+      </div>
+    </section>
+
     <section class="scr" id="sHome">
       <div class="home-shell">
         <div class="home-scroll" style="padding-top:14px">
           <button type="button" class="hub-link" id="homeToEco">← Gixbee home</button>
-          <div class="home-details-card sum" id="homeMyDetailsCard">
-            <div class="home-details-hd">
-              <b>My details</b>
-              <button type="button" class="see" id="homeMyDetailsEdit">Edit</button>
-            </div>
-            <p class="hint" style="margin:0 0 8px;font-size:11px;line-height:1.4">Your account and job-matching info — same for every career profile.</p>
-            <div id="homeMyDetailsSummary"></div>
-          </div>
           <div id="homeSeekerBanner" class="seeker-banner" hidden>
             Complete <strong>job matching details</strong> (gender &amp; date of birth) to turn on matching and get alerts.
             <button type="button" id="homeSeekerCta">Complete now</button>
@@ -4899,12 +4906,17 @@ function myDetailsSummaryRows() {
     ['Age', age > 0 ? `${age} years` : '—'],
   ];
 }
-function renderHomeMyDetails() {
-  const root = el('homeMyDetailsSummary');
+function renderProfileAccountView() {
+  const root = el('profileAccountSummary');
   if (!root) return;
   root.innerHTML = myDetailsSummaryRows()
     .map(([k, v]) => `<div class="line"><span>${k}</span><b>${escapeHtml(String(v))}</b></div>`)
     .join('');
+}
+function openProfileAccountTab() {
+  if (!requireAppReady()) return;
+  renderProfileAccountView();
+  show('sProfileAccount');
 }
 function openMyDetailsEdit() {
   if (!requireAppReady()) return;
@@ -5077,7 +5089,6 @@ function renderHome() {
   if (used) used.textContent = list.length + ' of ' + FREE_PROFILE_LIMIT + ' free used';
   const banner = el('homeSeekerBanner');
   if (banner) banner.hidden = isJobSeekerComplete() || list.length === 0;
-  renderHomeMyDetails();
   const root = el('homeProfileList');
   if (!root) return;
   const slots = [];
@@ -5113,8 +5124,9 @@ const JOB_MODULE_SCREENS = new Set([
   's6',
   's7',
   'sMyDetails',
+  'sProfileAccount',
 ]);
-const JOB_TAB_BAR_SCREENS = new Set(['sHome', 'sAlerts', 'sMyDetails']);
+const JOB_TAB_BAR_SCREENS = new Set(['sHome', 'sAlerts', 'sMyDetails', 'sProfileAccount']);
 function syncJobTabBar(screenId) {
   const bar = el('jobTabBar');
   if (!bar) return;
@@ -5123,7 +5135,7 @@ function syncJobTabBar(screenId) {
   if (!visible) return;
   bar.querySelectorAll('button').forEach((b) => b.classList.remove('on'));
   if (screenId === 'sAlerts') el('navAlerts')?.classList.add('on');
-  else el('navProfiles')?.classList.add('on');
+  else if (screenId === 'sProfileAccount' || screenId === 'sMyDetails') el('navProfiles')?.classList.add('on');
 }
 function show(id) {
   if (JOB_MODULE_SCREENS.has(id)) {
@@ -6129,14 +6141,11 @@ el('homeSeekerCta')?.addEventListener('click', () => {
   show('sSeeker');
 });
 el('myDetailsBack')?.addEventListener('click', () => {
-  renderHome();
-  show('sHome');
+  renderProfileAccountView();
+  show('sProfileAccount');
 });
-el('homeMyDetailsEdit')?.addEventListener('click', openMyDetailsEdit);
-el('navProfiles')?.addEventListener('click', () => {
-  renderHome();
-  show('sHome');
-});
+el('profileAccountEdit')?.addEventListener('click', openMyDetailsEdit);
+el('navProfiles')?.addEventListener('click', openProfileAccountTab);
 el('settingsSave')?.addEventListener('click', () => {
   const name = (el('settingsName')?.value || '').trim();
   if (!name) {
@@ -6164,8 +6173,8 @@ el('settingsSave')?.addEventListener('click', () => {
     consentAt: prevSeeker.consentAt || data.consentAt,
     integrityAcceptedAt: prevSeeker.integrityAcceptedAt || data.integrityAcceptedAt,
   });
-  renderHome();
-  show('sHome');
+  renderProfileAccountView();
+  show('sProfileAccount');
   toast('Details saved.');
 });
 el('homeUpgradePro')?.addEventListener('click', () => toast('Pro — ₹99/month, up to 3 profiles (demo only).'));
