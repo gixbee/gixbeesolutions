@@ -356,7 +356,7 @@
       <div class="top"><button type="button" class="back" id="seekerBack">←</button><h1>Find a Job</h1></div>
       <div class="pad" style="padding-top:8px">
         <h2 style="font-size:18px;margin-bottom:6px">Job matching details</h2>
-        <p class="sub">Saved once on your account. Employers use this to match you to jobs by gender and age. You must be 18 or older.</p>
+        <p class="sub">Saved once on your account. Employers match on gender, age, and languages. You must be 18 or older.</p>
         <div class="fld">
           <label class="req">Gender</label>
           <p class="hint" style="margin-top:0">Select as on your ID.</p>
@@ -368,9 +368,16 @@
           <input type="date" id="seekerDob" autocomplete="bday" aria-describedby="seekerAgeHint">
           <p class="hint" id="seekerAgeHint" hidden></p>
         </div>
+        <div class="fld">
+          <label class="req">Languages you speak</label>
+          <p class="hint" style="margin-top:0">Same for all career profiles. Employers filter and rank by language.</p>
+          <div class="chips" id="seekerLangQuick"></div>
+          <div class="chips" id="seekerLangChips" style="margin-top:8px"></div>
+          <button class="addsk" type="button" id="seekerAddLangs" style="margin-top:8px">+ Add languages</button>
+        </div>
         <label class="ck" style="border:1px solid #E5E7EB;border-radius:12px;padding:12px;margin:12px 0 0">
           <input type="checkbox" id="seekerConsent">
-          <span>I agree Gixbee may use my gender and date of birth to show me suitable job posts and employer matches.</span>
+          <span>I agree Gixbee may use my gender, date of birth, and languages to show me suitable job posts and employer matches.</span>
         </label>
         <label class="ck" style="border:1px solid #E5E7EB;border-radius:12px;padding:12px;margin:8px 0 0">
           <input type="checkbox" id="seekerIntegrity">
@@ -409,7 +416,7 @@
         <div class="home-scroll" style="padding-top:14px">
           <button type="button" class="hub-link" id="homeToEco">← Gixbee home</button>
           <div id="homeSeekerBanner" class="seeker-banner" hidden>
-            Complete <strong>job matching details</strong> (gender &amp; date of birth) to turn on matching and get alerts.
+            Complete <strong>job matching details</strong> (gender, date of birth &amp; languages) to turn on matching and get alerts.
             <button type="button" id="homeSeekerCta">Complete now</button>
           </div>
           <div class="home-hdr-row">
@@ -462,6 +469,13 @@
           <p class="hint" style="margin-top:0">DD-MM-YYYY · Age is calculated automatically.</p>
           <input type="date" id="settingsDob" autocomplete="bday">
           <p class="hint" id="settingsAgeHint"></p>
+        </div>
+        <div class="fld">
+          <label class="req">Languages you speak</label>
+          <p class="hint" style="margin-top:0">Account-wide — used for every career profile and job match.</p>
+          <div class="chips" id="settingsLangQuick"></div>
+          <div class="chips" id="settingsLangChips" style="margin-top:8px"></div>
+          <button class="addsk" type="button" id="settingsAddLangs" style="margin-top:8px">+ Add languages</button>
         </div>
       </div>
       <div class="cta"><button type="button" class="btn" id="settingsSave">Save changes</button></div>
@@ -551,13 +565,6 @@
           <label id="skillLbl">Skills</label>
           <div class="chips" id="skillChips"></div>
           <button class="addsk" type="button" id="addSkills">+ Add skills</button>
-        </div>
-        <div class="fld">
-          <label id="langLbl">Languages you speak</label>
-          <p class="hint">Employers filter by language — add everything you are comfortable with.</p>
-          <div class="chips" id="langQuick"></div>
-          <div class="chips" id="langChips" style="margin-top:8px"></div>
-          <button class="addsk" type="button" id="addLangs" style="margin-top:8px">+ Add languages</button>
         </div>
         <div class="fld">
           <label>Short bio (optional)</label>
@@ -4398,6 +4405,8 @@ const state = {
   workSchedule: 'BOTH',
 };
 const LANG_QUICK = ['English', 'Malayalam', 'Hindi', 'Tamil'];
+let accountLangEdit = ['English', 'Malayalam'];
+let langSheetTarget = 'account';
 const LANGUAGE_LIST = [
   'English', 'Malayalam', 'Hindi', 'Tamil', 'Kannada', 'Telugu', 'Marathi', 'Bengali',
   'Gujarati', 'Punjabi', 'Odia', 'Assamese', 'Urdu', 'Arabic', 'Konkani', 'Tulu',
@@ -4809,10 +4818,15 @@ function loadJobSeeker() {
     const raw = localStorage.getItem(SEEKER_ACCOUNT_KEY);
     return raw
       ? JSON.parse(raw)
-      : { gender: '', dob: '', consentAt: null, integrityAcceptedAt: null };
+      : { gender: '', dob: '', consentAt: null, integrityAcceptedAt: null, languages: ['English', 'Malayalam'] };
   } catch (_err) {
-    return { gender: '', dob: '', consentAt: null, integrityAcceptedAt: null };
+    return { gender: '', dob: '', consentAt: null, integrityAcceptedAt: null, languages: ['English', 'Malayalam'] };
   }
+}
+function accountLanguagesFromStore() {
+  const j = loadJobSeeker();
+  if (j.languages?.length) return [...j.languages];
+  return ['English', 'Malayalam'];
 }
 function saveJobSeeker(data) {
   localStorage.setItem(SEEKER_ACCOUNT_KEY, JSON.stringify(data));
@@ -4822,6 +4836,7 @@ function isJobSeekerComplete() {
   return !!(
     j.gender &&
     j.dob &&
+    j.languages?.length &&
     j.consentAt &&
     j.integrityAcceptedAt &&
     ageFromDob(j.dob) >= 18
@@ -4871,6 +4886,36 @@ function renderSeekerSetupUI() {
   const integrity = el('seekerIntegrity');
   if (integrity) integrity.checked = !!j.integrityAcceptedAt;
   syncSeekerAgeHint('seekerDob', 'seekerAgeHint');
+  accountLangEdit = accountLanguagesFromStore();
+  renderAccountLangUI('seekerLangQuick', 'seekerLangChips', accountLangEdit);
+}
+function renderAccountLangUI(quickId, chipsId, langs) {
+  const quick = el(quickId);
+  const chips = el(chipsId);
+  if (!quick || !chips) return;
+  const list = langs?.length ? langs : ['English', 'Malayalam'];
+  quick.innerHTML = LANG_QUICK.map(
+    (l) =>
+      `<button type="button" class="chip lang ${list.includes(l) ? 'on' : ''}" data-account-lq="${l}">${l}</button>`,
+  ).join('');
+  chips.innerHTML = list
+    .filter((l) => !LANG_QUICK.includes(l))
+    .map(
+      (l) =>
+        `<span class="chip lang sk">${l}<button type="button" aria-label="Remove ${l}" data-account-lx="${l}">×</button></span>`,
+    )
+    .join('');
+}
+function toggleAccountLang(l) {
+  if (accountLangEdit.includes(l)) {
+    if (accountLangEdit.length === 1) {
+      toast('Select at least one language.');
+      return;
+    }
+    accountLangEdit = accountLangEdit.filter((x) => x !== l);
+  } else accountLangEdit = [...accountLangEdit, l];
+  renderAccountLangUI('seekerLangQuick', 'seekerLangChips', accountLangEdit);
+  renderAccountLangUI('settingsLangQuick', 'settingsLangChips', accountLangEdit);
 }
 function formatDobDisplay(dob) {
   if (!dob) return '—';
@@ -4892,11 +4937,14 @@ function renderSettingsUI() {
   const dob = el('settingsDob');
   if (dob) dob.value = j.dob || '';
   syncSeekerAgeHint('settingsDob', 'settingsAgeHint');
+  accountLangEdit = accountLanguagesFromStore();
+  renderAccountLangUI('settingsLangQuick', 'settingsLangChips', accountLangEdit);
 }
 function myDetailsSummaryRows() {
   const s = loadSession() || {};
   const j = loadJobSeeker();
   const age = j.dob ? ageFromDob(j.dob) : null;
+  const langs = accountLanguagesFromStore();
   return [
     ['Name', s.name || '—'],
     ['Mobile', s.phone ? '+91 ' + s.phone : '—'],
@@ -4904,6 +4952,7 @@ function myDetailsSummaryRows() {
     ['Gender', j.gender || '—'],
     ['Date of birth', formatDobDisplay(j.dob)],
     ['Age', age > 0 ? `${age} years` : '—'],
+    ['Languages', langs.length ? langs.join(', ') : '—'],
   ];
 }
 function renderProfileAccountView() {
@@ -4974,7 +5023,7 @@ function enterFindAJob() {
   renderHome();
   show('sHome');
   if (!isJobSeekerComplete()) {
-    toast('Add gender & date of birth when you want matching or apply.');
+    toast('Add gender, date of birth & languages when you want matching or apply.');
   }
 }
 function renderAlerts() {
@@ -5019,7 +5068,7 @@ function profileStrength(pr) {
   if (pr.qualification) s += 14;
   if (pr.qualMarks) s += 10;
   if (pr.skills?.length) s += Math.min(22, pr.skills.length * 4);
-  if (pr.languages?.length) s += 8;
+  if (accountLanguagesFromStore().length) s += 8;
   const locs = (pr.locationPriorities || migrateLegacyLocations(pr)).filter(Boolean).length;
   if (locs) s += Math.min(15, locs * 5);
   if (pr.resume?.fileName) s += 12;
@@ -5308,7 +5357,7 @@ function buildPayload() {
     internStipend: isInternHire() ? state.internStipend : null,
     experienceYears: state.exp,
     skills: [...state.skills],
-    languages: [...state.languages],
+    languages: [...accountLanguagesFromStore()],
     bio: bio || null,
     locationPriorities: compactPriorities(state.locationPriorities),
     location: priorities[0] || null,
@@ -5337,7 +5386,6 @@ function applyPayload(profile) {
   state.skills = [...(profile.skills || [])];
   state.exp = profile.experienceYears ?? 2;
   state.neg = profile.salary?.negotiable !== false;
-  state.languages = profile.languages?.length ? [...profile.languages] : ['English', 'Malayalam'];
   document.getElementById('qual').value = profile.qualification || '';
   state.qualification = profile.qualification || '';
   state.qualStatus = profile.qualStatus || '';
@@ -5463,21 +5511,16 @@ function visibleTypes(p) {
   if (!p.types || p.types.length <= maxVisible) return p.types || [];
   return p.types.slice(0, maxVisible);
 }
-function ensureDefaultLanguages() {
-  if (!state.languages.length) state.languages = ['English', 'Malayalam'];
-}
 function renderS3() {
   const s = sector();
   const p = position();
   if (!p) return;
-  ensureDefaultLanguages();
   ensureDefaultType(p);
   document.getElementById('s3crumb').textContent = s.label + ' › ' + p.label;
   document.getElementById('s3sub').textContent = p.subtitle || '';
   document.getElementById('s3ico').textContent = ICONS[s.icon] || '•';
   document.getElementById('typeLbl').textContent = typeFieldLabel(p);
   document.getElementById('skillLbl').textContent = selectedCountLabel('Skills', state.skills.length);
-  document.getElementById('langLbl').textContent = selectedCountLabel('Languages you speak', state.languages.length);
   const vis = visibleTypes(p);
   document.getElementById('typeChips').innerHTML = vis
     .map(
@@ -5496,17 +5539,6 @@ function renderS3() {
   more.hidden = p.types.length <= vis.length;
   document.getElementById('skillChips').innerHTML = state.skills
     .map((sk) => `<span class="chip sk">${sk}<button type="button" data-x="${sk}">×</button></span>`)
-    .join('');
-  document.getElementById('langQuick').innerHTML = LANG_QUICK.map(
-    (l) =>
-      `<button type="button" class="chip lang ${state.languages.includes(l) ? 'on' : ''}" data-lq="${l}">${l}</button>`,
-  ).join('');
-  document.getElementById('langChips').innerHTML = state.languages
-    .filter((l) => !LANG_QUICK.includes(l))
-    .map(
-      (l) =>
-        `<span class="chip lang sk">${l}<button type="button" aria-label="Remove ${l}" data-lx="${l}">×</button></span>`,
-    )
     .join('');
   document.getElementById('expV').textContent = state.exp;
   const qualSel = el('qual');
@@ -5691,7 +5723,7 @@ function renderS5() {
     ...(state.qualMarks ? [[isInternHire() && state.qualStatus === 'PURSUING' ? 'Latest year marks' : 'Marks %', state.qualMarks + '%']] : []),
     ['Experience', state.exp + ' years'],
     ['Skills', state.skills.join(', ') || '—'],
-    ['Languages', state.languages.join(', ') || '—'],
+    ['Languages', accountLanguagesFromStore().join(', ') || '—'],
     ['Bio', bio || '—'],
     ['Work locations (priority)', priorities.length ? priorities.map((p, i) => `${i + 1}. ${p}`).join(' · ') : '—'],
     isInternHire()
@@ -5747,8 +5779,10 @@ function persistProfile() {
     toast('Complete sector and position before saving.');
     return;
   }
-  if (!payload.languages.length) {
-    toast('Select at least one language.');
+  if (!accountLanguagesFromStore().length) {
+    toast('Complete languages under job matching details (Profiles tab).');
+    renderSeekerSetupUI();
+    show('sSeeker');
     return;
   }
   const list = loadProfiles();
@@ -5825,8 +5859,10 @@ function drawSpec() {
     .join('');
   syncSheetOkLabels();
 }
-function openLangs() {
-  state.langDraft = [...state.languages];
+function openAccountLangs() {
+  langSheetTarget = 'account';
+  accountLangEdit = accountLanguagesFromStore();
+  state.langDraft = [...accountLangEdit];
   drawLangs();
   document.getElementById('langSheet').classList.add('on');
 }
@@ -5842,12 +5878,6 @@ function drawLangs() {
       .join('') || '<p class="sub">No language match.</p>';
   syncSheetOkLabels();
 }
-function toggleLang(l) {
-  if (state.languages.includes(l)) state.languages = state.languages.filter((x) => x !== l);
-  else state.languages = [...state.languages, l];
-  renderS3();
-}
-
 function openMyProfiles() {
   renderHome();
   show('sHome');
@@ -5924,17 +5954,6 @@ document.getElementById('expP').onclick = () => {
   renderS3();
 };
 document.getElementById('addSkills').onclick = openSkills;
-document.getElementById('langQuick').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-lq]');
-  if (!b) return;
-  toggleLang(b.dataset.lq);
-});
-document.getElementById('langChips').addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-lx]');
-  if (!btn) return;
-  toggleLang(btn.getAttribute('data-lx'));
-});
-document.getElementById('addLangs').onclick = openLangs;
 document.getElementById('skillChips').addEventListener('click', (e) => {
   const x = e.target.dataset.x;
   if (!x) return;
@@ -5948,8 +5967,10 @@ document.getElementById('c3').onclick = () => {
     toast('Select at least one type or specialization.');
     return;
   }
-  if (!state.languages.length) {
-    toast('Select at least one language.');
+  if (!isJobSeekerComplete() && !accountLanguagesFromStore().length) {
+    toast('Complete languages in job matching details first.');
+    renderSeekerSetupUI();
+    show('sSeeker');
     return;
   }
   renderS4();
@@ -6027,10 +6048,14 @@ document.getElementById('lgList').addEventListener('change', (e) => {
   syncSheetOkLabels();
 });
 document.getElementById('lgOk').onclick = () => {
-  state.languages = [...state.langDraft];
-  ensureDefaultLanguages();
+  if (!state.langDraft.length) {
+    toast('Select at least one language.');
+    return;
+  }
+  accountLangEdit = [...state.langDraft];
+  renderAccountLangUI('seekerLangQuick', 'seekerLangChips', accountLangEdit);
+  renderAccountLangUI('settingsLangQuick', 'settingsLangChips', accountLangEdit);
   document.getElementById('langSheet').classList.remove('on');
-  renderS3();
 };
 document.getElementById('lgClose').onclick = () => document.getElementById('langSheet').classList.remove('on');
 
@@ -6110,6 +6135,32 @@ el('seekerBack')?.addEventListener('click', () => {
 });
 el('seekerDob')?.addEventListener('change', () => syncSeekerAgeHint('seekerDob', 'seekerAgeHint'));
 el('settingsDob')?.addEventListener('change', () => syncSeekerAgeHint('settingsDob', 'settingsAgeHint'));
+el('sSeeker')?.addEventListener('click', (e) => {
+  if (e.target.closest('#seekerAddLangs')) {
+    openAccountLangs();
+    return;
+  }
+  const lq = e.target.closest('[data-account-lq]');
+  if (lq) {
+    toggleAccountLang(lq.getAttribute('data-account-lq'));
+    return;
+  }
+  const lx = e.target.closest('[data-account-lx]');
+  if (lx) toggleAccountLang(lx.getAttribute('data-account-lx'));
+});
+el('sMyDetails')?.addEventListener('click', (e) => {
+  if (e.target.closest('#settingsAddLangs')) {
+    openAccountLangs();
+    return;
+  }
+  const lq = e.target.closest('[data-account-lq]');
+  if (lq) {
+    toggleAccountLang(lq.getAttribute('data-account-lq'));
+    return;
+  }
+  const lx = e.target.closest('[data-account-lx]');
+  if (lx) toggleAccountLang(lx.getAttribute('data-account-lx'));
+});
 el('seekerGenderChips')?.addEventListener('click', (e) => {
   const b = e.target.closest('[data-sg]');
   if (!b) return;
@@ -6121,6 +6172,10 @@ el('settingsGenderChips')?.addEventListener('click', (e) => {
   renderSeekerGenderChips('settingsGenderChips', b.getAttribute('data-sg'));
 });
 el('seekerSave')?.addEventListener('click', () => {
+  if (!accountLangEdit.length) {
+    toast('Select at least one language.');
+    return;
+  }
   const data = collectSeekerForm({
     genderRootId: 'seekerGenderChips',
     dobId: 'seekerDob',
@@ -6130,7 +6185,7 @@ el('seekerSave')?.addEventListener('click', () => {
     requireIntegrity: true,
   });
   if (!data) return;
-  saveJobSeeker(data);
+  saveJobSeeker({ ...data, languages: [...accountLangEdit] });
   renderHome();
   show('sHome');
   toast('Job matching details saved.');
@@ -6172,8 +6227,13 @@ el('settingsSave')?.addEventListener('click', () => {
     requireIntegrity: false,
   });
   if (!data) return;
+  if (!accountLangEdit.length) {
+    toast('Select at least one language.');
+    return;
+  }
   saveJobSeeker({
     ...data,
+    languages: [...accountLangEdit],
     consentAt: prevSeeker.consentAt || data.consentAt,
     integrityAcceptedAt: prevSeeker.integrityAcceptedAt || data.integrityAcceptedAt,
   });
@@ -6231,7 +6291,7 @@ el('homeProfileList')?.addEventListener('click', (e) => {
   if (!isJobSeekerComplete()) {
     renderSeekerSetupUI();
     show('sSeeker');
-    toast('Gender and date of birth are required to apply (Find a Job).');
+    toast('Complete job matching details (gender, DOB & languages) to apply.');
     return;
   }
     const id = match.getAttribute('data-match');
