@@ -182,8 +182,9 @@
   .home-jobs-pill{display:inline-flex;align-items:center;gap:4px;border-radius:99px;background:var(--soft);border:1px solid #BBF7D0;padding:6px 9px;font-size:10px;font-weight:800;color:var(--gn2);white-space:nowrap}
   .home-scroll{flex:1;overflow:auto;padding:12px 16px 8px}
   .home-hdr-row{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:10px}
-  .home-title-wrap{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
-  #myDetailsEdit[hidden]{display:none!important}
+  .home-details-card{margin-bottom:14px}
+  .home-details-hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+  .home-details-hd b{font-size:14px;color:#111827}
   .home-kicker-title{margin:0;font-size:11px;font-weight:800;letter-spacing:.14em;color:#6B7280;text-transform:uppercase}
   .home-used{font-size:12px;font-weight:700;color:var(--mut);white-space:nowrap}
   .profile-slot{position:relative;border-radius:16px;padding:18px 14px 16px;margin:0 0 12px;text-align:center;background:#fff}
@@ -246,7 +247,7 @@
   .home-upgrade .up-link{border:0;background:none;color:#D97706;font-size:12px;font-weight:800;cursor:pointer;padding:0;text-decoration:underline}
   .home-add{width:100%;border:1.5px dashed var(--gn);border-radius:12px;background:#fff;color:var(--gn);font-weight:800;font-size:15px;padding:14px;cursor:pointer;margin-bottom:12px;font:inherit}
   .home-add:disabled{opacity:.45}
-  .home-bottom{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;padding:8px 6px 16px;border-top:1px solid #E5E7EB;background:#fff;box-shadow:0 -4px 16px rgba(15,23,42,.06)}
+  .home-bottom{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:8px 6px 16px;border-top:1px solid #E5E7EB;background:#fff;box-shadow:0 -4px 16px rgba(15,23,42,.06)}
   .home-bottom button{border:0;background:none;color:#9CA3AF;font-size:10px;font-weight:700;padding:6px 4px;cursor:pointer;position:relative;line-height:1.3}
   .home-bottom button.on{color:var(--gn2)}
   .home-bottom .badge{position:absolute;top:0;right:10px;min-width:16px;height:16px;border-radius:99px;background:#DC2626;color:#fff;font-size:9px;font-weight:900;display:grid;place-items:center;padding:0 4px}
@@ -388,15 +389,20 @@
       <div class="home-shell">
         <div class="home-scroll" style="padding-top:14px">
           <button type="button" class="hub-link" id="homeToEco">← Gixbee home</button>
+          <div class="home-details-card sum" id="homeMyDetailsCard">
+            <div class="home-details-hd">
+              <b>My details</b>
+              <button type="button" class="see" id="homeMyDetailsEdit">Edit</button>
+            </div>
+            <p class="hint" style="margin:0 0 8px;font-size:11px;line-height:1.4">Your account and job-matching info — same for every career profile.</p>
+            <div id="homeMyDetailsSummary"></div>
+          </div>
           <div id="homeSeekerBanner" class="seeker-banner" hidden>
             Complete <strong>job matching details</strong> (gender &amp; date of birth) to turn on matching and get alerts.
             <button type="button" id="homeSeekerCta">Complete now</button>
           </div>
           <div class="home-hdr-row">
-            <div class="home-title-wrap">
-              <h2 class="home-kicker-title">My Career Profiles</h2>
-              <button type="button" class="see" id="homeOpenDetails">My details</button>
-            </div>
+            <h2 class="home-kicker-title">My Career Profiles</h2>
             <span class="home-used" id="homeFreePill">0 of 2 free used</span>
           </div>
           <div id="homeProfileList"></div>
@@ -422,45 +428,37 @@
           </div>
         </div>
         <nav class="home-bottom" aria-label="Main">
-          <button type="button" class="on">👤<br/>Profiles</button>
+          <button type="button" class="on" id="navProfiles">👤<br/>Profiles</button>
           <button type="button" id="navAlerts">🔔<br/>Alerts <span class="badge">7</span></button>
           <button type="button" id="navStatus">📊<br/>Status</button>
-          <button type="button" id="navMyDetails">📋<br/>My details</button>
         </nav>
       </div>
     </section>
 
     <section class="scr" id="sMyDetails">
-      <div class="top"><button type="button" class="back" id="myDetailsBack">←</button><h1>My details</h1></div>
+      <div class="top"><button type="button" class="back" id="myDetailsBack">←</button><h1>Edit my details</h1></div>
       <div class="pad" style="padding-top:8px">
-        <p class="sub">Your account and job-matching information (same for all career profiles).</p>
-        <div class="sum" id="myDetailsSummary"></div>
-        <button type="button" class="btn ghost" id="myDetailsEditBtn" style="margin-bottom:16px">Edit</button>
-        <div id="myDetailsEdit" hidden>
-          <h2 style="font-size:16px;margin:0 0 10px">Edit details</h2>
-          <div class="fld">
-            <label class="req">Name</label>
-            <input type="text" id="settingsName" autocomplete="name">
-          </div>
-          <div class="fld">
-            <label>Email</label>
-            <input type="email" id="settingsEmail" autocomplete="email">
-          </div>
-          <p class="hint" id="myDetailsPhone">Mobile</p>
-          <div class="fld">
-            <label class="req">Gender</label>
-            <div class="chips" id="settingsGenderChips"></div>
-          </div>
-          <div class="fld">
-            <label class="req" for="settingsDob">Date of birth</label>
-            <p class="hint" style="margin-top:0">DD-MM-YYYY · Age is calculated automatically.</p>
-            <input type="date" id="settingsDob" autocomplete="bday">
-            <p class="hint" id="settingsAgeHint"></p>
-          </div>
-          <button type="button" class="btn" id="settingsSave">Save changes</button>
-          <button type="button" class="btn ghost" id="myDetailsCancelEdit">Cancel</button>
+        <div class="fld">
+          <label class="req">Name</label>
+          <input type="text" id="settingsName" autocomplete="name">
+        </div>
+        <div class="fld">
+          <label>Email</label>
+          <input type="email" id="settingsEmail" autocomplete="email">
+        </div>
+        <p class="hint" id="myDetailsPhone">Mobile</p>
+        <div class="fld">
+          <label class="req">Gender</label>
+          <div class="chips" id="settingsGenderChips"></div>
+        </div>
+        <div class="fld">
+          <label class="req" for="settingsDob">Date of birth</label>
+          <p class="hint" style="margin-top:0">DD-MM-YYYY · Age is calculated automatically.</p>
+          <input type="date" id="settingsDob" autocomplete="bday">
+          <p class="hint" id="settingsAgeHint"></p>
         </div>
       </div>
+      <div class="cta"><button type="button" class="btn" id="settingsSave">Save changes</button></div>
     </section>
 
     <section class="scr" id="s1">
@@ -4868,14 +4866,11 @@ function renderSettingsUI() {
   if (dob) dob.value = j.dob || '';
   syncSeekerAgeHint('settingsDob', 'settingsAgeHint');
 }
-function renderMyDetailsView() {
-  renderSettingsUI();
+function myDetailsSummaryRows() {
   const s = loadSession() || {};
   const j = loadJobSeeker();
   const age = j.dob ? ageFromDob(j.dob) : null;
-  const root = el('myDetailsSummary');
-  if (!root) return;
-  const rows = [
+  return [
     ['Name', s.name || '—'],
     ['Mobile', s.phone ? '+91 ' + s.phone : '—'],
     ['Email', s.email || '—'],
@@ -4883,15 +4878,17 @@ function renderMyDetailsView() {
     ['Date of birth', formatDobDisplay(j.dob)],
     ['Age', age > 0 ? `${age} years` : '—'],
   ];
-  root.innerHTML = rows
+}
+function renderHomeMyDetails() {
+  const root = el('homeMyDetailsSummary');
+  if (!root) return;
+  root.innerHTML = myDetailsSummaryRows()
     .map(([k, v]) => `<div class="line"><span>${k}</span><b>${escapeHtml(String(v))}</b></div>`)
     .join('');
-  const edit = el('myDetailsEdit');
-  if (edit) edit.hidden = true;
 }
-function openMyDetails() {
+function openMyDetailsEdit() {
   if (!requireAppReady()) return;
-  renderMyDetailsView();
+  renderSettingsUI();
   show('sMyDetails');
 }
 function collectSeekerForm({ genderRootId, dobId, consentId, integrityId, requireConsent, requireIntegrity }) {
@@ -5060,6 +5057,7 @@ function renderHome() {
   if (used) used.textContent = list.length + ' of ' + FREE_PROFILE_LIMIT + ' free used';
   const banner = el('homeSeekerBanner');
   if (banner) banner.hidden = isJobSeekerComplete() || list.length === 0;
+  renderHomeMyDetails();
   const root = el('homeProfileList');
   if (!root) return;
   const slots = [];
@@ -6100,14 +6098,11 @@ el('myDetailsBack')?.addEventListener('click', () => {
   renderHome();
   show('sHome');
 });
-el('homeOpenDetails')?.addEventListener('click', openMyDetails);
-el('navMyDetails')?.addEventListener('click', openMyDetails);
-el('myDetailsEditBtn')?.addEventListener('click', () => {
-  const edit = el('myDetailsEdit');
-  if (edit) edit.hidden = false;
-});
-el('myDetailsCancelEdit')?.addEventListener('click', () => {
-  renderMyDetailsView();
+el('homeMyDetailsEdit')?.addEventListener('click', openMyDetailsEdit);
+el('navProfiles')?.addEventListener('click', () => {
+  if (!requireAppReady()) return;
+  renderHome();
+  show('sHome');
 });
 el('settingsSave')?.addEventListener('click', () => {
   const name = (el('settingsName')?.value || '').trim();
@@ -6136,8 +6131,8 @@ el('settingsSave')?.addEventListener('click', () => {
     consentAt: prevSeeker.consentAt || data.consentAt,
     integrityAcceptedAt: prevSeeker.integrityAcceptedAt || data.integrityAcceptedAt,
   });
-  renderMyDetailsView();
   renderHome();
+  show('sHome');
   toast('Details saved.');
 });
 el('homeUpgradePro')?.addEventListener('click', () => toast('Pro — ₹99/month, up to 3 profiles (demo only).'));
