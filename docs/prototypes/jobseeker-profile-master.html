@@ -349,29 +349,30 @@
     <section class="scr" id="sSeeker">
       <div class="top"><button type="button" class="back" id="seekerBack">←</button><h1>Find a Job</h1></div>
       <div class="pad" style="padding-top:8px">
-        <h2 style="font-size:18px;margin-bottom:6px">Details for job matching</h2>
-        <p class="sub"><strong>Job module only.</strong> Not at login, not on Gixbee home. Asked once per account when you use Find a Job. Employers may filter by gender and age (from date of birth).</p>
+        <h2 style="font-size:18px;margin-bottom:6px">Job matching details</h2>
+        <p class="sub">Saved once on your account. Employers use this to match you to jobs by gender and age. You must be 18 or older.</p>
         <div class="fld">
           <label class="req">Gender</label>
+          <p class="hint" style="margin-top:0">Select as on your ID.</p>
           <div class="chips" id="seekerGenderChips"></div>
         </div>
         <div class="fld">
           <label class="req" for="seekerDob">Date of birth</label>
-          <p class="hint" style="margin-top:0">Must be 18+ for job matching. Age is calculated automatically.</p>
-          <input type="date" id="seekerDob" autocomplete="bday">
+          <p class="hint" style="margin-top:0">DD-MM-YYYY. We calculate your age for matching — you do not enter age separately.</p>
+          <input type="date" id="seekerDob" autocomplete="bday" aria-describedby="seekerAgeHint">
           <p class="hint" id="seekerAgeHint" hidden></p>
         </div>
-        <label class="ck" style="border:1px solid #E5E7EB;border-radius:12px;padding:12px;margin:8px 0 0">
+        <label class="ck" style="border:1px solid #E5E7EB;border-radius:12px;padding:12px;margin:12px 0 0">
           <input type="checkbox" id="seekerConsent">
-          <span>I agree gender and date of birth are used only to match me to suitable job posts.</span>
+          <span>I agree Gixbee may use my gender and date of birth to show me suitable job posts and employer matches.</span>
         </label>
         <label class="ck" style="border:1px solid #E5E7EB;border-radius:12px;padding:12px;margin:8px 0 0">
           <input type="checkbox" id="seekerIntegrity">
-          <span>I confirm all information I provide is <strong>true and accurate</strong>. I understand false details may lead to employer blacklist and Gixbee account block after verification.</span>
+          <span>I confirm these details are correct and are <strong>mine</strong>. If I give false information, employers may reject or blacklist me and Gixbee may restrict my account after verification.</span>
         </label>
-        <div class="policy-warn" style="margin-top:12px"><strong>This signed-in account only.</strong> Do not create job profiles for another person. Only you (this login) can apply. False data may lead to employer blacklist and Gixbee block after verification.</div>
+        <div class="policy-warn" style="margin-top:12px">Job profiles and applications stay on <strong>this mobile login</strong>. Do not add a career profile for someone else.</div>
       </div>
-      <div class="cta"><button type="button" class="btn" id="seekerSave">Continue to career profiles</button></div>
+      <div class="cta"><button type="button" class="btn" id="seekerSave">Continue</button></div>
     </section>
 
     <section class="scr" id="sAlerts">
@@ -4825,7 +4826,7 @@ function syncSeekerAgeHint(dobId, hintId) {
   }
   const age = ageFromDob(dob);
   hint.hidden = false;
-  hint.textContent = age >= 18 ? `Age for matching: ${age} years` : 'You must be 18 or older for job matching.';
+  hint.textContent = age >= 18 ? `Your age: ${age} years` : 'You must be at least 18 to use Find a Job.';
   hint.style.color = age >= 18 ? '#6B7280' : '#DC2626';
 }
 function renderSeekerSetupUI() {
