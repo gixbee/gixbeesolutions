@@ -286,8 +286,8 @@
   .policy-warn{background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;padding:12px;font-size:11.5px;line-height:1.5;color:#991B1B;margin:12px 0}
   .policy-warn strong{color:#7F1D1D}
   .alert-card{border:1.5px solid #E5E7EB;border-radius:16px;padding:14px;margin-bottom:12px;background:#fff}
-  .alert-card .job-co{font-size:12px;font-weight:800;color:var(--navy);margin-bottom:2px}
-  .alert-card b{display:block;font-size:15px;margin-bottom:4px}
+  .alert-card b{display:block;font-size:15px;margin-bottom:2px}
+  .alert-card .job-co{font-size:12px;font-weight:700;color:var(--mut);margin:0 0 8px;line-height:1.35}
   .alert-card .meta{font-size:12px;color:var(--mut);line-height:1.45}
   .alert-card .pay{margin-top:8px;font-size:13px;font-weight:800;color:var(--gn2)}
   .alert-timer{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:800;color:#B45309;background:#FFFBEB;border:1px solid #FDE68A;border-radius:99px;padding:4px 10px;margin-bottom:8px}
@@ -295,8 +295,8 @@
   .alert-card .btn{margin-top:10px;width:100%}
   .status-card{border:1.5px solid #E5E7EB;border-radius:16px;padding:14px;margin-bottom:12px;background:#fff}
   .status-card.accepted{border-color:#86EFAC;background:#F0FDF4}
-  .status-card .job-co{font-size:12px;font-weight:800;color:var(--navy);margin-bottom:2px}
-  .status-card b{display:block;font-size:15px;margin-bottom:4px}
+  .status-card b{display:block;font-size:15px;margin-bottom:2px}
+  .status-card .job-co{font-size:12px;font-weight:700;color:var(--mut);margin:0 0 8px;line-height:1.35}
   .status-card .meta{font-size:12px;color:var(--mut);line-height:1.45}
   .status-pill{display:inline-block;font-size:10px;font-weight:800;border-radius:99px;padding:4px 8px;margin-top:8px}
   .status-pill.applied{color:#1D4ED8;background:#DBEAFE}
@@ -5213,8 +5213,8 @@ function renderAlerts() {
       const timer = alertCountdownLabel(a.expiresAt);
       return `<article class="alert-card" data-alert-id="${escapeHtml(a.id)}">
       <span class="alert-timer ${urgent ? 'urgent' : ''}" data-expires="${a.expiresAt}">⏱ Respond in ${timer}</span>
-      <div class="job-co">${escapeHtml(a.company || '—')}</div>
       <b>${escapeHtml(a.title)}</b>
+      <div class="job-co">${escapeHtml(a.company || '—')}</div>
       <div class="meta">${a.meta}</div>
       <p class="pay">${escapeHtml(a.matchNote)}</p>
       <button type="button" class="btn" data-apply-job="${escapeHtml(a.id)}">Apply for this job</button>
@@ -5239,8 +5239,8 @@ function renderStatus() {
     const whenLbl = when ? new Date(when).toLocaleString() : '';
     const co = applicationCompany(a);
     return `<article class="status-card ${isAcc ? 'accepted' : ''}">
-      <div class="job-co">${escapeHtml(co)}</div>
       <b>${escapeHtml(a.title)}</b>
+      <div class="job-co">${escapeHtml(co)}</div>
       <div class="meta">${a.meta}</div>
       <span class="status-pill ${isAcc ? 'accepted' : 'applied'}">${isAcc ? 'Accepted' : 'Applied'}</span>
       <p class="hint" style="margin:8px 0 0">${escapeHtml(a.matchNote || '')}${whenLbl ? `<br/><small>${escapeHtml(whenLbl)}</small>` : ''}</p>
