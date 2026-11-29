@@ -181,7 +181,9 @@
   .home-top h1{flex:1;margin:0;text-align:center;font-size:18px;font-weight:800;color:var(--navy);letter-spacing:-.02em}
   .home-jobs-pill{display:inline-flex;align-items:center;gap:4px;border-radius:99px;background:var(--soft);border:1px solid #BBF7D0;padding:6px 9px;font-size:10px;font-weight:800;color:var(--gn2);white-space:nowrap}
   .home-scroll{flex:1;overflow:auto;padding:12px 16px 8px}
-  .home-hdr-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px}
+  .home-hdr-row{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:10px}
+  .home-title-wrap{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+  #myDetailsEdit[hidden]{display:none!important}
   .home-kicker-title{margin:0;font-size:11px;font-weight:800;letter-spacing:.14em;color:#6B7280;text-transform:uppercase}
   .home-used{font-size:12px;font-weight:700;color:var(--mut);white-space:nowrap}
   .profile-slot{position:relative;border-radius:16px;padding:18px 14px 16px;margin:0 0 12px;text-align:center;background:#fff}
@@ -252,7 +254,7 @@
   #s1 .top .back{display:block}
   #s1 .top h1{font-size:17px}
   /* —— Ecosystem hub —— */
-  #sLogin,#sOnboard,#sEco,#sSeeker,#sSettings{background:#fff}
+  #sLogin,#sOnboard,#sEco,#sSeeker,#sMyDetails{background:#fff}
   .eco-scroll{padding:8px 16px 24px}
   .eco-brand{margin:0 0 4px;font-size:22px;font-weight:900;color:var(--navy);letter-spacing:-.02em}
   .eco-tag{margin:0 0 18px;font-size:13px;color:var(--mut);line-height:1.45}
@@ -391,7 +393,10 @@
             <button type="button" id="homeSeekerCta">Complete now</button>
           </div>
           <div class="home-hdr-row">
-            <h2 class="home-kicker-title">My Career Profiles</h2>
+            <div class="home-title-wrap">
+              <h2 class="home-kicker-title">My Career Profiles</h2>
+              <button type="button" class="see" id="homeOpenDetails">My details</button>
+            </div>
             <span class="home-used" id="homeFreePill">0 of 2 free used</span>
           </div>
           <div id="homeProfileList"></div>
@@ -420,40 +425,40 @@
           <button type="button" class="on">👤<br/>Profiles</button>
           <button type="button" id="navAlerts">🔔<br/>Alerts <span class="badge">7</span></button>
           <button type="button" id="navStatus">📊<br/>Status</button>
-          <button type="button" id="navSettings">⚙️<br/>Settings</button>
+          <button type="button" id="navMyDetails">📋<br/>My details</button>
         </nav>
       </div>
     </section>
 
-    <section class="scr" id="sSettings">
-      <div class="top"><button type="button" class="back" id="settingsBack">←</button><h1>Settings</h1></div>
+    <section class="scr" id="sMyDetails">
+      <div class="top"><button type="button" class="back" id="myDetailsBack">←</button><h1>My details</h1></div>
       <div class="pad" style="padding-top:8px">
-        <h2 style="font-size:17px">Gixbee account</h2>
-        <p class="sub">From first-time setup after login.</p>
-        <div class="fld">
-          <label>Name</label>
-          <input type="text" id="settingsName" autocomplete="name">
-        </div>
-        <div class="fld">
-          <label>Email</label>
-          <input type="email" id="settingsEmail" autocomplete="email">
-        </div>
-        <button type="button" class="btn ghost" id="settingsSaveAccount" style="margin-bottom:18px">Save account</button>
-        <h2 style="font-size:17px">Job matching (Find a Job)</h2>
-        <p class="sub">Same for all career profiles. Mandatory only for job alerts and apply — not at login.</p>
-        <div class="fld">
-          <label class="req">Gender</label>
-          <div class="chips" id="settingsGenderChips"></div>
-        </div>
-        <div class="fld">
-          <label class="req" for="settingsDob">Date of birth</label>
-          <input type="date" id="settingsDob" autocomplete="bday">
-          <p class="hint" id="settingsAgeHint"></p>
-        </div>
-        <button type="button" class="btn" id="settingsSave">Save</button>
-        <button type="button" class="btn ghost" id="settingsToEco">Back to Gixbee home</button>
-        <div class="policy-warn" style="margin-top:16px">
-          <strong>Trust &amp; safety.</strong> False qualification, experience, or identity data may cause employers to blacklist you. Gixbee may block your account from jobs after verification.
+        <p class="sub">Your account and job-matching information (same for all career profiles).</p>
+        <div class="sum" id="myDetailsSummary"></div>
+        <button type="button" class="btn ghost" id="myDetailsEditBtn" style="margin-bottom:16px">Edit</button>
+        <div id="myDetailsEdit" hidden>
+          <h2 style="font-size:16px;margin:0 0 10px">Edit details</h2>
+          <div class="fld">
+            <label class="req">Name</label>
+            <input type="text" id="settingsName" autocomplete="name">
+          </div>
+          <div class="fld">
+            <label>Email</label>
+            <input type="email" id="settingsEmail" autocomplete="email">
+          </div>
+          <p class="hint" id="myDetailsPhone">Mobile</p>
+          <div class="fld">
+            <label class="req">Gender</label>
+            <div class="chips" id="settingsGenderChips"></div>
+          </div>
+          <div class="fld">
+            <label class="req" for="settingsDob">Date of birth</label>
+            <p class="hint" style="margin-top:0">DD-MM-YYYY · Age is calculated automatically.</p>
+            <input type="date" id="settingsDob" autocomplete="bday">
+            <p class="hint" id="settingsAgeHint"></p>
+          </div>
+          <button type="button" class="btn" id="settingsSave">Save changes</button>
+          <button type="button" class="btn ghost" id="myDetailsCancelEdit">Cancel</button>
         </div>
       </div>
     </section>
@@ -4842,17 +4847,52 @@ function renderSeekerSetupUI() {
   if (integrity) integrity.checked = !!j.integrityAcceptedAt;
   syncSeekerAgeHint('seekerDob', 'seekerAgeHint');
 }
+function formatDobDisplay(dob) {
+  if (!dob) return '—';
+  const parts = dob.split('-');
+  if (parts.length !== 3) return dob;
+  const [y, m, d] = parts;
+  return `${d.padStart(2, '0')}-${m.padStart(2, '0')}-${y}`;
+}
 function renderSettingsUI() {
   const s = loadSession() || {};
   const name = el('settingsName');
   const email = el('settingsEmail');
   if (name) name.value = s.name || '';
   if (email) email.value = s.email || '';
+  const phone = el('myDetailsPhone');
+  if (phone) phone.textContent = s.phone ? `Mobile: +91 ${s.phone} (from sign-in)` : 'Mobile: —';
   const j = loadJobSeeker();
   renderSeekerGenderChips('settingsGenderChips', j.gender);
   const dob = el('settingsDob');
   if (dob) dob.value = j.dob || '';
   syncSeekerAgeHint('settingsDob', 'settingsAgeHint');
+}
+function renderMyDetailsView() {
+  renderSettingsUI();
+  const s = loadSession() || {};
+  const j = loadJobSeeker();
+  const age = j.dob ? ageFromDob(j.dob) : null;
+  const root = el('myDetailsSummary');
+  if (!root) return;
+  const rows = [
+    ['Name', s.name || '—'],
+    ['Mobile', s.phone ? '+91 ' + s.phone : '—'],
+    ['Email', s.email || '—'],
+    ['Gender', j.gender || '—'],
+    ['Date of birth', formatDobDisplay(j.dob)],
+    ['Age', age > 0 ? `${age} years` : '—'],
+  ];
+  root.innerHTML = rows
+    .map(([k, v]) => `<div class="line"><span>${k}</span><b>${escapeHtml(String(v))}</b></div>`)
+    .join('');
+  const edit = el('myDetailsEdit');
+  if (edit) edit.hidden = true;
+}
+function openMyDetails() {
+  if (!requireAppReady()) return;
+  renderMyDetailsView();
+  show('sMyDetails');
 }
 function collectSeekerForm({ genderRootId, dobId, consentId, integrityId, requireConsent, requireIntegrity }) {
   const gRoot = el(genderRootId);
@@ -5054,6 +5094,7 @@ const JOB_MODULE_SCREENS = new Set([
   's5',
   's6',
   's7',
+  'sMyDetails',
 ]);
 function show(id) {
   if (JOB_MODULE_SCREENS.has(id)) {
@@ -6018,21 +6059,6 @@ el('onboardSubmit')?.addEventListener('click', () => {
   routeAfterAuth();
   toast('Welcome to Gixbee.');
 });
-el('settingsSaveAccount')?.addEventListener('click', () => {
-  const name = (el('settingsName')?.value || '').trim();
-  if (!name) {
-    toast('Name cannot be empty.');
-    return;
-  }
-  const prev = loadSession() || {};
-  saveSession({
-    ...prev,
-    name,
-    email: (el('settingsEmail')?.value || '').trim() || null,
-  });
-  renderEcoWelcome();
-  toast('Account updated.');
-});
 el('ecoFindJob')?.addEventListener('click', enterFindAJob);
 el('seekerBack')?.addEventListener('click', () => {
   renderHome();
@@ -6070,28 +6096,50 @@ el('homeSeekerCta')?.addEventListener('click', () => {
   renderSeekerSetupUI();
   show('sSeeker');
 });
-el('settingsBack')?.addEventListener('click', () => {
+el('myDetailsBack')?.addEventListener('click', () => {
   renderHome();
   show('sHome');
 });
-el('navSettings')?.addEventListener('click', () => {
-  renderSettingsUI();
-  show('sSettings');
+el('homeOpenDetails')?.addEventListener('click', openMyDetails);
+el('navMyDetails')?.addEventListener('click', openMyDetails);
+el('myDetailsEditBtn')?.addEventListener('click', () => {
+  const edit = el('myDetailsEdit');
+  if (edit) edit.hidden = false;
+});
+el('myDetailsCancelEdit')?.addEventListener('click', () => {
+  renderMyDetailsView();
 });
 el('settingsSave')?.addEventListener('click', () => {
+  const name = (el('settingsName')?.value || '').trim();
+  if (!name) {
+    toast('Enter your name.');
+    return;
+  }
+  const prevSession = loadSession() || {};
+  saveSession({
+    ...prevSession,
+    name,
+    email: (el('settingsEmail')?.value || '').trim() || null,
+  });
+  const prevSeeker = loadJobSeeker();
   const data = collectSeekerForm({
     genderRootId: 'settingsGenderChips',
     dobId: 'settingsDob',
     consentId: null,
+    integrityId: null,
     requireConsent: false,
+    requireIntegrity: false,
   });
   if (!data) return;
-  saveJobSeeker(data);
+  saveJobSeeker({
+    ...data,
+    consentAt: prevSeeker.consentAt || data.consentAt,
+    integrityAcceptedAt: prevSeeker.integrityAcceptedAt || data.integrityAcceptedAt,
+  });
+  renderMyDetailsView();
   renderHome();
-  show('sHome');
-  toast('Job matching details updated.');
+  toast('Details saved.');
 });
-el('settingsToEco')?.addEventListener('click', () => show('sEco'));
 el('homeUpgradePro')?.addEventListener('click', () => toast('Pro — ₹99/month, up to 3 profiles (demo only).'));
 el('homeUpgradeProPlus')?.addEventListener('click', () => toast('Pro Plus — ₹199/month, up to 8 profiles (demo only).'));
 el('navAlerts')?.addEventListener('click', () => {
