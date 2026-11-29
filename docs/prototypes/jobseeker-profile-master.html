@@ -4310,6 +4310,7 @@ const STORAGE_KEY = 'GIXBEE_JOB_PROFILES';
 const SEEKER_ACCOUNT_KEY = 'GIXBEE_JOB_SEEKER';
 const SESSION_KEY = 'GIXBEE_USER_SESSION';
 const DEMO_OTP = '1234';
+const DEMO_DISPLAY_NAME = 'Nithin';
 const SEEKER_BUILD = '2026-11-29-seeker-eco-v3';
 const GENDERS = ['Male', 'Female', 'Transgender'];
 const WORK_SCHEDULES_SEEKER = [
@@ -4734,6 +4735,19 @@ function loadSession() {
 function saveSession(data) {
   localStorage.setItem(SESSION_KEY, JSON.stringify(data));
 }
+function sessionDisplayName(s) {
+  const n = (s?.name || '').trim();
+  if (!n || n.toLowerCase() === 'tttt') return DEMO_DISPLAY_NAME;
+  return n;
+}
+function normalizeDemoSession() {
+  const s = loadSession();
+  if (!s) return;
+  const n = (s.name || '').trim();
+  if (!n || n.toLowerCase() === 'tttt') {
+    saveSession({ ...s, name: DEMO_DISPLAY_NAME });
+  }
+}
 function isLoggedIn() {
   return !!(loadSession() && loadSession().phone);
 }
@@ -4762,7 +4776,9 @@ function routeAfterAuth() {
 function renderEcoWelcome() {
   const s = loadSession();
   const eco = el('ecoWelcome');
-  if (eco) eco.textContent = s?.name ? `Hi, ${s.name}` : 'Welcome';
+  if (eco) {
+    eco.textContent = s?.name || isLoggedIn() ? `Hi, ${sessionDisplayName(s)}` : `Hi, ${DEMO_DISPLAY_NAME}`;
+  }
 }
 function requireAppReady(message) {
   if (!isLoggedIn()) {
