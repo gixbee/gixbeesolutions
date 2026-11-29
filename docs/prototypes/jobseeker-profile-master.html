@@ -619,8 +619,8 @@
         <p class="sub">This is saved on this device (demo). The live app syncs to your Gixbee account and matches you to hiring posts.</p>
         <div class="fld">
           <label>Profile name <span style="font-weight:600;color:#9CA3AF">(optional)</span></label>
-          <p class="hint" style="margin:0 0 6px">Filled automatically from your job type — edit if you want your own label.</p>
-          <input id="profileName" placeholder="e.g. Software Developer · Technology &amp; IT">
+          <p class="hint" style="margin:0 0 6px">Filled automatically from your <strong>sector</strong> (short label) — edit if you want your own name.</p>
+          <input id="profileName" placeholder="e.g. Technology &amp; IT">
         </div>
         <div class="sum">
           <div style="display:flex;justify-content:space-between"><b>Profile summary</b><button class="see" type="button" data-to="s3">Edit</button></div>
@@ -5369,7 +5369,7 @@ function homeCardHtml(pr) {
   const interested = pr.interestedCount != null ? pr.interestedCount : 1 + (str % 3);
   const profileTitle = escapeHtml(resolvedProfileName(pr));
   const roleLine = escapeHtml(
-    [pr.position?.label, pr.sector?.label].filter(Boolean).join(' · ') || '—',
+    [pr.position?.label, pr.employmentType?.label].filter(Boolean).join(' · ') || '—',
   );
   return `<article class="career-card" data-id="${pr.id}">
     <div class="career-card hd">
@@ -5578,24 +5578,23 @@ function setResumeFromFile(file) {
   reader.readAsDataURL(file);
 }
 
+function shortProfileNameFromSector(sectorLabel, positionLabel) {
+  if (sectorLabel) return sectorLabel.trim().slice(0, 36);
+  if (positionLabel) return positionLabel.trim().slice(0, 36);
+  return '';
+}
 function autoProfileNameFromProfile(pr) {
-  if (!pr?.position?.label) return '';
-  const types = pr.types || [];
-  const t = types.length ? ' — ' + types.slice(0, 2).join(', ') : '';
-  const sLabel = pr.sector?.label || '';
-  return `${pr.position.label}${t}${sLabel ? ' · ' + sLabel : ''}`.slice(0, 80);
+  return shortProfileNameFromSector(pr?.sector?.label, pr?.position?.label);
 }
 function defaultProfileName() {
-  const p = position();
   const s = sector();
-  if (!p || !s) return '';
-  const t = state.types.length ? ' — ' + state.types.slice(0, 2).join(', ') : '';
-  return `${p.label}${t} · ${s.label}`.slice(0, 80);
+  const p = position();
+  return shortProfileNameFromSector(s?.label, p?.label);
 }
 function resolvedProfileName(pr) {
   const custom = (pr?.displayName || '').trim();
   if (custom) return custom;
-  return autoProfileNameFromProfile(pr) || pr?.position?.label || 'Profile';
+  return autoProfileNameFromProfile(pr) || pr?.sector?.label || pr?.position?.label || 'Profile';
 }
 
 function buildPayload() {
