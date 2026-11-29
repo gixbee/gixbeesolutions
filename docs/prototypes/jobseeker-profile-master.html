@@ -273,12 +273,10 @@
   .hub-link{border:0;background:none;color:var(--navy);font-size:13px;font-weight:800;cursor:pointer;padding:0;display:inline-flex;align-items:center;gap:4px;margin-bottom:10px}
   .policy-warn{background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;padding:12px;font-size:11.5px;line-height:1.5;color:#991B1B;margin:12px 0}
   .policy-warn strong{color:#7F1D1D}
-  .login-hero{margin:0 0 6px;font-size:20px;font-weight:800;color:#0F172A}
   .alert-card{border:1.5px solid #E5E7EB;border-radius:16px;padding:14px;margin-bottom:12px;background:#fff}
   .alert-card b{display:block;font-size:15px;margin-bottom:4px}
   .alert-card .meta{font-size:12px;color:var(--mut);line-height:1.45}
   .alert-card .pay{margin-top:8px;font-size:13px;font-weight:800;color:var(--gn2)}
-  .signed-pill{display:inline-block;font-size:10px;font-weight:800;color:#065F46;background:var(--soft);border:1px solid #BBF7D0;border-radius:99px;padding:4px 9px;margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -293,28 +291,7 @@
   <div class="phone" id="phone">
     <div class="notch"><span>9:41</span><span>●●●</span></div>
 
-    <section class="scr on" id="sLogin">
-      <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
-      <div class="pad" style="padding-top:12px">
-        <h2 class="login-hero">Sign in</h2>
-        <p class="sub">Use your Gixbee account. <strong>Only signed-in users</strong> can save career profiles, respond to job alerts, and apply for jobs.</p>
-        <div class="fld">
-          <label class="req" for="loginPhone">Mobile number</label>
-          <input type="tel" id="loginPhone" inputmode="numeric" placeholder="e.g. 9876543210" maxlength="10" autocomplete="tel">
-        </div>
-        <div class="fld">
-          <label for="loginOtp">OTP</label>
-          <input type="text" id="loginOtp" inputmode="numeric" placeholder="Demo: enter 1234" maxlength="6" autocomplete="one-time-code">
-          <p class="hint" style="margin-top:6px">Demo OTP is <strong>1234</strong>. Live app uses SMS.</p>
-        </div>
-        <div class="policy-warn" role="note">
-          <strong>Honest information only.</strong> If you provide false or misleading details (qualification, experience, age, gender, documents), employers may <strong>blacklist</strong> you. After verification, Gixbee may <strong>block</strong> your account from job matching and applications.
-        </div>
-      </div>
-      <div class="cta"><button type="button" class="btn" id="loginSubmit">Sign in &amp; continue</button></div>
-    </section>
-
-    <section class="scr" id="sEco">
+    <section class="scr on" id="sEco">
       <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
       <div class="eco-scroll pad">
         <p class="eco-brand">Welcome</p>
@@ -325,7 +302,7 @@
           <button type="button" class="eco-tile" id="ecoHire"><span class="ico" aria-hidden="true">👥</span><b>Hire staff</b><span>Post jobs &amp; match candidates</span></button>
           <button type="button" class="eco-tile" id="ecoMore"><span class="ico" aria-hidden="true">✦</span><b>More</b><span>Other Gixbee businesses</span></button>
         </div>
-        <p class="eco-foot">Signed in as <strong id="ecoUserLabel">—</strong>. Hall and Hire use the same login in the live app. <strong>Find a Job</strong> opens the candidate module.</p>
+        <p class="eco-foot">Demo: Gixbee app login happens in the main app. <strong>Find a Job</strong> opens the candidate module here.</p>
       </div>
     </section>
 
@@ -352,7 +329,7 @@
           <input type="checkbox" id="seekerIntegrity">
           <span>I confirm all information I provide is <strong>true and accurate</strong>. I understand false details may lead to employer blacklist and Gixbee account block after verification.</span>
         </label>
-        <div class="policy-warn" style="margin-top:12px">You must be signed in to apply for jobs. Guests can browse the ecosystem but cannot apply or turn on matching.</div>
+        <div class="policy-warn" style="margin-top:12px">In the live app, only logged-in Gixbee users can apply. False data may lead to employer blacklist and account block after verification.</div>
       </div>
       <div class="cta"><button type="button" class="btn" id="seekerSave">Continue to career profiles</button></div>
     </section>
@@ -362,7 +339,7 @@
       <div class="pad" style="padding-top:8px">
         <p class="sub">Matched to your active career profiles. Tap <strong>Apply</strong> only if you meet the role and your profile is truthful.</p>
         <div id="alertsList"></div>
-        <div class="policy-warn"><strong>Apply only when signed in.</strong> Misrepresentation can result in employer blacklist and permanent block on Gixbee after verification.</div>
+        <div class="policy-warn"><strong>Honest profiles only.</strong> Misrepresentation can result in employer blacklist and permanent block on Gixbee after verification.</div>
       </div>
     </section>
 
@@ -428,7 +405,6 @@
         <div class="policy-warn" style="margin-top:16px">
           <strong>Trust &amp; safety.</strong> False qualification, experience, or identity data may cause employers to blacklist you. Gixbee may block your account from jobs after verification.
         </div>
-        <button type="button" class="btn ghost" id="settingsLogout" style="margin-top:10px;color:#DC2626;border-color:#FECACA">Sign out</button>
       </div>
     </section>
 
@@ -4280,8 +4256,6 @@ window.GIXBEE_HIRE_CATALOG = {
 const C = window.GIXBEE_HIRE_CATALOG;
 const STORAGE_KEY = 'GIXBEE_JOB_PROFILES';
 const SEEKER_ACCOUNT_KEY = 'GIXBEE_JOB_SEEKER';
-const SESSION_KEY = 'GIXBEE_USER_SESSION';
-const DEMO_OTP = '1234';
 const SEEKER_BUILD = '2026-11-29-seeker-eco-v3';
 const GENDERS = ['Male', 'Female', 'Transgender'];
 const WORK_SCHEDULES_SEEKER = [
@@ -4694,35 +4668,6 @@ function loadProfiles() {
 function saveProfiles(list) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
 }
-function loadSession() {
-  try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch (_err) {
-    return null;
-  }
-}
-function saveSession(data) {
-  localStorage.setItem(SESSION_KEY, JSON.stringify(data));
-}
-function clearSession() {
-  localStorage.removeItem(SESSION_KEY);
-}
-function isLoggedIn() {
-  const s = loadSession();
-  return !!(s && s.phone);
-}
-function requireLogin(message) {
-  if (isLoggedIn()) return true;
-  toast(message || 'Sign in to continue.');
-  show('sLogin');
-  return false;
-}
-function renderEcoUser() {
-  const s = loadSession();
-  const label = el('ecoUserLabel');
-  if (label) label.textContent = s?.phone ? '+91 ' + s.phone : 'Not signed in';
-}
 function loadJobSeeker() {
   try {
     const raw = localStorage.getItem(SEEKER_ACCOUNT_KEY);
@@ -4835,7 +4780,6 @@ function collectSeekerForm({ genderRootId, dobId, consentId, integrityId, requir
   };
 }
 function enterFindAJob() {
-  if (!requireLogin('Sign in to find a job and apply.')) return;
   renderHome();
   show('sHome');
   if (!isJobSeekerComplete()) {
@@ -4845,9 +4789,7 @@ function enterFindAJob() {
 function renderAlerts() {
   const root = el('alertsList');
   if (!root) return;
-  const signed = isLoggedIn();
   root.innerHTML = `
-    ${signed ? '<span class="signed-pill">Signed in · applies allowed</span>' : '<span class="signed-pill" style="color:#9A3412;background:#FFF7ED;border-color:#FED7AA">Sign in to apply</span>'}
     <article class="alert-card">
       <b>Software Developer</b>
       <div class="meta">Technology &amp; IT · Kochi, Kerala<br/>Full time · Day job · ₹28,000 – ₹35,000/mo<br/>Graduate · 2+ years · React, Node.js</div>
@@ -4862,7 +4804,6 @@ function renderAlerts() {
     </article>`;
 }
 function tryApplyForJob() {
-  if (!requireLogin('Sign in to apply for this job.')) return;
   if (!isJobSeekerComplete()) {
     renderSeekerSetupUI();
     show('sSeeker');
@@ -4876,7 +4817,7 @@ function tryApplyForJob() {
     show('sHome');
     return;
   }
-  toast('Application submitted (demo). Only signed-in users can apply. False data may lead to blacklist and Gixbee block.');
+  toast('Application submitted (demo). False data may lead to employer blacklist and Gixbee block.');
 }
 const FREE_PROFILE_LIMIT = 2;
 const PRO_PROFILE_LIMIT = 3;
@@ -4969,7 +4910,6 @@ function renderHome() {
   root.innerHTML = slots.join('');
 }
 function startCreateProfile() {
-  if (!requireLogin('Sign in to create a career profile.')) return;
   if (loadProfiles().length >= FREE_PROFILE_LIMIT) {
     toast('Free plan: delete a profile or upgrade for unlimited.');
     return;
@@ -5568,7 +5508,6 @@ function escapeHtml(s) {
 }
 
 function persistProfile() {
-  if (!requireLogin('Sign in to save a career profile.')) return;
   const payload = buildPayload();
   if (!payload.sector?.id || !payload.position?.id) {
     toast('Complete sector and position before saving.');
@@ -5894,22 +5833,6 @@ document.getElementById('s3Back').onclick = () => {
   show('s2');
   renderS2();
 };
-el('loginSubmit')?.addEventListener('click', () => {
-  const phone = (el('loginPhone')?.value || '').replace(/\D/g, '');
-  const otp = (el('loginOtp')?.value || '').trim();
-  if (phone.length < 10) {
-    toast('Enter a valid 10-digit mobile number.');
-    return;
-  }
-  if (otp !== DEMO_OTP) {
-    toast('Incorrect OTP. Demo OTP is 1234.');
-    return;
-  }
-  saveSession({ phone, loggedInAt: new Date().toISOString() });
-  renderEcoUser();
-  show('sEco');
-  toast('Signed in. You can now apply for jobs with accurate information.');
-});
 el('ecoFindJob')?.addEventListener('click', enterFindAJob);
 el('ecoHall')?.addEventListener('click', () => toast('Hall booking — separate app (demo).'));
 el('ecoHire')?.addEventListener('click', () => toast('Hire staff — open employer hire flow (demo).'));
@@ -5972,7 +5895,6 @@ el('settingsToEco')?.addEventListener('click', () => show('sEco'));
 el('homeUpgradePro')?.addEventListener('click', () => toast('Pro — ₹99/month, up to 3 profiles (demo only).'));
 el('homeUpgradeProPlus')?.addEventListener('click', () => toast('Pro Plus — ₹199/month, up to 8 profiles (demo only).'));
 el('navAlerts')?.addEventListener('click', () => {
-  if (!requireLogin('Sign in to view job alerts and apply.')) return;
   renderAlerts();
   show('sAlerts');
 });
@@ -5983,17 +5905,10 @@ el('alertsBack')?.addEventListener('click', () => {
 el('alertsList')?.addEventListener('click', (e) => {
   if (e.target.closest('[data-apply-job]')) tryApplyForJob();
 });
-el('settingsLogout')?.addEventListener('click', () => {
-  clearSession();
-  renderEcoUser();
-  show('sLogin');
-  toast('Signed out. You cannot apply for jobs until you sign in again.');
-});
 el('navStatus')?.addEventListener('click', () => toast('Status — demo.'));
 el('homeProfileList')?.addEventListener('click', (e) => {
   const choose = e.target.closest('[data-choose-slot]');
   if (choose && !choose.disabled) {
-    if (!requireLogin('Sign in to create a career profile.')) return;
     const slot = +choose.getAttribute('data-choose-slot');
     const len = loadProfiles().length;
     if (slot > 1 && len < 1) {
@@ -6013,7 +5928,6 @@ el('homeProfileList')?.addEventListener('click', (e) => {
   }
   const edit = e.target.closest('[data-edit]');
   if (edit) {
-    if (!requireLogin('Sign in to edit your career profile.')) return;
     const pr = loadProfiles().find((x) => x.id === edit.getAttribute('data-edit'));
     if (!pr) return;
     openProfileEdit(pr, true);
@@ -6021,7 +5935,6 @@ el('homeProfileList')?.addEventListener('click', (e) => {
   }
   const match = e.target.closest('[data-match]');
   if (match) {
-  if (!requireLogin('Sign in to turn matching on.')) return;
   if (!isJobSeekerComplete()) {
     renderSeekerSetupUI();
     show('sSeeker');
@@ -6105,12 +6018,7 @@ function boot() {
           ' (full generated file). Shell-only HTML has empty scripts until you run _gen_seeker_profile_html.py',
       );
     }
-    if (isLoggedIn()) {
-      renderEcoUser();
-      show('sEco');
-    } else {
-      show('sLogin');
-    }
+    show('sEco');
     renderS1();
     renderS4();
     const tag = el('buildTag');
