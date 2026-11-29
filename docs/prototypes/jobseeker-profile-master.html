@@ -360,7 +360,7 @@
           <span>I accept Gixbee <strong>Terms &amp; Conditions</strong> and <strong>Privacy Policy</strong>.</span>
         </label>
       </div>
-      <div class="cta"><button type="button" class="btn" id="onboardSubmit">Go to home</button></div>
+      <div class="cta"><button type="button" class="btn" id="onboardSubmit">Go to Gixbee home</button></div>
     </section>
 
     <section class="scr on" id="sEco">
@@ -6477,7 +6477,9 @@ el('onboardSubmit')?.addEventListener('click', () => {
     email: email || null,
     termsAcceptedAt: new Date().toISOString(),
   });
-  routeAfterAuth();
+  state.pendingFindJob = false;
+  renderEcoWelcome();
+  show('sEco');
   toast('Welcome to Gixbee.');
 });
 el('ecoFindJob')?.addEventListener('click', enterFindAJob);
