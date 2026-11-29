@@ -286,6 +286,7 @@
   .policy-warn{background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;padding:12px;font-size:11.5px;line-height:1.5;color:#991B1B;margin:12px 0}
   .policy-warn strong{color:#7F1D1D}
   .alert-card{border:1.5px solid #E5E7EB;border-radius:16px;padding:14px;margin-bottom:12px;background:#fff}
+  .alert-card .job-co{font-size:12px;font-weight:800;color:var(--navy);margin-bottom:2px}
   .alert-card b{display:block;font-size:15px;margin-bottom:4px}
   .alert-card .meta{font-size:12px;color:var(--mut);line-height:1.45}
   .alert-card .pay{margin-top:8px;font-size:13px;font-weight:800;color:var(--gn2)}
@@ -294,6 +295,7 @@
   .alert-card .btn{margin-top:10px;width:100%}
   .status-card{border:1.5px solid #E5E7EB;border-radius:16px;padding:14px;margin-bottom:12px;background:#fff}
   .status-card.accepted{border-color:#86EFAC;background:#F0FDF4}
+  .status-card .job-co{font-size:12px;font-weight:800;color:var(--navy);margin-bottom:2px}
   .status-card b{display:block;font-size:15px;margin-bottom:4px}
   .status-card .meta{font-size:12px;color:var(--mut);line-height:1.45}
   .status-pill{display:inline-block;font-size:10px;font-weight:800;border-radius:99px;padding:4px 8px;margin-top:8px}
@@ -4358,6 +4360,7 @@ const ALERT_TTL_MS = 15 * 60 * 1000;
 const DEMO_ALERT_CATALOG = [
   {
     id: 'demo-1',
+    company: 'TechSpark Solutions Pvt Ltd',
     title: 'Software Developer',
     meta:
       'Technology &amp; IT · Kochi, Kerala<br/>Full time · Day job · ₹28,000 – ₹35,000/mo<br/>Graduate · 2+ years · React, Node.js',
@@ -4365,11 +4368,31 @@ const DEMO_ALERT_CATALOG = [
   },
   {
     id: 'demo-2',
+    company: 'GreenLine Electricals',
     title: 'Electrician',
     meta: 'Electrical · Thrissur<br/>Gig · Shift OK · ₹18,000/mo',
     matchNote: 'Matched to profile slot 2 (if active)',
   },
 ];
+function alertCatalogEntry(alertId) {
+  return DEMO_ALERT_CATALOG.find((s) => s.id === alertId) || null;
+}
+function enrichAlert(alert) {
+  const seed = alertCatalogEntry(alert.id);
+  if (!seed) return alert;
+  return {
+    ...seed,
+    ...alert,
+    company: alert.company || seed.company,
+    title: alert.title || seed.title,
+    meta: alert.meta || seed.meta,
+    matchNote: alert.matchNote || seed.matchNote,
+  };
+}
+function applicationCompany(app) {
+  if (app.company) return app.company;
+  return alertCatalogEntry(app.alertId)?.company || '—';
+}
 let alertsTickTimer = null;
 const DEMO_OTP = '1234';
 const DEMO_DISPLAY_NAME = 'Nithin';
@@ -5138,6 +5161,7 @@ function seedMissingDemoAlerts(list) {
 function activeAlerts() {
   let list = pruneExpiredAlerts(loadAlertsRaw());
   list = seedMissingDemoAlerts(list);
+  list = list.map(enrichAlert);
   saveAlerts(list);
   return list;
 }
@@ -5189,6 +5213,7 @@ function renderAlerts() {
       const timer = alertCountdownLabel(a.expiresAt);
       return `<article class="alert-card" data-alert-id="${escapeHtml(a.id)}">
       <span class="alert-timer ${urgent ? 'urgent' : ''}" data-expires="${a.expiresAt}">⏱ Respond in ${timer}</span>
+      <div class="job-co">${escapeHtml(a.company || '—')}</div>
       <b>${escapeHtml(a.title)}</b>
       <div class="meta">${a.meta}</div>
       <p class="pay">${escapeHtml(a.matchNote)}</p>
@@ -5212,10 +5237,12 @@ function renderStatus() {
     const isAcc = a.status === 'accepted';
     const when = a.acceptedAt || a.appliedAt;
     const whenLbl = when ? new Date(when).toLocaleString() : '';
+    const co = applicationCompany(a);
     return `<article class="status-card ${isAcc ? 'accepted' : ''}">
+      <div class="job-co">${escapeHtml(co)}</div>
       <b>${escapeHtml(a.title)}</b>
       <div class="meta">${a.meta}</div>
-      <span class="status-pill ${isAcc ? 'accepted' : 'applied'}">${isAcc ? 'Accepted · Employer selected you' : 'Applied · Waiting for employer'}</span>
+      <span class="status-pill ${isAcc ? 'accepted' : 'applied'}">${isAcc ? 'Accepted' : 'Applied'}</span>
       <p class="hint" style="margin:8px 0 0">${escapeHtml(a.matchNote || '')}${whenLbl ? `<br/><small>${escapeHtml(whenLbl)}</small>` : ''}</p>
     </article>`;
   };
@@ -5272,6 +5299,7 @@ function tryApplyForJob(jobId) {
     {
       id: appId,
       alertId: alert.id,
+      company: alert.company || alertCatalogEntry(alert.id)?.company || '',
       title: alert.title,
       meta: alert.meta,
       matchNote: alert.matchNote,
@@ -5282,7 +5310,9 @@ function tryApplyForJob(jobId) {
   scheduleEmployerAcceptDemo(appId);
   renderAlerts();
   updateAlertsBadge();
-  toast('Application submitted. Track it under Status. Employer may accept you there (demo ~8s).');
+  renderStatus();
+  show('sStatus');
+  toast('Application submitted — status: Applied.');
 }
 const FREE_PROFILE_LIMIT = 2;
 const PRO_PROFILE_LIMIT = 3;
