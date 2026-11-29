@@ -251,6 +251,10 @@
   .home-bottom button{border:0;background:none;color:#9CA3AF;font-size:10px;font-weight:700;padding:6px 4px;cursor:pointer;position:relative;line-height:1.3}
   .home-bottom button.on{color:var(--gn2)}
   .home-bottom .badge{position:absolute;top:0;right:10px;min-width:16px;height:16px;border-radius:99px;background:#DC2626;color:#fff;font-size:9px;font-weight:900;display:grid;place-items:center;padding:0 4px}
+  .job-tab-bar{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:430px;z-index:250;box-sizing:border-box}
+  .job-tab-bar[hidden]{display:none!important}
+  #sHome .home-scroll{padding-bottom:76px}
+  #sAlerts.scr.on,#sMyDetails.scr.on{padding-bottom:76px}
   #s1 .top{display:flex}
   #s1 .top .back{display:block}
   #s1 .top h1{font-size:17px}
@@ -321,7 +325,7 @@
         <p class="sub">First time after login. <strong>Name</strong> and <strong>Terms &amp; Conditions</strong> are required. Email is optional.</p>
         <div class="fld">
           <label class="req" for="onboardName">Full name</label>
-          <input type="text" id="onboardName" placeholder="As on your ID / resume" autocomplete="name">
+          <input type="text" id="onboardName" placeholder="e.g. Nithin" autocomplete="name">
         </div>
         <div class="fld">
           <label for="onboardEmail">Email (optional)</label>
@@ -427,11 +431,6 @@
             <div class="how-step"><span class="num">2</span><div><b>Gixbee matches you to companies</b><span>24/7 automatic · No job searching needed</span></div></div>
           </div>
         </div>
-        <nav class="home-bottom" aria-label="Main">
-          <button type="button" class="on" id="navProfiles">👤<br/>Profiles</button>
-          <button type="button" id="navAlerts">🔔<br/>Alerts <span class="badge">7</span></button>
-          <button type="button" id="navStatus">📊<br/>Status</button>
-        </nav>
       </div>
     </section>
 
@@ -637,6 +636,11 @@
         <div class="cta" style="position:static;padding:12px 0 0"><button class="btn" type="button" id="lgOk">OK</button></div>
       </div>
     </div>
+    <nav class="home-bottom job-tab-bar" id="jobTabBar" aria-label="Find a Job" hidden>
+      <button type="button" class="on" id="navProfiles">👤<br/>Profiles</button>
+      <button type="button" id="navAlerts">🔔<br/>Alerts <span class="badge">7</span></button>
+      <button type="button" id="navStatus">📊<br/>Status</button>
+    </nav>
     <div class="toast" id="toast"></div>
   </div>
 </div>
@@ -5110,20 +5114,34 @@ const JOB_MODULE_SCREENS = new Set([
   's7',
   'sMyDetails',
 ]);
+const JOB_TAB_BAR_SCREENS = new Set(['sHome', 'sAlerts', 'sMyDetails']);
+function syncJobTabBar(screenId) {
+  const bar = el('jobTabBar');
+  if (!bar) return;
+  const visible = JOB_TAB_BAR_SCREENS.has(screenId);
+  bar.hidden = !visible;
+  if (!visible) return;
+  bar.querySelectorAll('button').forEach((b) => b.classList.remove('on'));
+  if (screenId === 'sAlerts') el('navAlerts')?.classList.add('on');
+  else el('navProfiles')?.classList.add('on');
+}
 function show(id) {
   if (JOB_MODULE_SCREENS.has(id)) {
     if (!isLoggedIn()) {
       toast('Sign in first. Find a Job is only for your logged-in account.');
       document.querySelectorAll('.scr').forEach((s) => s.classList.toggle('on', s.id === 'sLogin'));
+      syncJobTabBar('');
       return;
     }
     if (!isOnboarded()) {
       toast('Complete your name and terms before Find a Job.');
       routeAfterAuth();
+      syncJobTabBar('');
       return;
     }
   }
   document.querySelectorAll('.scr').forEach((s) => s.classList.toggle('on', s.id === id));
+  syncJobTabBar(id);
 }
 function toast(m) {
   const t = document.getElementById('toast');
@@ -6116,7 +6134,6 @@ el('myDetailsBack')?.addEventListener('click', () => {
 });
 el('homeMyDetailsEdit')?.addEventListener('click', openMyDetailsEdit);
 el('navProfiles')?.addEventListener('click', () => {
-  if (!requireAppReady()) return;
   renderHome();
   show('sHome');
 });
@@ -6281,6 +6298,7 @@ function boot() {
           ' (full generated file). Shell-only HTML has empty scripts until you run _gen_seeker_profile_html.py',
       );
     }
+    normalizeDemoSession();
     renderEcoWelcome();
     show('sEco');
     renderS1();
