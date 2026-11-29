@@ -5390,7 +5390,7 @@ function homeCardHtml(pr) {
   </article>`;
 }
 function renderHome() {
-  const list = loadProfiles().slice(0, FREE_PROFILE_LIMIT);
+  const list = migrateLegacyProfileNames(loadProfiles()).slice(0, FREE_PROFILE_LIMIT);
   const used = el('homeFreePill');
   if (used) used.textContent = list.length + ' of ' + FREE_PROFILE_LIMIT + ' free used';
   const banner = el('homeSeekerBanner');
@@ -5583,6 +5583,12 @@ function shortProfileNameFromSector(sectorLabel, positionLabel) {
   if (positionLabel) return positionLabel.trim().slice(0, 36);
   return '';
 }
+function isLegacyLongProfileName(name) {
+  if (!name) return false;
+  const n = name.trim();
+  if (n.length > 38) return true;
+  return n.includes(' — ') && n.includes(' · ');
+}
 function autoProfileNameFromProfile(pr) {
   return shortProfileNameFromSector(pr?.sector?.label, pr?.position?.label);
 }
@@ -5593,8 +5599,21 @@ function defaultProfileName() {
 }
 function resolvedProfileName(pr) {
   const custom = (pr?.displayName || '').trim();
-  if (custom) return custom;
-  return autoProfileNameFromProfile(pr) || pr?.sector?.label || pr?.position?.label || 'Profile';
+  const short = autoProfileNameFromProfile(pr) || pr?.sector?.label || pr?.position?.label || 'Profile';
+  if (custom && !isLegacyLongProfileName(custom)) return custom;
+  return short;
+}
+function migrateLegacyProfileNames(list) {
+  let changed = false;
+  const out = (list || []).map((pr) => {
+    const custom = (pr.displayName || '').trim();
+    if (!isLegacyLongProfileName(custom)) return pr;
+    changed = true;
+  const short = autoProfileNameFromProfile(pr);
+    return { ...pr, displayName: short || custom };
+  });
+  if (changed) saveProfiles(out);
+  return out;
 }
 
 function buildPayload() {
@@ -5606,7 +5625,9 @@ function buildPayload() {
   const qual = document.getElementById('qual').value;
   const bio = document.getElementById('desc').value.trim();
   const nameInput = document.getElementById('profileName').value.trim();
-  const name = nameInput || defaultProfileName();
+  let name = nameInput || defaultProfileName();
+  if (isLegacyLongProfileName(name)) name = defaultProfileName();
+  name = (name || defaultProfileName()).slice(0, 36);
   const joinCode = document.getElementById('joinAvail')?.value || state.availableToJoin || 'immediate';
   state.availableToJoin = joinCode;
   const resumeOut = state.resume
@@ -5673,7 +5694,11 @@ function applyPayload(profile) {
   state.locationPriorities = migrateLegacyLocations(profile);
   state.salValue = String(profile.salary?.expectedMonthly ?? profile.salary?.minMonthly ?? '25000');
   writeExpectedSalaryValue(state.salValue);
-  document.getElementById('profileName').value = profile.displayName || '';
+  const savedName = (profile.displayName || '').trim();
+  document.getElementById('profileName').value =
+    savedName && !isLegacyLongProfileName(savedName)
+      ? savedName
+      : autoProfileNameFromProfile(profile);
   document.getElementById('neg').classList.toggle('on', state.neg);
   const joinCode = profile.availableToJoin?.code || 'immediate';
   state.availableToJoin = joinCode;
@@ -5988,12 +6013,16 @@ function renderS5() {
   const qual = document.getElementById('qual').value;
   const bio = document.getElementById('desc').value.trim();
   const profileNameEl = document.getElementById('profileName');
-  if (profileNameEl && !profileNameEl.value.trim()) {
-    const generated = defaultProfileName();
-    profileNameEl.value = generated;
+  const generated = defaultProfileName();
+  if (profileNameEl) {
+    const current = profileNameEl.value.trim();
+    if (!current || isLegacyLongProfileName(current)) {
+      profileNameEl.value = generated;
+    }
     profileNameEl.placeholder = generated;
   }
-  const profileLabel = (profileNameEl?.value || '').trim() || defaultProfileName();
+  let profileLabel = (profileNameEl?.value || '').trim() || generated;
+  if (isLegacyLongProfileName(profileLabel)) profileLabel = generated;
   document.getElementById('summary').innerHTML = [
     ['Profile name', profileLabel || '—'],
     ['Job type', emp],
