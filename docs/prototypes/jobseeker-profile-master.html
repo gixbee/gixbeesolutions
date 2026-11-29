@@ -257,6 +257,7 @@
   .eco-brand{margin:0 0 4px;font-size:22px;font-weight:900;color:var(--navy);letter-spacing:-.02em}
   .eco-tag{margin:0 0 18px;font-size:13px;color:var(--mut);line-height:1.45}
   .eco-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .eco-grid-single{grid-template-columns:1fr;max-width:280px;margin:0 auto}
   .eco-tile{border:1.5px solid #E5E7EB;border-radius:16px;background:#fff;padding:16px 12px;text-align:center;cursor:pointer;font:inherit;min-height:118px}
   .eco-tile b{display:block;font-size:13px;font-weight:800;color:#111;margin-top:8px}
   .eco-tile span{display:block;font-size:10px;color:var(--mut);line-height:1.35;margin-top:4px}
@@ -296,7 +297,7 @@
       <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
       <div class="pad" style="padding-top:12px">
         <h2 class="login-hero">Sign in</h2>
-        <p class="sub">OTP on your mobile — same login for Hall, Hire, Find a Job, and more.</p>
+        <p class="sub">OTP on your mobile — sign in to use Find a Job.</p>
         <div class="fld">
           <label class="req" for="loginPhone">Mobile number</label>
           <input type="tel" id="loginPhone" inputmode="numeric" placeholder="e.g. 9876543210" maxlength="10" autocomplete="tel">
@@ -335,14 +336,11 @@
       <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
       <div class="eco-scroll pad">
         <p class="eco-brand" id="ecoWelcome">Welcome</p>
-        <p class="eco-tag">One login for hall booking, hiring staff, finding work, and more.</p>
-        <div class="eco-grid">
+        <p class="eco-tag">Build career profiles and get matched to hiring companies.</p>
+        <div class="eco-grid eco-grid-single">
           <button type="button" class="eco-tile on" id="ecoFindJob"><span class="ico" aria-hidden="true">💼</span><b>Find a Job</b><span>Career profiles &amp; job alerts</span></button>
-          <button type="button" class="eco-tile" id="ecoHall"><span class="ico" aria-hidden="true">🏛</span><b>Hall</b><span>Book halls &amp; venues</span></button>
-          <button type="button" class="eco-tile" id="ecoHire"><span class="ico" aria-hidden="true">👥</span><b>Hire staff</b><span>Post jobs &amp; match candidates</span></button>
-          <button type="button" class="eco-tile" id="ecoMore"><span class="ico" aria-hidden="true">✦</span><b>More</b><span>Other Gixbee businesses</span></button>
         </div>
-        <p class="eco-foot"><strong>Find a Job</strong> uses this signed-in account only — same person as login. Guests cannot create profiles or apply.</p>
+        <p class="eco-foot">Uses your signed-in Gixbee account only — the same person who logged in.</p>
       </div>
     </section>
 
@@ -6045,12 +6043,6 @@ el('settingsSaveAccount')?.addEventListener('click', () => {
   toast('Account updated.');
 });
 el('ecoFindJob')?.addEventListener('click', enterFindAJob);
-el('ecoHall')?.addEventListener('click', () => {
-  if (!requireAppReady()) return;
-  toast('Hall booking — separate app (demo). No job age/DOB needed.');
-});
-el('ecoHire')?.addEventListener('click', () => toast('Hire staff — open employer hire flow (demo).'));
-el('ecoMore')?.addEventListener('click', () => toast('More Gixbee businesses — coming soon.'));
 el('seekerBack')?.addEventListener('click', () => {
   renderHome();
   show('sHome');
