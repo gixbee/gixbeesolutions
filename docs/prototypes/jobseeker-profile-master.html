@@ -212,22 +212,23 @@
   .profile-slot.slot-filled{padding-top:36px;text-align:left;border:1.5px solid #E5E7EB}
   .profile-slot.slot-filled .career-card{margin:0;box-shadow:none}
   .career-card{background:#fff;border:1.5px solid #E5E7EB;border-radius:16px;margin:0 0 12px;overflow:hidden;box-shadow:0 2px 8px rgba(15,23,42,.04)}
-  .career-card.hd{padding:14px 14px 8px;display:flex;gap:10px;align-items:flex-start}
-  .career-card .ttl{flex:1;min-width:0}
-  .career-card .ttl b{display:block;font-size:15px;color:#111827;font-weight:800;line-height:1.25}
-  .career-card .ttl span{font-size:12px;color:var(--mut);margin-top:3px;display:block}
+  .career-card.hd{padding:14px 14px 10px;display:flex;gap:10px;align-items:flex-start}
+  .career-card .ttl{flex:1;min-width:0;border-left:3px solid var(--gn);padding-left:11px}
+  .career-hd-top{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:5px}
+  .career-card .ttl b{font-size:15px;color:#111827;font-weight:800;line-height:1.25}
+  .career-position{font-size:12px;color:#4B5563;font-weight:700;line-height:1.35;display:block}
+  .emp-chip{display:inline-flex;align-items:center;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:.06em;padding:5px 9px;border-radius:8px;flex:none;line-height:1}
   .career-card .sw{flex:none;margin:0}
   .career-badges{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 8px}
   .cb{border-radius:99px;padding:4px 9px;font-size:10px;font-weight:800}
   .cb.live{background:var(--soft);color:#065F46;border:1px solid #BBF7D0}
   .cb.alerts{background:#FFF7ED;color:#C2410C;border:1px solid #FED7AA}
   .cb.interest{background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE}
-  .cb.emp{padding:5px 10px;font-size:11px;letter-spacing:.01em}
-  .cb.emp-ft{background:#ECFDF3;color:#065F46;border:1px solid #86EFAC}
-  .cb.emp-pt{background:#EFF6FF;color:#1D4ED8;border:1px solid #93C5FD}
-  .cb.emp-gig{background:#FFF7ED;color:#C2410C;border:1px solid #FDBA74}
-  .cb.emp-intern{background:#F5F3FF;color:#6D28D9;border:1px solid #C4B5FD}
-  .cb.emp-contract{background:#F3F4F6;color:#374151;border:1px solid #D1D5DB}
+  .emp-chip.emp-ft{background:#ECFDF3;color:#065F46;border:1px solid #86EFAC;box-shadow:0 1px 0 rgba(6,95,70,.08)}
+  .emp-chip.emp-pt{background:#EFF6FF;color:#1D4ED8;border:1px solid #93C5FD;box-shadow:0 1px 0 rgba(29,78,216,.08)}
+  .emp-chip.emp-gig{background:#FFF7ED;color:#C2410C;border:1px solid #FDBA74;box-shadow:0 1px 0 rgba(194,65,12,.08)}
+  .emp-chip.emp-intern{background:#F5F3FF;color:#6D28D9;border:1px solid #C4B5FD}
+  .emp-chip.emp-contract{background:#F3F4F6;color:#374151;border:1px solid #D1D5DB}
   .career-meta{padding:0 14px 10px;font-size:12px;line-height:1.5;color:#4B5563}
   .career-meta .sal{float:right;color:var(--gn2);font-weight:800;font-size:13px}
   .career-meta .sal.warn{color:#EA580C}
@@ -5382,11 +5383,16 @@ function homeCardHtml(pr) {
     'emp-ft';
   return `<article class="career-card" data-id="${pr.id}">
     <div class="career-card hd">
-      <div class="ttl"><b>${profileTitle}</b><span>${roleLine}</span></div>
+      <div class="ttl">
+        <div class="career-hd-top">
+          <span class="emp-chip ${empClass}">${empLabel}</span>
+          <b>${profileTitle}</b>
+        </div>
+        <span class="career-position">${roleLine}</span>
+      </div>
       <button type="button" class="sw ${on ? 'on' : ''}" data-match="${pr.id}" aria-label="Matching on/off"><i></i></button>
     </div>
     <div class="career-badges">
-      <span class="cb emp ${empClass}">${empLabel}</span>
       <span class="cb live">${!seekerOk ? '○ Finish matching details' : on ? '● Matching active' : '○ Matching paused'}</span>
       <span class="cb alerts">${alerts} new alerts →</span>
       <span class="cb interest">${interested} interested →</span>
