@@ -618,8 +618,9 @@
         <h2>Review &amp; Save Profile</h2>
         <p class="sub">This is saved on this device (demo). The live app syncs to your Gixbee account and matches you to hiring posts.</p>
         <div class="fld">
-          <label>Profile name</label>
-          <input id="profileName" placeholder="e.g. Nurse — ICU Kochi">
+          <label>Profile name <span style="font-weight:600;color:#9CA3AF">(optional)</span></label>
+          <p class="hint" style="margin:0 0 6px">Filled automatically from your job type — edit if you want your own label.</p>
+          <input id="profileName" placeholder="e.g. Software Developer · Technology &amp; IT">
         </div>
         <div class="sum">
           <div style="display:flex;justify-content:space-between"><b>Profile summary</b><button class="see" type="button" data-to="s3">Edit</button></div>
@@ -5366,11 +5367,13 @@ function homeCardHtml(pr) {
   const salClass = formatSalShort(pr) === 'Unpaid OK' ? 'sal warn' : 'sal';
   const alerts = pr.alertsNew != null ? pr.alertsNew : 3 + (str % 5);
   const interested = pr.interestedCount != null ? pr.interestedCount : 1 + (str % 3);
-  const title = escapeHtml(pr.position?.label || pr.displayName || 'Profile');
-  const sector = escapeHtml(pr.sector?.label || '');
+  const profileTitle = escapeHtml(resolvedProfileName(pr));
+  const roleLine = escapeHtml(
+    [pr.position?.label, pr.sector?.label].filter(Boolean).join(' · ') || '—',
+  );
   return `<article class="career-card" data-id="${pr.id}">
     <div class="career-card hd">
-      <div class="ttl"><b>${title}</b><span>${sector}</span></div>
+      <div class="ttl"><b>${profileTitle}</b><span>${roleLine}</span></div>
       <button type="button" class="sw ${on ? 'on' : ''}" data-match="${pr.id}" aria-label="Matching on/off"><i></i></button>
     </div>
     <div class="career-badges">
@@ -5575,12 +5578,24 @@ function setResumeFromFile(file) {
   reader.readAsDataURL(file);
 }
 
+function autoProfileNameFromProfile(pr) {
+  if (!pr?.position?.label) return '';
+  const types = pr.types || [];
+  const t = types.length ? ' — ' + types.slice(0, 2).join(', ') : '';
+  const sLabel = pr.sector?.label || '';
+  return `${pr.position.label}${t}${sLabel ? ' · ' + sLabel : ''}`.slice(0, 80);
+}
 function defaultProfileName() {
   const p = position();
   const s = sector();
   if (!p || !s) return '';
   const t = state.types.length ? ' — ' + state.types.slice(0, 2).join(', ') : '';
   return `${p.label}${t} · ${s.label}`.slice(0, 80);
+}
+function resolvedProfileName(pr) {
+  const custom = (pr?.displayName || '').trim();
+  if (custom) return custom;
+  return autoProfileNameFromProfile(pr) || pr?.position?.label || 'Profile';
 }
 
 function buildPayload() {
@@ -5973,10 +5988,15 @@ function renderS5() {
   const priorities = prioritiesFilledList();
   const qual = document.getElementById('qual').value;
   const bio = document.getElementById('desc').value.trim();
-  if (!document.getElementById('profileName').value.trim()) {
-    document.getElementById('profileName').placeholder = defaultProfileName();
+  const profileNameEl = document.getElementById('profileName');
+  if (profileNameEl && !profileNameEl.value.trim()) {
+    const generated = defaultProfileName();
+    profileNameEl.value = generated;
+    profileNameEl.placeholder = generated;
   }
+  const profileLabel = (profileNameEl?.value || '').trim() || defaultProfileName();
   document.getElementById('summary').innerHTML = [
+    ['Profile name', profileLabel || '—'],
     ['Job type', emp],
     ['Sector', s?.label],
     ['Position', p?.label + (state.types.length ? ' (' + state.types.join(', ') + ')' : '')],
