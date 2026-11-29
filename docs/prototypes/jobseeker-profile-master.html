@@ -251,6 +251,26 @@
   #s1 .top{display:flex}
   #s1 .top .back{display:block}
   #s1 .top h1{font-size:17px}
+  /* —— Ecosystem hub —— */
+  #sEco,#sSeeker,#sSettings{background:#fff}
+  .eco-scroll{padding:8px 16px 24px}
+  .eco-brand{margin:0 0 4px;font-size:22px;font-weight:900;color:var(--navy);letter-spacing:-.02em}
+  .eco-tag{margin:0 0 18px;font-size:13px;color:var(--mut);line-height:1.45}
+  .eco-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .eco-tile{border:1.5px solid #E5E7EB;border-radius:16px;background:#fff;padding:16px 12px;text-align:center;cursor:pointer;font:inherit;min-height:118px}
+  .eco-tile b{display:block;font-size:13px;font-weight:800;color:#111;margin-top:8px}
+  .eco-tile span{display:block;font-size:10px;color:var(--mut);line-height:1.35;margin-top:4px}
+  .eco-tile .ico{font-size:28px;line-height:1;margin:0}
+  .eco-tile.on{border-color:var(--gn);background:#F0FDF4;box-shadow:0 0 0 3px #D1FADF}
+  .eco-tile.wide{grid-column:1/-1;text-align:left;display:flex;align-items:center;gap:14px;min-height:auto;padding:14px 16px}
+  .eco-tile.wide b{margin:0;text-align:left}
+  .eco-tile.wide span{text-align:left}
+  .eco-foot{margin-top:20px;padding:12px;background:#F9FAFB;border-radius:12px;font-size:11px;color:var(--mut);line-height:1.45}
+  .seeker-banner{background:#FFF7ED;border:1px solid #FED7AA;border-radius:12px;padding:12px;margin-bottom:12px;font-size:12px;line-height:1.45;color:#9A3412}
+  .seeker-banner button{margin-top:8px;border:0;background:var(--gn);color:#fff;font-weight:800;font-size:12px;padding:8px 12px;border-radius:10px;cursor:pointer;font:inherit}
+  .shift-pick.seeker-schedule{grid-template-columns:1fr 1fr}
+  .shift-pick.seeker-schedule .wide-col{grid-column:1/-1}
+  .hub-link{border:0;background:none;color:var(--navy);font-size:13px;font-weight:800;cursor:pointer;padding:0;display:inline-flex;align-items:center;gap:4px;margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -265,9 +285,52 @@
   <div class="phone" id="phone">
     <div class="notch"><span>9:41</span><span>●●●</span></div>
 
-    <section class="scr on" id="sHome">
+    <section class="scr on" id="sEco">
+      <div class="top"><h1 style="font-size:18px">Gixbee</h1></div>
+      <div class="eco-scroll pad">
+        <p class="eco-brand">Welcome</p>
+        <p class="eco-tag">One login for hall booking, hiring staff, finding work, and more.</p>
+        <div class="eco-grid">
+          <button type="button" class="eco-tile" id="ecoFindJob"><span class="ico" aria-hidden="true">💼</span><b>Find a Job</b><span>Career profiles &amp; job alerts</span></button>
+          <button type="button" class="eco-tile" id="ecoHall"><span class="ico" aria-hidden="true">🏛</span><b>Hall</b><span>Book halls &amp; venues</span></button>
+          <button type="button" class="eco-tile" id="ecoHire"><span class="ico" aria-hidden="true">👥</span><b>Hire staff</b><span>Post jobs &amp; match candidates</span></button>
+          <button type="button" class="eco-tile" id="ecoMore"><span class="ico" aria-hidden="true">✦</span><b>More</b><span>Other Gixbee businesses</span></button>
+        </div>
+        <p class="eco-foot">Demo: login is not shown. <strong>Find a Job</strong> opens the candidate module below. Hall and Hire stay in their own apps.</p>
+      </div>
+    </section>
+
+    <section class="scr" id="sSeeker">
+      <div class="top"><button type="button" class="back" id="seekerBack">←</button><h1>Find a Job</h1></div>
+      <div class="pad" style="padding-top:8px">
+        <h2 style="font-size:18px;margin-bottom:6px">Details for job matching</h2>
+        <p class="sub">Asked once for your account — not on every login, and not on each career profile. Employers may filter by gender and age range.</p>
+        <div class="fld">
+          <label class="req">Gender</label>
+          <div class="chips" id="seekerGenderChips"></div>
+        </div>
+        <div class="fld">
+          <label class="req" for="seekerDob">Date of birth</label>
+          <p class="hint" style="margin-top:0">Must be 18+ for job matching. Age is calculated automatically.</p>
+          <input type="date" id="seekerDob" autocomplete="bday">
+          <p class="hint" id="seekerAgeHint" hidden></p>
+        </div>
+        <label class="ck" style="border:1px solid #E5E7EB;border-radius:12px;padding:12px;margin:8px 0 0">
+          <input type="checkbox" id="seekerConsent">
+          <span>I agree these details are used only to match me to suitable job posts.</span>
+        </label>
+      </div>
+      <div class="cta"><button type="button" class="btn" id="seekerSave">Continue to career profiles</button></div>
+    </section>
+
+    <section class="scr" id="sHome">
       <div class="home-shell">
         <div class="home-scroll" style="padding-top:14px">
+          <button type="button" class="hub-link" id="homeToEco">← Gixbee home</button>
+          <div id="homeSeekerBanner" class="seeker-banner" hidden>
+            Complete <strong>job matching details</strong> (gender &amp; date of birth) to turn on matching and get alerts.
+            <button type="button" id="homeSeekerCta">Complete now</button>
+          </div>
           <div class="home-hdr-row">
             <h2 class="home-kicker-title">My Career Profiles</h2>
             <span class="home-used" id="homeFreePill">0 of 2 free used</span>
@@ -300,6 +363,25 @@
           <button type="button" id="navStatus">📊<br/>Status</button>
           <button type="button" id="navSettings">⚙️<br/>Settings</button>
         </nav>
+      </div>
+    </section>
+
+    <section class="scr" id="sSettings">
+      <div class="top"><button type="button" class="back" id="settingsBack">←</button><h1>Settings</h1></div>
+      <div class="pad" style="padding-top:8px">
+        <h2 style="font-size:17px">Job matching (account)</h2>
+        <p class="sub">Same for all career profiles. Not asked at login or per profile.</p>
+        <div class="fld">
+          <label class="req">Gender</label>
+          <div class="chips" id="settingsGenderChips"></div>
+        </div>
+        <div class="fld">
+          <label class="req" for="settingsDob">Date of birth</label>
+          <input type="date" id="settingsDob" autocomplete="bday">
+          <p class="hint" id="settingsAgeHint"></p>
+        </div>
+        <button type="button" class="btn" id="settingsSave">Save</button>
+        <button type="button" class="btn ghost" id="settingsToEco">Back to Gixbee home</button>
       </div>
     </section>
 
@@ -4147,7 +4229,14 @@ window.GIXBEE_HIRE_CATALOG = {
 <script>
 const C = window.GIXBEE_HIRE_CATALOG;
 const STORAGE_KEY = 'GIXBEE_JOB_PROFILES';
-const SEEKER_BUILD = '2026-11-28-seeker-v2';
+const SEEKER_ACCOUNT_KEY = 'GIXBEE_JOB_SEEKER';
+const SEEKER_BUILD = '2026-11-29-seeker-eco-v3';
+const GENDERS = ['Male', 'Female', 'Transgender'];
+const WORK_SCHEDULES_SEEKER = [
+  { id: 'DAY', label: 'Day time job', hint: 'Regular daytime hours' },
+  { id: 'SHIFT', label: 'Shift job', hint: 'Evening or night shifts OK' },
+  { id: 'BOTH', label: 'Open to both', hint: 'Day or shift — flexible' },
+];
 const DEMO_FILE = 'jobseeker-profile-master.html';
 
 function el(id) {
@@ -4213,6 +4302,7 @@ const state = {
   qualStatus: '',
   qualMarks: '',
   internStipend: 'PAID',
+  workSchedule: 'BOTH',
 };
 const LANG_QUICK = ['English', 'Malayalam', 'Hindi', 'Tamil'];
 const LANGUAGE_LIST = [
@@ -4552,6 +4642,108 @@ function loadProfiles() {
 function saveProfiles(list) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
 }
+function loadJobSeeker() {
+  try {
+    const raw = localStorage.getItem(SEEKER_ACCOUNT_KEY);
+    return raw ? JSON.parse(raw) : { gender: '', dob: '', consentAt: null };
+  } catch (_err) {
+    return { gender: '', dob: '', consentAt: null };
+  }
+}
+function saveJobSeeker(data) {
+  localStorage.setItem(SEEKER_ACCOUNT_KEY, JSON.stringify(data));
+}
+function isJobSeekerComplete() {
+  const j = loadJobSeeker();
+  return !!(j.gender && j.dob && j.consentAt && ageFromDob(j.dob) >= 18);
+}
+function ageFromDob(dob) {
+  if (!dob) return 0;
+  const born = new Date(dob + 'T12:00:00');
+  if (Number.isNaN(born.getTime())) return 0;
+  const today = new Date();
+  let age = today.getFullYear() - born.getFullYear();
+  const m = today.getMonth() - born.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < born.getDate())) age--;
+  return age;
+}
+function workScheduleLabel(code) {
+  return WORK_SCHEDULES_SEEKER.find((w) => w.id === code)?.label || code || '—';
+}
+function renderSeekerGenderChips(containerId, selected) {
+  const root = el(containerId);
+  if (!root) return;
+  root.innerHTML = GENDERS.map(
+    (g) =>
+      `<button type="button" class="chip ${selected === g ? 'on' : ''}" data-sg="${g}">${g}</button>`,
+  ).join('');
+}
+function syncSeekerAgeHint(dobId, hintId) {
+  const dob = el(dobId)?.value;
+  const hint = el(hintId);
+  if (!hint) return;
+  if (!dob) {
+    hint.hidden = true;
+    return;
+  }
+  const age = ageFromDob(dob);
+  hint.hidden = false;
+  hint.textContent = age >= 18 ? `Age for matching: ${age} years` : 'You must be 18 or older for job matching.';
+  hint.style.color = age >= 18 ? '#6B7280' : '#DC2626';
+}
+function renderSeekerSetupUI() {
+  const j = loadJobSeeker();
+  renderSeekerGenderChips('seekerGenderChips', j.gender);
+  const dob = el('seekerDob');
+  if (dob) dob.value = j.dob || '';
+  const consent = el('seekerConsent');
+  if (consent) consent.checked = !!j.consentAt;
+  syncSeekerAgeHint('seekerDob', 'seekerAgeHint');
+}
+function renderSettingsUI() {
+  const j = loadJobSeeker();
+  renderSeekerGenderChips('settingsGenderChips', j.gender);
+  const dob = el('settingsDob');
+  if (dob) dob.value = j.dob || '';
+  syncSeekerAgeHint('settingsDob', 'settingsAgeHint');
+}
+function collectSeekerForm({ genderRootId, dobId, consentId, requireConsent }) {
+  const gRoot = el(genderRootId);
+  const gBtn = gRoot?.querySelector('[data-sg].on');
+  const gender = gBtn?.getAttribute('data-sg') || '';
+  const dob = el(dobId)?.value || '';
+  if (!gender) {
+    toast('Select gender.');
+    return null;
+  }
+  if (!dob) {
+    toast('Enter date of birth.');
+    return null;
+  }
+  if (ageFromDob(dob) < 18) {
+    toast('You must be 18 or older for job matching.');
+    return null;
+  }
+  if (requireConsent && !el(consentId)?.checked) {
+    toast('Please confirm how we use your details.');
+    return null;
+  }
+  const prev = loadJobSeeker();
+  return {
+    gender,
+    dob,
+    consentAt: requireConsent ? new Date().toISOString() : prev.consentAt || new Date().toISOString(),
+  };
+}
+function enterFindAJob() {
+  if (!isJobSeekerComplete()) {
+    renderSeekerSetupUI();
+    show('sSeeker');
+    return;
+  }
+  renderHome();
+  show('sHome');
+}
 const FREE_PROFILE_LIMIT = 2;
 const PRO_PROFILE_LIMIT = 3;
 const PRO_PLUS_PROFILE_LIMIT = 8;
@@ -4597,7 +4789,8 @@ function emptySlotHtml(slotIndex, profileCount) {
 }
 function homeCardHtml(pr) {
   const str = profileStrength(pr);
-  const on = pr.matchingActive !== false;
+  const seekerOk = isJobSeekerComplete();
+  const on = seekerOk && pr.matchingActive !== false;
   const locs = (pr.locationPriorities || migrateLegacyLocations(pr)).filter(Boolean).slice(0, 3).join(' · ') || '—';
   const skills = (pr.skills || []).slice(0, 4).join(' · ');
   const salClass = formatSalShort(pr) === 'Unpaid OK' ? 'sal warn' : 'sal';
@@ -4611,7 +4804,7 @@ function homeCardHtml(pr) {
       <button type="button" class="sw ${on ? 'on' : ''}" data-match="${pr.id}" aria-label="Matching on/off"><i></i></button>
     </div>
     <div class="career-badges">
-      <span class="cb live">${on ? '● Matching active' : '○ Matching paused'}</span>
+      <span class="cb live">${!seekerOk ? '○ Finish matching details' : on ? '● Matching active' : '○ Matching paused'}</span>
       <span class="cb alerts">${alerts} new alerts →</span>
       <span class="cb interest">${interested} interested →</span>
     </div>
@@ -4627,6 +4820,8 @@ function renderHome() {
   const list = loadProfiles().slice(0, FREE_PROFILE_LIMIT);
   const used = el('homeFreePill');
   if (used) used.textContent = list.length + ' of ' + FREE_PROFILE_LIMIT + ' free used';
+  const banner = el('homeSeekerBanner');
+  if (banner) banner.hidden = isJobSeekerComplete();
   const root = el('homeProfileList');
   if (!root) return;
   const slots = [];
@@ -4816,8 +5011,9 @@ function buildPayload() {
       unpaidOk: isInternHire() && state.internStipend === 'UNPAID',
     },
     availableToJoin: { code: joinCode, label: joinLabel(joinCode) },
+    workSchedule: state.workSchedule || 'BOTH',
     resume: resumeOut,
-    matchingActive: true,
+    matchingActive: isJobSeekerComplete(),
     alertsNew: state.alertsNew ?? 0,
     interestedCount: state.interestedCount ?? 0,
     catalogueVersion: C.version,
@@ -4851,6 +5047,7 @@ function applyPayload(profile) {
   state.availableToJoin = joinCode;
   const joinSel = document.getElementById('joinAvail');
   if (joinSel) joinSel.value = joinCode;
+  state.workSchedule = profile.workSchedule || 'BOTH';
   if (profile.resume?.fileName) {
     state.resume = {
       fileName: profile.resume.fileName,
@@ -4901,6 +5098,7 @@ function resetWizard(keepEmp) {
   state.qualStatus = '';
   state.qualMarks = '';
   state.internStipend = 'PAID';
+  state.workSchedule = 'BOTH';
   const pctEl = el('qualPct');
   if(pctEl) pctEl.value = '';
   document.getElementById('desc').value = '';
@@ -5068,6 +5266,14 @@ function bindStep4Events() {
         if(smin && +smin.value >= 15000) smin.value = '5000';
       }
       syncCompUI();
+      return;
+    }
+    const wsched = e.target.closest('[data-wsched]');
+    if (wsched) {
+      state.workSchedule = wsched.getAttribute('data-wsched');
+      document.querySelectorAll('#workSchedPick .shift-opt').forEach((b) => {
+        b.classList.toggle('on', b.getAttribute('data-wsched') === state.workSchedule);
+      });
     }
   });
   body.addEventListener('keydown', (e) => {
@@ -5126,6 +5332,16 @@ function renderS4() {
           <div class="tog" id="negWrap" style="margin-top:12px"><div><b id="negLbl">Salary negotiable</b><div class="s" id="negSub">You are open to discuss pay for the right role.</div></div><button class="sw${negOn}" type="button" id="neg"><i></i></button></div>
         </div>
         <div class="fld">
+          <label class="req">Work schedule preference</label>
+          <p class="hint" style="margin-top:0">Matches employer day-time vs shift jobs.</p>
+          <div class="shift-pick seeker-schedule" id="workSchedPick">
+            ${WORK_SCHEDULES_SEEKER.map(
+              (w) =>
+                `<button type="button" class="shift-opt ${w.id === 'BOTH' ? 'wide-col' : ''} ${state.workSchedule === w.id ? 'on' : ''}" data-wsched="${w.id}"><b>${w.label}</b><span>${w.hint}</span></button>`,
+            ).join('')}
+          </div>
+        </div>
+        <div class="fld">
           <label>Available to join</label>
           <select id="joinAvail">${joinOpts}</select>
         </div>
@@ -5173,6 +5389,7 @@ function renderS5() {
     isInternHire()
       ? ['Pay expectation', internCompSummary() || '—']
       : ['Expected salary', (salExpected ? '₹' + salExpected : '—') + (state.neg ? ' (Negotiable)' : '')],
+    ['Work schedule', workScheduleLabel(state.workSchedule)],
     ['Available to join', joinLabel(el('joinAvail')?.value || state.availableToJoin)],
     ['Resume', state.resume?.fileName || '—'],
   ]
@@ -5229,7 +5446,7 @@ function persistProfile() {
   const idx = list.findIndex((x) => x.id === payload.id);
   if (idx >= 0) {
     const prev = list[idx];
-    payload.matchingActive = prev.matchingActive !== false;
+    payload.matchingActive = isJobSeekerComplete() ? prev.matchingActive !== false : false;
     payload.alertsNew = prev.alertsNew;
     payload.interestedCount = prev.interestedCount;
     list[idx] = payload;
@@ -5238,12 +5455,19 @@ function persistProfile() {
     toast('Free plan allows 2 profiles. Delete one or upgrade.');
     return;
   }
+    payload.matchingActive = isJobSeekerComplete();
     list.push(payload);
   }
   saveProfiles(list);
   state.editId = payload.id;
   state.editFromHome = false;
-  toast('Profile saved — matching is on.');
+  toast(
+    isJobSeekerComplete() && payload.matchingActive
+      ? 'Profile saved — matching is on.'
+      : isJobSeekerComplete()
+        ? 'Profile saved.'
+        : 'Profile saved. Complete job matching details to turn matching on.',
+  );
   renderHome();
   show('sHome');
 }
@@ -5534,11 +5758,67 @@ document.getElementById('s3Back').onclick = () => {
   show('s2');
   renderS2();
 };
+el('ecoFindJob')?.addEventListener('click', enterFindAJob);
+el('ecoHall')?.addEventListener('click', () => toast('Hall booking — separate app (demo).'));
+el('ecoHire')?.addEventListener('click', () => toast('Hire staff — open employer hire flow (demo).'));
+el('ecoMore')?.addEventListener('click', () => toast('More Gixbee businesses — coming soon.'));
+el('seekerBack')?.addEventListener('click', () => show('sEco'));
+el('seekerDob')?.addEventListener('change', () => syncSeekerAgeHint('seekerDob', 'seekerAgeHint'));
+el('settingsDob')?.addEventListener('change', () => syncSeekerAgeHint('settingsDob', 'settingsAgeHint'));
+el('seekerGenderChips')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-sg]');
+  if (!b) return;
+  renderSeekerGenderChips('seekerGenderChips', b.getAttribute('data-sg'));
+});
+el('settingsGenderChips')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-sg]');
+  if (!b) return;
+  renderSeekerGenderChips('settingsGenderChips', b.getAttribute('data-sg'));
+});
+el('seekerSave')?.addEventListener('click', () => {
+  const data = collectSeekerForm({
+    genderRootId: 'seekerGenderChips',
+    dobId: 'seekerDob',
+    consentId: 'seekerConsent',
+    requireConsent: true,
+  });
+  if (!data) return;
+  saveJobSeeker(data);
+  renderHome();
+  show('sHome');
+  toast('Job matching details saved.');
+});
+el('homeToEco')?.addEventListener('click', () => show('sEco'));
+el('homeSeekerCta')?.addEventListener('click', () => {
+  renderSeekerSetupUI();
+  show('sSeeker');
+});
+el('settingsBack')?.addEventListener('click', () => {
+  renderHome();
+  show('sHome');
+});
+el('navSettings')?.addEventListener('click', () => {
+  renderSettingsUI();
+  show('sSettings');
+});
+el('settingsSave')?.addEventListener('click', () => {
+  const data = collectSeekerForm({
+    genderRootId: 'settingsGenderChips',
+    dobId: 'settingsDob',
+    consentId: null,
+    requireConsent: false,
+  });
+  if (!data) return;
+  saveJobSeeker(data);
+  renderHome();
+  show('sHome');
+  toast('Job matching details updated.');
+});
+el('settingsToEco')?.addEventListener('click', () => show('sEco'));
 el('homeUpgradePro')?.addEventListener('click', () => toast('Pro — ₹99/month, up to 3 profiles (demo only).'));
 el('homeUpgradeProPlus')?.addEventListener('click', () => toast('Pro Plus — ₹199/month, up to 8 profiles (demo only).'));
 el('navAlerts')?.addEventListener('click', () => toast('Alerts — demo.'));
 el('navStatus')?.addEventListener('click', () => toast('Status — demo.'));
-el('navSettings')?.addEventListener('click', () => toast('Settings — demo.'));
 el('homeProfileList')?.addEventListener('click', (e) => {
   const choose = e.target.closest('[data-choose-slot]');
   if (choose && !choose.disabled) {
@@ -5568,6 +5848,12 @@ el('homeProfileList')?.addEventListener('click', (e) => {
   }
   const match = e.target.closest('[data-match]');
   if (match) {
+  if (!isJobSeekerComplete()) {
+    renderSeekerSetupUI();
+    show('sSeeker');
+    toast('Complete job matching details first.');
+    return;
+  }
     const id = match.getAttribute('data-match');
     const list = loadProfiles();
     const idx = list.findIndex((x) => x.id === id);
@@ -5645,8 +5931,7 @@ function boot() {
           ' (full generated file). Shell-only HTML has empty scripts until you run _gen_seeker_profile_html.py',
       );
     }
-    renderHome();
-    show('sHome');
+    show('sEco');
     renderS1();
     renderS4();
     const tag = el('buildTag');
