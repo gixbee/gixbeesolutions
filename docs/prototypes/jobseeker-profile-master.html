@@ -5019,7 +5019,7 @@ function renderHome() {
   const used = el('homeFreePill');
   if (used) used.textContent = list.length + ' of ' + FREE_PROFILE_LIMIT + ' free used';
   const banner = el('homeSeekerBanner');
-  if (banner) banner.hidden = isJobSeekerComplete();
+  if (banner) banner.hidden = isJobSeekerComplete() || list.length === 0;
   const root = el('homeProfileList');
   if (!root) return;
   const slots = [];
