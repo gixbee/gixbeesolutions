@@ -386,7 +386,6 @@
       <div class="home-shell">
         <div class="home-scroll" style="padding-top:14px">
           <button type="button" class="hub-link" id="homeToEco">← Gixbee home</button>
-          <p id="homeAccountNote" class="hint" style="margin:0 0 12px;line-height:1.45"></p>
           <div id="homeSeekerBanner" class="seeker-banner" hidden>
             Complete <strong>job matching details</strong> (gender &amp; date of birth) to turn on matching and get alerts.
             <button type="button" id="homeSeekerCta">Complete now</button>
@@ -5022,13 +5021,6 @@ function renderHome() {
   if (used) used.textContent = list.length + ' of ' + FREE_PROFILE_LIMIT + ' free used';
   const banner = el('homeSeekerBanner');
   if (banner) banner.hidden = isJobSeekerComplete();
-  const note = el('homeAccountNote');
-  if (note) {
-    const s = loadSession();
-    note.textContent = s?.phone
-      ? `Signed in: ${s.name || '—'} (+91 ${s.phone}). Career profiles and job applications are for this account only — not for friends or family.`
-      : '';
-  }
   const root = el('homeProfileList');
   if (!root) return;
   const slots = [];
