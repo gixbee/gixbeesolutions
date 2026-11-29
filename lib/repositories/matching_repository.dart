@@ -181,14 +181,23 @@ class MatchingRepository {
   }
 
   Future<String> verifyPayment(String orderId, String paymentId) async {
+    final result = await verifyPaymentDetails(orderId, paymentId);
+    return '${result['status']}';
+  }
+
+  Future<Map<String, dynamic>> verifyPaymentDetails(String orderId, String paymentId) async {
     final response = await _dio.post('/payments/orders/$orderId/verify',
         data: {'paymentId': paymentId});
-    return '${response.data['status']}';
+    return Map<String, dynamic>.from(response.data as Map);
   }
 
   Future<String> paymentStatus(String orderId) async {
+    return '${(await paymentStatusDetails(orderId))['status']}';
+  }
+
+  Future<Map<String, dynamic>> paymentStatusDetails(String orderId) async {
     final response = await _dio.get('/payments/orders/$orderId');
-    return '${response.data['status']}';
+    return Map<String, dynamic>.from(response.data as Map);
   }
 
   Future<Map<String, dynamic>> setDecision(

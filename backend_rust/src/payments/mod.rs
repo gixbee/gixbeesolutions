@@ -483,10 +483,13 @@ pub(crate) async fn create_razorpay_order(
             }
             // Intent exists without provider id — reuse it below.
             let intent_id: Uuid = existing.get("id");
+            let saved: Value = existing.get("meta");
+            let due: rust_decimal::Decimal = existing.get("amount");
+            let saved_rupees = rust_decimal::prelude::ToPrimitive::to_i32(&due)
+                .filter(|amount| *amount > 0 && rust_decimal::Decimal::from(*amount) == due)
+                .ok_or_else(|| AppError::Conflict("Invalid saved payment amount".into()))?;
             if let Some(basic) = hiring_basic {
-                let business = meta
-                    .as_ref()
-                    .and_then(|m| m["businessId"].as_str())
+                let business = saved["businessId"].as_str()
                     .ok_or_else(|| AppError::BadRequest("Hiring business is required".into()))?;
                 crate::plans::check_hiring_limit(&mut tx, uid, Uuid::parse_str(business)?, basic)
                     .await?;
@@ -496,12 +499,8 @@ pub(crate) async fn create_razorpay_order(
                 .bind(uid)
                 .fetch_one(&mut *tx)
                 .await?;
-                let reserved = crate::matching::reserved_hiring_credit(&mut *tx, uid, None).await?;
-                let applied = meta
-                    .as_ref()
-                    .and_then(|v| v.get("creditApplied"))
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
+                let reserved = crate::matching::reserved_hiring_credit(&mut *tx, uid, Some(intent_id)).await?;
+                let applied = saved["creditApplied"].as_i64().unwrap_or(0);
                 if balance - reserved < rust_decimal::Decimal::from(applied) {
                     return Err(AppError::Conflict(
                         "Hiring credit changed. Refresh the payment quote.".into(),
@@ -509,17 +508,22 @@ pub(crate) async fn create_razorpay_order(
                 }
             }
             tx.commit().await?;
-            return attach_razorpay_order(
+            let Json(mut order) = attach_razorpay_order(
                 state,
                 intent_id,
                 user_id,
                 purpose,
-                rupees,
+                saved_rupees,
                 key_id,
                 key_secret,
                 receipt_prefix,
             )
-            .await;
+            .await?;
+            if purpose == PURPOSE_HIRING_MATCH {
+                order["amountDue"] = json!(saved_rupees);
+                order["creditApplied"] = saved["creditApplied"].clone();
+            }
+            return Ok(Json(order));
         }
     }
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -77,12 +78,17 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   final List<String> _languageIds = ['en', 'ml'];
   int _experienceYears = 0;
   int _positionDetailGen = 0;
+  bool _positionLoading = false;
+  bool _positionLoadFailed = false;
   int _estimateGen = 0;
 
   int? _estimated;
   final _packages = <int, int>{};
   int? _candidatePackage;
   bool _packageTermsAccepted = false;
+  ({int fee, int credit, int due})? _paymentQuote;
+  Map<String, dynamic>? _pendingOrder;
+  String? _pendingDraft;
   bool _loadingPackages = false;
   bool _packageLoadFailed = false;
   int? get _fee => _packages[_candidatePackage];
@@ -179,6 +185,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     setState(() {
       final wasIntern = _isIntern;
       _employmentType = code;
+      if (_isIntern && _experienceYears > 1) {
+        _experienceYears = 0;
+        _expCtrl.text = '0';
+      }
       if (wasIntern != _isIntern) {
         _qualificationCourseStatus = null;
         _minimumMarksCtrl.clear();
@@ -270,7 +280,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   String? _salaryIssue() {
     if (_unpaidInternship) return null;
     bool valid(num? value) =>
-        value != null && value.isFinite && value >= (_isIntern ? 1 : 0.01) && value <= 99999999;
+        value != null &&
+        value.isFinite &&
+        value >= (_isIntern ? 1 : 0.01) &&
+        value <= 99999999;
     final min = num.tryParse(_salaryMinCtrl.text.trim());
     if (!valid(min)) return 'Enter a valid minimum salary';
     final maxText = _salaryCtrl.text.trim();
@@ -330,7 +343,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   Future<void> _submit() async {
-    if (_fee == null || !_packageTermsAccepted) return;
+    if (_submitting || _fee == null || !_packageTermsAccepted) return;
     if (!_hasQualificationRequirement) {
       setState(() => _step = 2);
       return;
@@ -348,19 +361,72 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     final repo = ref.read(matchingRepositoryProvider);
     try {
       final draft = _draft();
+      final draftKey = jsonEncode(draft);
+      final pending = _pendingOrder;
+      if (pending != null && _pendingDraft == draftKey) {
+        final orderId = pending['orderId'] as String;
+        final payment = await repo.paymentStatusDetails(orderId);
+        if (!mounted) return;
+        switch (payment['status']) {
+          case 'CREDITED':
+            final requestId = payment['hiringRequestId'] as String?;
+            if (requestId != null) {
+              _showMatchingStarted(requestId);
+            } else {
+              _openHiringRequests();
+            }
+            return;
+          case 'CREATED':
+            final quote = _quoteForOrder(pending);
+            if (_step == 6 && _paymentQuote == quote) {
+              _openCheckout(pending);
+            } else {
+              setState(() {
+                _paymentQuote = quote;
+                _step = 6;
+                _submitting = false;
+              });
+            }
+            return;
+          case 'EXPIRED':
+          case 'REFUNDED':
+            _pendingOrder = null;
+            _pendingDraft = null;
+            setState(() {
+              _paymentQuote = null;
+              _step = 5;
+            });
+            break;
+          default:
+            _openHiringRequests();
+            return;
+        }
+      }
       final result = await repo.createRequest(draft);
+      if (!mounted) return;
       if (result['needsPayment'] == true) {
-        await _payAndCreate(draft);
+        final quote = (
+          fee: (result['fee'] as num).toInt(),
+          credit: (result['creditApplied'] as num).toInt(),
+          due: (result['amountDue'] as num).toInt(),
+        );
+        if (_step == 6 && _paymentQuote == quote) {
+          await _payAndCreate(draft);
+        } else {
+          setState(() {
+            _paymentQuote = quote;
+            _step = 6;
+            _submitting = false;
+          });
+        }
         return;
       }
-      if (!mounted) return;
-      showGxSnack(context, 'Matching started', type: GxSnackType.success);
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => HiringRequestsScreen(businessId: widget.businessId),
-        ),
-      );
+      final request = result['request'];
+      final requestId = request is Map ? request['id']?.toString() : null;
+      if (requestId == null || requestId.isEmpty) {
+        throw StateError('The hiring request reference is missing.');
+      }
+      _showMatchingStarted(requestId);
     } on DioException catch (e) {
       final msg = e.response?.data is Map
           ? (e.response!.data['message']?.toString() ?? e.message)
@@ -395,8 +461,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       final order = await ref
           .read(matchingRepositoryProvider)
           .createHiringMatchOrder(draft);
+      if (!mounted) return;
       if (order['needsApiKey'] == true) {
-        if (!mounted) return;
         showGxSnack(
           context,
           'Payment gateway is not configured yet — matching itself is fine once Razorpay keys are set on the server.',
@@ -405,21 +471,17 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         setState(() => _submitting = false);
         return;
       }
-      final user = ref.read(currentUserProvider).value;
-      _razorpay ??= Razorpay()
-        ..on(Razorpay.EVENT_PAYMENT_SUCCESS, _onPaid)
-        ..on(Razorpay.EVENT_PAYMENT_ERROR, _onPayFail)
-        ..on(Razorpay.EVENT_EXTERNAL_WALLET, (_) {});
-      _razorpay!.open({
-        'key': order['keyId'] ?? AppConfig.razorpayKey,
-        'amount': order['amount'],
-        'order_id': order['orderId'],
-        'currency': order['currency'] ?? 'INR',
-        'name': AppConfig.appName,
-        'description': 'Smart Hiring match fee (₹${order['amountDue'] ?? ''})',
-        'timeout': AppConfig.paymentTimeoutSeconds,
-        'prefill': {'contact': user?.phone ?? '', 'email': user?.email ?? ''},
-      });
+      _pendingOrder = order;
+      _pendingDraft = jsonEncode(draft);
+      final quote = _quoteForOrder(order);
+      if (_paymentQuote == quote) {
+        _openCheckout(order);
+      } else {
+        setState(() {
+          _paymentQuote = quote;
+          _submitting = false;
+        });
+      }
     } on DioException catch (e) {
       final msg = e.response?.data is Map
           ? (e.response!.data['message']?.toString() ?? e.message)
@@ -430,14 +492,48 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     }
   }
 
+  ({int fee, int credit, int due}) _quoteForOrder(Map<String, dynamic> order) =>
+      (
+        fee: (order['fee'] as num).toInt(),
+        credit: (order['creditApplied'] as num).toInt(),
+        due: (order['amount'] as num).toInt() ~/ 100,
+      );
+
+  void _openCheckout(Map<String, dynamic> order) {
+    final user = ref.read(currentUserProvider).value;
+    _razorpay ??= Razorpay()
+      ..on(Razorpay.EVENT_PAYMENT_SUCCESS, _onPaid)
+      ..on(Razorpay.EVENT_PAYMENT_ERROR, _onPayFail)
+      ..on(Razorpay.EVENT_EXTERNAL_WALLET, (_) {});
+    _razorpay!.open({
+      'key': order['keyId'] ?? AppConfig.razorpayKey,
+      'amount': order['amount'],
+      'order_id': order['orderId'],
+      'currency': order['currency'] ?? 'INR',
+      'name': AppConfig.appName,
+      'description': 'Smart Hiring match fee',
+      'timeout': AppConfig.paymentTimeoutSeconds,
+      'prefill': {'contact': user?.phone ?? '', 'email': user?.email ?? ''},
+    });
+  }
+
   Future<void> _onPaid(PaymentSuccessResponse payment) async {
     if (!mounted) return;
     try {
       if (payment.orderId == null || payment.paymentId == null)
         throw StateError('Missing payment reference');
-      final status = await ref
+      final result = await ref
           .read(matchingRepositoryProvider)
-          .verifyPayment(payment.orderId!, payment.paymentId!);
+          .verifyPaymentDetails(payment.orderId!, payment.paymentId!);
+      final status = result['status'];
+      final requestId = result['hiringRequestId']?.toString();
+      if (mounted &&
+          status == 'CREDITED' &&
+          requestId != null &&
+          requestId.isNotEmpty) {
+        _showMatchingStarted(requestId);
+        return;
+      }
       if (mounted) {
         showGxSnack(
             context,
@@ -458,12 +554,30 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         showGxSnack(context,
             'Payment confirmation is pending. Open Pending payments to check it.');
     }
-    if (mounted)
-      Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-              builder: (_) =>
-                  HiringRequestsScreen(businessId: widget.businessId)));
+    if (mounted) _openHiringRequests();
+  }
+
+  void _openHiringRequests() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => HiringRequestsScreen(businessId: widget.businessId),
+      ),
+    );
+  }
+
+  void _showMatchingStarted(String requestId) {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => _HiringStartedScreen(
+          requestId: requestId,
+          businessId: widget.businessId,
+          jobType: _resolvedJobType,
+          candidateCount: _candidatePackage!,
+        ),
+      ),
+    );
   }
 
   void _onPayFail(PaymentFailureResponse r) {
@@ -478,7 +592,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       case 0:
         return _employmentType != null && _sectorId != null;
       case 1:
-        return _positionId != null;
+        return _positionId != null && !_positionLoading && !_positionLoadFailed;
       case 2:
         if (_languageIds.isEmpty || !_hasQualificationRequirement) return false;
         return true;
@@ -491,6 +605,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         return true;
       case 5:
         return _fee != null && _packageTermsAccepted && !_loadingPackages;
+      case 6:
+        return _paymentQuote != null && _packageTermsAccepted;
       default:
         return false;
     }
@@ -507,6 +623,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   void _onBack() {
+    if (_submitting) return;
     if (_step == 0) {
       Navigator.pop(context);
     } else {
@@ -521,33 +638,40 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     final creditApplied = (_fee != null) ? (_creditBalance.clamp(0, _fee!)) : 0;
     final due = (_fee != null) ? (_fee! - creditApplied).clamp(0, _fee!) : null;
 
-    return Scaffold(
-      backgroundColor: context.gx.bg,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _header(),
-            _progress(),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  20,
-                  8,
-                  20,
-                  _step >= 2 ? 96 : 20,
+    return PopScope<void>(
+      canPop: _step == 0 && !_submitting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _step > 0) _onBack();
+      },
+      child: Scaffold(
+        backgroundColor: context.gx.bg,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _header(),
+              _progress(),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    8,
+                    20,
+                    _step >= 2 ? 96 : 20,
+                  ),
+                  child: switch (_step) {
+                    0 => _stepSector(),
+                    1 => _stepPosition(),
+                    2 => _hj2Details(),
+                    3 => _hj3Compensation(due, creditApplied),
+                    4 => _hj4Preview(due, creditApplied, catalog),
+                    5 => _packageStep(due, creditApplied),
+                    _ => _securePaymentStep(),
+                  },
                 ),
-                child: switch (_step) {
-                  0 => _stepSector(),
-                  1 => _stepPosition(),
-                  2 => _hj2Details(),
-                  3 => _hj3Compensation(due, creditApplied),
-                  4 => _hj4Preview(due, creditApplied, catalog),
-                  _ => _packageStep(due, creditApplied),
-                },
               ),
-            ),
-            _footer(due),
-          ],
+              _footer(due),
+            ],
+          ),
         ),
       ),
     );
@@ -628,7 +752,11 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            _step < 5 ? _stepLabels[_step].toUpperCase() : 'PACKAGE',
+            _step < 5
+                ? _stepLabels[_step].toUpperCase()
+                : _step == 5
+                    ? 'PACKAGE'
+                    : 'PAYMENT',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
@@ -731,6 +859,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                     _sectorId = '${sector['id']}';
                     _positionId = null;
                     _positionLabel = null;
+                    _positionDetailGen++;
+                    _positionLoading = false;
+                    _positionLoadFailed = false;
                     _specializationIds.clear();
                     _skillIds.clear();
                     _skills.clear();
@@ -744,6 +875,42 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         );
       },
     );
+  }
+
+  Future<void> _loadPositionDetails(String id) async {
+    final generation = ++_positionDetailGen;
+    setState(() {
+      _positionLoading = true;
+      _positionLoadFailed = false;
+    });
+    try {
+      final detail =
+          await ref.read(matchingRepositoryProvider).hiringPosition(id);
+      if (!mounted || _positionId != id || generation != _positionDetailGen)
+        return;
+      final specializations = ((detail['specializations'] as List?) ?? [])
+          .map((row) => Map<String, dynamic>.from(row as Map))
+          .where((row) => row['isActive'] != false)
+          .toList();
+      final skills = ((detail['skills'] as List?) ?? [])
+          .map((row) => Map<String, dynamic>.from(row as Map))
+          .where((row) => row['isActive'] != false)
+          .toList();
+      setState(() {
+        _typeLabel = '${detail['typeLabel'] ?? 'Type'}';
+        _fieldPattern = '${detail['fieldPattern'] ?? 'typeChips'}';
+        _specializationChoices = specializations;
+        _skillChoices = skills;
+        _positionLoading = false;
+      });
+    } catch (_) {
+      if (!mounted || _positionId != id || generation != _positionDetailGen)
+        return;
+      setState(() {
+        _positionLoading = false;
+        _positionLoadFailed = true;
+      });
+    }
   }
 
   Widget _stepPosition() {
@@ -767,40 +934,15 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               _specializationChoices = [];
               _skillChoices = [];
             });
-            final detailGen = ++_positionDetailGen;
-            try {
-              final detail = await ref
-                  .read(matchingRepositoryProvider)
-                  .hiringPosition(pick.id);
-              if (!mounted ||
-                  _positionId != pick.id ||
-                  detailGen != _positionDetailGen) return;
-              final specs = ((detail['specializations'] as List?) ?? [])
-                  .map((e) => Map<String, dynamic>.from(e as Map))
-                  .where((row) => row['isActive'] != false)
-                  .toList();
-              setState(() {
-                _typeLabel = '${detail['typeLabel'] ?? 'Type'}';
-                _fieldPattern = '${detail['fieldPattern'] ?? 'typeChips'}';
-                _specializationChoices = specs;
-                _skillChoices = ((detail['skills'] as List?) ?? [])
-                    .map((e) => Map<String, dynamic>.from(e as Map))
-                    .where((row) => row['isActive'] != false)
-                    .toList();
-              });
-            } catch (_) {
-              if (!mounted ||
-                  _positionId != pick.id ||
-                  detailGen != _positionDetailGen) return;
-              setState(() {
-                _specializationChoices = [];
-                _skillChoices = [];
-              });
-              showGxSnack(context, 'Unable to load position details',
-                  type: GxSnackType.error);
-            }
+            await _loadPositionDetails(pick.id);
           },
         ),
+        if (_positionLoading) const LinearProgressIndicator(),
+        if (_positionLoadFailed)
+          TextButton(
+            onPressed: () => _loadPositionDetails(_positionId!),
+            child: const Text('Retry loading position details'),
+          ),
       ],
     );
   }
@@ -889,11 +1031,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       children: [
         _sectionTitle(_typeLabel, 'Choices come from the selected position.'),
         if (_positionId == null) const Text('Select a position first.'),
-        if (_positionDetailGen > 0 &&
-            _specializationChoices.isEmpty &&
-            _positionId != null &&
-            _skillChoices.isEmpty)
-          const Text('Loading position details…'),
         if (_specializationChoices.isNotEmpty) ...[
           Text(
             '${_typeLabel}${_specializationIds.isNotEmpty ? ' (${_specializationIds.length} selected)' : ''}',
@@ -1026,11 +1163,13 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 style:
                     const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
             IconButton(
-              onPressed: () {
-                setState(() => _experienceYears += 1);
-                _expCtrl.text = '$_experienceYears';
-                _scheduleEstimate();
-              },
+              onPressed: _experienceYears < 30
+                  ? () {
+                      setState(() => _experienceYears += 1);
+                      _expCtrl.text = '$_experienceYears';
+                      _scheduleEstimate();
+                    }
+                  : null,
               icon: const Icon(Icons.add),
             ),
           ],
@@ -1226,6 +1365,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
 
   Future<void> _openSpecializationSheet() async {
     final draft = {..._specializationIds};
+    var query = '';
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1244,11 +1384,23 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                           fontWeight: FontWeight.w800, fontSize: 17),
                     ),
                   ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: TextField(
+                      decoration: InputDecoration(
+                        labelText: 'Search ${_typeLabel.toLowerCase()}',
+                        prefixIcon: const Icon(Icons.search),
+                      ),
+                      onChanged: (value) =>
+                          setSheet(() => query = value.trim().toLowerCase()),
+                    ),
+                  ),
                   Flexible(
                     child: ListView(
                       shrinkWrap: true,
                       children: [
-                        for (final spec in _specializationChoices)
+                        for (final spec in _specializationChoices.where((row) =>
+                            '${row['label']}'.toLowerCase().contains(query)))
                           CheckboxListTile(
                             value: draft.contains('${spec['id']}'),
                             title: Text('${spec['label']}'),
@@ -1593,7 +1745,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                     style: const TextStyle(
                         fontWeight: FontWeight.w900, fontSize: 16)),
                 IconButton(
-                  onPressed: _vacancies < 25
+                  onPressed: _vacancies < 20
                       ? () {
                           setState(() => _vacancies += 1);
                           _scheduleEstimate();
@@ -2008,8 +2160,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                       _packageTermsAccepted = false;
                     }),
           ),
+        _summaryRow('Wallet balance', '$_creditBalance Hiring Coins'),
+        _summaryRow('Package price', '${_fee ?? 0} Hiring Coins'),
         _summaryRow('Coins applied', '$creditApplied'),
         _summaryRow('Amount due', due == null ? '—' : '₹$due'),
+        _summaryRow('Wallet balance after checkout',
+            '${_creditBalance - creditApplied} Hiring Coins'),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           value: _packageTermsAccepted,
@@ -2024,16 +2180,37 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     );
   }
 
+  Widget _securePaymentStep() {
+    final quote = _paymentQuote!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionTitle(
+            'Secure payment', 'Confirm your quote before opening Razorpay.'),
+        _summaryRow(
+            'Package', 'Up to $_candidatePackage interested candidates'),
+        _summaryRow('Package price', '₹${quote.fee}'),
+        _summaryRow('Hiring Coins applied', '${quote.credit}'),
+        _summaryRow('Amount due', '₹${quote.due}'),
+        const SizedBox(height: 12),
+        const Text(
+            'Choose a payment method in Razorpay. Matching starts once your payment is confirmed.'),
+      ],
+    );
+  }
+
   Widget _footer(int? due) {
-    final isLast = _step == 5;
+    final isLast = _step >= 5;
     String label;
     if (isLast) {
       if (_submitting) {
         label = 'Starting…';
+      } else if (_step == 6) {
+        label = 'Continue to Razorpay';
       } else if (due == 0) {
         label = 'Start matching (use coins)';
       } else {
-        label = 'Pay & start matching';
+        label = 'Review payment';
       }
     } else {
       label = _step == 4 ? 'Choose package' : 'Continue';
@@ -2084,6 +2261,62 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               label: label,
               icon: isLast ? null : Icons.arrow_forward,
               onTap: !_canContinue || _submitting ? null : _onContinue,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HiringStartedScreen extends StatelessWidget {
+  const _HiringStartedScreen({
+    required this.requestId,
+    required this.businessId,
+    required this.jobType,
+    required this.candidateCount,
+  });
+
+  final String requestId;
+  final String? businessId;
+  final String jobType;
+  final int candidateCount;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Matching')),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Icon(Icons.check_circle_outline,
+              size: 48, color: context.gxSuccessInk),
+          const SizedBox(height: 16),
+          Text('Matching started for $jobType',
+              style: Theme.of(context).textTheme.titleLarge,
+              textAlign: TextAlign.center),
+          const SizedBox(height: 8),
+          Text(
+              'Your request can collect up to $candidateCount interested candidates over the next 24 hours.',
+              textAlign: TextAlign.center),
+          const SizedBox(height: 24),
+          GxButton(
+            label: 'View request',
+            onTap: () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(
+                  builder: (_) =>
+                      HiringRequestDetailScreen(requestId: requestId)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          GxButton(
+            label: 'Post another',
+            filled: false,
+            onTap: () => Navigator.pushReplacement(
+              context,
+              MaterialPageRoute<void>(
+                  builder: (_) => HireEmployeeScreen(businessId: businessId)),
             ),
           ),
         ],

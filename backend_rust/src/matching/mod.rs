@@ -1065,6 +1065,9 @@ fn validate_request(meta: &Value, require_marks: bool) -> AppResult<MarksRequire
         .map_err(|_| AppError::BadRequest("Invalid qualification marks or course status".into()))?;
     criteria.hiring_terms = hiring_terms;
     criteria.candidate_package = candidate_package(meta)?;
+    if criteria.candidate_package.is_some() && vacancies > 20 {
+        return Err(AppError::BadRequest("Candidate packages support at most 20 vacancies".into()));
+    }
     validate_marks_requirement(
         meta["qualificationId"].as_str(),
         employment.as_deref(),

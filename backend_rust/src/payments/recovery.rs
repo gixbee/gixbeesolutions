@@ -274,18 +274,38 @@ pub(super) async fn status(State(state):State<AppState>,user:AuthUser,Path(id):P
     } else {
         &status
     };
-    Ok(Json(json!({"orderId":id,"status":status})))
+    let Json(mut result) = verification_result(&state, &r, status).await?;
+    result["orderId"] = json!(id);
+    Ok(Json(result))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(super) struct VerifyInput {payment_id:String}
 
+async fn verification_result(
+    state: &AppState,
+    order: &sqlx::postgres::PgRow,
+    status: &str,
+) -> AppResult<Json<Value>> {
+    let mut result = json!({"status": status});
+    if status == "CREDITED" && order.get::<String, _>("purpose") == "HIRING_MATCH_FEE" {
+        let request_id: Option<Uuid> = sqlx::query_scalar(
+            r#"SELECT id FROM hiring_requests WHERE "paymentOrderId"=$1"#,
+        )
+        .bind(order.get::<Uuid, _>("id"))
+        .fetch_optional(&state.db)
+        .await?;
+        result["hiringRequestId"] = json!(request_id);
+    }
+    Ok(Json(result))
+}
+
 pub(super) async fn verify(State(state):State<AppState>,user:AuthUser,Path(id):Path<String>,Json(input):Json<VerifyInput>)->AppResult<Json<Value>> {
     let order=owned(&state,&user,&id).await?;
     let order_status: String = order.get("status");
     if matches!(order_status.as_str(), "CREDITED" | "REFUND_REQUIRED" | "REFUND_PENDING" | "REFUNDED") {
-        return Ok(Json(json!({"status": order_status})));
+        return verification_result(&state, &order, &order_status).await;
     }
     if order_status!="CREATED" {return Err(AppError::Conflict("This order is not payable".into()));}
     if !razorpay_configured(&state) {return Err(AppError::ServiceUnavailable("Payment gateway is unavailable".into()));}
@@ -307,7 +327,7 @@ pub(super) async fn verify(State(state):State<AppState>,user:AuthUser,Path(id):P
     fulfil_captured_order(&state, &id, &payment).await?;
     let status: String = sqlx::query_scalar("SELECT status::text FROM payment_orders WHERE id=$1")
         .bind(order.get::<Uuid,_>("id")).fetch_one(&state.db).await?;
-    Ok(Json(json!({"status":status})))
+    verification_result(&state, &order, &status).await
 }
 
 async fn owned(state:&AppState,user:&AuthUser,id:&str)->AppResult<sqlx::postgres::PgRow> {
