@@ -56,13 +56,17 @@ async fn find_all(
                             .await?
                     }
                     Some("false") => {
-                        sqlx::query(r#"SELECT * FROM cities WHERE "isActive" = false ORDER BY name"#)
+                        sqlx::query(
+                            r#"SELECT * FROM cities WHERE "isActive" = false ORDER BY name"#,
+                        )
+                        .fetch_all(&state.db)
+                        .await?
+                    }
+                    _ => {
+                        sqlx::query(r#"SELECT * FROM cities ORDER BY name"#)
                             .fetch_all(&state.db)
                             .await?
                     }
-                    _ => sqlx::query(r#"SELECT * FROM cities ORDER BY name"#)
-                        .fetch_all(&state.db)
-                        .await?,
                 };
                 Ok(serde_json::Value::Array(
                     rows.iter().map(row_to_json).collect(),
@@ -100,17 +104,18 @@ async fn create(
     let id = Uuid::new_v4();
     let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
     let state_name = body.get("state").and_then(|v| v.as_str()).unwrap_or("");
-    let is_active = body.get("isActive").and_then(|v| v.as_bool()).unwrap_or(true);
+    let is_active = body
+        .get("isActive")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
     let mut tx = state.db.begin().await?;
-    sqlx::query(
-        r#"INSERT INTO cities (id, name, state, "isActive") VALUES ($1, $2, $3, $4)"#,
-    )
-    .bind(id)
-    .bind(name)
-    .bind(state_name)
-    .bind(is_active)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query(r#"INSERT INTO cities (id, name, state, "isActive") VALUES ($1, $2, $3, $4)"#)
+        .bind(id)
+        .bind(name)
+        .bind(state_name)
+        .bind(is_active)
+        .execute(&mut *tx)
+        .await?;
     crate::master_audit::commit_with_audit(
         tx,
         crate::master_audit::AuditEvent {

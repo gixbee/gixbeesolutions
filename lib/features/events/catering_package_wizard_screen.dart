@@ -932,7 +932,7 @@ class _CateringPackageWizardScreenState
                 color: const Color(0xFFFCE7F3),
                 borderRadius: BorderRadius.circular(20),
               ),
-              child: Text('${_discountPct}% off',
+              child: Text('$_discountPct% off',
                   style: const TextStyle(fontSize: 11,
                       fontWeight: FontWeight.w900, color: _pink)),
             ),

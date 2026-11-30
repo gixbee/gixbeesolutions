@@ -16,17 +16,17 @@ mod settlement;
 pub use cancel::timeout_cancel_booking;
 
 async fn live_worker_location(state: &AppState, worker: &str) -> Option<(f64, f64)> {
-    tokio::time::timeout(OPTIONAL_REDIS_TIMEOUT, state.redis.get_worker_location(worker))
-        .await
-        .ok()?
-        .ok()
-        .flatten()
+    tokio::time::timeout(
+        OPTIONAL_REDIS_TIMEOUT,
+        state.redis.get_worker_location(worker),
+    )
+    .await
+    .ok()?
+    .ok()
+    .flatten()
 }
 
-pub async fn rebroadcast_booking(
-    state: &AppState,
-    booking_id: &str,
-) -> AppResult<(bool, usize)> {
+pub async fn rebroadcast_booking(state: &AppState, booking_id: &str) -> AppResult<(bool, usize)> {
     let bid = Uuid::parse_str(booking_id)?;
     let row = sqlx::query(
         r#"SELECT "customerId", "operatorId", skill, "serviceLocation", "serviceLat", "serviceLng",
@@ -40,12 +40,15 @@ pub async fn rebroadcast_booking(
     .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
 
     if row.get::<String, _>("status") != "REQUESTED"
-        || row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten().is_some()
+        || row
+            .try_get::<Option<Uuid>, _>("operatorId")
+            .ok()
+            .flatten()
+            .is_some()
         || row.get::<String, _>("type") != "INSTANT"
     {
         return Ok((false, 0));
     }
-
 
     let customer_id = row.get::<Uuid, _>("customerId").to_string();
     let skill = row.get::<String, _>("skill");
@@ -62,19 +65,20 @@ pub async fn rebroadcast_booking(
         .and_then(|d| d.to_string().parse::<f64>().ok())
         .unwrap_or(0.0);
     let preferred_langs = parse_preferred_languages(
-        row.try_get::<Option<String>, _>("preferredLanguages").ok().flatten(),
+        row.try_get::<Option<String>, _>("preferredLanguages")
+            .ok()
+            .flatten(),
     );
 
-    let already_notified: std::collections::HashSet<String> =
-        sqlx::query_scalar::<_, Uuid>(
-            "SELECT worker_id FROM booking_offer_recipients WHERE booking_id=$1",
-        )
-        .bind(bid)
-        .fetch_all(&state.db)
-        .await?
-        .into_iter()
-        .map(|id| id.to_string())
-        .collect();
+    let already_notified: std::collections::HashSet<String> = sqlx::query_scalar::<_, Uuid>(
+        "SELECT worker_id FROM booking_offer_recipients WHERE booking_id=$1",
+    )
+    .bind(bid)
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .map(|id| id.to_string())
+    .collect();
     let nearby_ids = workers::find_broadcast_target_ids(
         state,
         &customer_id,
@@ -103,17 +107,20 @@ pub async fn rebroadcast_booking(
         return Ok((true, 0));
     }
 
-    let customer_name: Option<String> = sqlx::query_scalar(
-        r#"SELECT split_part(trim(name), ' ', 1) FROM users WHERE id = $1"#,
-    )
-    .bind(Uuid::parse_str(&customer_id)?)
-    .fetch_optional(&state.db)
-    .await?
-    .flatten();
+    let customer_name: Option<String> =
+        sqlx::query_scalar(r#"SELECT split_part(trim(name), ' ', 1) FROM users WHERE id = $1"#)
+            .bind(Uuid::parse_str(&customer_id)?)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
 
     let notified_at = chrono::Utc::now().to_rfc3339();
-    let arrival_otp = row.get::<Option<String>, _>("arrivalOtp").unwrap_or_default();
-    let completion_otp = row.get::<Option<String>, _>("completionOtp").unwrap_or_default();
+    let arrival_otp = row
+        .get::<Option<String>, _>("arrivalOtp")
+        .unwrap_or_default();
+    let completion_otp = row
+        .get::<Option<String>, _>("completionOtp")
+        .unwrap_or_default();
     let amount = row
         .try_get::<Option<rust_decimal::Decimal>, _>("amount")
         .ok()
@@ -150,7 +157,10 @@ pub async fn rebroadcast_booking(
            WHERE id=$1 AND status='REQUESTED' AND "operatorId" IS NULL
              AND "createdAt" + INTERVAL '180 seconds' > NOW()
            FOR UPDATE"#,
-    ).bind(bid).fetch_optional(&mut *tx).await?;
+    )
+    .bind(bid)
+    .fetch_optional(&mut *tx)
+    .await?;
     if still_open.is_none() {
         return Ok((false, 0));
     }
@@ -170,18 +180,18 @@ fn parse_preferred_languages(raw: Option<String>) -> Vec<String> {
     .unwrap_or_default()
 }
 
+use crate::billing::consume_credit;
+use crate::common::money::DEFAULT_BOOKING_PAYMENT_METHOD;
+use crate::common::pg::BOOKING_COLS;
+use crate::error::{AppError, AppResult};
+use crate::middleware::auth::{require_admin_page, AuthUser};
+use crate::redis::OPTIONAL_REDIS_TIMEOUT;
+use crate::state::AppState;
+use crate::workers;
 use cancel::{
     approve_cancel_request, assert_participant, cancel_booking, decline_cancel_request,
     request_cancel, withdraw_cancel_request, CancelOptions,
 };
-use crate::billing::consume_credit;
-use crate::common::money::DEFAULT_BOOKING_PAYMENT_METHOD;
-use crate::common::pg::BOOKING_COLS;
-use crate::redis::OPTIONAL_REDIS_TIMEOUT;
-use crate::error::{AppError, AppResult};
-use crate::middleware::auth::{require_admin_page, AuthUser};
-use crate::state::AppState;
-use crate::workers;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -204,7 +214,10 @@ pub fn routes() -> Router<AppState> {
         .route("/{id}/arrival", post(arrival_otp))
         .route("/{id}/complete", patch(complete))
         .route("/{id}/completion", post(completion_otp))
-        .route("/{id}/refresh-completion-otp", patch(refresh_completion_otp))
+        .route(
+            "/{id}/refresh-completion-otp",
+            patch(refresh_completion_otp),
+        )
         .route("/{id}/mark-paid", patch(mark_paid))
         .route("/{id}/status", get(get_status).patch(update_status))
         .route("/{id}/rating", post(submit_worker_rating))
@@ -316,13 +329,12 @@ async fn create_instant(
     )
     .await?;
 
-    let customer_name: Option<String> = sqlx::query_scalar(
-        r#"SELECT split_part(trim(name), ' ', 1) FROM users WHERE id = $1"#,
-    )
-    .bind(uid)
-    .fetch_optional(&state.db)
-    .await?
-    .flatten();
+    let customer_name: Option<String> =
+        sqlx::query_scalar(r#"SELECT split_part(trim(name), ' ', 1) FROM users WHERE id = $1"#)
+            .bind(uid)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
 
     let id = Uuid::new_v4();
     let arrival_otp = generate_otp();
@@ -393,7 +405,10 @@ async fn create_instant(
         "id": booking_id,
     });
     let _ = tokio::time::timeout(OPTIONAL_REDIS_TIMEOUT, async {
-        let _ = state.redis.cache_booking_status(&booking_id, &status_patch).await;
+        let _ = state
+            .redis
+            .cache_booking_status(&booking_id, &status_patch)
+            .await;
         state
             .realtime
             .emit_to_user(&user.user_id, "booking_status_update", &status_patch)
@@ -472,8 +487,7 @@ async fn list_my(
         .await?
     };
     Ok(Json(
-        rows
-            .iter()
+        rows.iter()
             .map(|row| my_booking_json(row, &user.user_id))
             .collect(),
     ))
@@ -490,7 +504,10 @@ const MY_BOOKING_COLS: &str = r#"
     op.name AS "operatorName", op."profileImageUrl" AS "operatorProfileImageUrl"
 "#;
 
-async fn list_pending(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
+async fn list_pending(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Vec<Value>>> {
     let worker = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
         r#"SELECT {BOOKING_COLS} FROM bookings b
@@ -528,7 +545,9 @@ async fn reject(
     .await?
     .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
     if row.get::<String, _>("status") != "REQUESTED" {
-        return Err(AppError::BadRequest("Only pending requests can be declined.".into()));
+        return Err(AppError::BadRequest(
+            "Only pending requests can be declined.".into(),
+        ));
     }
     match row.get::<Option<Uuid>, _>("operatorId") {
         Some(assigned) if assigned == worker => {
@@ -557,7 +576,9 @@ async fn reject(
         let customer = row.get::<Uuid, _>("customerId").to_string();
         let _ = tokio::time::timeout(
             OPTIONAL_REDIS_TIMEOUT,
-            state.redis.mark_worker_rejected_job(&customer, &skill, &user.user_id),
+            state
+                .redis
+                .mark_worker_rejected_job(&customer, &skill, &user.user_id),
         )
         .await;
     }
@@ -656,7 +677,10 @@ async fn submit_dispute(
         .map(Json)
 }
 
-async fn late_cancel_quote(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn late_cancel_quote(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Value>> {
     cancel::get_late_cancel_compensation_quote(&state, &user.user_id)
         .await
         .map(Json)
@@ -690,11 +714,15 @@ async fn admin_list(
             .await?
         }
     } else {
-        sqlx::query(&format!(r#"SELECT {BOOKING_COLS} FROM bookings ORDER BY "createdAt" DESC LIMIT 50"#))
-            .fetch_all(&state.db)
-            .await?
+        sqlx::query(&format!(
+            r#"SELECT {BOOKING_COLS} FROM bookings ORDER BY "createdAt" DESC LIMIT 50"#
+        ))
+        .fetch_all(&state.db)
+        .await?
     };
-    Ok(Json(json!({ "data": rows.iter().map(booking_json).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": rows.iter().map(booking_json).collect::<Vec<_>>() }),
+    ))
 }
 
 async fn admin_disputes(
@@ -767,7 +795,9 @@ async fn save_broadcast(
     recipients: &[String],
     payload: Value,
 ) -> AppResult<()> {
-    let recipients = recipients.iter().map(|id| Uuid::parse_str(id))
+    let recipients = recipients
+        .iter()
+        .map(|id| Uuid::parse_str(id))
         .collect::<Result<Vec<_>, _>>()?;
     sqlx::query(
         r#"INSERT INTO booking_offer_recipients (booking_id, worker_id, expires_at)
@@ -818,7 +848,10 @@ async fn publish_accepted_status(
         "operatorName": operator_name,
         "arrivalOtp": arrival_otp,
     });
-    let _ = state.redis.cache_booking_status(booking_id, &status_patch).await;
+    let _ = state
+        .redis
+        .cache_booking_status(booking_id, &status_patch)
+        .await;
     let customer_payload = json!({
         "status": "ACCEPTED",
         "bookingId": booking_id,
@@ -853,10 +886,12 @@ async fn accept_response(
     worker_id: &str,
     operator_name: Option<String>,
 ) -> AppResult<Json<Value>> {
-    let row = sqlx::query(&format!(r#"SELECT {BOOKING_COLS} FROM bookings WHERE id = $1"#))
-        .bind(bid)
-        .fetch_one(&state.db)
-        .await?;
+    let row = sqlx::query(&format!(
+        r#"SELECT {BOOKING_COLS} FROM bookings WHERE id = $1"#
+    ))
+    .bind(bid)
+    .fetch_one(&state.db)
+    .await?;
     let customer_id = row.get::<Uuid, _>("customerId").to_string();
     Ok(Json(json!({
         "message": "Booking accepted. Head to the service location now.",
@@ -890,7 +925,7 @@ async fn accept(
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
         .bind(worker_id)
         .fetch_one(&mut *tx)
-    .await?;
+        .await?;
 
     let locked = sqlx::query(
         r#"SELECT id, status::text AS status, "operatorId", "customerId", skill, amount,
@@ -907,15 +942,17 @@ async fn accept(
 
     if status != "REQUESTED" {
         if status == "ACCEPTED" {
-            let op = locked.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();
+            let op = locked
+                .try_get::<Option<Uuid>, _>("operatorId")
+                .ok()
+                .flatten();
             if op == Some(worker_id) {
                 tx.rollback().await?;
-                let operator_name: Option<String> = sqlx::query_scalar(
-                    r#"SELECT name FROM users WHERE id = $1"#,
-                )
-                .bind(worker_id)
-                .fetch_optional(&state.db)
-                .await?;
+                let operator_name: Option<String> =
+                    sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
+                        .bind(worker_id)
+                        .fetch_optional(&state.db)
+                        .await?;
                 return accept_response(&state, bid, &worker_id_str, operator_name).await;
             }
         }
@@ -925,7 +962,10 @@ async fn accept(
         ));
     }
 
-    let existing_operator = locked.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();
+    let existing_operator = locked
+        .try_get::<Option<Uuid>, _>("operatorId")
+        .ok()
+        .flatten();
     if existing_operator.is_none() {
         let eligible: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM booking_offer_recipients
@@ -943,7 +983,9 @@ async fn accept(
         }
     } else if existing_operator != Some(worker_id) {
         tx.rollback().await?;
-        return Err(AppError::BadRequest("You are not assigned to this booking.".into()));
+        return Err(AppError::BadRequest(
+            "You are not assigned to this booking.".into(),
+        ));
     }
 
     let already_assigned: bool = sqlx::query_scalar(
@@ -955,7 +997,9 @@ async fn accept(
     .fetch_one(&mut *tx)
     .await?;
     if already_assigned {
-        return Err(AppError::Conflict("Finish your current job before accepting another.".into()));
+        return Err(AppError::Conflict(
+            "Finish your current job before accepting another.".into(),
+        ));
     }
 
     let remaining = consume_credit(&state, &mut tx, worker_id, bid).await?;
@@ -1028,7 +1072,11 @@ async fn accept(
         .collect();
     let cancelled_customer_ids: Vec<String> = other_pending
         .iter()
-        .filter_map(|r| r.try_get::<Uuid, _>("customerId").ok().map(|u| u.to_string()))
+        .filter_map(|r| {
+            r.try_get::<Uuid, _>("customerId")
+                .ok()
+                .map(|u| u.to_string())
+        })
         .collect();
 
     if !cancelled_booking_ids.is_empty() {
@@ -1042,10 +1090,11 @@ async fn accept(
         .await?;
     }
 
-    let operator_name: Option<String> = sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
-        .bind(worker_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let operator_name: Option<String> =
+        sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
+            .bind(worker_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let outbox_payload = json!({
         "bookingId": id,
@@ -1136,7 +1185,9 @@ async fn cancel(
     } else {
         CancelOptions::default()
     };
-    cancel_booking(&state, &id, reason, source, opts).await.map(Json)
+    cancel_booking(&state, &id, reason, source, opts)
+        .await
+        .map(Json)
 }
 
 async fn cancel_request(
@@ -1157,7 +1208,9 @@ async fn cancel_approve(
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     assert_participant(&state, &id, &user.user_id).await?;
-    approve_cancel_request(&state, &id, &user.user_id).await.map(Json)
+    approve_cancel_request(&state, &id, &user.user_id)
+        .await
+        .map(Json)
 }
 
 async fn cancel_decline(
@@ -1166,7 +1219,9 @@ async fn cancel_decline(
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     assert_participant(&state, &id, &user.user_id).await?;
-    decline_cancel_request(&state, &id, &user.user_id).await.map(Json)
+    decline_cancel_request(&state, &id, &user.user_id)
+        .await
+        .map(Json)
 }
 
 async fn cancel_withdraw(
@@ -1175,7 +1230,9 @@ async fn cancel_withdraw(
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     assert_participant(&state, &id, &user.user_id).await?;
-    withdraw_cancel_request(&state, &id, &user.user_id).await.map(Json)
+    withdraw_cancel_request(&state, &id, &user.user_id)
+        .await
+        .map(Json)
 }
 
 async fn arrive(
@@ -1237,10 +1294,7 @@ async fn mark_paid(
     .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
 
     let customer_id = row.get::<Uuid, _>("customerId");
-    let operator_id = row
-        .try_get::<Option<Uuid>, _>("operatorId")
-        .ok()
-        .flatten();
+    let operator_id = row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();
     let is_worker = operator_id == Some(uid);
     let is_customer = customer_id == uid;
     if !is_worker && !is_customer {
@@ -1295,9 +1349,21 @@ async fn mark_paid(
         .bind(is_paid)
         .bind(worker_confirmed)
         .bind(customer_confirmed)
-        .bind(if is_worker { body.honestyCheck.as_deref() } else { None })
-        .bind(if is_customer { body.collectionMethod.as_deref() } else { None })
-        .bind(if is_customer { body.safetyCheck.as_deref() } else { None })
+        .bind(if is_worker {
+            body.honestyCheck.as_deref()
+        } else {
+            None
+        })
+        .bind(if is_customer {
+            body.collectionMethod.as_deref()
+        } else {
+            None
+        })
+        .bind(if is_customer {
+            body.safetyCheck.as_deref()
+        } else {
+            None
+        })
         .bind(bid)
         .execute(&mut *tx)
         .await?;
@@ -1313,7 +1379,10 @@ async fn mark_paid(
     };
 
     // Emit only when payment state advances — avoid duplicate settlement noise.
-    if changed && (is_paid != prev_paid || worker_confirmed != prev_worker || customer_confirmed != prev_customer)
+    if changed
+        && (is_paid != prev_paid
+            || worker_confirmed != prev_worker
+            || customer_confirmed != prev_customer)
     {
         let outbox_payload = json!({
             "bookingId": id,
@@ -1401,7 +1470,9 @@ async fn get_status(
         .flatten()
         .map(|u| u.to_string());
     if user.user_id != customer_id && operator_id.as_deref() != Some(user.user_id.as_str()) {
-        return Err(AppError::Forbidden("Not a participant on this booking".into()));
+        return Err(AppError::Forbidden(
+            "Not a participant on this booking".into(),
+        ));
     }
     let is_customer = user.user_id == customer_id;
     let status = row.get::<String, _>("status");
@@ -1430,12 +1501,22 @@ async fn get_status(
         );
         obj.insert("type".into(), json!(row.get::<String, _>("type")));
         obj.insert("skill".into(), json!(row.get::<Option<String>, _>("skill")));
-        for (column, field) in [("amount", "hourlyRate"), ("acceptDistanceKm", "acceptDistanceKm"), ("petrolRatePerKm", "petrolRatePerKm")] {
-            let number = row.try_get::<Option<rust_decimal::Decimal>, _>(column).ok().flatten()
+        for (column, field) in [
+            ("amount", "hourlyRate"),
+            ("acceptDistanceKm", "acceptDistanceKm"),
+            ("petrolRatePerKm", "petrolRatePerKm"),
+        ] {
+            let number = row
+                .try_get::<Option<rust_decimal::Decimal>, _>(column)
+                .ok()
+                .flatten()
                 .and_then(|d| d.to_string().parse::<f64>().ok());
             obj.insert(field.into(), json!(number));
         }
-        obj.insert("estimatedPetrolAmount".into(), json!(row.get::<Option<i32>, _>("petrolAmount")));
+        obj.insert(
+            "estimatedPetrolAmount".into(),
+            json!(row.get::<Option<i32>, _>("petrolAmount")),
+        );
         obj.insert("bookingId".into(), json!(id));
         obj.insert("id".into(), json!(id));
         obj.insert(
@@ -1443,8 +1524,7 @@ async fn get_status(
             crate::common::pg::date_json(&row, "startedAt"),
         );
 
-        let show_otp = is_customer
-            && (status_upper == "ACCEPTED" || status_upper == "ARRIVED");
+        let show_otp = is_customer && (status_upper == "ACCEPTED" || status_upper == "ARRIVED");
         obj.insert(
             "arrivalOtp".into(),
             if show_otp {
@@ -1540,10 +1620,7 @@ fn booking_json(row: &sqlx::postgres::PgRow) -> Value {
         .try_get::<Option<rust_decimal::Decimal>, _>("totalAmount")
         .ok()
         .flatten();
-    let petrol_amount = row
-        .try_get::<Option<i32>, _>("petrolAmount")
-        .ok()
-        .flatten();
+    let petrol_amount = row.try_get::<Option<i32>, _>("petrolAmount").ok().flatten();
     let petrol_distance = row
         .try_get::<Option<rust_decimal::Decimal>, _>("petrolDistanceKm")
         .ok()
@@ -1553,7 +1630,10 @@ fn booking_json(row: &sqlx::postgres::PgRow) -> Value {
         .ok()
         .flatten();
     let billing_hours = row.try_get::<Option<i32>, _>("billingHours").ok().flatten();
-    let worked_minutes = row.try_get::<Option<i32>, _>("workedMinutes").ok().flatten();
+    let worked_minutes = row
+        .try_get::<Option<i32>, _>("workedMinutes")
+        .ok()
+        .flatten();
     let booking_type = row.get::<String, _>("type");
     let total_amount = stored_total.or(hourly_rate);
     json!({

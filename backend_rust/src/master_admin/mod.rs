@@ -20,8 +20,14 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/meta", get(meta))
         .route("/audit", get(list_audit))
-        .route("/settings/pricing", get(get_pricing_settings).patch(patch_pricing_setting))
-        .route("/settings/operational", get(get_operational_settings).patch(patch_operational_setting))
+        .route(
+            "/settings/pricing",
+            get(get_pricing_settings).patch(patch_pricing_setting),
+        )
+        .route(
+            "/settings/operational",
+            get(get_operational_settings).patch(patch_operational_setting),
+        )
         .route("/rental-catalogue-meta", get(rental_catalogue_meta))
         .route("/event-catalogue-meta", get(event_catalogue_meta))
 }
@@ -347,7 +353,9 @@ const OPERATIONAL_SETTINGS: &[SettingDef] = &[
 ];
 
 pub(crate) async fn plan_value(db: &sqlx::PgPool, key: &str) -> AppResult<i32> {
-    let def = PRICING_SETTINGS.iter().find(|def| def.key == key)
+    let def = PRICING_SETTINGS
+        .iter()
+        .find(|def| def.key == key)
         .ok_or_else(|| AppError::Internal("Unknown plan setting".into()))?;
     let value: Option<String> = sqlx::query_scalar(
         r#"SELECT value FROM master_entries WHERE type::text = 'CONFIGURATION'
@@ -356,12 +364,16 @@ pub(crate) async fn plan_value(db: &sqlx::PgPool, key: &str) -> AppResult<i32> {
     .bind(key)
     .fetch_optional(db)
     .await?;
-    Ok(value.and_then(|v| v.parse::<i64>().ok())
+    Ok(value
+        .and_then(|v| v.parse::<i64>().ok())
         .filter(|v| (def.min..=def.max).contains(v))
         .unwrap_or(def.fallback) as i32)
 }
 
-async fn load_config_row(state: &AppState, key: &str) -> AppResult<Option<(Uuid, String, String, bool)>> {
+async fn load_config_row(
+    state: &AppState,
+    key: &str,
+) -> AppResult<Option<(Uuid, String, String, bool)>> {
     let row = sqlx::query(
         r#"SELECT id, label, value, "isActive" FROM master_entries
            WHERE type::text = 'CONFIGURATION' AND label = $1 LIMIT 1"#,
@@ -399,7 +411,10 @@ fn setting_json(def: SettingDef, row: Option<(Uuid, String, String, bool)>) -> V
     })
 }
 
-async fn get_pricing_settings(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn get_pricing_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Value>> {
     require_pricing_access(&user)?;
     let mut items = Vec::new();
     for def in PRICING_SETTINGS {
@@ -417,7 +432,10 @@ async fn get_pricing_settings(State(state): State<AppState>, user: AuthUser) -> 
     Ok(Json(json!({ "items": items })))
 }
 
-async fn get_operational_settings(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn get_operational_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Value>> {
     require_ops_access(&user)?;
     let mut items = Vec::new();
     for def in OPERATIONAL_SETTINGS {
@@ -440,7 +458,15 @@ async fn patch_pricing_setting(
     Query(q): Query<SettingKeyQuery>,
     Json(body): Json<PatchSettingBody>,
 ) -> AppResult<Json<Value>> {
-    patch_setting(&state, &user, &q.key, &body, PRICING_SETTINGS, "pricing_policies").await
+    patch_setting(
+        &state,
+        &user,
+        &q.key,
+        &body,
+        PRICING_SETTINGS,
+        "pricing_policies",
+    )
+    .await
 }
 
 async fn patch_operational_setting(
@@ -449,7 +475,15 @@ async fn patch_operational_setting(
     Query(q): Query<SettingKeyQuery>,
     Json(body): Json<PatchSettingBody>,
 ) -> AppResult<Json<Value>> {
-    patch_setting(&state, &user, &q.key, &body, OPERATIONAL_SETTINGS, "operational_settings").await
+    patch_setting(
+        &state,
+        &user,
+        &q.key,
+        &body,
+        OPERATIONAL_SETTINGS,
+        "operational_settings",
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -488,7 +522,9 @@ async fn patch_setting(
         )));
     }
     let before_row = load_config_row(state, key).await?;
-    let before = before_row.as_ref().map(|(_, l, v, a)| json!({"label": l, "value": v, "isActive": a}));
+    let before = before_row
+        .as_ref()
+        .map(|(_, l, v, a)| json!({"label": l, "value": v, "isActive": a}));
     let mut tx = state.db.begin().await?;
     let active = body.isActive.unwrap_or(true);
     if let Some((id, _, old_v, old_a)) = before_row {
@@ -543,28 +579,40 @@ async fn patch_setting(
         )
         .await?;
     }
-    Ok(Json(json!({"key": key, "value": trimmed, "isActive": active})))
+    Ok(Json(
+        json!({"key": key, "value": trimmed, "isActive": active}),
+    ))
 }
 
 fn require_pricing_access(user: &AuthUser) -> AppResult<()> {
     require_admin(user)?;
     if user.staff_role.as_deref() == Some("SUPER_ADMIN")
-        || user.pages.iter().any(|p| p == "pricing-policies" || p == "master-entries")
+        || user
+            .pages
+            .iter()
+            .any(|p| p == "pricing-policies" || p == "master-entries")
     {
         Ok(())
     } else {
-        Err(AppError::Forbidden("Missing page access: pricing-policies".into()))
+        Err(AppError::Forbidden(
+            "Missing page access: pricing-policies".into(),
+        ))
     }
 }
 
 fn require_ops_access(user: &AuthUser) -> AppResult<()> {
     require_admin(user)?;
     if user.staff_role.as_deref() == Some("SUPER_ADMIN")
-        || user.pages.iter().any(|p| p == "operational-settings" || p == "master-entries")
+        || user
+            .pages
+            .iter()
+            .any(|p| p == "operational-settings" || p == "master-entries")
     {
         Ok(())
     } else {
-        Err(AppError::Forbidden("Missing page access: operational-settings".into()))
+        Err(AppError::Forbidden(
+            "Missing page access: operational-settings".into(),
+        ))
     }
 }
 

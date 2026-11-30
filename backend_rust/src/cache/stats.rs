@@ -40,19 +40,18 @@ fn domain_slug(domain: Domain) -> &'static str {
 fn bump(redis: Arc<RedisStore>, domain: &str, field: &'static str) {
     let hash = hash_key(domain);
     tokio::spawn(async move {
-        let _ = tokio::time::timeout(
-            std::time::Duration::from_millis(100),
-            async {
-                let _ = redis.hincr(&hash, field, 1).await;
-                if field == "requests" {
-                    let now = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0);
-                    let _ = redis.hset_nx(META_KEY, "started_at", &now.to_string()).await;
-                }
-            },
-        )
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(100), async {
+            let _ = redis.hincr(&hash, field, 1).await;
+            if field == "requests" {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let _ = redis
+                    .hset_nx(META_KEY, "started_at", &now.to_string())
+                    .await;
+            }
+        })
         .await;
     });
 }
@@ -154,7 +153,10 @@ pub async fn snapshot(redis: &RedisStore, redis_ready: bool) -> Value {
     let mut by_domain = serde_json::Map::new();
     let mut parts = Vec::new();
     for domain in DOMAINS {
-        let map = redis.hgetall_u64(&hash_key(domain)).await.unwrap_or_default();
+        let map = redis
+            .hgetall_u64(&hash_key(domain))
+            .await
+            .unwrap_or_default();
         let bucket = bucket_from_map(map);
         parts.push(bucket.clone());
         by_domain.insert(domain.to_string(), bucket);

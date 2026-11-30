@@ -24,12 +24,20 @@ async fn list_versions(State(state): State<AppState>) -> AppResult<Json<serde_js
     Ok(Json(versions::all_versions(&state.db).await?))
 }
 
-async fn admin_stats(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<serde_json::Value>> {
+async fn admin_stats(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<serde_json::Value>> {
     require_admin_page(&user, "monitoring")?;
-    Ok(Json(stats::snapshot(state.cache_redis.as_ref(), state.cache_redis.is_ready()).await))
+    Ok(Json(
+        stats::snapshot(state.cache_redis.as_ref(), state.cache_redis.is_ready()).await,
+    ))
 }
 
-async fn admin_stats_reset(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<serde_json::Value>> {
+async fn admin_stats_reset(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<serde_json::Value>> {
     require_admin_page(&user, "monitoring")?;
     stats::reset_all(state.cache_redis.as_ref()).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
@@ -37,7 +45,10 @@ async fn admin_stats_reset(State(state): State<AppState>, user: AuthUser) -> App
 
 pub fn apply_cache_headers(headers: &mut HeaderMap, etag: &str, outcome: super::CacheOutcome) {
     if etag.is_empty() {
-        headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+        headers.insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
         return;
     }
     if let Ok(v) = header::HeaderValue::from_str(etag) {

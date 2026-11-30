@@ -75,16 +75,21 @@ impl SeekerDetails {
     fn validate(&mut self, notice: &str) -> AppResult<()> {
         self.profile_name = self.profile_name.trim().to_owned();
         let mut ids = std::collections::HashSet::new();
-        if self.profile_name.is_empty() || self.profile_name.chars().count() > 100
+        if self.profile_name.is_empty()
+            || self.profile_name.chars().count() > 100
             || self.bio.chars().count() > 1000
             || !(1..=5).contains(&self.locations.len())
             || self.locations.iter().any(|location| {
-                location.id.is_empty() || location.id.len() > 120
-                    || location.label.trim().is_empty() || location.label.chars().count() > 300
+                location.id.is_empty()
+                    || location.id.len() > 120
+                    || location.label.trim().is_empty()
+                    || location.label.chars().count() > 300
                     || !ids.insert(location.id.as_str())
             })
         {
-            return Err(AppError::BadRequest("Provide a profile name and 1–5 distinct work locations".into()));
+            return Err(AppError::BadRequest(
+                "Provide a profile name and 1–5 distinct work locations".into(),
+            ));
         }
         if !["ONSITE", "HYBRID", "REMOTE"].contains(&self.work_mode.as_str()) {
             return Err(AppError::BadRequest("Unsupported work preference".into()));
@@ -93,7 +98,11 @@ impl SeekerDetails {
             return Err(AppError::BadRequest("Choose the date you can join".into()));
         }
         if self.resume_id.is_some() != self.resume_name.is_some()
-            || self.resume_name.as_ref().is_some_and(|name| name.is_empty() || name.chars().count() > 255) {
+            || self
+                .resume_name
+                .as_ref()
+                .is_some_and(|name| name.is_empty() || name.chars().count() > 255)
+        {
             return Err(AppError::BadRequest("Invalid resume attachment".into()));
         }
         Ok(())
@@ -109,9 +118,15 @@ pub(super) async fn validate_resume(
         if let Some(id) = details.resume_id {
             let name: Option<String> = sqlx::query_scalar(
                 r#"SELECT filename FROM seeker_resume_uploads WHERE id=$1 AND "userId"=$2"#,
-            ).bind(id).bind(uid).fetch_optional(conn).await?;
+            )
+            .bind(id)
+            .bind(uid)
+            .fetch_optional(conn)
+            .await?;
             if name.is_none() || name != details.resume_name {
-                return Err(AppError::BadRequest("Choose a resume uploaded to your account".into()));
+                return Err(AppError::BadRequest(
+                    "Choose a resume uploaded to your account".into(),
+                ));
             }
         }
     }
@@ -123,15 +138,26 @@ pub(super) async fn validate_locations(
     input: &Preference,
     previous: Option<&SeekerDetails>,
 ) -> AppResult<()> {
-    let Some(details) = &input.seeker_details else { return Ok(()); };
-    let ids: Vec<_> = details.locations.iter().map(|item| item.id.clone()).collect();
-    let saved: Vec<_> = previous.into_iter().flat_map(|details| &details.locations)
-        .map(|location| location.id.clone()).collect();
+    let Some(details) = &input.seeker_details else {
+        return Ok(());
+    };
+    let ids: Vec<_> = details
+        .locations
+        .iter()
+        .map(|item| item.id.clone())
+        .collect();
+    let saved: Vec<_> = previous
+        .into_iter()
+        .flat_map(|details| &details.locations)
+        .map(|location| location.id.clone())
+        .collect();
     let count: i64 = sqlx::query_scalar(
         r#"SELECT count(*) FROM hiring_locations WHERE id = ANY($1) AND ("isActive" OR id = ANY($2))"#,
     ).bind(&ids).bind(&saved).fetch_one(conn).await?;
     if count != ids.len() as i64 {
-        return Err(AppError::BadRequest("Choose active work locations from the catalogue".into()));
+        return Err(AppError::BadRequest(
+            "Choose active work locations from the catalogue".into(),
+        ));
     }
     Ok(())
 }
@@ -211,20 +237,30 @@ impl Preference {
         input.expected_salary_period = Some(period);
         if let Some(details) = input.seeker_details.as_mut() {
             details.validate(notice)?;
-            if details.work_schedule.as_deref().is_some_and(|schedule| !super::terms::valid_schedule(schedule))
-                || (details.accept_unpaid_internships && input.employment_type.as_deref() != Some("INTERN"))
+            if details
+                .work_schedule
+                .as_deref()
+                .is_some_and(|schedule| !super::terms::valid_schedule(schedule))
+                || (details.accept_unpaid_internships
+                    && input.employment_type.as_deref() != Some("INTERN"))
             {
-                return Err(AppError::BadRequest("Invalid work schedule or unpaid internship preference".into()));
+                return Err(AppError::BadRequest(
+                    "Invalid work schedule or unpaid internship preference".into(),
+                ));
             }
             let marks = details.qualification_marks_bps;
             let status = details.qualification_course_status.as_deref();
             if marks.is_some() || status.is_some() {
-                if input.qualification_id.as_deref().is_none_or(|id| id.trim().is_empty())
+                if input
+                    .qualification_id
+                    .as_deref()
+                    .is_none_or(|id| id.trim().is_empty())
                     || !matches!(status, Some("PURSUING" | "COMPLETED"))
                     || !marks.is_some_and(super::valid_marks)
                 {
                     return Err(AppError::BadRequest(
-                        "Choose a qualification and course status and enter marks from 0 to 100%".into(),
+                        "Choose a qualification and course status and enter marks from 0 to 100%"
+                            .into(),
                     ));
                 }
             }
@@ -234,7 +270,9 @@ impl Preference {
                 || input.language_ids.is_empty()
                 || input.expected_salary < 0.01
             {
-                return Err(AppError::BadRequest("Choose a sector, position, employment type, language and expected pay".into()));
+                return Err(AppError::BadRequest(
+                    "Choose a sector, position, employment type, language and expected pay".into(),
+                ));
             }
             input.location_id = Some(details.locations[0].id.clone());
             input.preferred_location = Some(details.locations[0].label.clone());
@@ -254,7 +292,7 @@ pub(super) async fn create(
     user_id: &str,
     body: &Value,
     paid: bool,
-    payment_id:Option<Uuid>,
+    payment_id: Option<Uuid>,
 ) -> AppResult<Value> {
     if body.get("positionIds").is_some() {
         return Err(AppError::BadRequest(
@@ -268,7 +306,10 @@ pub(super) async fn create(
     let uid = Uuid::parse_str(user_id)?;
     let fee = crate::master_admin::plan_value(&state.db, "extra_profile_fee").await?;
     let days = if payment_id.is_some() {
-        body["durationDays"].as_i64().filter(|d| (1..=365).contains(d)).unwrap_or(30) as i32
+        body["durationDays"]
+            .as_i64()
+            .filter(|d| (1..=365).contains(d))
+            .unwrap_or(30) as i32
     } else {
         crate::master_admin::plan_value(&state.db, "extra_profile_days").await?
     };
@@ -280,15 +321,30 @@ pub(super) async fn create(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("Account not found".into()))?;
-    if let Some(payment_id)=payment_id {
-        let fulfilled:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM career_profile_receipts WHERE "paymentOrderId"=$1)"#)
-            .bind(payment_id).fetch_one(&mut *tx).await?;
-        if fulfilled {return Ok(json!({"fulfilled":true}));}
+    if let Some(payment_id) = payment_id {
+        let fulfilled: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM career_profile_receipts WHERE "paymentOrderId"=$1)"#,
+        )
+        .bind(payment_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if fulfilled {
+            return Ok(json!({"fulfilled":true}));
+        }
     } else {
-        let pending:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM payment_orders WHERE "userId"=$1 AND status='CREATED'
-            AND purpose='EXTRA_JOB_TYPE_FEE' AND LOWER(meta->>'jobType')=LOWER($2))"#)
-            .bind(uid).bind(&input.job_type).fetch_one(&mut *tx).await?;
-        if pending {return Err(AppError::Conflict("This profile has a pending payment. Resume it from Pending payments".into()));}
+        let pending: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM payment_orders WHERE "userId"=$1 AND status='CREATED'
+            AND purpose='EXTRA_JOB_TYPE_FEE' AND LOWER(meta->>'jobType')=LOWER($2))"#,
+        )
+        .bind(uid)
+        .bind(&input.job_type)
+        .fetch_one(&mut *tx)
+        .await?;
+        if pending {
+            return Err(AppError::Conflict(
+                "This profile has a pending payment. Resume it from Pending payments".into(),
+            ));
+        }
     }
     let existing = sqlx::query(&format!(r#"SELECT {JOB_PREFERENCE_COLS} FROM job_preferences WHERE "userId" = $1 AND "isActive" = true"#))
         .bind(uid).fetch_all(&mut *tx).await?;
@@ -297,11 +353,15 @@ pub(super) async fn create(
             .eq_ignore_ascii_case(&input.job_type)
     }) {
         if paid {
-            let id=found.get::<Uuid,_>("id");
-            if !found.get::<bool,_>("isPaid") {return Err(AppError::Conflict("This profile already has a free entitlement. Contact support about the paid order".into()));}
+            let id = found.get::<Uuid, _>("id");
+            if !found.get::<bool, _>("isPaid") {
+                return Err(AppError::Conflict("This profile already has a free entitlement. Contact support about the paid order".into()));
+            }
             sqlx::query(r#"UPDATE job_preferences SET "paidUntil"=GREATEST(COALESCE("paidUntil",NOW()),NOW())+make_interval(days => $2),"updatedAt"=NOW() WHERE id=$1"#)
                 .bind(id).bind(days).execute(&mut *tx).await?;
-            if let Some(payment_id)=payment_id {record_receipt(&mut tx,payment_id,id).await?;}
+            if let Some(payment_id) = payment_id {
+                record_receipt(&mut tx, payment_id, id).await?;
+            }
             tx.commit().await?;
             return Ok(json!({"id":id,"renewed":true}));
         }
@@ -309,11 +369,16 @@ pub(super) async fn create(
             "You already have a profile for this job type".into(),
         ));
     }
-    let free_count = existing.iter().filter(|row| {
-        !row.get::<bool, _>("isPaid") && !row.get::<bool, _>("requiresCareerPlan")
-    }).count();
+    let free_count = existing
+        .iter()
+        .filter(|row| !row.get::<bool, _>("isPaid") && !row.get::<bool, _>("requiresCareerPlan"))
+        .count();
     let requires_plan = !paid && free_count >= 2;
-    if requires_plan && crate::plans::capacity(&mut tx, uid, "CAREER").await?.is_none() {
+    if requires_plan
+        && crate::plans::capacity(&mut tx, uid, "CAREER")
+            .await?
+            .is_none()
+    {
         return Ok(json!({"needsPayment": true, "fee": fee, "durationDays": days}));
     }
     if payment_id.is_none() {
@@ -340,7 +405,9 @@ pub(super) async fn create(
     if existing.is_empty() {
         sync_primary_profile(&mut tx, uid, &input).await?;
     }
-    if let Some(payment_id)=payment_id {record_receipt(&mut tx,payment_id,id).await?;}
+    if let Some(payment_id) = payment_id {
+        record_receipt(&mut tx, payment_id, id).await?;
+    }
     let row = sqlx::query(&format!(
         "SELECT {JOB_PREFERENCE_COLS} FROM job_preferences WHERE id = $1"
     ))
@@ -352,9 +419,19 @@ pub(super) async fn create(
     Ok(super::pref_json(&row))
 }
 
-async fn record_receipt(tx:&mut sqlx::Transaction<'_,sqlx::Postgres>,payment:Uuid,profile:Uuid)->AppResult<()> {
-    sqlx::query(r#"INSERT INTO career_profile_receipts ("paymentOrderId","preferenceId") VALUES ($1,$2)"#)
-        .bind(payment).bind(profile).execute(&mut **tx).await?;Ok(())
+async fn record_receipt(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    payment: Uuid,
+    profile: Uuid,
+) -> AppResult<()> {
+    sqlx::query(
+        r#"INSERT INTO career_profile_receipts ("paymentOrderId","preferenceId") VALUES ($1,$2)"#,
+    )
+    .bind(payment)
+    .bind(profile)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 // The job board still reads the account-level talent profile. Project the
@@ -364,12 +441,25 @@ async fn sync_primary_profile(
     uid: Uuid,
     input: &Preference,
 ) -> AppResult<()> {
-    let Some(details) = &input.seeker_details else { return Ok(()); };
-    sqlx::query(r#"INSERT INTO talent_profiles (id,"userId","jobAlertsEnabled","profileStatus")
-        VALUES ($1,$2,true,'INCOMPLETE') ON CONFLICT ("userId") DO NOTHING"#)
-        .bind(Uuid::new_v4()).bind(uid).execute(&mut **tx).await?;
-    let locations = details.locations.iter().map(|l| l.label.replace(',', " ·")).collect::<Vec<_>>().join(",");
-    sqlx::query(r#"UPDATE talent_profiles t SET
+    let Some(details) = &input.seeker_details else {
+        return Ok(());
+    };
+    sqlx::query(
+        r#"INSERT INTO talent_profiles (id,"userId","jobAlertsEnabled","profileStatus")
+        VALUES ($1,$2,true,'INCOMPLETE') ON CONFLICT ("userId") DO NOTHING"#,
+    )
+    .bind(Uuid::new_v4())
+    .bind(uid)
+    .execute(&mut **tx)
+    .await?;
+    let locations = details
+        .locations
+        .iter()
+        .map(|l| l.label.replace(',', " ·"))
+        .collect::<Vec<_>>()
+        .join(",");
+    sqlx::query(
+        r#"UPDATE talent_profiles t SET
         "preferredRoles"=$2, "positionIds"=$3, skills=$4, "skillIds"=$5,
         "specializationIds"=$6, "qualificationId"=$7, "languageIds"=$8,
         "preferredLocations"=$9, "locationId"=$10::text, "addressText"=$11,
@@ -379,15 +469,28 @@ async fn sync_primary_profile(
         "preferredWorkMode"=$15, experience=$16, availability=$17, "availableOn"=$18,
         "profileStatus"=CASE WHEN t."profileStatus"='PAUSED' THEN 'PAUSED' ELSE 'ACTIVE' END,
         "updatedAt"=NOW()
-        WHERE t."userId"=$1"#)
-        .bind(uid).bind(&input.job_type).bind(&input.position_id).bind(input.skills.join(","))
-        .bind(input.skill_ids.join(",")).bind(input.specialization_ids.join(","))
-        .bind(&input.qualification_id).bind(input.language_ids.join(",")).bind(locations)
-        .bind(&input.location_id).bind(&input.preferred_location)
-        .bind(input.expected_salary.round() as i32).bind(&input.expected_salary_period)
-        .bind(&input.employment_type).bind(&details.work_mode)
-        .bind(format!("{} years", input.experience_years)).bind(&input.notice_period)
-        .bind(details.available_on).execute(&mut **tx).await?;
+        WHERE t."userId"=$1"#,
+    )
+    .bind(uid)
+    .bind(&input.job_type)
+    .bind(&input.position_id)
+    .bind(input.skills.join(","))
+    .bind(input.skill_ids.join(","))
+    .bind(input.specialization_ids.join(","))
+    .bind(&input.qualification_id)
+    .bind(input.language_ids.join(","))
+    .bind(locations)
+    .bind(&input.location_id)
+    .bind(&input.preferred_location)
+    .bind(input.expected_salary.round() as i32)
+    .bind(&input.expected_salary_period)
+    .bind(&input.employment_type)
+    .bind(&details.work_mode)
+    .bind(format!("{} years", input.experience_years))
+    .bind(&input.notice_period)
+    .bind(details.available_on)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -434,7 +537,9 @@ pub(super) async fn update(
     let mut tx = state.db.begin().await?;
     let uid = Uuid::parse_str(user_id)?;
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
-        .bind(uid).fetch_one(&mut *tx).await?;
+        .bind(uid)
+        .fetch_one(&mut *tx)
+        .await?;
     let row = sqlx::query(&format!(r#"SELECT {JOB_PREFERENCE_COLS} FROM job_preferences WHERE id = $1 AND "userId" = $2 AND "isActive" = true FOR UPDATE"#))
         .bind(pid).bind(Uuid::parse_str(user_id)?).fetch_optional(&mut *tx).await?
         .ok_or_else(|| AppError::NotFound("Career profile not found on your account".into()))?;
@@ -468,7 +573,8 @@ pub(super) async fn update(
     }
     let same_qualification = merged["qualificationId"] == preserved["qualificationId"];
     if let Some(details) = merged["seekerDetails"].as_object_mut() {
-        let has_marks_update = fields.get("seekerDetails")
+        let has_marks_update = fields
+            .get("seekerDetails")
             .and_then(Value::as_object)
             .is_some_and(|details| {
                 details.contains_key("qualificationMarksBps")
@@ -538,7 +644,9 @@ pub(super) async fn delete(state: &AppState, user_id: &str, id: &str) -> AppResu
     let pid = Uuid::parse_str(id)?;
     let mut tx = state.db.begin().await?;
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
-        .bind(uid).fetch_one(&mut *tx).await?;
+        .bind(uid)
+        .fetch_one(&mut *tx)
+        .await?;
     let primary: Option<Uuid> = sqlx::query_scalar(
         r#"SELECT id FROM job_preferences WHERE "userId"=$1 AND "isActive" ORDER BY "createdAt",id LIMIT 1"#,
     ).bind(uid).fetch_optional(&mut *tx).await?;
@@ -554,11 +662,18 @@ pub(super) async fn delete(state: &AppState, user_id: &str, id: &str) -> AppResu
         let next = sqlx::query(&format!(
             r#"SELECT {JOB_PREFERENCE_COLS} FROM job_preferences
                WHERE "userId"=$1 AND "isActive" ORDER BY "createdAt",id LIMIT 1"#
-        )).bind(uid).fetch_optional(&mut *tx).await?;
+        ))
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?;
         if let Some(row) = next {
             let mut fields = super::pref_json(&row);
             if !fields["seekerDetails"].is_null() {
-                fields["expectedSalary"] = json!(row.get::<Decimal, _>("expectedSalary").to_string().parse::<f64>().unwrap_or_default());
+                fields["expectedSalary"] = json!(row
+                    .get::<Decimal, _>("expectedSalary")
+                    .to_string()
+                    .parse::<f64>()
+                    .unwrap_or_default());
                 sync_primary_profile(&mut tx, uid, &Preference::parse(&fields)?).await?;
             }
         }

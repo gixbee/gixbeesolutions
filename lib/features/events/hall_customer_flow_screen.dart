@@ -69,11 +69,13 @@ class _HallCustomerProfileScreenState
         if(snap.connectionState!=ConnectionState.done) {
           return const Center(child:CircularProgressIndicator());
         }
-        if (snap.hasError) return GxNetworkError(
+        if (snap.hasError) {
+          return GxNetworkError(
           error: snap.error,
           title: 'Hall details unavailable',
           onRetry: _reload,
         );
+        }
         final data=snap.data!;
         _current=data;
         final pkg=data['package'] as Map? ?? const {};
@@ -259,13 +261,17 @@ class _HallCustomerSlotsScreenState
         tooltip:'Refresh availability',onPressed:_refresh)]),
     body:FutureBuilder<Map<String,dynamic>>(
       future:_future,builder:(context,snapshot){
-        if(snapshot.connectionState!=ConnectionState.done)return
+        if(snapshot.connectionState!=ConnectionState.done) {
+          return
           const Center(child:CircularProgressIndicator());
-        if (snapshot.hasError) return GxNetworkError(
+        }
+        if (snapshot.hasError) {
+          return GxNetworkError(
           error: snapshot.error,
           title: 'Availability unavailable',
           onRetry: _refresh,
         );
+        }
         final detail=snapshot.data!;
         final offers=detail['slots'] as List? ?? const [];
         final rows=HallCustomerModel.availableSlots(
@@ -273,7 +279,10 @@ class _HallCustomerSlotsScreenState
         final Map<String,dynamic>? selected=rows.where(
           (row)=>_selectionId(row)==_selected).firstOrNull;
         return SafeArea(child:Column(children:[
-          Expanded(child:ListView(padding:const EdgeInsets.all(16),children:[
+          Expanded(child:RadioGroup<String>(
+            groupValue:_selected,
+            onChanged:(value)=>setState(()=>_selected=value),
+            child:ListView(padding:const EdgeInsets.all(16),children:[
             Card(color:_hallLight,child:ListTile(
               title:Text(detail['businessName']?.toString()??'Venue',
                 style:const TextStyle(color:_hallInk,
@@ -309,9 +318,7 @@ class _HallCustomerSlotsScreenState
                 margin:const EdgeInsets.only(bottom:8),
                 child:RadioListTile<String>(
                   key:ValueKey('hall-slot-${_selectionId(row)}'),
-                  groupValue:_selected,
                   value:_selectionId(row),
-                  onChanged:(v)=>setState(()=>_selected=v),
                   title:Text('${row['label']} · '
                     '${row['withAc']==true?'With AC':'Without AC'}',
                     style:const TextStyle(color:_hallInk,
@@ -345,7 +352,7 @@ class _HallCustomerSlotsScreenState
             const Text('The hall owner confirms availability and booking '
               'terms before payment. This is a request, not a reservation.',
               style:TextStyle(fontSize:12,color:Colors.blueGrey)),
-          ])),
+          ]))),
           Padding(padding:const EdgeInsets.fromLTRB(16,7,16,16),
             child:SizedBox(width:double.infinity,child:FilledButton(
               style:FilledButton.styleFrom(backgroundColor:_hallGreen,

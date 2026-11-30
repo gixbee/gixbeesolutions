@@ -30,13 +30,21 @@ pub fn timestamp_utc(
 
 pub fn string_list(row: &sqlx::postgres::PgRow, column: &str) -> Vec<String> {
     use sqlx::Row;
-    if let Ok(values) = row.try_get::<Vec<String>, _>(column) { return values; }
-    row.try_get::<Option<String>, _>(column).ok().flatten().unwrap_or_default()
-        .split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
+    if let Ok(values) = row.try_get::<Vec<String>, _>(column) {
+        return values;
+    }
+    row.try_get::<Option<String>, _>(column)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
-pub const MASTER_ENTRY_COLS: &str =
-    r#"id, type::text AS type, label, value, icon, category, "cityId", "isActive", "createdAt", "updatedAt""#;
+pub const MASTER_ENTRY_COLS: &str = r#"id, type::text AS type, label, value, icon, category, "cityId", "isActive", "createdAt", "updatedAt""#;
 
 pub const JOB_POST_COLS: &str = r#"
     id, "employerId", "businessId", title, description, "requiredSkills", "jobType", experience, location,
@@ -46,8 +54,7 @@ pub const JOB_POST_COLS: &str = r#"
     "locationId", "addressText", "locationMatchStatus"
 "#;
 
-pub const JOB_APPLICATION_COLS: &str =
-    r#"id, "jobPostId", "applicantId", status::text AS status, "coverLetter", "resumeUrl", "createdAt", "updatedAt""#;
+pub const JOB_APPLICATION_COLS: &str = r#"id, "jobPostId", "applicantId", status::text AS status, "coverLetter", "resumeUrl", "createdAt", "updatedAt""#;
 
 pub const BOOKING_COLS: &str = r#"
     id, "customerId", "operatorId", skill, "serviceLocation", "serviceLat", "serviceLng",
@@ -82,8 +89,7 @@ pub const RENTAL_RESERVATION_COLS: &str = r#"
     "createdAt", "updatedAt"
 "#;
 
-pub const PROFESSIONAL_SKILL_COLS: &str =
-    r#"id, "talentProfileId", name, "hourlyRate", bio, "rateChart", status::text AS status, "createdAt", "updatedAt""#;
+pub const PROFESSIONAL_SKILL_COLS: &str = r#"id, "talentProfileId", name, "hourlyRate", bio, "rateChart", status::text AS status, "createdAt", "updatedAt""#;
 
 pub const JOB_PREFERENCE_COLS: &str = r#"
     id, "userId", "jobType", skills, "preferredLocation", "expectedSalary", "salaryNegotiable",
@@ -105,8 +111,7 @@ pub const HIRING_REQUEST_COLS: &str = r#"
 
 pub const HIRING_INTEREST_COLS: &str = r#"id, "requestId", "candidateId", "preferenceId", response::text AS response, decision::text AS decision, "notifiedAt", "respondedAt", "createdAt", "updatedAt""#;
 
-pub const ADMIN_STAFF_COLS: &str =
-    r#"id, username, "displayName", "staffRole"::text AS "staffRole", "allowedPages", "isActive""#;
+pub const ADMIN_STAFF_COLS: &str = r#"id, username, "displayName", "staffRole"::text AS "staffRole", "allowedPages", "isActive", "createdAt""#;
 
 pub const WORKER_PROFILE_COLS: &str = r#"
     id, "userId", skills, "activeSkills", languages, "serviceRadiusKm", "hourlyRate",

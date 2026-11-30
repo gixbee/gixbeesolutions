@@ -70,7 +70,10 @@ pub fn build(input: &PairInput) -> Option<FeatureSet> {
         distance,
         distance_km: input.distance_km,
         distance_exact: input.distance_exact,
-        employment_type: skills::employment_feature(&input.job_employment, input.seeker_employment.as_deref()),
+        employment_type: skills::employment_feature(
+            &input.job_employment,
+            input.seeker_employment.as_deref(),
+        ),
         salary: super::salary::compatibility(
             input.job_salary_min,
             input.job_salary_max,

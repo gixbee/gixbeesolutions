@@ -13,20 +13,23 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
-pub async fn add_funds(state: &AppState, user_id: &str, amount_inr: i32, description: &str) -> AppResult<()> {
+pub async fn add_funds(
+    state: &AppState,
+    user_id: &str,
+    amount_inr: i32,
+    description: &str,
+) -> AppResult<()> {
     if amount_inr <= 0 {
         return Ok(());
     }
     let uid = Uuid::parse_str(user_id)?;
     let amount = Decimal::from(amount_inr);
     let mut tx = state.db.begin().await?;
-    sqlx::query(
-        r#"UPDATE users SET "walletBalance" = "walletBalance" + $1 WHERE id = $2"#,
-    )
-    .bind(amount)
-    .bind(uid)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query(r#"UPDATE users SET "walletBalance" = "walletBalance" + $1 WHERE id = $2"#)
+        .bind(amount)
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         r#"INSERT INTO wallet_transactions (id, "userId", amount, type, description)
            VALUES ($1, $2, $3, 'CREDIT', $4)"#,
@@ -76,9 +79,15 @@ async fn get_transactions(
     .bind(uid)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows.iter().map(|r| json!({
-        "amount": r.get::<rust_decimal::Decimal, _>("amount"),
-        "type": r.get::<String, _>("type"),
-        "description": r.get::<String, _>("description"),
-    })).collect()))
+    Ok(Json(
+        rows.iter()
+            .map(|r| {
+                json!({
+                    "amount": r.get::<rust_decimal::Decimal, _>("amount"),
+                    "type": r.get::<String, _>("type"),
+                    "description": r.get::<String, _>("description"),
+                })
+            })
+            .collect(),
+    ))
 }

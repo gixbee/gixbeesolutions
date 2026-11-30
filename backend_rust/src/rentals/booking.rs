@@ -58,9 +58,7 @@ pub fn hold_deadline(now: DateTime<Utc>) -> DateTime<Utc> {
 }
 
 /// Releases expired temp holds so the units return to the catalog.
-pub async fn expire_holds(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-) -> AppResult<()> {
+pub async fn expire_holds(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> AppResult<()> {
     sqlx::query(
         r#"UPDATE rental_reservations
            SET status = 'CANCELLED'::rental_reservations_status_enum,
@@ -165,9 +163,7 @@ pub async fn advance_order(
     .await?
     .ok_or_else(|| AppError::NotFound("Reservation not found".into()))?;
     if row.get::<Uuid, _>("renterId") != uid {
-        return Err(AppError::Forbidden(
-            "You cannot pay for this rental".into(),
-        ));
+        return Err(AppError::Forbidden("You cannot pay for this rental".into()));
     }
     let status = row.get::<String, _>("status");
     if !matches!(status.as_str(), "TEMP_HOLD" | "PAYMENT_PENDING") {
@@ -260,9 +256,7 @@ pub async fn verify_otp(
             .ok()
             .flatten()
     } else {
-        row.try_get::<Option<String>, _>("returnOtp")
-            .ok()
-            .flatten()
+        row.try_get::<Option<String>, _>("returnOtp").ok().flatten()
     };
     if expected.as_deref() != Some(code) {
         return Err(AppError::Forbidden("That OTP does not match".into()));
@@ -302,7 +296,11 @@ pub async fn verify_otp(
         .execute(&mut *tx)
         .await?;
     }
-    if kind == "return" && row.get::<Option<DateTime<Utc>>, _>("renterPaidAt").is_none() {
+    if kind == "return"
+        && row
+            .get::<Option<DateTime<Utc>>, _>("renterPaidAt")
+            .is_none()
+    {
         crate::outbox::notify(
             &mut tx,
             rid,
@@ -337,7 +335,9 @@ pub async fn settle(
     if !(0.0..=99_999_999.0).contains(&body.late_fee)
         || !(0.0..=99_999_999.0).contains(&body.damage_amount)
     {
-        return Err(AppError::BadRequest("Settlement amounts are invalid".into()));
+        return Err(AppError::BadRequest(
+            "Settlement amounts are invalid".into(),
+        ));
     }
     let late = Decimal::from_f64_retain(body.late_fee)
         .unwrap_or(Decimal::ZERO)
@@ -378,7 +378,9 @@ pub async fn settle(
     let advance = row
         .try_get::<Decimal, _>("advanceAmount")
         .unwrap_or(Decimal::ZERO);
-    let remaining = (total - advance + late + damage).max(Decimal::ZERO).round_dp(2);
+    let remaining = (total - advance + late + damage)
+        .max(Decimal::ZERO)
+        .round_dp(2);
     sqlx::query(
         r#"UPDATE rental_reservations
            SET "lateFee" = $1, "damageAmount" = $2, "remainingAmount" = $3, "updatedAt" = NOW()
@@ -421,8 +423,14 @@ mod tests {
             advance_due(Decimal::from(5000), Decimal::ZERO, Decimal::from(1000)),
             Decimal::from(1000)
         );
-        assert_eq!(advance_due(Decimal::ZERO, Decimal::ZERO, Decimal::ZERO), Decimal::ZERO);
-        assert_eq!(advance_due(Decimal::ZERO, Decimal::ZERO, Decimal::new(4, 0)), Decimal::ONE);
+        assert_eq!(
+            advance_due(Decimal::ZERO, Decimal::ZERO, Decimal::ZERO),
+            Decimal::ZERO
+        );
+        assert_eq!(
+            advance_due(Decimal::ZERO, Decimal::ZERO, Decimal::new(4, 0)),
+            Decimal::ONE
+        );
         assert_eq!(
             advance_due(Decimal::ZERO, Decimal::from(10), Decimal::from(1000)),
             Decimal::from(100)

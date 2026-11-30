@@ -1,4 +1,3 @@
-import 'dart:collection';
 
 /// In-memory app-side cache for master data and location search pages.
 /// Does not replace on-device secure storage for tokens or private profiles.
@@ -15,7 +14,7 @@ class AppDataCache {
   Map<String, dynamic>? _hiringSnapshotActive;
   DateTime? _hiringSnapshotAt;
 
-  final _locationPages = LinkedHashMap<String, _LocationPageEntry>();
+  final _locationPages = <String, _LocationPageEntry>{};
   static const int _maxLocationPages = 32;
 
   void setServerVersions({

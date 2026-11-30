@@ -96,6 +96,7 @@ Future<void> runWorkerLiveToggle(
           ref.read(workerLiveToggleBusyProvider.notifier).state = false;
           await showWorkerGpsRequiredSheet(context, ref, onRetryToggle: () {
             Future.microtask(() {
+              if (!context.mounted) return;
               unawaited(runWorkerLiveToggle(
                 context,
                 ref,

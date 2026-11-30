@@ -67,9 +67,17 @@ async fn poll_once(state: &AppState) -> Result<(), String> {
             Ok(()) => ("processed", None, 0),
             Err(e) => {
                 error!(%id, %event_type, error = %e, "Outbox delivery failed");
-                let status = if attempts >= MAX_ATTEMPTS { "failed" } else { "pending" };
+                let status = if attempts >= MAX_ATTEMPTS {
+                    "failed"
+                } else {
+                    "pending"
+                };
                 let delay = (5_i32 * 2_i32.pow((attempts - 1) as u32)).min(900);
-                (status, Some(e.chars().take(2000).collect::<String>()), delay)
+                (
+                    status,
+                    Some(e.chars().take(2000).collect::<String>()),
+                    delay,
+                )
             }
         };
         sqlx::query(

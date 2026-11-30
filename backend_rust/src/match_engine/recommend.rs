@@ -112,7 +112,13 @@ pub async fn jobs_for_seeker(
             continue;
         }
         after_hard += 1;
-        if let Some(card) = score_pair(&seeker, &job, &related, &weights, sims.get(&job.id).copied()) {
+        if let Some(card) = score_pair(
+            &seeker,
+            &job,
+            &related,
+            &weights,
+            sims.get(&job.id).copied(),
+        ) {
             ranked.push((job, card));
         }
     }
@@ -123,7 +129,11 @@ pub async fn jobs_for_seeker(
     });
     let total = ranked.len();
     let start = ((page - 1).max(0) * limit) as usize;
-    let page_rows: Vec<_> = ranked.into_iter().skip(start).take(limit as usize).collect();
+    let page_rows: Vec<_> = ranked
+        .into_iter()
+        .skip(start)
+        .take(limit as usize)
+        .collect();
     for (job, card) in &page_rows {
         events::record(
             state,
@@ -151,7 +161,11 @@ pub async fn jobs_for_seeker(
     }))
 }
 
-pub async fn candidates_for_job(state: &AppState, employer_id: Uuid, job_id: Uuid) -> AppResult<Value> {
+pub async fn candidates_for_job(
+    state: &AppState,
+    employer_id: Uuid,
+    job_id: Uuid,
+) -> AppResult<Value> {
     let started = Instant::now();
     let job_row = sqlx::query(
         r#"SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
@@ -209,11 +223,21 @@ pub async fn candidates_for_job(state: &AppState, employer_id: Uuid, job_id: Uui
             continue;
         }
         let profile_id: Uuid = row.get("id");
-        if let Some(card) = score_pair(&seeker, &job, &related, &weights, sims.get(&profile_id).copied()) {
+        if let Some(card) = score_pair(
+            &seeker,
+            &job,
+            &related,
+            &weights,
+            sims.get(&profile_id).copied(),
+        ) {
             ranked.push((row, card));
         }
     }
-    ranked.sort_by(|a, b| b.1.score.partial_cmp(&a.1.score).unwrap_or(std::cmp::Ordering::Equal));
+    ranked.sort_by(|a, b| {
+        b.1.score
+            .partial_cmp(&a.1.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     ranked.truncate(30);
     tracing::info!(
         before,
@@ -226,7 +250,11 @@ pub async fn candidates_for_job(state: &AppState, employer_id: Uuid, job_id: Uui
     }))
 }
 
-pub async fn annotate_job(state: &AppState, user_id: Uuid, job_id: Uuid) -> AppResult<Option<Value>> {
+pub async fn annotate_job(
+    state: &AppState,
+    user_id: Uuid,
+    job_id: Uuid,
+) -> AppResult<Option<Value>> {
     let seeker = load_seeker(state, user_id).await?;
     let row = sqlx::query(
         r#"SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
@@ -246,14 +274,32 @@ pub async fn annotate_job(state: &AppState, user_id: Uuid, job_id: Uuid) -> AppR
     if job.employer_id == user_id {
         return Ok(None);
     }
-    events::record(state, Some(user_id), Some(job_id), seeker.profile_id, job.business_id, "JOB_VIEW", None).await?;
+    events::record(
+        state,
+        Some(user_id),
+        Some(job_id),
+        seeker.profile_id,
+        job.business_id,
+        "JOB_VIEW",
+        None,
+    )
+    .await?;
     let related = load_related(state).await;
     let weights = load_weights(state).await;
     if hard_filter::admit(&gate(&seeker, &job, true)).is_err() {
-        return Ok(Some(json!({"matchScore": null, "reasons": [], "warnings": []})));
+        return Ok(Some(
+            json!({"matchScore": null, "reasons": [], "warnings": []}),
+        ));
     }
     let sims = job_similarities(state, &[job.id], &seeker).await;
-    Ok(score_pair(&seeker, &job, &related, &weights, sims.get(&job.id).copied()).map(|card| {
+    Ok(score_pair(
+        &seeker,
+        &job,
+        &related,
+        &weights,
+        sims.get(&job.id).copied(),
+    )
+    .map(|card| {
         json!({
             "matchScore": card.score.round() as i32,
             "reasons": card.reasons,
@@ -286,8 +332,20 @@ fn score_pair(
     let input = PairInput {
         job_category: format!("{} {}", job.title, job.category),
         seeker_roles: seeker.roles.clone(),
-        job_skills: job.skills.iter().cloned().map(|key| SkillNeed { key, required: true }).collect(),
-        seeker_skills: seeker.skills.iter().map(|s| skills::normalize_skill(s)).collect(),
+        job_skills: job
+            .skills
+            .iter()
+            .cloned()
+            .map(|key| SkillNeed {
+                key,
+                required: true,
+            })
+            .collect(),
+        seeker_skills: seeker
+            .skills
+            .iter()
+            .map(|s| skills::normalize_skill(s))
+            .collect(),
         related: related.to_vec(),
         distance_km,
         distance_exact: exact,
@@ -434,13 +492,30 @@ async fn load_seeker(state: &AppState, user_id: Uuid) -> AppResult<Seeker> {
             expected_period: row
                 .try_get::<String, _>("expectedSalaryPeriod")
                 .unwrap_or_else(|_| "MONTHLY".into()),
-            years: skills::parse_years(row.try_get::<Option<String>, _>("experience").ok().flatten().as_deref().unwrap_or("")),
+            years: skills::parse_years(
+                row.try_get::<Option<String>, _>("experience")
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    .unwrap_or(""),
+            ),
             lat: row.try_get::<Option<f64>, _>("lat").ok().flatten(),
             lng: row.try_get::<Option<f64>, _>("lng").ok().flatten(),
-            radius: row.try_get::<f64, _>("travelRadiusKm").unwrap_or(25.0).max(1.0),
-            availability: row.try_get::<String, _>("availability").unwrap_or_else(|_| "IMMEDIATE".into()),
-            active: row.try_get::<String, _>("profileStatus").unwrap_or_else(|_| "ACTIVE".into()) == "ACTIVE",
-            work_mode: row.try_get::<Option<String>, _>("preferredWorkMode").ok().flatten(),
+            radius: row
+                .try_get::<f64, _>("travelRadiusKm")
+                .unwrap_or(25.0)
+                .max(1.0),
+            availability: row
+                .try_get::<String, _>("availability")
+                .unwrap_or_else(|_| "IMMEDIATE".into()),
+            active: row
+                .try_get::<String, _>("profileStatus")
+                .unwrap_or_else(|_| "ACTIVE".into())
+                == "ACTIVE",
+            work_mode: row
+                .try_get::<Option<String>, _>("preferredWorkMode")
+                .ok()
+                .flatten(),
             position_ids: row.try_get::<String, _>("positionIds").unwrap_or_default(),
         }
     } else {
@@ -505,26 +580,46 @@ fn seeker_from_candidate_row(row: &sqlx::postgres::PgRow) -> Seeker {
         expected_period: row
             .try_get::<String, _>("expectedSalaryPeriod")
             .unwrap_or_else(|_| "MONTHLY".into()),
-        years: skills::parse_years(row.try_get::<Option<String>, _>("experience").ok().flatten().as_deref().unwrap_or("")),
+        years: skills::parse_years(
+            row.try_get::<Option<String>, _>("experience")
+                .ok()
+                .flatten()
+                .as_deref()
+                .unwrap_or(""),
+        ),
         lat: row.try_get::<Option<f64>, _>("lat").ok().flatten(),
         lng: row.try_get::<Option<f64>, _>("lng").ok().flatten(),
-        radius: row.try_get::<f64, _>("travelRadiusKm").unwrap_or(25.0).max(1.0),
-        availability: row.try_get::<String, _>("availability").unwrap_or_else(|_| "IMMEDIATE".into()),
+        radius: row
+            .try_get::<f64, _>("travelRadiusKm")
+            .unwrap_or(25.0)
+            .max(1.0),
+        availability: row
+            .try_get::<String, _>("availability")
+            .unwrap_or_else(|_| "IMMEDIATE".into()),
         active: true,
-        work_mode: row.try_get::<Option<String>, _>("preferredWorkMode").ok().flatten(),
+        work_mode: row
+            .try_get::<Option<String>, _>("preferredWorkMode")
+            .ok()
+            .flatten(),
         position_ids: row.try_get::<String, _>("positionIds").unwrap_or_default(),
     }
 }
 
 fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
-    let status = row.try_get::<String, _>("status").unwrap_or_else(|_| "PUBLISHED".into());
+    let status = row
+        .try_get::<String, _>("status")
+        .unwrap_or_else(|_| "PUBLISHED".into());
     let active = row.try_get::<bool, _>("isActive").unwrap_or(true);
-    let experience_label = row.try_get::<Option<String>, _>("experience").ok().flatten().unwrap_or_default();
-    let experience_min = row
-        .try_get::<Option<f64>, _>("experienceMin")
+    let experience_label = row
+        .try_get::<Option<String>, _>("experience")
         .ok()
         .flatten()
-        .unwrap_or_else(|| skills::parse_years(&experience_label) as f64) as f32;
+        .unwrap_or_default();
+    let experience_min =
+        row.try_get::<Option<f64>, _>("experienceMin")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| skills::parse_years(&experience_label) as f64) as f32;
     JobView {
         id: row.get("id"),
         employer_id: row.get("employerId"),
@@ -532,25 +627,47 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
         title: row.try_get::<String, _>("title").unwrap_or_default(),
         description: row.try_get::<String, _>("description").unwrap_or_default(),
         skills: crate::common::pg::string_list(row, "requiredSkills"),
-        category: row.try_get::<Option<String>, _>("jobType").ok().flatten().unwrap_or_default(),
-        employment: row.try_get::<Option<String>, _>("jobType").ok().flatten().unwrap_or_else(|| "Full Time".into()),
+        category: row
+            .try_get::<Option<String>, _>("jobType")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        employment: row
+            .try_get::<Option<String>, _>("jobType")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "Full Time".into()),
         experience_label,
         experience_min,
-        location: row.try_get::<Option<String>, _>("location").ok().flatten().unwrap_or_default(),
+        location: row
+            .try_get::<Option<String>, _>("location")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
         salary_min: money(row, "salaryMin"),
         salary_max: money(row, "salaryMax"),
-        salary_period: row.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
-        work_mode: row.try_get::<String, _>("workMode").unwrap_or_else(|_| "ONSITE".into()),
+        salary_period: row
+            .try_get::<String, _>("salaryPeriod")
+            .unwrap_or_else(|_| "MONTHLY".into()),
+        work_mode: row
+            .try_get::<String, _>("workMode")
+            .unwrap_or_else(|_| "ONSITE".into()),
         lat: row.try_get::<Option<f64>, _>("lat").ok().flatten(),
         lng: row.try_get::<Option<f64>, _>("lng").ok().flatten(),
-        business_name: row.try_get::<Option<String>, _>("businessName").ok().flatten(),
+        business_name: row
+            .try_get::<Option<String>, _>("businessName")
+            .ok()
+            .flatten(),
         business_ok: row.try_get::<bool, _>("business_ok").unwrap_or(false),
         published: active && status == "PUBLISHED",
         openings: row.try_get::<i32, _>("openings").unwrap_or(1),
         created_at: row
             .try_get::<chrono::DateTime<chrono::Utc>, _>("createdAt")
             .ok(),
-        position_id: row.try_get::<Option<String>, _>("positionId").ok().flatten(),
+        position_id: row
+            .try_get::<Option<String>, _>("positionId")
+            .ok()
+            .flatten(),
     }
 }
 
@@ -600,7 +717,11 @@ fn num(row: &sqlx::postgres::PgRow, column: &str) -> f32 {
     0.0
 }
 
-async fn job_similarities(state: &AppState, job_ids: &[Uuid], seeker: &Seeker) -> HashMap<Uuid, f32> {
+async fn job_similarities(
+    state: &AppState,
+    job_ids: &[Uuid],
+    seeker: &Seeker,
+) -> HashMap<Uuid, f32> {
     let vector = super::embeddings::embed_text(&super::embeddings::candidate_text(
         &seeker.roles,
         &seeker.skills,
@@ -616,7 +737,11 @@ async fn job_similarities(state: &AppState, job_ids: &[Uuid], seeker: &Seeker) -
     .await
 }
 
-async fn candidate_similarities(state: &AppState, profile_ids: &[Uuid], job: &JobView) -> HashMap<Uuid, f32> {
+async fn candidate_similarities(
+    state: &AppState,
+    profile_ids: &[Uuid],
+    job: &JobView,
+) -> HashMap<Uuid, f32> {
     let vector = super::embeddings::embed_text(&super::embeddings::job_text(
         &job.title,
         &job.category,
@@ -656,7 +781,10 @@ async fn similarities(
     rows.into_iter()
         .filter_map(|row| {
             let id = row.try_get::<Uuid, _>("id").ok()?;
-            let sim = row.try_get::<f64, _>("sim").ok().map(|value| value as f32)
+            let sim = row
+                .try_get::<f64, _>("sim")
+                .ok()
+                .map(|value| value as f32)
                 .or_else(|| row.try_get::<f32, _>("sim").ok())?;
             Some((id, sim))
         })

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../repositories/auth_repository.dart';
 import '../../services/auth_token_service.dart';
 import '../../repositories/worker_repository.dart';
 import 'worker_live_presence.dart';

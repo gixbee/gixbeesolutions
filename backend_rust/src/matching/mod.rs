@@ -16,11 +16,12 @@ use crate::state::AppState;
 use rust_decimal::prelude::ToPrimitive;
 
 mod engine;
+mod estimate;
 mod flow;
 mod profiles;
-mod terms;
 mod progress;
 pub(crate) mod saved_offers;
+mod terms;
 pub use engine::run_scheduler;
 #[cfg(test)]
 pub async fn poll_for_tests(state: &AppState) -> AppResult<()> {
@@ -40,15 +41,19 @@ pub fn routes() -> Router<AppState> {
         .route("/catalog", get(catalog))
         .route("/pricing", get(pricing))
         .route("/credit", get(credit))
-        .route("/estimate", get(estimate))
+        .route("/estimate", get(estimate::estimate))
         .route("/offers", get(list_offers))
         .route("/offers/{request_id}/respond", post(respond_offer))
-        .route("/offers/{request_id}/saved", post(saved_offers::save).delete(saved_offers::remove))
+        .route(
+            "/offers/{request_id}/saved",
+            post(saved_offers::save).delete(saved_offers::remove),
+        )
         .route("/requests", get(list_requests).post(create_request))
         .route("/requests/{id}", get(get_request))
         .route("/requests/{id}/close", post(close_request))
         .route("/interests/{id}/decision", patch(interest_decision))
         .route("/interests/{id}/progress", get(progress::detail))
+        .route("/interests/{id}/resume", get(download_resume))
         .route("/interests/{id}/progress/{action}", post(progress::action))
 }
 
@@ -66,14 +71,21 @@ async fn list_preferences(
     let expiry: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
         "SELECT MAX(valid_until) FROM platform_plan_grants WHERE user_id=$1
             AND family='CAREER' AND valid_until>NOW()",
-    ).bind(uid).fetch_one(&state.db).await?;
-    Ok(Json(rows.iter().map(|row| {
-        let mut profile = pref_json(row);
-        if profile["requiresCareerPlan"].as_bool() == Some(true) {
-            profile["careerPlanUntil"] = json!(expiry);
-        }
-        profile
-    }).collect()))
+    )
+    .bind(uid)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Json(
+        rows.iter()
+            .map(|row| {
+                let mut profile = pref_json(row);
+                if profile["requiresCareerPlan"].as_bool() == Some(true) {
+                    profile["careerPlanUntil"] = json!(expiry);
+                }
+                profile
+            })
+            .collect(),
+    ))
 }
 
 async fn create_preference(
@@ -82,7 +94,7 @@ async fn create_preference(
     Json(body): Json<Value>,
 ) -> AppResult<Json<Value>> {
     Ok(Json(
-        profiles::create(&state, &user.user_id, &body, false,None).await?,
+        profiles::create(&state, &user.user_id, &body, false, None).await?,
     ))
 }
 
@@ -138,199 +150,16 @@ async fn credit(State(state): State<AppState>, user: AuthUser) -> AppResult<Json
     })))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EstimateQuery {
-    job_type: Option<String>,
-    position_id: Option<String>,
-    specialization_ids: Option<String>,
-    skill_ids: Option<String>,
-    qualification_id: Option<String>,
-    qualification_required: Option<String>,
-    minimum_marks_bps: Option<i32>,
-    qualification_course_status: Option<String>,
-    hiring_terms: Option<String>,
-    salary_period: Option<String>,
-    location_id: Option<String>,
-    salary: Option<String>,
-    salary_min: Option<String>,
-    salary_max: Option<String>,
-    salary_negotiable: Option<String>,
-    employment_type: Option<String>,
-    location: Option<String>,
-    experience_min: Option<i32>,
-    skills: Option<String>,
-    work_mode: Option<String>,
-    language_ids: Option<String>,
-}
-
 fn id_list(value: Option<&Value>) -> String {
     match value {
-        Some(Value::Array(items)) => items.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(","),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>()
+            .join(","),
         Some(Value::String(text)) => text.clone(),
         _ => String::new(),
     }
-}
-
-fn split_csv(value: Option<&str>) -> Vec<String> {
-    value
-        .unwrap_or("")
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-async fn estimate(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Query(q): Query<EstimateQuery>,
-) -> AppResult<Json<Value>> {
-    let number = |value: Option<&str>| -> AppResult<f64> {
-        let value = value
-            .unwrap_or("0")
-            .parse::<f64>()
-            .map_err(|_| AppError::BadRequest("Invalid salary".into()))?;
-        if !value.is_finite() || !(0.0..=99_999_999.0).contains(&value) {
-            return Err(AppError::BadRequest("Invalid salary".into()));
-        }
-        Ok(value)
-    };
-    let salary = engine::EmployerSalary {
-        salary_min: number(q.salary_min.as_deref())?,
-        salary_max: number(q.salary_max.as_deref().or(q.salary.as_deref()))?,
-        salary_negotiable: matches!(q.salary_negotiable.as_deref(), Some("true" | "1")),
-    };
-    if salary.salary_min > salary.salary_max {
-        return Err(AppError::BadRequest(
-            "Salary minimum exceeds maximum".into(),
-        ));
-    }
-    let employment = profiles::employment_type(q.employment_type.as_deref())?;
-    validate_marks_requirement(
-        q.qualification_id.as_deref(),
-        employment.as_deref(),
-        q.minimum_marks_bps,
-        q.qualification_course_status.as_deref(),
-        false,
-    )?;
-    let terms: Value = q.hiring_terms.as_deref().map(serde_json::from_str).transpose()
-        .map_err(|_| AppError::BadRequest("Invalid hiring preferences".into()))?.unwrap_or(Value::Null);
-    let hiring_terms = terms::HiringTerms::parse(&terms, employment.as_deref())?;
-    let skills = q
-        .skills
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let specialization_ids = split_csv(q.specialization_ids.as_deref());
-    let skill_ids = if q.skill_ids.as_deref().unwrap_or("").is_empty() {
-        skills
-    } else {
-        split_csv(q.skill_ids.as_deref())
-    };
-    let language_ids = split_csv(q.language_ids.as_deref());
-    let query = engine::MatchQuery {
-        position_id: q.position_id.as_deref(),
-        job_type: q.job_type.as_deref().unwrap_or(""),
-        specialization_ids: &specialization_ids,
-        skill_ids: &skill_ids,
-        qualification_id: q.qualification_id.as_deref(),
-        qualification_required: matches!(q.qualification_required.as_deref(), Some("true" | "1")),
-        minimum_marks_bps: q.minimum_marks_bps,
-        qualification_course_status: q.qualification_course_status.as_deref(),
-        hiring_terms: hiring_terms.as_ref(),
-        salary_period: q.salary_period.as_deref().unwrap_or("MONTHLY"),
-        salary: &salary,
-        employment_type: employment.as_deref(),
-        location_id: q.location_id.as_deref(),
-        location_text: q.location.as_deref(),
-        experience_min: q.experience_min.unwrap_or(0),
-        work_mode: q.work_mode.as_deref().unwrap_or("ONSITE"),
-        language_ids: &language_ids,
-    };
-    let user_id = user.user_id.clone();
-    let cache_key = format!(
-        "gx:v1:est:{}:{}",
-        user_id,
-        crate::cache::cache_key_hash(&[
-            query.job_type,
-            query.position_id.unwrap_or(""),
-            &specialization_ids.join(","),
-            &skill_ids.join(","),
-            query.qualification_id.unwrap_or(""),
-            if query.qualification_required { "1" } else { "0" },
-            &query.minimum_marks_bps.map(|marks| marks.to_string()).unwrap_or_default(),
-            query.qualification_course_status.unwrap_or(""),
-            &terms.to_string(),
-            query.salary_period,
-            &format!("{}:{}:{}", salary.salary_min, salary.salary_max, salary.salary_negotiable),
-            query.employment_type.unwrap_or(""),
-            query.location_id.unwrap_or(""),
-            query.location_text.unwrap_or(""),
-            &query.experience_min.to_string(),
-            query.work_mode,
-            &language_ids.join(","),
-        ])
-    );
-    let state = state.clone();
-    let ttl = state.cache.hiring_estimate_ttl_secs;
-    let body = crate::cache::read_ephemeral(state.redis.clone(), &cache_key, ttl, || {
-        let state = state.clone();
-        let user_id = user_id.clone();
-        let job_type = query.job_type.to_string();
-        let position_id = query.position_id.map(str::to_owned);
-        let specialization_ids = specialization_ids.clone();
-        let skill_ids = skill_ids.clone();
-        let qualification_id = query.qualification_id.map(str::to_owned);
-        let qualification_required = query.qualification_required;
-        let minimum_marks_bps = query.minimum_marks_bps;
-        let qualification_course_status = query.qualification_course_status.map(str::to_owned);
-        let hiring_terms = hiring_terms.clone();
-        let salary_period = query.salary_period.to_string();
-        let salary = salary.clone();
-        let employment_type = query.employment_type.map(str::to_owned);
-        let location_id = query.location_id.map(str::to_owned);
-        let location_text = query.location_text.map(str::to_owned);
-        let experience_min = query.experience_min;
-        let work_mode = query.work_mode.to_string();
-        let language_ids = language_ids.clone();
-        Box::pin(async move {
-            let query = engine::MatchQuery {
-                position_id: position_id.as_deref(),
-                job_type: &job_type,
-                specialization_ids: &specialization_ids,
-                skill_ids: &skill_ids,
-                qualification_id: qualification_id.as_deref(),
-                qualification_required,
-                minimum_marks_bps,
-                qualification_course_status: qualification_course_status.as_deref(),
-                hiring_terms: hiring_terms.as_ref(),
-                salary_period: &salary_period,
-                salary: &salary,
-                employment_type: employment_type.as_deref(),
-                location_id: location_id.as_deref(),
-                location_text: location_text.as_deref(),
-                experience_min,
-                work_mode: &work_mode,
-                language_ids: &language_ids,
-            };
-            let matches = engine::find_matching_preferences(
-                &state,
-                &query,
-                Uuid::parse_str(&user_id)?,
-                &[],
-                i32::MAX,
-            )
-            .await?;
-            Ok(json!({"estimated": matches.len()}))
-        })
-    })
-    .await?;
-    Ok(Json(body))
 }
 
 async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
@@ -512,7 +341,7 @@ async fn respond_offer(
 async fn list_requests(
     State(state): State<AppState>,
     user: AuthUser,
-    Query(filter):Query<RequestFilter>,
+    Query(filter): Query<RequestFilter>,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
@@ -532,7 +361,7 @@ async fn create_request(
 ) -> AppResult<Json<Value>> {
     validate_new_request(&body)?;
     validate_catalogue(&state, &body).await?;
-    let business=resolve_business(&state,&user.user_id,&body).await?;
+    let business = resolve_business(&state, &user.user_id, &body).await?;
     let vacancies = body.get("vacancies").and_then(Value::as_i64).unwrap_or(1) as i32;
     let (fee, credit_applied, amount_due) =
         quote_match_fee(&state, &user.user_id, vacancies, candidate_package(&body)?).await?;
@@ -542,7 +371,7 @@ async fn create_request(
         ));
     }
     let mut meta = body;
-    meta["businessId"]=json!(business);
+    meta["businessId"] = json!(business);
     meta["fee"] = json!(fee);
     meta["creditApplied"] = json!(credit_applied);
     let id = start_request(&state, &user.user_id, &meta, None, None).await?;
@@ -655,6 +484,11 @@ async fn get_request(
                 "expectedSalary": r.get::<Option<rust_decimal::Decimal>, _>("expectedSalary"),
                 "expectedSalaryPeriod": r.get::<Option<String>, _>("expectedSalaryPeriod"),
                 "availableOn": details.as_ref().and_then(|value| value.get("availableOn")),
+                "resumeName": if response == "INTERESTED" && progress["stage"] != "WITHDRAWN"
+                    && progress["sharedResumeId"].as_str().is_some_and(|id|
+                        details.as_ref().and_then(|value| value["resumeId"].as_str()) == Some(id)) {
+                    details.as_ref().and_then(|value| value.get("resumeName"))
+                } else { None },
                 "bio": if response == "INTERESTED" {
                     details.as_ref().and_then(|value| value.get("bio"))
                 } else { None },
@@ -672,9 +506,43 @@ async fn get_request(
             })
         })
         .collect();
-    result["interestedCount"] = json!(mapped.iter().filter(|c| c["response"] == "INTERESTED").count());
+    result["interestedCount"] = json!(mapped
+        .iter()
+        .filter(|c| c["response"] == "INTERESTED")
+        .count());
     result["candidates"] = json!(mapped);
     Ok(Json(result))
+}
+
+async fn download_resume(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(interest): Path<Uuid>,
+) -> AppResult<axum::response::Response> {
+    let owner = Uuid::parse_str(&user.user_id)?;
+    let file = sqlx::query(
+        r#"SELECT resume.filename, resume.content
+           FROM hiring_interests hi JOIN hiring_requests hr ON hr.id=hi."requestId"
+           JOIN job_preferences p ON p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
+           JOIN seeker_resume_uploads resume ON resume.id::text=p."seekerDetails"->>'resumeId'
+             AND resume."userId"=hi."candidateId"
+           WHERE hi.id=$1 AND hr."employerId"=$2 AND hi.response='INTERESTED'
+             AND hi.progress->>'sharedResumeId'=resume.id::text
+             AND COALESCE(hi.progress->>'stage','')<>'WITHDRAWN'"#,
+    )
+    .bind(interest)
+    .bind(owner)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Résumé not available".into()))?;
+    let filename: String = file.try_get("filename")?;
+    let mime = mime_guess::from_path(filename)
+        .first_or_octet_stream()
+        .to_string();
+    Ok(crate::uploads::private_attachment(
+        mime,
+        file.try_get("content")?,
+    ))
 }
 
 async fn close_request(
@@ -687,7 +555,11 @@ async fn close_request(
     let close = r#"UPDATE hiring_requests SET status='CLOSED'::hiring_requests_status_enum, "updatedAt"=NOW()
         WHERE id=$1 AND "employerId"=$2
           AND (status='DELIVERED' OR (status='COLLECTING' AND "deadlineAt">NOW()))"#;
-    let mut updated = sqlx::query(close).bind(rid).bind(uid).execute(&state.db).await?;
+    let mut updated = sqlx::query(close)
+        .bind(rid)
+        .bind(uid)
+        .execute(&state.db)
+        .await?;
     if updated.rows_affected() == 0 {
         let reached_deadline: bool = sqlx::query_scalar(
             r#"SELECT EXISTS(SELECT 1 FROM hiring_requests
@@ -700,7 +572,11 @@ async fn close_request(
         .await?;
         if reached_deadline {
             engine::finalize_request(&state, &id).await?;
-            updated = sqlx::query(close).bind(rid).bind(uid).execute(&state.db).await?;
+            updated = sqlx::query(close)
+                .bind(rid)
+                .bind(uid)
+                .execute(&state.db)
+                .await?;
         }
     }
     if updated.rows_affected() == 0 {
@@ -723,7 +599,7 @@ async fn interest_decision(
     Json(body): Json<DecisionBody>,
 ) -> AppResult<Json<Value>> {
     let iid = Uuid::parse_str(&id)?;
-    if body.decision=="HIRED" {
+    if body.decision == "HIRED" {
         return Err(AppError::Conflict("Hiring completes after the candidate accepts an offer and both participants confirm joining".into()));
     }
     if !matches!(body.decision.as_str(), "SHORTLISTED" | "REJECTED" | "HIRED") {
@@ -854,10 +730,15 @@ pub fn fee_for_vacancies(vacancies: i32) -> AppResult<i32> {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all="camelCase")]
-struct RequestFilter {business_id:Option<Uuid>}
+#[serde(rename_all = "camelCase")]
+struct RequestFilter {
+    business_id: Option<Uuid>,
+}
 
-pub fn validate_preference(meta:&Value)->AppResult<()> {profiles::Preference::parse(meta)?;Ok(())}
+pub fn validate_preference(meta: &Value) -> AppResult<()> {
+    profiles::Preference::parse(meta)?;
+    Ok(())
+}
 
 pub async fn validate_seeker_checkout(state: &AppState, meta: &Value, uid: Uuid) -> AppResult<()> {
     let input = profiles::Preference::parse(meta)?;
@@ -869,12 +750,26 @@ pub async fn validate_seeker_checkout(state: &AppState, meta: &Value, uid: Uuid)
     Ok(())
 }
 
-pub async fn resolve_business(state:&AppState,owner:&str,meta:&Value)->AppResult<Uuid> {
-    let chosen=meta.get("businessId").and_then(Value::as_str).map(Uuid::parse_str).transpose()?;
-    let ids=sqlx::query_scalar::<_,Uuid>(r#"SELECT id FROM businesses WHERE "ownerId"=$1 AND type='HIRING' AND status='VERIFIED'
-        AND ($2::uuid IS NULL OR id=$2) ORDER BY "createdAt" LIMIT 2"#)
-        .bind(Uuid::parse_str(owner)?).bind(chosen).fetch_all(&state.db).await?;
-    if ids.len()!=1 {return Err(AppError::BadRequest("Select the verified hiring business for this request".into()));}Ok(ids[0])
+pub async fn resolve_business(state: &AppState, owner: &str, meta: &Value) -> AppResult<Uuid> {
+    let chosen = meta
+        .get("businessId")
+        .and_then(Value::as_str)
+        .map(Uuid::parse_str)
+        .transpose()?;
+    let ids = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id FROM businesses WHERE "ownerId"=$1 AND type='HIRING' AND status='VERIFIED'
+        AND ($2::uuid IS NULL OR id=$2) ORDER BY "createdAt" LIMIT 2"#,
+    )
+    .bind(Uuid::parse_str(owner)?)
+    .bind(chosen)
+    .fetch_all(&state.db)
+    .await?;
+    if ids.len() != 1 {
+        return Err(AppError::BadRequest(
+            "Select the verified hiring business for this request".into(),
+        ));
+    }
+    Ok(ids[0])
 }
 
 async fn assert_verified_hiring_business(state: &AppState, employer_id: &str) -> AppResult<()> {
@@ -897,13 +792,22 @@ async fn assert_verified_hiring_business(state: &AppState, employer_id: &str) ->
 const HIRING_PACKAGES: [(i32, i32); 3] = [(5, 40), (10, 70), (15, 90)];
 
 pub(crate) fn candidate_package(meta: &Value) -> AppResult<Option<i32>> {
-    match meta.get("candidatePackage").filter(|value| !value.is_null()) {
+    match meta
+        .get("candidatePackage")
+        .filter(|value| !value.is_null())
+    {
         None => Ok(None),
         Some(value) => {
-            let count = value.as_i64().filter(|count| matches!(*count, 5 | 10 | 15))
-                .ok_or_else(|| AppError::BadRequest("Choose a candidate package of 5, 10 or 15".into()))?;
+            let count = value
+                .as_i64()
+                .filter(|count| matches!(*count, 5 | 10 | 15))
+                .ok_or_else(|| {
+                    AppError::BadRequest("Choose a candidate package of 5, 10 or 15".into())
+                })?;
             if meta["packageTermsAccepted"].as_bool() != Some(true) {
-                return Err(AppError::BadRequest("Accept the hiring coin credit terms".into()));
+                return Err(AppError::BadRequest(
+                    "Accept the hiring coin credit terms".into(),
+                ));
             }
             Ok(Some(count as i32))
         }
@@ -913,7 +817,9 @@ pub(crate) fn candidate_package(meta: &Value) -> AppResult<Option<i32>> {
 fn request_fee(vacancies: i32, package: Option<i32>) -> AppResult<i32> {
     match package {
         None => fee_for_vacancies(vacancies),
-        Some(count) => HIRING_PACKAGES.iter().find_map(|(size, fee)| (*size == count).then_some(*fee))
+        Some(count) => HIRING_PACKAGES
+            .iter()
+            .find_map(|(size, fee)| (*size == count).then_some(*fee))
             .ok_or_else(|| AppError::BadRequest("Invalid candidate package".into())),
     }
 }
@@ -1002,13 +908,19 @@ fn validate_marks_requirement(
         return Err(AppError::BadRequest("Choose a qualification".into()));
     }
     if !marks.is_some_and(valid_marks) {
-        return Err(AppError::BadRequest("Enter minimum marks from 0 to 100% with up to two decimal places".into()));
+        return Err(AppError::BadRequest(
+            "Enter minimum marks from 0 to 100% with up to two decimal places".into(),
+        ));
     }
     match (employment_type, course_status) {
         (Some("INTERN"), Some("PURSUING" | "COMPLETED")) => Ok(()),
-        (Some("INTERN"), _) => Err(AppError::BadRequest("Choose the intern's course status".into())),
+        (Some("INTERN"), _) => Err(AppError::BadRequest(
+            "Choose the intern's course status".into(),
+        )),
         (_, None) => Ok(()),
-        _ => Err(AppError::BadRequest("Course status applies to internship requests".into())),
+        _ => Err(AppError::BadRequest(
+            "Course status applies to internship requests".into(),
+        )),
     }
 }
 
@@ -1048,13 +960,18 @@ fn validate_request(meta: &Value, require_marks: bool) -> AppResult<MarksRequire
         .unwrap_or(0.0);
     let employment = profiles::employment_type(meta["employmentType"].as_str())?;
     let hiring_terms = terms::HiringTerms::parse(&meta["hiringTerms"], employment.as_deref())?;
-    let unpaid = hiring_terms.as_ref().is_some_and(terms::HiringTerms::unpaid);
+    let unpaid = hiring_terms
+        .as_ref()
+        .is_some_and(terms::HiringTerms::unpaid);
     let is_intern = employment.as_deref() == Some("INTERN");
-    if (unpaid && (min != 0.0 || max != 0.0
-        || meta["salaryOffered"].as_f64().unwrap_or_default() != 0.0
-        || meta["salaryNegotiable"].as_bool() == Some(true)))
+    if (unpaid
+        && (min != 0.0
+            || max != 0.0
+            || meta["salaryOffered"].as_f64().unwrap_or_default() != 0.0
+            || meta["salaryNegotiable"].as_bool() == Some(true)))
         || (!unpaid && (min < 0.0 || max <= 0.0 || min > max))
-        || (hiring_terms.is_some() && is_intern
+        || (hiring_terms.is_some()
+            && is_intern
             && (meta["salaryPeriod"].as_str() != Some("MONTHLY") || (!unpaid && min < 1.0)))
     {
         return Err(AppError::BadRequest(
@@ -1066,7 +983,9 @@ fn validate_request(meta: &Value, require_marks: bool) -> AppResult<MarksRequire
     criteria.hiring_terms = hiring_terms;
     criteria.candidate_package = candidate_package(meta)?;
     if criteria.candidate_package.is_some() && vacancies > 20 {
-        return Err(AppError::BadRequest("Candidate packages support at most 20 vacancies".into()));
+        return Err(AppError::BadRequest(
+            "Candidate packages support at most 20 vacancies".into(),
+        ));
     }
     validate_marks_requirement(
         meta["qualificationId"].as_str(),
@@ -1238,7 +1157,9 @@ async fn validate_position_set(
         .fetch_one(&state.db)
         .await?;
         if !ok {
-            return Err(AppError::BadRequest("That qualification is not active".into()));
+            return Err(AppError::BadRequest(
+                "That qualification is not active".into(),
+            ));
         }
     }
     let location_id = text_field(merged, "locationId");
@@ -1251,7 +1172,9 @@ async fn validate_position_set(
         .fetch_one(&state.db)
         .await?;
         if !ok {
-            return Err(AppError::BadRequest("That work location is not active".into()));
+            return Err(AppError::BadRequest(
+                "That work location is not active".into(),
+            ));
         }
     }
     let language_ids = id_values(merged.get("languageIds"));
@@ -1357,7 +1280,9 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
         .fetch_one(&state.db)
         .await?;
         if !allows_multiple {
-            return Err(AppError::BadRequest("Choose at most one position type".into()));
+            return Err(AppError::BadRequest(
+                "Choose at most one position type".into(),
+            ));
         }
     }
     if !spec_ids.is_empty() {
@@ -1444,7 +1369,12 @@ fn id_values(value: Option<&Value>) -> Vec<String> {
     match value {
         Some(Value::Array(items)) => items
             .iter()
-            .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned))
+            .filter_map(|v| {
+                v.as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
             .collect(),
         Some(Value::String(text)) => text
             .split(',')
@@ -1457,7 +1387,11 @@ fn id_values(value: Option<&Value>) -> Vec<String> {
 }
 
 fn text_field(meta: &Value, key: &str) -> String {
-    meta.get(key).and_then(|v| v.as_str()).unwrap_or("").trim().to_string()
+    meta.get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 async fn start_request(
@@ -1584,12 +1518,15 @@ async fn start_request(
     if let Some(payment_id) = payment_order_id {
         let credit_released: bool = sqlx::query_scalar(
             r#"SELECT "creditReleasedAt" IS NOT NULL FROM payment_orders WHERE id=$1"#,
-        ).bind(payment_id).fetch_one(&mut *tx).await?;
+        )
+        .bind(payment_id)
+        .fetch_one(&mut *tx)
+        .await?;
         if credit_released {
             return Err(AppError::Conflict("HIRING_CHECKOUT_EXPIRED".into()));
         }
     }
-    let business=resolve_business(state,employer_id,meta).await?;
+    let business = resolve_business(state, employer_id, meta).await?;
     if payment_order_id.is_none() {
         crate::plans::check_hiring_limit(&mut tx, employer, business, basic).await?;
     }
@@ -1619,18 +1556,44 @@ async fn start_request(
         .await?;
     }
 
-    let sector_id = meta.get("sectorId").and_then(|v| v.as_str()).map(str::to_owned);
-    let position_id = meta.get("positionId").and_then(|v| v.as_str()).map(str::to_owned);
+    let sector_id = meta
+        .get("sectorId")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
+    let position_id = meta
+        .get("positionId")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
     let specialization_ids = id_list(meta.get("specializationIds"));
     let skill_ids = id_list(meta.get("skillIds"));
-    let qualification_id = meta.get("qualificationId").and_then(|v| v.as_str()).map(str::to_owned);
+    let qualification_id = meta
+        .get("qualificationId")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
     let qualification_required = qualification.minimum_marks_bps.is_some()
         || meta["qualificationRequired"].as_bool().unwrap_or(false);
-    let salary_period = meta.get("salaryPeriod").and_then(|v| v.as_str()).unwrap_or("MONTHLY");
-    let location_id = meta.get("locationId").and_then(|v| v.as_str()).map(str::to_owned);
-    let address_text = meta.get("addressText").and_then(|v| v.as_str()).map(str::to_owned);
-    let location_status = if location_id.is_some() { "MAPPED" } else { "UNRESOLVED" };
-    let work_mode = match meta.get("workMode").and_then(|v| v.as_str()).unwrap_or("ONSITE") {
+    let salary_period = meta
+        .get("salaryPeriod")
+        .and_then(|v| v.as_str())
+        .unwrap_or("MONTHLY");
+    let location_id = meta
+        .get("locationId")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
+    let address_text = meta
+        .get("addressText")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
+    let location_status = if location_id.is_some() {
+        "MAPPED"
+    } else {
+        "UNRESOLVED"
+    };
+    let work_mode = match meta
+        .get("workMode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("ONSITE")
+    {
         "REMOTE" => "REMOTE",
         "HYBRID" => "HYBRID",
         _ => "ONSITE",
@@ -1697,8 +1660,8 @@ pub async fn create_preference_from_payment(
     state: &AppState,
     user_id: &str,
     meta: &Value,
-    payment_id:Uuid,
+    payment_id: Uuid,
 ) -> AppResult<()> {
-    profiles::create(state, user_id, meta, true,Some(payment_id)).await?;
+    profiles::create(state, user_id, meta, true, Some(payment_id)).await?;
     Ok(())
 }

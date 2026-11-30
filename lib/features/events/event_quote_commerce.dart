@@ -149,6 +149,7 @@ class _PhotographyDeliveryPanelState
     final file = selection.files.single;
     final Uint8List? content = file.bytes ??
         (file.path == null ? null : await File(file.path!).readAsBytes());
+    if (!mounted) return;
     if (content == null || content.isEmpty || content.length > 12 * 1024 * 1024) {
       showGxSnack(context, 'Choose a file up to 12 MB.',
           type: GxSnackType.error);
@@ -327,6 +328,7 @@ class _EventPaymentPanelState extends ConsumerState<EventPaymentPanel> {
     final file = selection.files.single;
     final Uint8List? bytes = file.bytes ??
         (file.path == null ? null : await File(file.path!).readAsBytes());
+    if (!mounted) return;
     if (bytes == null || bytes.isEmpty || bytes.length > 5 * 1024 * 1024) {
       showGxSnack(context, 'Choose a JPG, PNG, WebP or PDF up to 5 MB.',
           type: GxSnackType.error);

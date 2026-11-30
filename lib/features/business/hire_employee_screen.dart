@@ -65,7 +65,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   final List<String> _specializationIds = [];
   final List<String> _skillIds = [];
   final _minimumMarksCtrl = TextEditingController();
-  String? _category;
   final _jobTypeCtrl = TextEditingController();
   final _locationCtrl = TextEditingController();
   final _salaryMinCtrl = TextEditingController(text: '25000');
@@ -166,11 +165,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     super.dispose();
   }
 
-  String get _resolvedJobType {
-    final custom = _jobTypeCtrl.text.trim();
-    if (custom.isNotEmpty) return custom;
-    return _category ?? '';
-  }
+  String get _resolvedJobType => _jobTypeCtrl.text.trim();
 
   bool get _isIntern => _employmentType == 'INTERN';
   bool get _isPursuing => _isIntern && _qualificationCourseStatus == 'PURSUING';
@@ -520,8 +515,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   Future<void> _onPaid(PaymentSuccessResponse payment) async {
     if (!mounted) return;
     try {
-      if (payment.orderId == null || payment.paymentId == null)
+      if (payment.orderId == null || payment.paymentId == null) {
         throw StateError('Missing payment reference');
+      }
       final result = await ref
           .read(matchingRepositoryProvider)
           .verifyPaymentDetails(payment.orderId!, payment.paymentId!);
@@ -550,9 +546,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 status == 'CREDITED' ? GxSnackType.success : GxSnackType.info);
       }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         showGxSnack(context,
             'Payment confirmation is pending. Open Pending payments to check it.');
+      }
     }
     if (mounted) _openHiringRequests();
   }
@@ -599,7 +596,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       case 3:
         if (_locationId == null ||
             _salaryIssue() != null ||
-            _preferredGenders.isEmpty) return false;
+            _preferredGenders.isEmpty) {
+          return false;
+        }
         return true;
       case 4:
         return true;
@@ -886,8 +885,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     try {
       final detail =
           await ref.read(matchingRepositoryProvider).hiringPosition(id);
-      if (!mounted || _positionId != id || generation != _positionDetailGen)
+      if (!mounted || _positionId != id || generation != _positionDetailGen) {
         return;
+      }
       final specializations = ((detail['specializations'] as List?) ?? [])
           .map((row) => Map<String, dynamic>.from(row as Map))
           .where((row) => row['isActive'] != false)
@@ -904,8 +904,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         _positionLoading = false;
       });
     } catch (_) {
-      if (!mounted || _positionId != id || generation != _positionDetailGen)
+      if (!mounted || _positionId != id || generation != _positionDetailGen) {
         return;
+      }
       setState(() {
         _positionLoading = false;
         _positionLoadFailed = true;
@@ -947,80 +948,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     );
   }
 
-  Widget _hj1Role(HiringCatalog catalog) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _sectionTitle(
-          'What role are you hiring for?',
-          'Pick employment type and sector — candidates see this on Find a Job → Alerts.',
-        ),
-        Text(
-          'EMPLOYMENT TYPE',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1.2,
-            color: context.gxMutedInk,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final t in catalog.employmentTypes)
-              _chip(t.label, _employmentType == t.code, () {
-                _chooseEmployment(t.code);
-                _scheduleEstimate();
-              }),
-          ],
-        ),
-        const SizedBox(height: 24),
-        Text(
-          'SECTOR / CATEGORY',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1.2,
-            color: context.gxMutedInk,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final c in catalog.categories)
-              _chip(c, _category == c, () {
-                setState(() {
-                  _category = c;
-                  if (_jobTypeCtrl.text.trim().isEmpty) {
-                    _jobTypeCtrl.text = c;
-                  }
-                });
-                _scheduleEstimate();
-              }),
-          ],
-        ),
-        const SizedBox(height: 20),
-        Semantics(
-          label: 'Job title',
-          textField: true,
-          child: TextField(
-            controller: _jobTypeCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Job title',
-              hintText: 'e.g. Cashier, Backend Engineer',
-              helperText: 'Refine or override the category above',
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ── hj2: skills, experience, description ────────────────────────────────
   Widget _hj2Details() {
     final catalogue = ref.watch(hiringCatalogueSnapshotProvider).value;
     final qualifications = ((catalogue?['qualifications'] as List?) ?? [])
@@ -1033,7 +960,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         if (_positionId == null) const Text('Select a position first.'),
         if (_specializationChoices.isNotEmpty) ...[
           Text(
-            '${_typeLabel}${_specializationIds.isNotEmpty ? ' (${_specializationIds.length} selected)' : ''}',
+            '$_typeLabel${_specializationIds.isNotEmpty ? ' (${_specializationIds.length} selected)' : ''}',
             style:
                 TextStyle(fontWeight: FontWeight.w800, color: context.gx.ink),
           ),
@@ -1379,7 +1306,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(
-                      '${_typeLabel} (${draft.length} selected)',
+                      '$_typeLabel (${draft.length} selected)',
                       style: const TextStyle(
                           fontWeight: FontWeight.w800, fontSize: 17),
                     ),
@@ -2130,8 +2057,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   Widget _packageStep(int? due, int creditApplied) {
-    if (_loadingPackages)
+    if (_loadingPackages) {
       return const Center(child: CircularProgressIndicator());
+    }
     if (_packageLoadFailed) {
       return Column(
         children: [

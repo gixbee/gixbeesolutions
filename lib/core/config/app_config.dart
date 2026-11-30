@@ -39,7 +39,6 @@ class AppConfig {
   }
 
   /// Transitional MilesWeb escape hatch until TLS cutover.
-  /// Prefer HTTPS release builds once certs and hostnames are live.
   static bool get allowCleartextApi =>
       const bool.fromEnvironment('ALLOW_CLEARTEXT_API', defaultValue: false);
 

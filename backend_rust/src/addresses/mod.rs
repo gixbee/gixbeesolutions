@@ -19,12 +19,16 @@ pub fn routes() -> Router<AppState> {
         .route("/{id}", delete(remove))
 }
 
-async fn get_my_addresses(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
+async fn get_my_addresses(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let rows = sqlx::query(r#"SELECT * FROM addresses WHERE "userId" = $1 ORDER BY "createdAt" DESC"#)
-        .bind(uid)
-        .fetch_all(&state.db)
-        .await?;
+    let rows =
+        sqlx::query(r#"SELECT * FROM addresses WHERE "userId" = $1 ORDER BY "createdAt" DESC"#)
+            .bind(uid)
+            .fetch_all(&state.db)
+            .await?;
     Ok(Json(rows.iter().map(address_json).collect()))
 }
 
@@ -75,15 +79,14 @@ async fn update_coords(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let aid = Uuid::parse_str(&id)?;
-    let result = sqlx::query(
-        r#"UPDATE addresses SET lat = $1, lng = $2 WHERE id = $3 AND "userId" = $4"#,
-    )
-    .bind(body.lat)
-    .bind(body.lng)
-    .bind(aid)
-    .bind(uid)
-    .execute(&state.db)
-    .await?;
+    let result =
+        sqlx::query(r#"UPDATE addresses SET lat = $1, lng = $2 WHERE id = $3 AND "userId" = $4"#)
+            .bind(body.lat)
+            .bind(body.lng)
+            .bind(aid)
+            .bind(uid)
+            .execute(&state.db)
+            .await?;
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound("Address not found".into()));
     }

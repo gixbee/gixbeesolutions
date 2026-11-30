@@ -6,7 +6,9 @@ use super::embeddings::{self, MODEL};
 use super::skills::normalize_skill;
 
 pub async fn save_job_embedding(state: &AppState, job_id: Uuid, text: &str) {
-    let Some(vector) = embeddings::embed_text(text) else { return };
+    let Some(vector) = embeddings::embed_text(text) else {
+        return;
+    };
     let _ = sqlx::query(
         r#"INSERT INTO job_embeddings ("jobPostId", embedding, model)
            VALUES ($1, $2::vector, $3)
@@ -21,7 +23,9 @@ pub async fn save_job_embedding(state: &AppState, job_id: Uuid, text: &str) {
 }
 
 pub async fn save_candidate_embedding(state: &AppState, profile_id: Uuid, text: &str) {
-    let Some(vector) = embeddings::embed_text(text) else { return };
+    let Some(vector) = embeddings::embed_text(text) else {
+        return;
+    };
     let _ = sqlx::query(
         r#"INSERT INTO candidate_embeddings ("talentProfileId", embedding, model)
            VALUES ($1, $2::vector, $3)
@@ -75,7 +79,8 @@ pub async fn backfill_embeddings(state: &AppState) {
             let id: Uuid = row.get("id");
             let skills = crate::common::pg::string_list(&row, "skills");
             let roles = crate::common::pg::string_list(&row, "preferredRoles");
-            let text = embeddings::candidate_text(&roles, &skills, &row.get::<String, _>("experience"));
+            let text =
+                embeddings::candidate_text(&roles, &skills, &row.get::<String, _>("experience"));
             save_candidate_embedding(state, id, &text).await;
         }
     }
@@ -107,7 +112,9 @@ pub async fn sync_candidate_skills(state: &AppState, profile_id: Uuid, labels: &
         if key.is_empty() {
             continue;
         }
-        let Ok(skill_id) = ensure_skill(state, label, &key).await else { continue };
+        let Ok(skill_id) = ensure_skill(state, label, &key).await else {
+            continue;
+        };
         let _ = sqlx::query(
             r#"INSERT INTO candidate_skills ("talentProfileId", "skillId")
                VALUES ($1,$2) ON CONFLICT DO NOTHING"#,

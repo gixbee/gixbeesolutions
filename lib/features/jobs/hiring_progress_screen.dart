@@ -152,6 +152,12 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
             )),
             _button('Keep contact locked', () => _send('decline-contact', {})),
           ],
+          if (!employer && data['canShareResume'] == true)
+            _button('Share résumé', () => _confirm(
+              'share-resume',
+              'Share your résumé?',
+              'This employer can download the résumé attached to this job profile, including any contact details in the file.',
+            )),
           if (p['interviewAt'] != null) ...[
             const Divider(height: 32), const Text('Interview', style: TextStyle(fontWeight: FontWeight.w800)),
             Text(hiringInterviewTypeLabels[p['interviewType']?.toString() ?? 'IN_PERSON'] ?? 'Interview'),

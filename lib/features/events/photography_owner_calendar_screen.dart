@@ -83,10 +83,12 @@ class _PhotographyOwnerCalendarScreenState
           );
 
   Future<void> _loadSettings() async {
-    if (mounted) setState(() {
+    if (mounted) {
+      setState(() {
       _settingsLoaded = false;
       _settingsError = null;
     });
+    }
     try {
       final result = await ref.read(eventsRepositoryProvider)
           .catalogue(widget.business.id, widget.service);

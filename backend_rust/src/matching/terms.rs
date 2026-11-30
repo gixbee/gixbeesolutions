@@ -38,14 +38,18 @@ impl HiringTerms {
                 !matches!(gender.as_str(), "MALE" | "FEMALE" | "TRANSGENDER" | "OTHER")
             })
         {
-            return Err(AppError::BadRequest("Choose a schedule, a valid age range and at least one gender".into()));
+            return Err(AppError::BadRequest(
+                "Choose a schedule, a valid age range and at least one gender".into(),
+            ));
         }
         let valid_pay = match employment {
             Some("INTERN") => matches!(terms.internship_pay.as_deref(), Some("PAID" | "UNPAID")),
             _ => terms.internship_pay.is_none(),
         };
         if !valid_pay {
-            return Err(AppError::BadRequest("Choose paid or unpaid for an internship".into()));
+            return Err(AppError::BadRequest(
+                "Choose paid or unpaid for an internship".into(),
+            ));
         }
         Ok(Some(terms))
     }

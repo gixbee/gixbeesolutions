@@ -80,7 +80,10 @@ pub fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
     r * c
 }
 
-pub fn parse_pin(lat: Option<f64>, lng: Option<f64>) -> Result<Option<(f64, f64)>, crate::error::AppError> {
+pub fn parse_pin(
+    lat: Option<f64>,
+    lng: Option<f64>,
+) -> Result<Option<(f64, f64)>, crate::error::AppError> {
     match (lat, lng) {
         (None, None) => Ok(None),
         (Some(a), Some(b))
@@ -154,7 +157,15 @@ fn all_weekdays() -> Vec<i16> {
 }
 
 const CATEGORIES: &[&str] = &[
-    "TOOLS", "DRILL", "CAMERA", "FURNITURE", "VEHICLE", "ELECTRONICS", "PARTY", "SPORTS", "OTHER",
+    "TOOLS",
+    "DRILL",
+    "CAMERA",
+    "FURNITURE",
+    "VEHICLE",
+    "ELECTRONICS",
+    "PARTY",
+    "SPORTS",
+    "OTHER",
 ];
 const CONDITIONS: &[&str] = &["NEW", "GOOD", "USED"];
 const POLICIES: &[&str] = &["FLEXIBLE", "MODERATE", "STRICT", "NON_REFUNDABLE"];
@@ -223,11 +234,15 @@ impl Listing {
         for spec in &mut value.specifications {
             spec.label = spec.label.trim().to_owned();
             spec.value = spec.value.trim().to_owned();
-            if spec.label.is_empty() || spec.label.chars().count() > 40
-                || spec.value.is_empty() || spec.value.chars().count() > 100
+            if spec.label.is_empty()
+                || spec.label.chars().count() > 40
+                || spec.value.is_empty()
+                || spec.value.chars().count() > 100
                 || !labels.insert(spec.label.to_lowercase())
             {
-                return Err(AppError::BadRequest("Use a unique name and a value for each specification".into()));
+                return Err(AppError::BadRequest(
+                    "Use a unique name and a value for each specification".into(),
+                ));
             }
         }
         if value.name.is_empty()
@@ -238,7 +253,7 @@ impl Listing {
                 .is_some_and(|r| !(0.01..=99_999_999.0).contains(&r))
             || !(1..=24 * 366).contains(&value.min_hours_to_rent)
             || !(1..=100000).contains(&value.quantity)
-            || value.pickup_address.len()>2000
+            || value.pickup_address.len() > 2000
             || !(0.0..=99_999_999.0).contains(&value.delivery_fee)
             || !(0.0..=99_999_999.0).contains(&value.deposit_per_unit)
             || !(0.0..=99_999_999.0).contains(&value.advance_amount)
@@ -313,9 +328,21 @@ impl Listing {
             .unwrap()
             .round_dp(2)
     }
-    pub fn delivery(&self)->Decimal {Decimal::from_f64_retain(self.delivery_fee).unwrap().round_dp(2)}
-    pub fn deposit(&self)->Decimal {Decimal::from_f64_retain(self.deposit_per_unit).unwrap().round_dp(2)}
-    pub fn advance(&self)->Decimal {Decimal::from_f64_retain(self.advance_amount).unwrap().round_dp(2)}
+    pub fn delivery(&self) -> Decimal {
+        Decimal::from_f64_retain(self.delivery_fee)
+            .unwrap()
+            .round_dp(2)
+    }
+    pub fn deposit(&self) -> Decimal {
+        Decimal::from_f64_retain(self.deposit_per_unit)
+            .unwrap()
+            .round_dp(2)
+    }
+    pub fn advance(&self) -> Decimal {
+        Decimal::from_f64_retain(self.advance_amount)
+            .unwrap()
+            .round_dp(2)
+    }
     pub fn daily(&self) -> Option<Decimal> {
         self.daily_rate
             .map(|r| Decimal::from_f64_retain(r).unwrap().round_dp(2))
@@ -333,8 +360,7 @@ impl Listing {
         let mut urls = Vec::new();
         let mut push = |raw: &str| {
             let t = raw.trim();
-            if t.is_empty() || t.len() > 2000 || urls.iter().any(|u| u == t) || urls.len() >= MAX
-            {
+            if t.is_empty() || t.len() > 2000 || urls.iter().any(|u| u == t) || urls.len() >= MAX {
                 return;
             }
             if !(t.starts_with('/') || t.starts_with("https://") || t.starts_with("http://")) {
@@ -500,7 +526,10 @@ mod tests {
         assert!(Listing::parse(&body).is_err());
     }
 
-    fn ist_window(start: &str, end: &str) -> (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>) {
+    fn ist_window(
+        start: &str,
+        end: &str,
+    ) -> (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>) {
         (
             chrono::DateTime::parse_from_rfc3339(start)
                 .unwrap()
@@ -525,7 +554,25 @@ mod tests {
     fn daily_hours_must_cover_pickup_and_return() {
         let (ok_s, ok_e) = ist_window("2026-10-02T10:00:00+05:30", "2026-10-02T17:00:00+05:30");
         let (late_s, late_e) = ist_window("2026-10-02T10:00:00+05:30", "2026-10-02T19:00:00+05:30");
-        assert!(super::listing_window_ok(None, None, &[1, 2, 3, 4, 5, 6, 7], Some(9 * 60), Some(18 * 60), ok_s, ok_e).is_ok());
-        assert!(super::listing_window_ok(None, None, &[1, 2, 3, 4, 5, 6, 7], Some(9 * 60), Some(18 * 60), late_s, late_e).is_err());
+        assert!(super::listing_window_ok(
+            None,
+            None,
+            &[1, 2, 3, 4, 5, 6, 7],
+            Some(9 * 60),
+            Some(18 * 60),
+            ok_s,
+            ok_e
+        )
+        .is_ok());
+        assert!(super::listing_window_ok(
+            None,
+            None,
+            &[1, 2, 3, 4, 5, 6, 7],
+            Some(9 * 60),
+            Some(18 * 60),
+            late_s,
+            late_e
+        )
+        .is_err());
     }
 }

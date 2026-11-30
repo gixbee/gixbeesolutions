@@ -68,7 +68,9 @@ class PhotographyOwnerPrice {
       if (status == 'live' && item['active'] == false) return false;
       if (status == 'draft' && item['active'] != false) return false;
       if (packages && level != 'all' &&
-          item['packageLevel']?.toString() != level) return false;
+          item['packageLevel']?.toString() != level) {
+        return false;
+      }
       final text = '${item['name'] ?? ''} ${item['category'] ?? ''}'
           .toLowerCase();
       return text.contains(needle);

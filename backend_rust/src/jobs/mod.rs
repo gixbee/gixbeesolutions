@@ -7,15 +7,17 @@ use uuid::Uuid;
 use crate::bookings::{progress, rebroadcast_booking, timeout_cancel_booking};
 use crate::state::AppState;
 
-pub async fn run_scheduler(state:AppState) {
-    let mut interval=tokio::time::interval(Duration::from_secs(5));
+pub async fn run_scheduler(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(5));
     loop {
         interval.tick().await;
-        if let Err(e)=poll(&state).await {warn!("booking deadlines: {}",e);}
+        if let Err(e) = poll(&state).await {
+            warn!("booking deadlines: {}", e);
+        }
     }
 }
 
-async fn poll(state:&AppState)->Result<(),String> {
+async fn poll(state: &AppState) -> Result<(), String> {
     if let Err(error) = crate::rentals::expire_owner_requests(state).await {
         warn!(%error, "Rental confirmation deadline processing failed");
     }
@@ -35,7 +37,9 @@ async fn poll(state:&AppState)->Result<(),String> {
                FROM candidate c WHERE d.id=c.id
                RETURNING d.id,d."bookingId",d.kind,d.sequence,d.attempts"#,
         )
-        .fetch_optional(&state.db).await.map_err(|error| error.to_string())?;
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|error| error.to_string())?;
         let Some(job) = job else { break };
         let id: Uuid = job.get("id");
         let bid = job.get::<Uuid, _>("bookingId").to_string();
@@ -46,10 +50,12 @@ async fn poll(state:&AppState)->Result<(),String> {
             match kind.as_str() {
                 "TIMEOUT" => handle_request_timeout(state, &bid, sequence as u32).await,
                 "REMINDER" => handle_seven_minute_reminder(state, &bid).await,
-                "GPS" => handle_ten_minute_gps_check(state, &bid, sequence-1).await,
+                "GPS" => handle_ten_minute_gps_check(state, &bid, sequence - 1).await,
                 _ => Err("Unknown deadline kind".to_string()),
             }
-        }).await.unwrap_or_else(|_| Err("Deadline handler timed out".into()));
+        })
+        .await
+        .unwrap_or_else(|_| Err("Deadline handler timed out".into()));
 
         let failure = result.err().map(|error| {
             warn!(%id, %error, "Booking deadline failed");
@@ -62,8 +68,12 @@ async fn poll(state:&AppState)->Result<(),String> {
                       "dueAt"=CASE WHEN $3 IS NULL THEN "dueAt" ELSE NOW()+INTERVAL '30 seconds' END
                WHERE id=$1 AND attempts=$2 AND "processedAt" IS NULL"#,
         )
-        .bind(id).bind(attempts).bind(failure)
-        .execute(&state.db).await.map_err(|error| error.to_string())?;
+        .bind(id)
+        .bind(attempts)
+        .bind(failure)
+        .execute(&state.db)
+        .await
+        .map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -73,7 +83,9 @@ async fn maintain_deadlines(state: &AppState) -> Result<(), sqlx::Error> {
     let claimed = sqlx::query(
         r#"UPDATE booking_maintenance SET "nextRunAt"=NOW()+INTERVAL '5 minutes'
            WHERE id=true AND "nextRunAt"<=NOW()"#,
-    ).execute(&mut *tx).await?;
+    )
+    .execute(&mut *tx)
+    .await?;
     if claimed.rows_affected() == 0 {
         return Ok(());
     }
@@ -82,10 +94,14 @@ async fn maintain_deadlines(state: &AppState) -> Result<(), sqlx::Error> {
         SELECT b.id,'TIMEOUT',s.n,b."createdAt"+s.n*INTERVAL '90 seconds'
         FROM bookings b CROSS JOIN (VALUES (1),(2)) s(n) WHERE b.status='REQUESTED' AND b.type='INSTANT'
         ON CONFLICT ("bookingId",kind,sequence) DO NOTHING"#).execute(&mut *tx).await?;
-    sqlx::query(r#"INSERT INTO booking_deadlines ("bookingId",kind,sequence,"dueAt")
+    sqlx::query(
+        r#"INSERT INTO booking_deadlines ("bookingId",kind,sequence,"dueAt")
         SELECT id,'REMINDER',1,("acceptedAt" AT TIME ZONE 'UTC')+INTERVAL '7 minutes'
         FROM bookings WHERE status='ACCEPTED' AND "acceptedAt" IS NOT NULL
-        ON CONFLICT ("bookingId",kind,sequence) DO NOTHING"#).execute(&mut *tx).await?;
+        ON CONFLICT ("bookingId",kind,sequence) DO NOTHING"#,
+    )
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(r#"INSERT INTO booking_deadlines ("bookingId",kind,sequence,"dueAt")
         SELECT b.id,'GPS',b."gpsStrikes"+1,CASE WHEN b."gpsStrikes"=0 THEN (b."acceptedAt" AT TIME ZONE 'UTC')+INTERVAL '10 minutes'
           ELSE COALESCE((SELECT d."processedAt" FROM booking_deadlines d WHERE d."bookingId"=b.id AND d.kind='GPS'
@@ -117,11 +133,12 @@ async fn maintain_deadlines(state: &AppState) -> Result<(), sqlx::Error> {
 
 async fn handle_seven_minute_reminder(state: &AppState, booking_id: &str) -> Result<(), String> {
     let bid = Uuid::parse_str(booking_id).map_err(|e| e.to_string())?;
-    let row = sqlx::query(r#"SELECT status::text AS status, "operatorId" FROM bookings WHERE id = $1"#)
-        .bind(bid)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| e.to_string())?;
+    let row =
+        sqlx::query(r#"SELECT status::text AS status, "operatorId" FROM bookings WHERE id = $1"#)
+            .bind(bid)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| e.to_string())?;
     let row = row.ok_or_else(|| "booking not found".to_string())?;
     if row.get::<String, _>("status") != "ACCEPTED" {
         return Ok(());
@@ -141,7 +158,11 @@ async fn handle_seven_minute_reminder(state: &AppState, booking_id: &str) -> Res
     Ok(())
 }
 
-async fn handle_ten_minute_gps_check(state: &AppState, booking_id: &str, expected_strikes:i32) -> Result<(), String> {
+async fn handle_ten_minute_gps_check(
+    state: &AppState,
+    booking_id: &str,
+    expected_strikes: i32,
+) -> Result<(), String> {
     let ctx = progress::load_progress_context(state, booking_id)
         .await
         .map_err(|e| e.to_string())?;
@@ -162,20 +183,17 @@ async fn handle_ten_minute_gps_check(state: &AppState, booking_id: &str, expecte
     if evaluation.progressing {
         info!(
             "Worker {} progress verified for {}: {}",
-            worker_id,
-            booking_id,
-            evaluation.reason
+            worker_id, booking_id, evaluation.reason
         );
         return Ok(());
     }
 
     warn!(
         "GPS progress violation for booking {}: {}",
-        booking_id,
-        evaluation.reason
+        booking_id, evaluation.reason
     );
 
-    let result = progress::add_gps_strike(state, booking_id,expected_strikes)
+    let result = progress::add_gps_strike(state, booking_id, expected_strikes)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -183,15 +201,13 @@ async fn handle_ten_minute_gps_check(state: &AppState, booking_id: &str, expecte
         Some(r) if r.free_cancel_enabled => {
             info!(
                 "Booking {}: customer free cancel enabled after strike {}",
-                booking_id,
-                r.strikes
+                booking_id, r.strikes
             );
         }
         Some(r) => {
             info!(
                 "Booking {}: strike {} issued, recheck in 3m",
-                booking_id,
-                r.strikes
+                booking_id, r.strikes
             );
         }
         None => {}
@@ -206,11 +222,12 @@ async fn handle_request_timeout(
     attempt: u32,
 ) -> Result<(), String> {
     let bid = Uuid::parse_str(booking_id).map_err(|e| e.to_string())?;
-    let row = sqlx::query(r#"SELECT status::text AS status, "operatorId" FROM bookings WHERE id = $1"#)
-        .bind(bid)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| e.to_string())?;
+    let row =
+        sqlx::query(r#"SELECT status::text AS status, "operatorId" FROM bookings WHERE id = $1"#)
+            .bind(bid)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| e.to_string())?;
     let row = row.ok_or_else(|| "booking not found".to_string())?;
     if row.get::<String, _>("status") != "REQUESTED" {
         return Ok(());
@@ -229,14 +246,12 @@ async fn handle_request_timeout(
         }
         info!(
             "Booking {} rebroadcast — {} new pros notified; final window running",
-            booking_id,
-            notified
+            booking_id, notified
         );
         return Ok(());
     }
 
-    let cancelled = timeout_cancel_booking(state, booking_id)
-        .await?;
+    let cancelled = timeout_cancel_booking(state, booking_id).await?;
     if cancelled {
         warn!(
             "Booking {} auto-cancelled — no worker accepted after the widened search",

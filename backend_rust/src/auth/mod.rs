@@ -109,16 +109,33 @@ async fn limit_otp(
     }
     use sha2::{Digest, Sha256};
     let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
-    let number = digits.strip_prefix("91").filter(|rest| rest.len() == 10).unwrap_or(&digits);
-    let phone_key = format!("otp-limit:{action}:phone:{:x}", Sha256::digest(number.as_bytes()));
+    let number = digits
+        .strip_prefix("91")
+        .filter(|rest| rest.len() == 10)
+        .unwrap_or(&digits);
+    let phone_key = format!(
+        "otp-limit:{action}:phone:{:x}",
+        Sha256::digest(number.as_bytes())
+    );
     // The published Nginx proxy overwrites X-Real-IP and Rust has no public port.
-    let ip = headers.get("x-real-ip").and_then(|v| v.to_str().ok())
+    let ip = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
         .and_then(|ip| ip.parse::<std::net::IpAddr>().ok());
     let ip_key = ip.map(|ip| format!("otp-limit:{action}:ip:{ip}"));
-    if with_otp_store(state.redis.allow_otp_attempt(&phone_key, ip_key.as_deref(), phone_limit, ip_limit)).await? {
+    if with_otp_store(state.redis.allow_otp_attempt(
+        &phone_key,
+        ip_key.as_deref(),
+        phone_limit,
+        ip_limit,
+    ))
+    .await?
+    {
         Ok(())
     } else {
-        Err(AppError::TooManyRequests("Too many OTP requests. Please try again in a few minutes.".into()))
+        Err(AppError::TooManyRequests(
+            "Too many OTP requests. Please try again in a few minutes.".into(),
+        ))
     }
 }
 
@@ -301,11 +318,16 @@ async fn refresh_token(
     let hash = hash_refresh_token(&body.refreshToken);
     let stored = state.redis.get(&format!("refresh:{}", claims.sub)).await?;
     if stored.as_deref() != Some(hash.as_str()) {
-        return Err(AppError::Unauthorized("Refresh token revoked or expired".into()));
+        return Err(AppError::Unauthorized(
+            "Refresh token revoked or expired".into(),
+        ));
     }
 
     let row = sqlx::query(r#"SELECT "phoneNumber", role::text AS role FROM users WHERE id = $1"#)
-        .bind(Uuid::parse_str(&claims.sub).map_err(|_| AppError::Unauthorized("User not found".into()))?)
+        .bind(
+            Uuid::parse_str(&claims.sub)
+                .map_err(|_| AppError::Unauthorized("User not found".into()))?,
+        )
         .fetch_optional(&state.db)
         .await?;
     let row = row.ok_or_else(|| AppError::Unauthorized("User not found".into()))?;
@@ -346,8 +368,12 @@ struct ProfileResponse {
     unblockCompensationDistanceKm: Option<f64>,
 }
 
-async fn get_profile(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<ProfileResponse>> {
-    let uid = Uuid::parse_str(&user.user_id).map_err(|_| AppError::NotFound("User not found".into()))?;
+async fn get_profile(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<ProfileResponse>> {
+    let uid =
+        Uuid::parse_str(&user.user_id).map_err(|_| AppError::NotFound("User not found".into()))?;
     let row = sqlx::query(
         r#"
         SELECT u.id, u."phoneNumber", u.name,
@@ -404,31 +430,49 @@ async fn complete_profile_setup(
     let uid = Uuid::parse_str(&user.user_id)?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 150 || name.chars().any(char::is_control) {
-        return Err(AppError::BadRequest("Enter the full name on your document".into()));
+        return Err(AppError::BadRequest(
+            "Enter the full name on your document".into(),
+        ));
     }
     let today = (chrono::Utc::now() + chrono::Duration::minutes(330)).date_naive();
-    if body.date_of_birth > today || body.date_of_birth < chrono::NaiveDate::from_ymd_opt(1900, 1, 1).unwrap() {
+    if body.date_of_birth > today
+        || body.date_of_birth < chrono::NaiveDate::from_ymd_opt(1900, 1, 1).unwrap()
+    {
         return Err(AppError::BadRequest("Enter a valid date of birth".into()));
     }
-    if !matches!(body.gender.as_str(), "FEMALE" | "MALE" | "TRANSGENDER" | "OTHER") {
-        return Err(AppError::BadRequest("Select the gender shown on your document".into()));
+    if !matches!(
+        body.gender.as_str(),
+        "FEMALE" | "MALE" | "TRANSGENDER" | "OTHER"
+    ) {
+        return Err(AppError::BadRequest(
+            "Select the gender shown on your document".into(),
+        ));
     }
     if !body.confirmed_matches_document {
-        return Err(AppError::BadRequest("Confirm your details match your document".into()));
+        return Err(AppError::BadRequest(
+            "Confirm your details match your document".into(),
+        ));
     }
     // Accept a JPEG from the shared upload service. Parse and reconstruct the
     // filename before reading it so arbitrary URLs and file paths cannot be stored.
     let invalid_photo = || AppError::BadRequest("Upload a profile photo".into());
-    let photo_id = body.profile_image_url.strip_prefix("/uploads/")
+    let photo_id = body
+        .profile_image_url
+        .strip_prefix("/uploads/")
         .and_then(|url| url.strip_suffix(".jpg"))
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(invalid_photo)?;
     let filename = format!("{photo_id}.jpg");
     let photo_url = format!("/uploads/{filename}");
     let path = std::path::Path::new(&state.config.uploads_dir).join(filename);
-    let mut photo = tokio::fs::File::open(path).await.map_err(|_| invalid_photo())?;
+    let mut photo = tokio::fs::File::open(path)
+        .await
+        .map_err(|_| invalid_photo())?;
     let mut signature = [0u8; 3];
-    photo.read_exact(&mut signature).await.map_err(|_| invalid_photo())?;
+    photo
+        .read_exact(&mut signature)
+        .await
+        .map_err(|_| invalid_photo())?;
     if signature != [0xff, 0xd8, 0xff] {
         return Err(invalid_photo());
     }
@@ -484,7 +528,11 @@ async fn update_fcm_token(
     update_token_inner(&state, &user.user_id, &token).await
 }
 
-async fn update_token_inner(state: &AppState, user_id: &str, token: &str) -> AppResult<Json<MessageResponse>> {
+async fn update_token_inner(
+    state: &AppState,
+    user_id: &str,
+    token: &str,
+) -> AppResult<Json<MessageResponse>> {
     let uid = Uuid::parse_str(user_id).map_err(|_| AppError::NotFound("User not found".into()))?;
     sqlx::query(r#"UPDATE users SET "fcmToken" = $1 WHERE id = $2"#)
         .bind(token)
@@ -514,10 +562,45 @@ struct AdminLoginResponse {
 
 async fn admin_login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<AdminLoginBody>,
 ) -> AppResult<Json<AdminLoginResponse>> {
     let user = body.username.clone().unwrap_or_default().trim().to_string();
     let pass = body.password.clone().unwrap_or_default();
+    if user.is_empty() || user.len() > 128 || pass.is_empty() || pass.len() > 128 {
+        return Err(AppError::Unauthorized("Invalid admin credentials".into()));
+    }
+    if state.config.is_production {
+        use sha2::{Digest, Sha256};
+        let account = format!(
+            "admin-login:account:{:x}",
+            Sha256::digest(user.to_lowercase().as_bytes())
+        );
+        let ip = headers
+            .get("x-real-ip")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<std::net::IpAddr>().ok())
+            .map(|ip| format!("admin-login:ip:{ip}"))
+            .unwrap_or_else(|| "admin-login:ip:unknown".into());
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            state.redis.allow_otp_attempt(&account, Some(&ip), 8, 40),
+        )
+        .await;
+        match result {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => {
+                return Err(AppError::TooManyRequests(
+                    "Too many sign-in attempts. Try again in a few minutes.".into(),
+                ))
+            }
+            _ => {
+                return Err(AppError::ServiceUnavailable(
+                    "Admin sign-in is temporarily unavailable".into(),
+                ))
+            }
+        }
+    }
 
     if let Some(staff) = validate_staff(&state, &user, &pass).await? {
         let pages = effective_pages(&staff);
@@ -545,7 +628,9 @@ async fn admin_login(
     let admin_user = state.config.admin_username.as_deref();
     let admin_pass = state.config.admin_password.as_deref();
     if admin_user.is_none() || admin_pass.is_none() {
-        return Err(AppError::Unauthorized("Admin credentials not configured on server".into()));
+        return Err(AppError::Unauthorized(
+            "Admin credentials not configured on server".into(),
+        ));
     }
     if user != admin_user.unwrap_or("") || pass != admin_pass.unwrap_or("") {
         return Err(AppError::Unauthorized("Invalid admin credentials".into()));
@@ -581,7 +666,11 @@ struct StaffRow {
     pages: Option<Vec<String>>,
 }
 
-async fn validate_staff(state: &AppState, username: &str, password: &str) -> AppResult<Option<StaffRow>> {
+async fn validate_staff(
+    state: &AppState,
+    username: &str,
+    password: &str,
+) -> AppResult<Option<StaffRow>> {
     let row = sqlx::query(
         r#"SELECT id, username, "displayName", "staffRole", "allowedPages", "passwordHash" FROM admin_staff WHERE username = $1 AND "isActive" = true"#,
     )
@@ -591,7 +680,18 @@ async fn validate_staff(state: &AppState, username: &str, password: &str) -> App
 
     if let Some(r) = row {
         let stored: String = r.get("passwordHash");
-        if bcrypt::verify(password, &stored).unwrap_or(false) {
+        static PASSWORD_WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+        let permit = PASSWORD_WORKERS.try_acquire().map_err(|_| {
+            AppError::ServiceUnavailable("Admin sign-in is busy. Try again shortly.".into())
+        })?;
+        let password = password.to_owned();
+        let valid = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            bcrypt::verify(password, &stored).unwrap_or(false)
+        })
+        .await
+        .map_err(|_| AppError::Internal("Password verification failed".into()))?;
+        if valid {
             let pages: Option<String> = r.get("allowedPages");
             let page_list = pages
                 .map(|p| p.split(',').map(|s| s.trim().to_string()).collect())
@@ -617,18 +717,22 @@ fn effective_pages(staff: &StaffRow) -> Vec<String> {
     staff.pages.clone().unwrap_or_default()
 }
 
-fn admin_portal_pages() -> Vec<String> {
+pub(crate) fn admin_portal_pages() -> Vec<String> {
     vec![
         "dashboard".into(),
         "users".into(),
         "workers".into(),
         "bookings".into(),
         "disputes".into(),
+        "businesses".into(),
         "verifications".into(),
         "master-entries".into(),
+        "pricing-policies".into(),
+        "operational-settings".into(),
         "cities".into(),
         "support".into(),
         "logs".into(),
+        "monitoring".into(),
         "infrastructure".into(),
         "staff".into(),
     ]

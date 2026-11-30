@@ -13,7 +13,6 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
 import '../../theme.dart';
 import '../profile/addresses/address_line.dart';
-import 'hiring_application_status_screen.dart';
 import 'hiring_application_submitted_screen.dart';
 import 'hiring_listing.dart';
 
@@ -172,7 +171,7 @@ class _HiringBusinessVerificationScreenState
     setState(() => _uploadingDoc = true);
     try {
       final url =
-          await ref.read(businessRepositoryProvider).uploadImage(bytes, name);
+          await ref.read(businessRepositoryProvider).uploadVerificationDocument(bytes, name);
       if (!mounted) return;
       setState(() {
         draft.documentUrl = url;

@@ -48,10 +48,12 @@ async fn create(
 
 async fn my_tickets(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let rows = sqlx::query(r#"SELECT * FROM support_tickets WHERE "userId" = $1 ORDER BY "createdAt" DESC"#)
-        .bind(uid)
-        .fetch_all(&state.db)
-        .await?;
+    let rows = sqlx::query(
+        r#"SELECT * FROM support_tickets WHERE "userId" = $1 ORDER BY "createdAt" DESC"#,
+    )
+    .bind(uid)
+    .fetch_all(&state.db)
+    .await?;
     Ok(Json(rows.iter().map(ticket_json).collect()))
 }
 

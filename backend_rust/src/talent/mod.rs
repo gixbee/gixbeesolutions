@@ -41,12 +41,11 @@ fn list_to_db(items: &[String]) -> String {
 }
 
 async fn ensure_talent_profile(state: &AppState, user_id: Uuid) -> AppResult<Uuid> {
-    let existing = sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT id FROM talent_profiles WHERE "userId" = $1"#,
-    )
-    .bind(user_id)
-    .fetch_optional(&state.db)
-    .await?;
+    let existing =
+        sqlx::query_scalar::<_, Uuid>(r#"SELECT id FROM talent_profiles WHERE "userId" = $1"#)
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await?;
     if let Some(id) = existing {
         return Ok(id);
     }
@@ -221,20 +220,35 @@ async fn update_profile(
     }
     if let Some(ids) = string_array(body.get("positionIds")) {
         sqlx::query(r#"UPDATE talent_profiles SET "positionIds" = $1 WHERE id = $2"#)
-            .bind(list_to_db(&ids)).bind(profile_id).execute(&state.db).await?;
+            .bind(list_to_db(&ids))
+            .bind(profile_id)
+            .execute(&state.db)
+            .await?;
     }
     if let Some(ids) = string_array(body.get("specializationIds")) {
         sqlx::query(r#"UPDATE talent_profiles SET "specializationIds" = $1 WHERE id = $2"#)
-            .bind(list_to_db(&ids)).bind(profile_id).execute(&state.db).await?;
+            .bind(list_to_db(&ids))
+            .bind(profile_id)
+            .execute(&state.db)
+            .await?;
     }
     if let Some(ids) = string_array(body.get("skillIds")) {
         sqlx::query(r#"UPDATE talent_profiles SET "skillIds" = $1 WHERE id = $2"#)
-            .bind(list_to_db(&ids)).bind(profile_id).execute(&state.db).await?;
+            .bind(list_to_db(&ids))
+            .bind(profile_id)
+            .execute(&state.db)
+            .await?;
     }
     if body.get("qualificationId").is_some() {
-        let id = body.get("qualificationId").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+        let id = body
+            .get("qualificationId")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
         sqlx::query(r#"UPDATE talent_profiles SET "qualificationId" = $1 WHERE id = $2"#)
-            .bind(id).bind(profile_id).execute(&state.db).await?;
+            .bind(id)
+            .bind(profile_id)
+            .execute(&state.db)
+            .await?;
     }
     if let Some(ids) = string_array(body.get("languageIds")) {
         sqlx::query(r#"UPDATE talent_profiles SET "languageIds" = $1 WHERE id = $2"#)
@@ -244,14 +258,20 @@ async fn update_profile(
             .await?;
     }
     if body.get("locationId").is_some() {
-        let id = body.get("locationId").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+        let id = body
+            .get("locationId")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
         let status = if id.is_some() { "MAPPED" } else { "UNRESOLVED" };
         sqlx::query(r#"UPDATE talent_profiles SET "locationId" = $1, "locationMatchStatus" = $2 WHERE id = $3"#)
             .bind(id).bind(status).bind(profile_id).execute(&state.db).await?;
     }
     if let Some(address) = body.get("addressText").and_then(|v| v.as_str()) {
         sqlx::query(r#"UPDATE talent_profiles SET "addressText" = $1 WHERE id = $2"#)
-            .bind(address).bind(profile_id).execute(&state.db).await?;
+            .bind(address)
+            .bind(profile_id)
+            .execute(&state.db)
+            .await?;
     }
     if let Some(roles) = string_array(body.get("preferredRoles")) {
         sqlx::query(r#"UPDATE talent_profiles SET "preferredRoles" = $1 WHERE id = $2"#)
@@ -271,7 +291,9 @@ async fn update_profile(
         let text = crate::match_engine::embeddings::candidate_text(
             &roles,
             &skills,
-            body.get("experience").and_then(|v| v.as_str()).unwrap_or(""),
+            body.get("experience")
+                .and_then(|v| v.as_str())
+                .unwrap_or(""),
         );
         crate::match_engine::persist::save_candidate_embedding(&state, profile_id, &text).await;
     }
@@ -372,13 +394,24 @@ async fn update_profile(
             .unwrap_or("IMMEDIATE")
             .trim()
             .to_ascii_uppercase();
-        if !["IMMEDIATE", "DAYS_7", "DAYS_15", "DAYS_30", "DAYS_60", "DAYS_90", "CUSTOM_DATE"]
-            .contains(&availability.as_str())
+        if ![
+            "IMMEDIATE",
+            "DAYS_7",
+            "DAYS_15",
+            "DAYS_30",
+            "DAYS_60",
+            "DAYS_90",
+            "CUSTOM_DATE",
+        ]
+        .contains(&availability.as_str())
         {
             return Err(AppError::BadRequest("Unsupported availability".into()));
         }
         let available_on = if availability == "CUSTOM_DATE" {
-            let raw = body.get("availableOn").and_then(|v| v.as_str()).unwrap_or("");
+            let raw = body
+                .get("availableOn")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             Some(
                 chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
                     .map_err(|_| AppError::BadRequest("Choose the date you can join".into()))?,
@@ -386,20 +419,31 @@ async fn update_profile(
         } else {
             None
         };
-        sqlx::query(r#"UPDATE talent_profiles SET availability = $1, "availableOn" = $2 WHERE id = $3"#)
-            .bind(availability)
-            .bind(available_on)
-            .bind(profile_id)
-            .execute(&state.db)
-            .await?;
+        sqlx::query(
+            r#"UPDATE talent_profiles SET availability = $1, "availableOn" = $2 WHERE id = $3"#,
+        )
+        .bind(availability)
+        .bind(available_on)
+        .bind(profile_id)
+        .execute(&state.db)
+        .await?;
     }
     if body.get("resumeUrl").is_some()
         || body.get("resumeFileName").is_some()
         || body.get("resumeMimeType").is_some()
     {
-        let url = body.get("resumeUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
-        let name = body.get("resumeFileName").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
-        let mime = body.get("resumeMimeType").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+        let url = body
+            .get("resumeUrl")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
+        let name = body
+            .get("resumeFileName")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
+        let mime = body
+            .get("resumeMimeType")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
         let uploaded = if url.is_none() {
             None
         } else if let Some(raw) = body.get("resumeUploadedAt").and_then(|v| v.as_str()) {
@@ -422,10 +466,12 @@ async fn update_profile(
         .execute(&state.db)
         .await?;
     }
-    sqlx::query(r#"UPDATE talent_profiles SET "lastActiveAt" = NOW(), "updatedAt" = NOW() WHERE id = $1"#)
-        .bind(profile_id)
-        .execute(&state.db)
-        .await?;
+    sqlx::query(
+        r#"UPDATE talent_profiles SET "lastActiveAt" = NOW(), "updatedAt" = NOW() WHERE id = $1"#,
+    )
+    .bind(profile_id)
+    .execute(&state.db)
+    .await?;
     Ok(Json(load_profile(&state, uid).await?))
 }
 
@@ -433,7 +479,12 @@ fn string_array(value: Option<&Value>) -> Option<Vec<String>> {
     value.and_then(|v| v.as_array()).map(|items| {
         items
             .iter()
-            .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned))
+            .filter_map(|v| {
+                v.as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
             .collect()
     })
 }
@@ -508,13 +559,11 @@ async fn remove_skill(
     let uid = Uuid::parse_str(&user.user_id)?;
     let profile_id = ensure_talent_profile(&state, uid).await?;
     let sid = Uuid::parse_str(&body.skillId)?;
-    sqlx::query(
-        r#"DELETE FROM professional_skills WHERE id = $1 AND "talentProfileId" = $2"#,
-    )
-    .bind(sid)
-    .bind(profile_id)
-    .execute(&state.db)
-    .await?;
+    sqlx::query(r#"DELETE FROM professional_skills WHERE id = $1 AND "talentProfileId" = $2"#)
+        .bind(sid)
+        .bind(profile_id)
+        .execute(&state.db)
+        .await?;
     Ok(Json(json!({ "message": "Removed" })))
 }
 

@@ -37,7 +37,7 @@ class HiringLanguageCatalog {
     return id;
   }
 
-  static List<_Lang> fromApi(List<Map<String, dynamic>>? rows) {
+  static List<_Lang> _fromApi(List<Map<String, dynamic>>? rows) {
     if (rows == null || rows.isEmpty) return all;
     return rows
         .where((r) => r['isActive'] != false)
@@ -79,7 +79,7 @@ class HiringLanguageSection extends StatefulWidget {
 class _HiringLanguageSectionState extends State<HiringLanguageSection> {
   late List<String> _ids;
 
-  List<_Lang> get _catalog => HiringLanguageCatalog.fromApi(widget.catalogRows);
+  List<_Lang> get _catalog => HiringLanguageCatalog._fromApi(widget.catalogRows);
 
   List<_Lang> get _quickPick {
     if (widget.catalogRows != null && widget.catalogRows!.isNotEmpty) {

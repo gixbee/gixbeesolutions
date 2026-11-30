@@ -13,12 +13,20 @@ pub struct SkillScore {
 }
 
 pub fn normalize_skill(raw: &str) -> String {
-    raw.trim().to_ascii_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+    raw.trim()
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Exact id/alias match counts fully. A related key counts as half.
 /// Missing required skills lower the feature; they do not drop the pair.
-pub fn score(needs: &[SkillNeed], have_keys: &[String], related: &[(String, String)]) -> SkillScore {
+pub fn score(
+    needs: &[SkillNeed],
+    have_keys: &[String],
+    related: &[(String, String)],
+) -> SkillScore {
     if needs.is_empty() {
         return SkillScore {
             matched: 0,
@@ -157,12 +165,28 @@ mod tests {
     #[test]
     fn partial_exact_match() {
         let needs = vec![
-            SkillNeed { key: "Wiring".into(), required: true },
-            SkillNeed { key: "MCB Installation".into(), required: true },
-            SkillNeed { key: "Inverter".into(), required: true },
-            SkillNeed { key: "Fault Finding".into(), required: true },
+            SkillNeed {
+                key: "Wiring".into(),
+                required: true,
+            },
+            SkillNeed {
+                key: "MCB Installation".into(),
+                required: true,
+            },
+            SkillNeed {
+                key: "Inverter".into(),
+                required: true,
+            },
+            SkillNeed {
+                key: "Fault Finding".into(),
+                required: true,
+            },
         ];
-        let have = vec!["wiring".into(), "mcb installation".into(), "fault finding".into()];
+        let have = vec![
+            "wiring".into(),
+            "mcb installation".into(),
+            "fault finding".into(),
+        ];
         let score = score(&needs, &have, &[]);
         assert_eq!(score.matched, 3);
         assert_eq!(score.total, 4);
@@ -171,9 +195,16 @@ mod tests {
 
     #[test]
     fn related_skill_is_partial_credit() {
-        let needs = vec![SkillNeed { key: "Electrical Installation".into(), required: true }];
+        let needs = vec![SkillNeed {
+            key: "Electrical Installation".into(),
+            required: true,
+        }];
         let have = vec!["wiring".into()];
-        let score = score(&needs, &have, &[("electrical installation".into(), "wiring".into())]);
+        let score = score(
+            &needs,
+            &have,
+            &[("electrical installation".into(), "wiring".into())],
+        );
         assert_eq!(score.matched, 0);
         assert!((score.feature - 0.5).abs() < 0.01);
     }

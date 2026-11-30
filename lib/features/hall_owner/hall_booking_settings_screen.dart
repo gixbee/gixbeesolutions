@@ -35,10 +35,12 @@ class _HallBookingSettingsScreenState
   }
 
   Future<void> _load() async {
-    if(mounted)setState((){
+    if(mounted) {
+      setState((){
       _loading=true;
       _loadError=null;
     });
+    }
     try {
       final data=await ref.read(hallRepositoryProvider)
         .getPackage(widget.business.id,widget.hallId);
@@ -57,10 +59,12 @@ class _HallBookingSettingsScreenState
         _loading=false;
       });
     } catch(error) {
-      if(mounted)setState((){
+      if(mounted) {
+        setState((){
         _loadError='$error';
         _loading=false;
       });
+      }
     }
   }
 
@@ -85,8 +89,10 @@ class _HallBookingSettingsScreenState
       showGxSnack(context,'Booking settings saved');
       Navigator.pop(context,true);
     } catch(error){
-      if(mounted)showGxSnack(context,'Unable to save: $error',
+      if(mounted) {
+        showGxSnack(context,'Unable to save: $error',
         type:GxSnackType.error);
+      }
     } finally {
       if(mounted)setState(()=>_saving=false);
     }

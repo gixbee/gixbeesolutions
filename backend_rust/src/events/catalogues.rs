@@ -356,7 +356,8 @@ fn validate_photography_metadata(item: &Value) -> AppResult<()> {
             let list = list.as_i64().ok_or_else(invalid)?;
             let pct = pct.as_i64().ok_or_else(invalid)?;
             let offered = item["price"].as_i64().ok_or_else(invalid)?;
-            if !valid_price(Some(list)) || !(0..=90).contains(&pct)
+            if !valid_price(Some(list))
+                || !(0..=90).contains(&pct)
                 || offered != (list * (100 - pct) + 50) / 100
             {
                 return Err(invalid());
@@ -365,25 +366,38 @@ fn validate_photography_metadata(item: &Value) -> AppResult<()> {
         _ => return Err(invalid()),
     }
     for key in [
-        "coverageNotes", "photographerTeam", "videographerTeam",
-        "duration", "team", "extrasNotes", "customerRequirements", "packageLevel",
-        "equipmentNote", "qualityNote",
+        "coverageNotes",
+        "photographerTeam",
+        "videographerTeam",
+        "duration",
+        "team",
+        "extrasNotes",
+        "customerRequirements",
+        "packageLevel",
+        "equipmentNote",
+        "qualityNote",
     ] {
-        if item.get(key).is_some_and(|v| {
-            v.as_str().is_none_or(|s| s.len() > 3000)
-        }) {
+        if item
+            .get(key)
+            .is_some_and(|v| v.as_str().is_none_or(|s| s.len() > 3000))
+        {
             return Err(invalid());
         }
     }
     for key in ["functions", "ceremonies", "inclusions", "extras"] {
         if let Some(value) = item.get(key) {
             let items = value.as_array().ok_or_else(invalid)?;
-            if items.len() > 20 || items.iter().any(|v| {
-                v.as_str().is_none_or(|s| s.trim().is_empty() || s.len() > 150)
-            }) {
+            if items.len() > 20
+                || items.iter().any(|v| {
+                    v.as_str()
+                        .is_none_or(|s| s.trim().is_empty() || s.len() > 150)
+                })
+            {
                 return Err(invalid());
             }
-            let distinct = items.iter().filter_map(Value::as_str)
+            let distinct = items
+                .iter()
+                .filter_map(Value::as_str)
                 .collect::<std::collections::HashSet<_>>();
             if distinct.len() != items.len() {
                 return Err(invalid());
@@ -392,14 +406,21 @@ fn validate_photography_metadata(item: &Value) -> AppResult<()> {
     }
     // Details are optional for legacy catalogues. Enforce a bounded shape
     // for structured per-function coverage and per-deliverable quantities.
-    for key in ["functionCoverage", "deliverableDetails", "deliveryTimelines"] {
+    for key in [
+        "functionCoverage",
+        "deliverableDetails",
+        "deliveryTimelines",
+    ] {
         if let Some(rows) = item.get(key) {
             let rows = rows.as_object().ok_or_else(invalid)?;
-            if rows.len() > 30 || rows.iter().any(|(name, entry)| {
-                name.trim().is_empty() || name.len() > 150
-                    || !entry.is_object()
-                    || entry.to_string().len() > 2400
-            }) {
+            if rows.len() > 30
+                || rows.iter().any(|(name, entry)| {
+                    name.trim().is_empty()
+                        || name.len() > 150
+                        || !entry.is_object()
+                        || entry.to_string().len() > 2400
+                })
+            {
                 return Err(invalid());
             }
         }
@@ -407,39 +428,62 @@ fn validate_photography_metadata(item: &Value) -> AppResult<()> {
     for key in ["policyRules", "cancelRules", "rescheduleRules"] {
         if let Some(rules) = item.get(key) {
             let rules = rules.as_array().ok_or_else(invalid)?;
-            if rules.len() > 10 || rules.iter().any(|row| {
-                row["label"].as_str().is_none_or(|s| s.trim().is_empty() || s.len() > 150)
-                    || row["deductionPercent"].as_i64()
-                        .is_none_or(|p| !(0..=100).contains(&p))
-            }) { return Err(invalid()); }
+            if rules.len() > 10
+                || rules.iter().any(|row| {
+                    row["label"]
+                        .as_str()
+                        .is_none_or(|s| s.trim().is_empty() || s.len() > 150)
+                        || row["deductionPercent"]
+                            .as_i64()
+                            .is_none_or(|p| !(0..=100).contains(&p))
+                })
+            {
+                return Err(invalid());
+            }
         }
     }
     if let Some(prices) = item.get("extraPrices") {
         let prices = prices.as_object().ok_or_else(invalid)?;
         let selected = item["extras"].as_array().ok_or_else(invalid)?;
-        if prices.len() > 20 || prices.iter().any(|(key, amount)| {
-            key.trim().is_empty() || key.len() > 150
-                || !selected.iter().any(|name| name.as_str() == Some(key.as_str()))
-                || amount.as_i64().is_none_or(|v| !(0..=10_000_000).contains(&v))
-        }) { return Err(invalid()); }
+        if prices.len() > 20
+            || prices.iter().any(|(key, amount)| {
+                key.trim().is_empty()
+                    || key.len() > 150
+                    || !selected
+                        .iter()
+                        .any(|name| name.as_str() == Some(key.as_str()))
+                    || amount
+                        .as_i64()
+                        .is_none_or(|v| !(0..=10_000_000).contains(&v))
+            })
+        {
+            return Err(invalid());
+        }
     }
     if let Some(qty) = item.get("deliverableDetails") {
         for detail in qty.as_object().ok_or_else(invalid)?.values() {
-            if detail.get("quantity").is_some_and(|value| {
-                value.as_i64().is_none_or(|n| !(1..=100_000).contains(&n))
-            }) { return Err(invalid()); }
+            if detail
+                .get("quantity")
+                .is_some_and(|value| value.as_i64().is_none_or(|n| !(1..=100_000).contains(&n)))
+            {
+                return Err(invalid());
+            }
         }
     }
     if let Some(timing) = item.get("deliveryTimelines") {
         for detail in timing.as_object().ok_or_else(invalid)?.values() {
-            if detail.get("days").is_some_and(|value| {
-                value.as_i64().is_none_or(|n| !(0..=730).contains(&n))
-            }) { return Err(invalid()); }
+            if detail
+                .get("days")
+                .is_some_and(|value| value.as_i64().is_none_or(|n| !(0..=730).contains(&n)))
+            {
+                return Err(invalid());
+            }
         }
     }
-    if item.get("extraHourPrice").is_some_and(|v| {
-        v.as_i64().is_none_or(|p| !(0..=10_000_000).contains(&p))
-    }) {
+    if item
+        .get("extraHourPrice")
+        .is_some_and(|v| v.as_i64().is_none_or(|p| !(0..=10_000_000).contains(&p)))
+    {
         return Err(invalid());
     }
     if let Some(stages) = item.get("paymentSplit") {
@@ -470,11 +514,18 @@ fn validate_photography_metadata(item: &Value) -> AppResult<()> {
 /// Prevent clients from sending a fake discount badge without discounted prices.
 fn validate_catering_discounts(item: &Value) -> AppResult<()> {
     let invalid = || AppError::BadRequest("Check catering discount and guest pricing".into());
-    let pct = item.get("discountPct").map(|v| v.as_i64().ok_or_else(invalid))
-        .transpose()?.unwrap_or(0);
-    if !(0..=90).contains(&pct) { return Err(invalid()); }
+    let pct = item
+        .get("discountPct")
+        .map(|v| v.as_i64().ok_or_else(invalid))
+        .transpose()?
+        .unwrap_or(0);
+    if !(0..=90).contains(&pct) {
+        return Err(invalid());
+    }
     let Some(base) = item.get("baseTiers") else {
-        if pct != 0 { return Err(invalid()); }
+        if pct != 0 {
+            return Err(invalid());
+        }
         return Ok(());
     };
     let base = base.as_array().ok_or_else(invalid)?;
@@ -485,7 +536,8 @@ fn validate_catering_discounts(item: &Value) -> AppResult<()> {
     if let Some(mode) = item.get("rateMode") {
         match mode.as_str() {
             Some("flat") => {
-                if base.len() != 1 || base[0]["minGuests"].as_i64() != Some(1)
+                if base.len() != 1
+                    || base[0]["minGuests"].as_i64() != Some(1)
                     || base[0]["maxGuests"].as_i64() != Some(100000)
                 {
                     return Err(invalid());
@@ -499,8 +551,10 @@ fn validate_catering_discounts(item: &Value) -> AppResult<()> {
         let min = raw["minGuests"].as_i64().ok_or_else(invalid)?;
         let max = raw["maxGuests"].as_i64().ok_or_else(invalid)?;
         let price = raw["price"].as_i64().ok_or_else(invalid)?;
-        if !valid_price(Some(price)) || shown["minGuests"].as_i64() != Some(min)
-            || shown["maxGuests"].as_i64() != Some(max) {
+        if !valid_price(Some(price))
+            || shown["minGuests"].as_i64() != Some(min)
+            || shown["maxGuests"].as_i64() != Some(max)
+        {
             return Err(invalid());
         }
         let after_discount = ((price * (100 - pct) + 50) / 100).max(1);
@@ -596,7 +650,9 @@ pub(super) async fn selection(
             })
             .ok_or_else(|| AppError::Conflict("A selected item is no longer available".into()))?;
         if !seen.insert(id.as_str()) {
-            return Err(AppError::BadRequest("Select distinct catalogue entries".into()));
+            return Err(AppError::BadRequest(
+                "Select distinct catalogue entries".into(),
+            ));
         }
         if service == "DECORATION" {
             if item["kind"] == "PACKAGE" {
@@ -605,7 +661,8 @@ pub(super) async fn selection(
                 decoration_regular_items += 1;
             }
             // One package may be combined only with explicitly marked add-ons.
-            if decoration_packages > 1 || (decoration_packages > 0 && decoration_regular_items > 0) {
+            if decoration_packages > 1 || (decoration_packages > 0 && decoration_regular_items > 0)
+            {
                 return Err(AppError::BadRequest(
                     "Choose one decoration package with add-ons, or standalone services".into(),
                 ));
@@ -889,7 +946,9 @@ mod catalogue_metadata_tests {
         assert_eq!(catalogue["items"][1]["menuItems"], json!(["Welcome Drink"]));
         catalogue["items"][0]["name"] = json!("Mango Welcome Drink");
         populate_menus(&mut catalogue).unwrap();
-        assert_eq!(catalogue["items"][1]["menuItems"], json!(["Mango Welcome Drink"]));
+        assert_eq!(
+            catalogue["items"][1]["menuItems"],
+            json!(["Mango Welcome Drink"])
+        );
     }
-
 }

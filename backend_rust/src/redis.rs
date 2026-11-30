@@ -34,13 +34,19 @@ impl RedisStore {
 
     fn empty(allow_memory_fallback: bool) -> Self {
         Self {
-            client: std::sync::OnceLock::new(), allow_memory_fallback,
-            mem_kv: Mutex::new(Default::default()), mem_sets: Mutex::new(Default::default()),
-            mem_zsets: Mutex::new(Default::default()), mem_geo: Mutex::new(Default::default()),
+            client: std::sync::OnceLock::new(),
+            allow_memory_fallback,
+            mem_kv: Mutex::new(Default::default()),
+            mem_sets: Mutex::new(Default::default()),
+            mem_zsets: Mutex::new(Default::default()),
+            mem_geo: Mutex::new(Default::default()),
         }
     }
 
-    pub async fn connect(url: Option<&str>, allow_memory_fallback: bool) -> Result<std::sync::Arc<Self>> {
+    pub async fn connect(
+        url: Option<&str>,
+        allow_memory_fallback: bool,
+    ) -> Result<std::sync::Arc<Self>> {
         let store = std::sync::Arc::new(Self::empty(allow_memory_fallback));
         let Some(url) = url else { return Ok(store) };
         let client = redis::Client::open(url).context("invalid redis url")?;
@@ -50,7 +56,9 @@ impl RedisStore {
         if let Ok(Ok(connection)) = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             ConnectionManager::new_with_config(client.clone(), config.clone()),
-        ).await {
+        )
+        .await
+        {
             let _ = store.client.set(connection);
         } else {
             tracing::warn!("Redis unavailable at startup; retrying in background");
@@ -60,7 +68,9 @@ impl RedisStore {
                     if let Ok(Ok(connection)) = tokio::time::timeout(
                         std::time::Duration::from_secs(2),
                         ConnectionManager::new_with_config(client.clone(), config.clone()),
-                    ).await {
+                    )
+                    .await
+                    {
                         let _ = store.client.set(connection);
                         break;
                     }
@@ -226,10 +236,18 @@ impl RedisStore {
         }
     }
 
-    pub async fn allow_otp_attempt(&self, phone_key: &str, ip_key: Option<&str>, phone_limit: u32, ip_limit: u32) -> Result<bool> {
+    pub async fn allow_otp_attempt(
+        &self,
+        phone_key: &str,
+        ip_key: Option<&str>,
+        phone_limit: u32,
+        ip_limit: u32,
+    ) -> Result<bool> {
         let mut client = self.conn().context("Redis unavailable for OTP limits")?;
         let keys: Vec<&str> = std::iter::once(phone_key).chain(ip_key).collect();
-        let allowed: i32 = redis::cmd("EVAL").arg(r#"
+        let allowed: i32 = redis::cmd("EVAL")
+            .arg(
+                r#"
             for i, key in ipairs(KEYS) do
                 if tonumber(redis.call('GET', key) or '0') >= tonumber(ARGV[i]) then
                     return 0
@@ -239,7 +257,14 @@ impl RedisStore {
                 if redis.call('INCR', key) == 1 then redis.call('EXPIRE', key, 300) end
             end
             return 1
-        "#).arg(keys.len()).arg(keys).arg(phone_limit).arg(ip_limit).query_async(&mut client).await?;
+        "#,
+            )
+            .arg(keys.len())
+            .arg(keys)
+            .arg(phone_limit)
+            .arg(ip_limit)
+            .query_async(&mut client)
+            .await?;
         Ok(allowed == 1)
     }
 
@@ -283,7 +308,12 @@ impl RedisStore {
         self.sadd_with_ttl(key, member, None).await
     }
 
-    pub async fn sadd_with_ttl(&self, key: &str, member: &str, ttl_secs: Option<u64>) -> Result<()> {
+    pub async fn sadd_with_ttl(
+        &self,
+        key: &str,
+        member: &str,
+        ttl_secs: Option<u64>,
+    ) -> Result<()> {
         self.assert_fallback("sadd")?;
         if let Some(mut c) = self.conn() {
             let _: () = c.sadd(key, member).await?;
@@ -381,8 +411,13 @@ impl RedisStore {
 
     pub async fn add_pending_booking(&self, worker_id: &str, booking_id: &str) -> Result<()> {
         let key = format!("worker:pending:{worker_id}");
-        self.zadd(&key, chrono::Utc::now().timestamp_millis() as f64, booking_id, 120)
-            .await
+        self.zadd(
+            &key,
+            chrono::Utc::now().timestamp_millis() as f64,
+            booking_id,
+            120,
+        )
+        .await
     }
 
     pub async fn remove_pending_booking(&self, worker_id: &str, booking_id: &str) -> Result<()> {
@@ -391,7 +426,8 @@ impl RedisStore {
     }
 
     pub async fn get_pending_booking_ids(&self, worker_id: &str) -> Result<Vec<String>> {
-        self.zrange_rev(&format!("worker:pending:{worker_id}")).await
+        self.zrange_rev(&format!("worker:pending:{worker_id}"))
+            .await
     }
 
     /// Drop every pending broadcast request for a worker. Called when the worker
@@ -413,8 +449,12 @@ impl RedisStore {
         customer_id: &str,
         skill: &str,
     ) -> Result<Vec<String>> {
-        self.smembers(&format!("rejected:{}:{}", customer_id, skill.to_lowercase()))
-            .await
+        self.smembers(&format!(
+            "rejected:{}:{}",
+            customer_id,
+            skill.to_lowercase()
+        ))
+        .await
     }
 
     pub async fn mark_worker_rejected_job(
@@ -457,12 +497,7 @@ impl RedisStore {
         self.set(&key, &merged.to_string(), 24 * 60 * 60).await
     }
 
-    pub async fn update_worker_location(
-        &self,
-        user_id: &str,
-        lat: f64,
-        lng: f64,
-    ) -> Result<()> {
+    pub async fn update_worker_location(&self, user_id: &str, lat: f64, lng: f64) -> Result<()> {
         let payload = serde_json::json!({
             "lat": lat,
             "lng": lng,
@@ -524,25 +559,49 @@ impl RedisStore {
 
     pub async fn begin_worker_status_update(&self, user_id: &str) -> Result<String> {
         let token = uuid::Uuid::new_v4().to_string();
-        self.set(&format!("worker:status-token:{user_id}"), &token, 3600).await?;
+        self.set(&format!("worker:status-token:{user_id}"), &token, 3600)
+            .await?;
         Ok(token)
     }
 
-    pub async fn finish_worker_status_update(&self, user_id: &str, token: &str, status: &str) -> Result<()> {
+    pub async fn finish_worker_status_update(
+        &self,
+        user_id: &str,
+        token: &str,
+        status: &str,
+    ) -> Result<()> {
         let token_key = format!("worker:status-token:{user_id}");
         let status_key = format!("worker:status:{user_id}");
         if let Some(mut connection) = self.conn() {
-            redis::cmd("EVAL").arg(r#"
+            redis::cmd("EVAL")
+                .arg(
+                    r#"
                 if redis.call('GET', KEYS[1]) == ARGV[1] then
                     redis.call('SETEX', KEYS[2], 3600, ARGV[2])
                 end
-            "#).arg(2).arg(&token_key).arg(&status_key).arg(token).arg(status)
-                .query_async::<()>(&mut connection).await?;
+            "#,
+                )
+                .arg(2)
+                .arg(&token_key)
+                .arg(&status_key)
+                .arg(token)
+                .arg(status)
+                .query_async::<()>(&mut connection)
+                .await?;
         } else {
             self.assert_fallback("worker status update")?;
             let mut values = self.mem_kv.lock().await;
-            if values.get(&token_key).is_some_and(|(current, _)| current.as_str() == token) {
-                values.insert(status_key, (status.to_owned(), Some(std::time::Instant::now() + std::time::Duration::from_secs(3600))));
+            if values
+                .get(&token_key)
+                .is_some_and(|(current, _)| current.as_str() == token)
+            {
+                values.insert(
+                    status_key,
+                    (
+                        status.to_owned(),
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(3600)),
+                    ),
+                );
             }
         }
         Ok(())
@@ -588,12 +647,20 @@ impl RedisStore {
         for (id, value) in user_ids.iter().zip(values.into_iter()) {
             let Some(raw) = value else { continue };
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let (Some(lat), Some(lng)) = (v.get("lat").and_then(|x| x.as_f64()), v.get("lng").and_then(|x| x.as_f64())) {
-                    let timestamp = v["timestamp"].as_str()
+                if let (Some(lat), Some(lng)) = (
+                    v.get("lat").and_then(|x| x.as_f64()),
+                    v.get("lng").and_then(|x| x.as_f64()),
+                ) {
+                    let timestamp = v["timestamp"]
+                        .as_str()
                         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                        .map(|dt| dt.timestamp_millis()).or_else(|| v["timestamp"].as_i64());
-                    if lat.is_finite() && lng.is_finite()
-                        && timestamp.is_some_and(|stamp| (now - 120_000..=now + 5_000).contains(&stamp)) {
+                        .map(|dt| dt.timestamp_millis())
+                        .or_else(|| v["timestamp"].as_i64());
+                    if lat.is_finite()
+                        && lng.is_finite()
+                        && timestamp
+                            .is_some_and(|stamp| (now - 120_000..=now + 5_000).contains(&stamp))
+                    {
                         out.insert(id.clone(), (lat, lng));
                     }
                 }
@@ -696,7 +763,8 @@ impl RedisStore {
     pub async fn index_worker_skills(&self, user_id: &str, skills: &[String]) -> Result<()> {
         for skill in skills {
             let key = Self::skill_key(skill);
-            self.sadd_with_ttl(&key, user_id, Some(24 * 60 * 60)).await?;
+            self.sadd_with_ttl(&key, user_id, Some(24 * 60 * 60))
+                .await?;
         }
         Ok(())
     }

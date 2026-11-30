@@ -53,9 +53,7 @@ pub async fn current_version(db: &PgPool, domain: Domain) -> AppResult<i64> {
         .bind(domain.as_str())
         .fetch_optional(db)
         .await?;
-    Ok(row
-        .map(|r| r.get::<i64, _>("version"))
-        .unwrap_or(1))
+    Ok(row.map(|r| r.get::<i64, _>("version")).unwrap_or(1))
 }
 
 pub async fn bump_now(db: &PgPool, domain: Domain) -> AppResult<i64> {
@@ -119,9 +117,10 @@ pub async fn bump_in_tx(
 }
 
 pub async fn all_versions(db: &PgPool) -> AppResult<serde_json::Value> {
-    let rows = sqlx::query(r#"SELECT domain, version, "updatedAt" FROM cache_versions ORDER BY domain"#)
-        .fetch_all(db)
-        .await?;
+    let rows =
+        sqlx::query(r#"SELECT domain, version, "updatedAt" FROM cache_versions ORDER BY domain"#)
+            .fetch_all(db)
+            .await?;
     Ok(serde_json::json!({
         "versions": rows.iter().map(|r| serde_json::json!({
             "domain": r.get::<String,_>("domain"),

@@ -104,8 +104,10 @@ class _HallManageScreenState extends ConsumerState<HallManageScreen> {
         widget.business.id,widget.hallId,{'name':name});
       if(mounted)await _load();
     } catch(e) {
-      if(mounted)showGxSnack(context,'Rename failed: $e',
+      if(mounted) {
+        showGxSnack(context,'Rename failed: $e',
         type:GxSnackType.error);
+      }
     }
   }
 

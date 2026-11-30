@@ -7,7 +7,9 @@ use crate::workers;
 
 pub async fn handle(state: &AppState, event_type: &str, payload: &Value) -> Result<(), String> {
     match event_type {
-        "booking.gps_progress" => crate::bookings::progress::dispatch_gps_progress(state,payload).await.map_err(|e|e.to_string()),
+        "booking.gps_progress" => crate::bookings::progress::dispatch_gps_progress(state, payload)
+            .await
+            .map_err(|e| e.to_string()),
         "hiring.refund" => Ok(()),
         "payment.captured" => {
             let order_id = str_field(payload, "orderId")?;
@@ -19,31 +21,55 @@ pub async fn handle(state: &AppState, event_type: &str, payload: &Value) -> Resu
         "payment.refund_required" => crate::payments::process_refund_required(state, payload)
             .await
             .map_err(|error| error.to_string()),
-        "rental.owner_confirmation_refund" => crate::payments::queue_rental_advance_refund(state, payload)
-            .await
-            .map_err(|error| error.to_string()),
+        "rental.owner_confirmation_refund" => {
+            crate::payments::queue_rental_advance_refund(state, payload)
+                .await
+                .map_err(|error| error.to_string())
+        }
         "marketplace.notify" | "hiring.saved_offer_reminder" => {
             if event_type == "hiring.saved_offer_reminder"
                 && !crate::matching::saved_offers::reminder_is_current(state, payload)
-                    .await.map_err(|error| error.to_string())? {
+                    .await
+                    .map_err(|error| error.to_string())?
+            {
                 return Ok(());
             }
             let uid = str_field(payload, "userId")?;
             // An account without a registered device still sees the durable offer/status in the app.
-            let token: Option<String> = sqlx::query_scalar(r#"SELECT "fcmToken" FROM users WHERE id=$1"#)
-                .bind(uuid::Uuid::parse_str(&uid).map_err(|e|e.to_string())?)
-                .fetch_optional(&state.db).await.map_err(|e|e.to_string())?.flatten();
-            if token.as_deref().unwrap_or("").is_empty() { return Ok(()); }
-            let title = str_field(payload,"title")?;
-            let body = str_field(payload,"body")?;
-            let mut data = payload.get("data").and_then(Value::as_object).map(|o|o.iter()
-                .filter_map(|(k,v)|v.as_str().map(|v|(k.as_str(),v))).collect::<Vec<_>>()).unwrap_or_default();
+            let token: Option<String> =
+                sqlx::query_scalar(r#"SELECT "fcmToken" FROM users WHERE id=$1"#)
+                    .bind(uuid::Uuid::parse_str(&uid).map_err(|e| e.to_string())?)
+                    .fetch_optional(&state.db)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .flatten();
+            if token.as_deref().unwrap_or("").is_empty() {
+                return Ok(());
+            }
+            let title = str_field(payload, "title")?;
+            let body = str_field(payload, "body")?;
+            let mut data = payload
+                .get("data")
+                .and_then(Value::as_object)
+                .map(|o| {
+                    o.iter()
+                        .filter_map(|(k, v)| v.as_str().map(|v| (k.as_str(), v)))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
             if let Some(event_id) = payload.get("eventId").and_then(Value::as_str) {
                 data.push(("eventId", event_id));
             }
-            if state.fcm.send_to_user(state,&uid,&title,&body,Some(&data)).await { Ok(()) }
-            else { Err("Marketplace push delivery failed".into()) }
-        },
+            if state
+                .fcm
+                .send_to_user(state, &uid, &title, &body, Some(&data))
+                .await
+            {
+                Ok(())
+            } else {
+                Err("Marketplace push delivery failed".into())
+            }
+        }
         "booking.broadcast_created" => on_broadcast_created(state, payload).await,
         "booking.accepted" => on_accepted(state, payload).await,
         "booking.cancelled" => on_cancelled(state, payload).await,
@@ -74,7 +100,12 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
         r#"UPDATE booking_offer_recipients SET push_status='EXPIRED',push_retry_at=NULL
            WHERE booking_id=$1 AND worker_id=ANY($2) AND expires_at<=NOW()
              AND (push_status IS NULL OR push_status='RETRY')"#,
-    ).bind(booking_uuid).bind(&batch_ids).execute(&state.db).await.map_err(|e|e.to_string())?;
+    )
+    .bind(booking_uuid)
+    .bind(&batch_ids)
+    .execute(&state.db)
+    .await
+    .map_err(|e| e.to_string())?;
     let recipients = sqlx::query(
         r#"SELECT o.worker_id,o.expires_at,u."fcmToken",
                   COALESCE(o.push_retry_at<=NOW(),true) AS due
@@ -95,8 +126,10 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
         return Ok(());
     }
     use sqlx::Row;
-    let worker_ids: Vec<String> = recipients.iter()
-        .map(|row| row.get::<uuid::Uuid,_>("worker_id").to_string()).collect();
+    let worker_ids: Vec<String> = recipients
+        .iter()
+        .map(|row| row.get::<uuid::Uuid, _>("worker_id").to_string())
+        .collect();
 
     if attempt == 1 {
         cache_and_emit(
@@ -137,7 +170,9 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
     let _ = tokio::time::timeout(
         OPTIONAL_REDIS_TIMEOUT,
         futures::future::join_all(worker_ids.iter().map(|wid| {
-            state.realtime.emit_to_user(wid, "new_booking_request", &socket_payload)
+            state
+                .realtime
+                .emit_to_user(wid, "new_booking_request", &socket_payload)
         })),
     )
     .await;
@@ -181,7 +216,12 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
         .map(|v| v.to_string())
         .unwrap_or_else(|| "[]".to_string());
     let fcm_data = [
-        ("eventId", p.get("eventId").and_then(Value::as_str).unwrap_or(&booking_id)),
+        (
+            "eventId",
+            p.get("eventId")
+                .and_then(Value::as_str)
+                .unwrap_or(&booking_id),
+        ),
         ("type", "new_booking"),
         ("bookingId", booking_id.as_str()),
         ("skill", skill),
@@ -199,7 +239,12 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
     use crate::notifications::PushOutcome;
     let message = format!("{customer_name} needs {skill} help nearby · ₹{amount}/hr");
     // Owned recipient fields so push work stays `Send` for the outbox poller task.
-    let jobs: Vec<(uuid::Uuid, chrono::DateTime<chrono::Utc>, Option<String>, bool)> = recipients
+    let jobs: Vec<(
+        uuid::Uuid,
+        chrono::DateTime<chrono::Utc>,
+        Option<String>,
+        bool,
+    )> = recipients
         .iter()
         .map(|row| {
             (
@@ -283,7 +328,11 @@ async fn on_accepted(state: &AppState, p: &Value) -> Result<(), String> {
     let cancelled_customer_ids: Vec<String> = p
         .get("cancelledCustomerIds")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
     if !cancelled_customer_ids.is_empty() {
         state
@@ -301,7 +350,11 @@ async fn on_accepted(state: &AppState, p: &Value) -> Result<(), String> {
     let cancelled_booking_ids: Vec<String> = p
         .get("cancelledBookingIds")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
     for cancelled_id in &cancelled_booking_ids {
         cache_and_emit(
@@ -316,7 +369,6 @@ async fn on_accepted(state: &AppState, p: &Value) -> Result<(), String> {
         )
         .await;
     }
-
 
     if let Some(cid) = customer_id {
         let accept_payload = json!({
@@ -386,7 +438,11 @@ async fn on_cancelled(state: &AppState, p: &Value) -> Result<(), String> {
     let extras: Vec<String> = p
         .get("notifyWorkerIds")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
     let others: Vec<String> = notified
         .into_iter()
@@ -537,14 +593,14 @@ async fn cache_and_emit(state: &AppState, booking_id: &str, payload: Value) {
 }
 
 async fn get_notified_worker_ids(state: &AppState, booking_id: &str) -> Vec<String> {
-    let Ok(id) = uuid::Uuid::parse_str(booking_id) else { return vec![]; };
-    sqlx::query_scalar(
-        "SELECT worker_id::text FROM booking_offer_recipients WHERE booking_id=$1",
-    )
-    .bind(id)
-    .fetch_all(&state.db)
-    .await
-    .unwrap_or_default()
+    let Ok(id) = uuid::Uuid::parse_str(booking_id) else {
+        return vec![];
+    };
+    sqlx::query_scalar("SELECT worker_id::text FROM booking_offer_recipients WHERE booking_id=$1")
+        .bind(id)
+        .fetch_all(&state.db)
+        .await
+        .unwrap_or_default()
 }
 
 fn str_field(p: &Value, key: &str) -> Result<String, String> {

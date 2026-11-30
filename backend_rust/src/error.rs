@@ -54,17 +54,27 @@ impl AppError {
     fn status_and_error(&self) -> (StatusCode, String, serde_json::Value) {
         match self {
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, "Bad Request".into(), json!(m)),
-            AppError::Unauthorized(m) => (StatusCode::UNAUTHORIZED, "Unauthorized".into(), json!(m)),
+            AppError::Unauthorized(m) => {
+                (StatusCode::UNAUTHORIZED, "Unauthorized".into(), json!(m))
+            }
             AppError::Forbidden(m) => (StatusCode::FORBIDDEN, "Forbidden".into(), json!(m)),
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, "Not Found".into(), json!(m)),
             AppError::Conflict(m) => (StatusCode::CONFLICT, "Conflict".into(), json!(m)),
-            AppError::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, "Too Many Requests".into(), json!(m)),
-            AppError::ServiceUnavailable(m) => {
-                (StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable".into(), json!(m))
-            }
-            AppError::Internal(m) => {
-                (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error".into(), json!(m))
-            }
+            AppError::TooManyRequests(m) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too Many Requests".into(),
+                json!(m),
+            ),
+            AppError::ServiceUnavailable(m) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Service Unavailable".into(),
+                json!(m),
+            ),
+            AppError::Internal(m) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error".into(),
+                json!(m),
+            ),
             AppError::Sqlx(e) => map_sqlx_error(e),
             AppError::Anyhow(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,

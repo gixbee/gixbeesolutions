@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::common::pg::{date_json, string_list, PROFESSIONAL_SKILL_COLS};
 use crate::common::pagination::{pagination_offset, parse_pagination};
+use crate::common::pg::{date_json, string_list, PROFESSIONAL_SKILL_COLS};
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::{require_admin_page, AuthUser};
 use crate::state::AppState;
@@ -33,7 +33,9 @@ fn is_portal_admin(user: &AuthUser) -> bool {
 
 fn assert_self_or_admin(user: &AuthUser, id: &str) -> AppResult<()> {
     if user.user_id != id && !is_portal_admin(user) {
-        return Err(AppError::Forbidden("You can only view your own profile".into()));
+        return Err(AppError::Forbidden(
+            "You can only view your own profile".into(),
+        ));
     }
     Ok(())
 }
@@ -200,7 +202,9 @@ async fn update_fcm_token(
     Json(body): Json<FcmBody>,
 ) -> AppResult<Json<Value>> {
     if user.user_id != id && !is_portal_admin(&user) {
-        return Err(AppError::Forbidden("You can only update your own device token".into()));
+        return Err(AppError::Forbidden(
+            "You can only update your own device token".into(),
+        ));
     }
     let uid = Uuid::parse_str(&id)?;
     sqlx::query(r#"UPDATE users SET "fcmToken" = $1 WHERE id = $2"#)
@@ -318,7 +322,10 @@ async fn attach_talent_profiles(state: &AppState, users: &mut [Value]) -> AppRes
         return Ok(());
     }
 
-    let talent_ids: Vec<Uuid> = talents.iter().filter_map(|r| r.try_get("id").ok()).collect();
+    let talent_ids: Vec<Uuid> = talents
+        .iter()
+        .filter_map(|r| r.try_get("id").ok())
+        .collect();
     let skills = sqlx::query(&format!(
         r#"SELECT {PROFESSIONAL_SKILL_COLS} FROM professional_skills WHERE "talentProfileId" = ANY($1) ORDER BY "createdAt""#
     ))

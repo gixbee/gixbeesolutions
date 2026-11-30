@@ -7,7 +7,10 @@ use sqlx::{Postgres, Transaction};
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/quotes/{id}/milestones", get(list).post(create))
-        .route("/quotes/{id}/milestones/{milestone_id}/ack", post(acknowledge))
+        .route(
+            "/quotes/{id}/milestones/{milestone_id}/ack",
+            post(acknowledge),
+        )
 }
 
 #[derive(Debug)]
@@ -78,10 +81,7 @@ async fn locked_access(
     Ok(quote_from_row(&row, uid))
 }
 
-async fn rows(
-    tx: &mut Transaction<'_, Postgres>,
-    quote_id: Uuid,
-) -> AppResult<Vec<Value>> {
+async fn rows(tx: &mut Transaction<'_, Postgres>, quote_id: Uuid) -> AppResult<Vec<Value>> {
     Ok(sqlx::query_scalar::<_, Value>(
         r#"SELECT to_jsonb(m) || jsonb_build_object('overdue',
                    m."dueAt" IS NOT NULL AND m."dueAt" < NOW()
@@ -159,13 +159,17 @@ fn distribute_payments(
         || parts.len() > 12
         || parts.iter().map(|(_, pct, _)| i32::from(*pct)).sum::<i32>() != 100
     {
-        return Err(AppError::BadRequest("Payment percentages must total 100".into()));
+        return Err(AppError::BadRequest(
+            "Payment percentages must total 100".into(),
+        ));
     }
     let mut remaining = total;
     let mut rows = Vec::with_capacity(parts.len());
     for (idx, (label, pct, due)) in parts.iter().enumerate() {
         if !(1..=100).contains(pct) || label.trim().is_empty() || label.len() > 150 {
-            return Err(AppError::BadRequest("Check milestone payment labels".into()));
+            return Err(AppError::BadRequest(
+                "Check milestone payment labels".into(),
+            ));
         }
         let amount = if idx + 1 == parts.len() {
             remaining
@@ -195,7 +199,11 @@ fn distribute_payments(
 /// Does not cancel, refund, or release a hall hold.
 fn hall_advance_due(now: DateTime<Utc>, starts_at: DateTime<Utc>) -> DateTime<Utc> {
     let proposed = now + Duration::hours(24);
-    if proposed > starts_at { starts_at } else { proposed }
+    if proposed > starts_at {
+        starts_at
+    } else {
+        proposed
+    }
 }
 
 fn validate_manual(input: ScheduleInput, context: &QuoteContext) -> AppResult<Vec<MilestoneSeed>> {
@@ -207,7 +215,9 @@ fn validate_manual(input: ScheduleInput, context: &QuoteContext) -> AppResult<Ve
     for entry in input.milestones {
         let label = entry.label.trim();
         if label.is_empty() || label.len() > 150 || entry.details.len() > 3000 {
-            return Err(AppError::BadRequest("Check milestone labels and details".into()));
+            return Err(AppError::BadRequest(
+                "Check milestone labels and details".into(),
+            ));
         }
         let due = entry.due_at.as_deref().map(parse_time).transpose()?;
         match entry.kind.as_str() {
@@ -216,7 +226,9 @@ fn validate_manual(input: ScheduleInput, context: &QuoteContext) -> AppResult<Ve
                     AppError::BadRequest("Payment milestone requires a percentage".into())
                 })?;
                 if !(1..=100).contains(&pct) {
-                    return Err(AppError::BadRequest("Payment percentage must be 1–100".into()));
+                    return Err(AppError::BadRequest(
+                        "Payment percentage must be 1–100".into(),
+                    ));
                 }
                 payment_parts.push((label.to_string(), pct as i16, due));
             }
@@ -282,10 +294,14 @@ pub(super) async fn create(
     let mut tx = state.db.begin().await?;
     let context = locked_access(&mut tx, id, uid).await?;
     if context.customer {
-        return Err(AppError::Forbidden("Only the vendor can create a milestone schedule".into()));
+        return Err(AppError::Forbidden(
+            "Only the vendor can create a milestone schedule".into(),
+        ));
     }
     if context.status != "CONFIRMED" || context.cancelled {
-        return Err(AppError::Conflict("Confirm the quote before setting milestones".into()));
+        return Err(AppError::Conflict(
+            "Confirm the quote before setting milestones".into(),
+        ));
     }
     let existing: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM event_quote_milestones WHERE "quoteId"=$1)"#,
@@ -337,18 +353,29 @@ pub(super) async fn acknowledge(
     .await?
     .ok_or_else(|| AppError::NotFound("Milestone not found".into()))?;
 
-    let own_column = if context.customer { "customerAcknowledgedAt" } else { "vendorAcknowledgedAt" };
-    let other_column = if context.customer { "vendorAcknowledgedAt" } else { "customerAcknowledgedAt" };
+    let own_column = if context.customer {
+        "customerAcknowledgedAt"
+    } else {
+        "vendorAcknowledgedAt"
+    };
+    let other_column = if context.customer {
+        "vendorAcknowledgedAt"
+    } else {
+        "customerAcknowledgedAt"
+    };
     let already: Option<DateTime<Utc>> = milestone.get(own_column);
-    if already.is_none() && milestone.get::<String,_>("kind") == "PAYMENT" {
+    if already.is_none() && milestone.get::<String, _>("kind") == "PAYMENT" {
         return Err(AppError::Conflict(
-            "Use payment reporting and vendor reconciliation for this installment".into()));
+            "Use payment reporting and vendor reconciliation for this installment".into(),
+        ));
     }
-    if already.is_none() && milestone.get::<String,_>("kind") == "DELIVERY"
+    if already.is_none()
+        && milestone.get::<String, _>("kind") == "DELIVERY"
         && context.service == "PHOTOGRAPHY"
     {
         return Err(AppError::Conflict(
-            "Upload and approve the photography deliverable before acknowledging it".into()));
+            "Upload and approve the photography deliverable before acknowledging it".into(),
+        ));
     }
     if already.is_none() {
         // These identifiers come only from the two static branches above.
@@ -361,9 +388,9 @@ pub(super) async fn acknowledge(
                WHERE id=$1"#
         );
         sqlx::query(&statement)
-        .bind(milestone_id)
-        .execute(&mut *tx)
-        .await?;
+            .bind(milestone_id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             r#"INSERT INTO event_quote_milestone_events
                (id,"milestoneId","actorId",action)
@@ -409,23 +436,31 @@ pub(super) async fn seed_at_acceptance(
     .bind(quote_id)
     .fetch_one(&mut **tx)
     .await?;
-    if exists { return Ok(()); }
+    if exists {
+        return Ok(());
+    }
 
     let mut milestones = Vec::new();
     if service == "PHOTOGRAPHY" {
         let request: Option<Value> = plan.try_get("serviceRequest").ok().flatten();
-        let item = request.as_ref()
+        let item = request
+            .as_ref()
             .and_then(|v| v["items"].as_array())
             .and_then(|a| a.first())
             .and_then(|v| v.get("item"));
         if let Some(item) = item {
             if let Some(stages) = item["paymentSplit"].as_array() {
-                let parts = stages.iter().filter_map(|stage| {
-                    let label = stage["label"].as_str()?;
-                    let pct = stage["percent"].as_i64()?;
-                    if !(1..=100).contains(&pct) { return None; }
-                    Some((label.to_string(), pct as i16, None))
-                }).collect::<Vec<_>>();
+                let parts = stages
+                    .iter()
+                    .filter_map(|stage| {
+                        let label = stage["label"].as_str()?;
+                        let pct = stage["percent"].as_i64()?;
+                        if !(1..=100).contains(&pct) {
+                            return None;
+                        }
+                        Some((label.to_string(), pct as i16, None))
+                    })
+                    .collect::<Vec<_>>();
                 // An older catalogue may have malformed stage metadata.
                 // Never invalidate a customer acceptance due to old metadata.
                 if parts.len() == stages.len() {
@@ -459,7 +494,9 @@ pub(super) async fn seed_at_acceptance(
             let policy = &terms["payment"];
             let advance_type = policy["advanceType"].as_str().unwrap_or("fixed");
             let percent = if advance_type == "percent" {
-                policy["advancePct"].as_i64().filter(|pct| (1..=100).contains(pct))
+                policy["advancePct"]
+                    .as_i64()
+                    .filter(|pct| (1..=100).contains(pct))
             } else {
                 None
             };
@@ -495,8 +532,12 @@ mod tests {
         let rows = distribute_payments(
             Decimal::from(999),
             &[("Deposit".into(), 33, None), ("Balance".into(), 67, None)],
-        ).unwrap();
-        assert_eq!(rows.iter().map(|v| v.amount.unwrap()).sum::<Decimal>(), Decimal::from(999));
+        )
+        .unwrap();
+        assert_eq!(
+            rows.iter().map(|v| v.amount.unwrap()).sum::<Decimal>(),
+            Decimal::from(999)
+        );
     }
 
     #[test]

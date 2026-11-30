@@ -33,10 +33,7 @@ pub fn to_literal(values: &[f32]) -> String {
 }
 
 pub fn job_text(title: &str, category: &str, description: &str, skills: &[String]) -> String {
-    format!(
-        "{title}\n{category}\n{}\n{description}",
-        skills.join(", ")
-    )
+    format!("{title}\n{category}\n{}\n{description}", skills.join(", "))
 }
 
 pub fn candidate_text(roles: &[String], skills: &[String], summary: &str) -> String {

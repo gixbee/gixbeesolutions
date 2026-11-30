@@ -7,6 +7,8 @@ use axum::{
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sqlx::Row;
+use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -146,7 +148,30 @@ where
         let token = auth
             .strip_prefix("Bearer ")
             .ok_or_else(|| AppError::Unauthorized("Invalid authorization header".into()))?;
-        let claims = verify_access(&app, token)?;
+        let mut claims = verify_access(&app, token)?;
+        if claims.role.as_deref() == Some("ADMIN") && claims.sub != "env-admin" {
+            let id = Uuid::parse_str(&claims.sub)
+                .map_err(|_| AppError::Unauthorized("Invalid staff session".into()))?;
+            let staff = sqlx::query(
+                r#"SELECT username, "displayName", "staffRole"::text AS "staffRole", "allowedPages"
+                   FROM admin_staff WHERE id=$1 AND "isActive""#,
+            )
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or_else(|| AppError::Unauthorized("Staff access was removed".into()))?;
+            claims.staffRole = Some(staff.try_get("staffRole")?);
+            let pages: Option<String> = staff.try_get("allowedPages")?;
+            claims.pages = pages
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|page| !page.is_empty())
+                .map(str::to_owned)
+                .collect();
+            claims.username = Some(staff.try_get("username")?);
+            claims.displayName = staff.try_get("displayName")?;
+        }
         Ok(AuthUser::from(claims))
     }
 }
@@ -168,6 +193,14 @@ pub fn require_admin_page(user: &AuthUser, page: &str) -> AppResult<()> {
     } else {
         Err(AppError::Forbidden(format!("Missing page access: {page}")))
     }
+}
+
+pub fn require_super_admin(user: &AuthUser) -> AppResult<()> {
+    require_admin(user)?;
+    if user.staff_role.as_deref() != Some("SUPER_ADMIN") {
+        return Err(AppError::Forbidden("Super admin access required".into()));
+    }
+    Ok(())
 }
 
 pub async fn throttle_middleware(request: Request, next: Next) -> Result<Response, StatusCode> {

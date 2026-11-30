@@ -148,8 +148,10 @@ class _HallBookingReviewScreenState extends ConsumerState<HallBookingReviewScree
       Navigator.of(context).pushReplacement<void,void>(
         MaterialPageRoute(builder:(_)=>_HallRequestSentScreen(planId:id)));
     } catch(e) {
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+      if(mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content:Text(eventError(e))));
+      }
     } finally {
       if(mounted)setState(()=>_sending=false);
     }

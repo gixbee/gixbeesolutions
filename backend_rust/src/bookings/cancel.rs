@@ -85,17 +85,17 @@ pub async fn assert_participant(
 ) -> AppResult<()> {
     let bid = Uuid::parse_str(booking_id)?;
     let uid = Uuid::parse_str(user_id)?;
-    let row = sqlx::query(
-        r#"SELECT "customerId", "operatorId" FROM bookings WHERE id = $1"#,
-    )
-    .bind(bid)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
+    let row = sqlx::query(r#"SELECT "customerId", "operatorId" FROM bookings WHERE id = $1"#)
+        .bind(bid)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
     let customer_id = row.get::<Uuid, _>("customerId");
     let operator_id = row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();
     if customer_id != uid && operator_id != Some(uid) {
-        return Err(AppError::Forbidden("Not a participant of this booking".into()));
+        return Err(AppError::Forbidden(
+            "Not a participant of this booking".into(),
+        ));
     }
     Ok(())
 }
@@ -121,12 +121,11 @@ pub async fn cache_and_emit_status(
     let _ = tokio::time::timeout(OPTIONAL_REDIS_TIMEOUT, async {
         tokio::join!(
             state.redis.cache_booking_status(booking_id, &patch),
-            futures::future::join_all(
-                [customer_id, operator_id]
-                    .into_iter()
-                    .flatten()
-                    .map(|id| state.realtime.emit_to_user(id, "booking_status_update", &patch)),
-            ),
+            futures::future::join_all([customer_id, operator_id].into_iter().flatten().map(|id| {
+                state
+                    .realtime
+                    .emit_to_user(id, "booking_status_update", &patch)
+            }),),
         )
     })
     .await;
@@ -166,43 +165,55 @@ async fn compute_distance_compensation(
     service_lat: Option<rust_decimal::Decimal>,
     service_lng: Option<rust_decimal::Decimal>,
 ) -> Compensation {
-    let per_km = config_number(state, "late_cancel_compensation_per_km", COMP_PER_KM_DEFAULT).await;
-    let min_inr = config_number(state, "late_cancel_compensation_min_inr", COMP_MIN_INR_DEFAULT).await;
-    let max_inr = config_number(state, "late_cancel_compensation_max_inr", COMP_MAX_INR_DEFAULT).await;
+    let per_km = config_number(
+        state,
+        "late_cancel_compensation_per_km",
+        COMP_PER_KM_DEFAULT,
+    )
+    .await;
+    let min_inr = config_number(
+        state,
+        "late_cancel_compensation_min_inr",
+        COMP_MIN_INR_DEFAULT,
+    )
+    .await;
+    let max_inr = config_number(
+        state,
+        "late_cancel_compensation_max_inr",
+        COMP_MAX_INR_DEFAULT,
+    )
+    .await;
 
     let job_lat = service_lat.and_then(|d| d.to_f64());
     let job_lng = service_lng.and_then(|d| d.to_f64());
 
-    let worker_coords = if let Some(loc) =
-        super::live_worker_location(state, &operator_id.to_string()).await
-    {
-        Some(loc)
-    } else {
-        sqlx::query(
-            r#"SELECT "lastLat", "lastLng" FROM worker_profiles WHERE "userId" = $1"#,
-        )
-        .bind(operator_id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|r| {
-            let la = r
-                .try_get::<Option<rust_decimal::Decimal>, _>("lastLat")
+    let worker_coords =
+        if let Some(loc) = super::live_worker_location(state, &operator_id.to_string()).await {
+            Some(loc)
+        } else {
+            sqlx::query(r#"SELECT "lastLat", "lastLng" FROM worker_profiles WHERE "userId" = $1"#)
+                .bind(operator_id)
+                .fetch_optional(&state.db)
+                .await
                 .ok()
                 .flatten()
-                .and_then(|d| d.to_f64());
-            let lo = r
-                .try_get::<Option<rust_decimal::Decimal>, _>("lastLng")
-                .ok()
-                .flatten()
-                .and_then(|d| d.to_f64());
-            match (la, lo) {
-                (Some(a), Some(b)) => Some((a, b)),
-                _ => None,
-            }
-        })
-    };
+                .and_then(|r| {
+                    let la = r
+                        .try_get::<Option<rust_decimal::Decimal>, _>("lastLat")
+                        .ok()
+                        .flatten()
+                        .and_then(|d| d.to_f64());
+                    let lo = r
+                        .try_get::<Option<rust_decimal::Decimal>, _>("lastLng")
+                        .ok()
+                        .flatten()
+                        .and_then(|d| d.to_f64());
+                    match (la, lo) {
+                        (Some(a), Some(b)) => Some((a, b)),
+                        _ => None,
+                    }
+                })
+        };
 
     let distance_km = match (job_lat, job_lng, worker_coords) {
         (Some(jlat), Some(jlng), Some((wlat, wlng))) => haversine_km(wlat, wlng, jlat, jlng),
@@ -226,13 +237,12 @@ async fn apply_late_cancel_strike(
     service_lat: Option<rust_decimal::Decimal>,
     service_lng: Option<rust_decimal::Decimal>,
 ) -> AppResult<(i32, bool, Option<i32>, Option<f64>)> {
-    let strike_count: i32 = sqlx::query_scalar(
-        r#"SELECT "lateCancelStrikeCount" FROM users WHERE id = $1 FOR UPDATE"#,
-    )
-    .bind(customer_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .unwrap_or(0);
+    let strike_count: i32 =
+        sqlx::query_scalar(r#"SELECT "lateCancelStrikeCount" FROM users WHERE id = $1 FOR UPDATE"#)
+            .bind(customer_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or(0);
 
     let new_strike = strike_count + 1;
     let mut instant_help_blocked = false;
@@ -241,14 +251,9 @@ async fn apply_late_cancel_strike(
 
     if new_strike >= LATE_CANCEL_STRIKE_THRESHOLD {
         if let Some(op) = operator_id {
-            let comp = compute_distance_compensation(
-                state,
-                booking_id,
-                op,
-                service_lat,
-                service_lng,
-            )
-            .await;
+            let comp =
+                compute_distance_compensation(state, booking_id, op, service_lat, service_lng)
+                    .await;
             instant_help_blocked = true;
             compensation_amount = Some(comp.amount_inr);
             compensation_distance = Some(comp.distance_km);
@@ -331,13 +336,11 @@ pub async fn cancel_booking(
 ) -> AppResult<Value> {
     let bid = Uuid::parse_str(booking_id)?;
 
-    let initial = sqlx::query(
-        r#"SELECT status::text AS status FROM bookings WHERE id = $1"#,
-    )
-    .bind(bid)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
+    let initial = sqlx::query(r#"SELECT status::text AS status FROM bookings WHERE id = $1"#)
+        .bind(bid)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
     let initial_status = initial.get::<String, _>("status");
     if initial_status == "COMPLETED" {
         return Err(AppError::BadRequest(
@@ -401,9 +404,8 @@ pub async fn cancel_booking(
     free_due_to_no_progress =
         source == "customer" && worker_no_progress_at.is_some() && status == "ACCEPTED";
 
-    let apply_strike = source == "customer"
-        && opts.apply_late_cancel_strike
-        && !free_due_to_no_progress;
+    let apply_strike =
+        source == "customer" && opts.apply_late_cancel_strike && !free_due_to_no_progress;
 
     if source == "customer" && !opts.skip_stage_gate {
         if status == "ARRIVED" || status == "ACTIVE" || status == "IN_PROGRESS" {
@@ -432,7 +434,10 @@ pub async fn cancel_booking(
     };
 
     let customer_id = locked.get::<Uuid, _>("customerId");
-    let operator_id = locked.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();
+    let operator_id = locked
+        .try_get::<Option<Uuid>, _>("operatorId")
+        .ok()
+        .flatten();
     customer_id_str = Some(customer_id.to_string());
     operator_id_str = operator_id.map(|u| u.to_string());
 
@@ -567,13 +572,11 @@ pub async fn timeout_cancel_booking(state: &AppState, booking_id: &str) -> Resul
         return Ok(false);
     }
 
-    let row = sqlx::query(
-        r#"SELECT "customerId", "operatorId" FROM bookings WHERE id = $1"#,
-    )
-    .bind(bid)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    let row = sqlx::query(r#"SELECT "customerId", "operatorId" FROM bookings WHERE id = $1"#)
+        .bind(bid)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let customer_id = row.get::<Uuid, _>("customerId").to_string();
     let operator_id = row
@@ -778,10 +781,11 @@ pub async fn decline_cancel_request(
 
     let status = row.get::<String, _>("status");
     let customer_id = row.get::<Uuid, _>("customerId").to_string();
-    let operator_name: Option<String> = sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
-        .bind(op)
-        .fetch_optional(&state.db)
-        .await?;
+    let operator_name: Option<String> =
+        sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
+            .bind(op)
+            .fetch_optional(&state.db)
+            .await?;
 
     sqlx::query(r#"UPDATE bookings SET "cancelRequestedAt" = NULL WHERE id = $1"#)
         .bind(bid)
@@ -954,7 +958,9 @@ pub async fn mark_late_cancel_compensation_paid(
         .try_get::<Option<Uuid>, _>("unblockCompensationBookingId")
         .ok()
         .flatten();
-    let amount = row.get::<Option<i32>, _>("unblockCompensationAmountInr").unwrap_or(0);
+    let amount = row
+        .get::<Option<i32>, _>("unblockCompensationAmountInr")
+        .unwrap_or(0);
     let distance_km = row
         .try_get::<Option<rust_decimal::Decimal>, _>("unblockCompensationDistanceKm")
         .ok()

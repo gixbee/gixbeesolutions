@@ -34,7 +34,10 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/positions", post(create_position))
         .route("/admin/positions/{id}", patch(patch_position))
         .route("/admin/specializations", post(create_specialization))
-        .route("/admin/specializations/{id}", patch(patch_active_specialization))
+        .route(
+            "/admin/specializations/{id}",
+            patch(patch_active_specialization),
+        )
         .route("/admin/skills", post(create_skill))
         .route("/admin/skills/{id}", patch(patch_skill))
         .route("/admin/position-skills", post(link_skill))
@@ -105,9 +108,7 @@ async fn snapshot(
         if_none,
         || {
             let state = db_state.clone();
-            Box::pin(async move {
-                load_hiring_snapshot(&state, include_inactive).await
-            })
+            Box::pin(async move { load_hiring_snapshot(&state, include_inactive).await })
         },
     )
     .await?;
@@ -122,9 +123,11 @@ async fn snapshot(
 }
 
 async fn load_hiring_snapshot(state: &AppState, include_inactive: bool) -> AppResult<Value> {
-    let cache_version =
-        crate::cache::versions::current_version(&state.db, crate::cache::versions::Domain::HiringMaster)
-            .await?;
+    let cache_version = crate::cache::versions::current_version(
+        &state.db,
+        crate::cache::versions::Domain::HiringMaster,
+    )
+    .await?;
     let sectors = sqlx::query(
         r#"SELECT id, label, subtitle, icon, color, "sortOrder", "isActive" FROM hiring_sectors WHERE ($1::bool OR "isActive") ORDER BY "sortOrder", label"#,
     )
@@ -414,12 +417,8 @@ async fn commit_hiring_cache_tx(
     tx: sqlx::Transaction<'_, sqlx::Postgres>,
     audit: crate::master_audit::AuditEvent,
 ) -> AppResult<()> {
-    crate::master_audit::commit_with_audit(
-        tx,
-        audit,
-        crate::cache::versions::Domain::HiringMaster,
-    )
-    .await
+    crate::master_audit::commit_with_audit(tx, audit, crate::cache::versions::Domain::HiringMaster)
+        .await
 }
 
 async fn commit_location_cache_tx(
@@ -442,7 +441,12 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
     let mut sectors = 0i64;
     let mut positions = 0i64;
     let mut bundled_position_ids = std::collections::HashSet::new();
-    for (index, sector) in catalog["sectors"].as_array().into_iter().flatten().enumerate() {
+    for (index, sector) in catalog["sectors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
         sqlx::query(
             r#"INSERT INTO hiring_sectors (id, label, subtitle, icon, color, "sortOrder")
                VALUES ($1,$2,$3,$4,$5,$6)
@@ -459,7 +463,12 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         .await?;
         sectors += 1;
     }
-    for item in catalog["employmentTypes"].as_array().into_iter().flatten().enumerate() {
+    for item in catalog["employmentTypes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
         let (index, row) = item;
         sqlx::query(
             r#"INSERT INTO hiring_employment_types (code, label, "sortOrder") VALUES ($1,$2,$3)
@@ -471,7 +480,12 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         .execute(&mut *tx)
         .await?;
     }
-    for item in catalog["salaryPeriods"].as_array().into_iter().flatten().enumerate() {
+    for item in catalog["salaryPeriods"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
         let (index, row) = item;
         sqlx::query(
             r#"INSERT INTO hiring_salary_periods (code, label, "sortOrder") VALUES ($1,$2,$3)
@@ -483,7 +497,12 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         .execute(&mut *tx)
         .await?;
     }
-    for item in catalog["qualifications"].as_array().into_iter().flatten().enumerate() {
+    for item in catalog["qualifications"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
         let (index, row) = item;
         sqlx::query(
             r#"INSERT INTO hiring_qualifications (id, label, rank, professional, "sortOrder")
@@ -494,7 +513,11 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         .bind(text(row, "id"))
         .bind(text(row, "label"))
         .bind(row.get("rank").and_then(|v| v.as_i64()).map(|n| n as i32))
-        .bind(row.get("professional").and_then(|v| v.as_bool()).unwrap_or(false))
+        .bind(
+            row.get("professional")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        )
         .bind(index as i32)
         .execute(&mut *tx)
         .await?;
@@ -530,7 +553,12 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
             .execute(&mut *tx)
             .await?;
         }
-        for (index, spec) in position["specializations"].as_array().into_iter().flatten().enumerate() {
+        for (index, spec) in position["specializations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             sqlx::query(
                 r#"INSERT INTO hiring_specializations (id, "positionId", label, "sortOrder", "isActive")
                    VALUES ($1,$2,$3,$4,COALESCE($5,true))
@@ -545,7 +573,12 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
             .execute(&mut *tx)
             .await?;
         }
-        for (index, skill) in position["skills"].as_array().into_iter().flatten().enumerate() {
+        for (index, skill) in position["skills"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             let skill_id = text(skill, "id");
             let active = skill.get("isActive").and_then(Value::as_bool);
             sqlx::query(
@@ -624,11 +657,9 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         ),
     )
     .await?;
-    let cache_version = crate::cache::versions::bump_in_tx(
-        &mut tx,
-        crate::cache::versions::Domain::HiringMaster,
-    )
-    .await?;
+    let cache_version =
+        crate::cache::versions::bump_in_tx(&mut tx, crate::cache::versions::Domain::HiringMaster)
+            .await?;
     tx.commit().await?;
     Ok(Json(json!({
         "imported": true,
@@ -681,12 +712,11 @@ async fn apply_legacy_catalogue(
 
             let prefix = format!("{from}--");
             let new_prefix = format!("{to}--");
-            let old_specs = sqlx::query(
-                r#"SELECT id FROM hiring_specializations WHERE "positionId" = $1"#,
-            )
-            .bind(from)
-            .fetch_all(&mut **tx)
-            .await?;
+            let old_specs =
+                sqlx::query(r#"SELECT id FROM hiring_specializations WHERE "positionId" = $1"#)
+                    .bind(from)
+                    .fetch_all(&mut **tx)
+                    .await?;
             for row in old_specs {
                 let old_id: String = row.get("id");
                 let Some(suffix) = old_id.strip_prefix(&prefix) else {
@@ -748,7 +778,18 @@ async fn create_language(
     .bind(body.get("sortOrder").and_then(|v| v.as_i64()).unwrap_or(0) as i32)
     .execute(&mut *tx)
     .await?;
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "language", &id, "create", body.clone())).await?;
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "language",
+            &id,
+            "create",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -771,12 +812,28 @@ async fn patch_language(
     .bind(body.get("isActive").and_then(|v| v.as_bool()))
     .execute(&mut *tx)
     .await?;
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "language", &id, "update", body.clone())).await?;
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "language",
+            &id,
+            "update",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
 fn text(value: &Value, key: &str) -> String {
-    value.get(key).and_then(|v| v.as_str()).unwrap_or("").trim().to_string()
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 async fn create_sector(
@@ -788,7 +845,9 @@ async fn create_sector(
     let id = text(&body, "id");
     let label = text(&body, "label");
     if id.is_empty() || label.is_empty() {
-        return Err(AppError::BadRequest("Sector id and label are required".into()));
+        return Err(AppError::BadRequest(
+            "Sector id and label are required".into(),
+        ));
     }
     let mut tx = state.db.begin().await?;
     sqlx::query(
@@ -801,7 +860,18 @@ async fn create_sector(
     .bind(text(&body, "color"))
     .execute(&mut *tx)
     .await?;
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "sector", &id, "create", body.clone())).await?;
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "sector",
+            &id,
+            "create",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -827,8 +897,19 @@ async fn patch_sector(
     .bind(body.get("isActive").and_then(|v| v.as_bool()))
     .execute(&mut *tx)
     .await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "sector", &id, "update", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "sector",
+            &id,
+            "update",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -841,7 +922,9 @@ async fn create_position(
     let id = text(&body, "id");
     let label = text(&body, "label");
     if id.is_empty() || label.is_empty() {
-        return Err(AppError::BadRequest("Position id and label are required".into()));
+        return Err(AppError::BadRequest(
+            "Position id and label are required".into(),
+        ));
     }
     let mut tx = state.db.begin().await?;
     sqlx::query(
@@ -851,9 +934,21 @@ async fn create_position(
     .bind(&id)
     .bind(&label)
     .bind(text(&body, "subtitle"))
-    .bind(body.get("fieldPattern").and_then(|v| v.as_str()).unwrap_or("typeChips"))
-    .bind(body.get("typeLabel").and_then(|v| v.as_str()).unwrap_or("Type"))
-    .bind(body.get("shared").and_then(|v| v.as_bool()).unwrap_or(false))
+    .bind(
+        body.get("fieldPattern")
+            .and_then(|v| v.as_str())
+            .unwrap_or("typeChips"),
+    )
+    .bind(
+        body.get("typeLabel")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Type"),
+    )
+    .bind(
+        body.get("shared")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    )
     .execute(&mut *tx)
     .await?;
     if let Some(sector_id) = body.get("sectorId").and_then(|v| v.as_str()) {
@@ -865,8 +960,19 @@ async fn create_position(
         .execute(&mut *tx)
         .await?;
     }
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "position", &id, "create", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "position",
+            &id,
+            "create",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -892,8 +998,19 @@ async fn patch_position(
     .bind(body.get("isActive").and_then(|v| v.as_bool()))
     .execute(&mut *tx)
     .await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "position", &id, "update", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "position",
+            &id,
+            "update",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -916,8 +1033,19 @@ async fn create_specialization(
     .bind(text(&body, "label"))
     .execute(&mut *tx)
     .await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "specialization", &id, "create", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "specialization",
+            &id,
+            "create",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -934,8 +1062,19 @@ async fn patch_active_specialization(
         .bind(body.get("label").and_then(|v| v.as_str()))
         .bind(body.get("isActive").and_then(|v| v.as_bool()))
         .execute(&mut *tx).await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "specialization", &id, "update", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "specialization",
+            &id,
+            "update",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -952,8 +1091,19 @@ async fn create_skill(
     let mut tx = state.db.begin().await?;
     sqlx::query(r#"INSERT INTO hiring_skills (id, label) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label"#)
         .bind(&id).bind(text(&body, "label")).execute(&mut *tx).await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "skill", &id, "create", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "skill",
+            &id,
+            "create",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -970,8 +1120,19 @@ async fn patch_skill(
         .bind(body.get("label").and_then(|v| v.as_str()))
         .bind(body.get("isActive").and_then(|v| v.as_bool()))
         .execute(&mut *tx).await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "skill", &id, "update", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "skill",
+            &id,
+            "update",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -988,12 +1149,27 @@ async fn link_skill(
     )
     .bind(text(&body, "positionId"))
     .bind(text(&body, "skillId"))
-    .bind(body.get("tier").and_then(|v| v.as_str()).unwrap_or("suggested"))
+    .bind(
+        body.get("tier")
+            .and_then(|v| v.as_str())
+            .unwrap_or("suggested"),
+    )
     .execute(&mut *tx)
     .await?;
-    
+
     let position_id = text(&body, "positionId");
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "position_skill", &position_id, "link", body.clone())).await?;
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "position_skill",
+            &position_id,
+            "link",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"linked": true})))
 }
 
@@ -1014,11 +1190,26 @@ async fn create_qualification(
     .bind(&id)
     .bind(text(&body, "label"))
     .bind(body.get("rank").and_then(|v| v.as_i64()).map(|n| n as i32))
-    .bind(body.get("professional").and_then(|v| v.as_bool()).unwrap_or(false))
+    .bind(
+        body.get("professional")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    )
     .execute(&mut *tx)
     .await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "qualification", &id, "create", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "qualification",
+            &id,
+            "create",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -1035,8 +1226,19 @@ async fn patch_qualification(
         .bind(body.get("label").and_then(|v| v.as_str()))
         .bind(body.get("isActive").and_then(|v| v.as_bool()))
         .execute(&mut *tx).await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "qualification", &id, "update", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "qualification",
+            &id,
+            "update",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -1053,8 +1255,19 @@ async fn patch_employment(
         .bind(body.get("label").and_then(|v| v.as_str()))
         .bind(body.get("isActive").and_then(|v| v.as_bool()))
         .execute(&mut *tx).await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "employment_type", &code, "update", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "employment_type",
+            &code,
+            "update",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"code": code})))
 }
 
@@ -1073,8 +1286,19 @@ async fn create_alias(
     .bind(text(&body, "alias"))
     .fetch_one(&mut *tx)
     .await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "alias", &id.to_string(), "create", body.clone())).await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "alias",
+            &id.to_string(),
+            "create",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -1089,9 +1313,21 @@ async fn patch_alias(
     sqlx::query(r#"UPDATE hiring_aliases SET "isActive"=COALESCE($2,"isActive") WHERE id=$1"#)
         .bind(uuid::Uuid::parse_str(&id)?)
         .bind(body.get("isActive").and_then(|v| v.as_bool()))
-        .execute(&mut *tx).await?;
-    
-    commit_hiring_cache_tx(tx, hiring_audit(&user, "hiring_catalogue", "alias", &id, "update", body.clone())).await?;
+        .execute(&mut *tx)
+        .await?;
+
+    commit_hiring_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "hiring_catalogue",
+            "alias",
+            &id,
+            "update",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -1189,9 +1425,11 @@ async fn geography_snapshot(
 }
 
 async fn load_geography_bulk(state: &AppState) -> AppResult<Value> {
-    let version =
-        crate::cache::versions::current_version(&state.db, crate::cache::versions::Domain::LocationMaster)
-            .await?;
+    let version = crate::cache::versions::current_version(
+        &state.db,
+        crate::cache::versions::Domain::LocationMaster,
+    )
+    .await?;
     let rows = sqlx::query(
         r#"SELECT id, kind, name, "stateId", "stateName", "districtId", "districtName"
            FROM hiring_locations
@@ -1244,7 +1482,10 @@ async fn search_locations(
         return Err(AppError::BadRequest("Search query is too long".into()));
     }
     let state_filter = q.sector_id.as_deref().unwrap_or("");
-    let district_filter = q.include_inactive.map(|v| if v { "1" } else { "0" }).unwrap_or("0");
+    let district_filter = q
+        .include_inactive
+        .map(|v| if v { "1" } else { "0" })
+        .unwrap_or("0");
     let norm = crate::cache::normalize_search_query(&term);
     let suffix = format!("loc:{state_filter}:{district_filter}:{norm}:{limit}:{offset}");
     let if_none = headers
@@ -1369,7 +1610,9 @@ async fn create_location(
     crate::middleware::auth::require_admin_page(&user, "master-entries")?;
     let id = text(&body, "id");
     if id.is_empty() || text(&body, "name").is_empty() {
-        return Err(AppError::BadRequest("Location id and name are required".into()));
+        return Err(AppError::BadRequest(
+            "Location id and name are required".into(),
+        ));
     }
     let mut tx = state.db.begin().await?;
     sqlx::query(
@@ -1390,8 +1633,19 @@ async fn create_location(
     .bind(text(&body, "sourceKey"))
     .execute(&mut *tx)
     .await?;
-    
-    commit_location_cache_tx(tx, hiring_audit(&user, "location_master", "location", &id, "create", body.clone())).await?;
+
+    commit_location_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "location_master",
+            "location",
+            &id,
+            "create",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -1411,8 +1665,19 @@ async fn patch_location(
     .bind(body.get("isActive").and_then(|v| v.as_bool()))
     .execute(&mut *tx)
     .await?;
-    
-    commit_location_cache_tx(tx, hiring_audit(&user, "location_master", "location", &id, "update", body.clone())).await?;
+
+    commit_location_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "location_master",
+            "location",
+            &id,
+            "update",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"id": id})))
 }
 
@@ -1431,7 +1696,18 @@ async fn create_location_alias(
     .bind(text(&body, "alias"))
     .execute(&mut *tx)
     .await?;
-    
-    commit_location_cache_tx(tx, hiring_audit(&user, "location_master", "location_alias", &id, "create", body.clone())).await?;
+
+    commit_location_cache_tx(
+        tx,
+        hiring_audit(
+            &user,
+            "location_master",
+            "location_alias",
+            &id,
+            "create",
+            body.clone(),
+        ),
+    )
+    .await?;
     Ok(Json(json!({"locationId": id})))
 }

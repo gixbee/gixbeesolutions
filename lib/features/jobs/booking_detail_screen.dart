@@ -532,7 +532,7 @@ class BookingDetailScreen extends ConsumerWidget {
                 context,
                 MaterialPageRoute(
                   builder: (_) => ChatThreadScreen(
-                    otherUserId: counterpartId!,
+                    otherUserId: counterpartId,
                     otherUserName: counterpartName,
                     bookingId: booking['id']?.toString(),
                   ),

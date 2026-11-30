@@ -84,11 +84,8 @@ import { AdminOpsService, AdminBusiness } from '../../core/services/admin-ops.se
                 <td style="max-width: 180px">{{ b.location || '—' }}</td>
                 <td>
                   @if (b.documentUrl) {
-                    @if (isPdf(b.documentUrl)) {
-                      <a [href]="'/api' + b.documentUrl" target="_blank" rel="noopener">View PDF</a>
-                    } @else {
-                      <img class="gx-doc-thumb" [src]="'/api' + b.documentUrl" (click)="previewUrl = '/api' + b.documentUrl" alt="document">
-                    }
+                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                      (click)="downloadDocument(b)">Download document</button>
                   } @else {
                     <span class="text-muted">None</span>
                   }
@@ -137,14 +134,8 @@ import { AdminOpsService, AdminBusiness } from '../../core/services/admin-ops.se
       </div>
     </div>
 
-    @if (previewUrl) {
-      <div class="modal fade show" style="display:block; background: rgba(15,23,42,.6)" (click)="previewUrl = null">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
-          <div class="modal-content">
-            <img [src]="previewUrl" style="width:100%; border-radius: 14px" alt="document preview">
-          </div>
-        </div>
-      </div>
+    @if (documentError) {
+      <p class="text-danger" role="alert">{{ documentError }}</p>
     }
   `
 })
@@ -153,7 +144,7 @@ export class BusinessesComponent implements OnInit {
 
   businesses: AdminBusiness[] = [];
   filter = 'PENDING';
-  previewUrl: string | null = null;
+  documentError = '';
   needsId: string | null = null;
   needsNote = '';
 
@@ -197,7 +188,21 @@ export class BusinessesComponent implements OnInit {
     return value == null ? '' : String(value);
   }
 
-  isPdf(url: string): boolean {
-    return url.toLowerCase().split('?')[0].endsWith('.pdf');
+  downloadDocument(business: AdminBusiness): void {
+    this.documentError = '';
+    this.ops.businessVerificationDocument(business.id).subscribe({
+      next: (file) => {
+        const url = URL.createObjectURL(file);
+        const link = document.createElement('a');
+        const extensions: Record<string, string> = {
+          'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
+        };
+        link.href = url;
+        link.download = `verification-${business.id}.${extensions[file.type] ?? 'bin'}`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      },
+      error: () => this.documentError = 'The verification document could not be downloaded.',
+    });
   }
 }

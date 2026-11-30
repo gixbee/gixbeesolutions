@@ -406,9 +406,12 @@ class _PhotographyCustomerDetailScreenState
 
   List<Widget> _tabContent() {
     final item=widget.item;
-    if(_tab=='Reviews') return [
+    if(_tab=='Reviews') {
+      return [
       const Text('Customer reviews have not been published for this listing.')];
-    if(_tab=='Overview') return [
+    }
+    if(_tab=='Overview') {
+      return [
       Text(item['description']?.toString().trim().isNotEmpty==true
         ? item['description'].toString()
         : 'Review this package’s details before submitting an enquiry.'),
@@ -423,7 +426,9 @@ class _PhotographyCustomerDetailScreenState
         PhotographyCustomerCatalogue.priceOf(item)??0)}',
         style:const TextStyle(fontWeight:FontWeight.w800,color:_photoNavy)),
     ];
-    if(_tab=='Inclusions') return [
+    }
+    if(_tab=='Inclusions') {
+      return [
       ..._section('Included photography & video',item['inclusions']),
       ..._mapSection('Deliverable quantities & formats',
         item['deliverableDetails']),
@@ -431,7 +436,9 @@ class _PhotographyCustomerDetailScreenState
       if((item['includes']?.toString()??'').isNotEmpty)
         Text(item['includes'].toString()),
     ];
-    if(_tab=='Coverage') return [
+    }
+    if(_tab=='Coverage') {
+      return [
       ..._section('Functions',item['functions']),
       ..._section('Ceremony types',item['ceremonies']),
       ..._mapSection('Function coverage',item['functionCoverage']),
@@ -443,7 +450,9 @@ class _PhotographyCustomerDetailScreenState
           Padding(padding:const EdgeInsets.only(bottom:8),
             child:Text('${_heading(key)}: ${item[key]}')),
     ];
-    if(_tab=='Extras') return [
+    }
+    if(_tab=='Extras') {
+      return [
       const Text('Optional services (not included in the base price)',
         style:TextStyle(color:_photoNavy,fontWeight:FontWeight.w800)),
       ..._section('Available extras',item['extras'],
@@ -451,6 +460,7 @@ class _PhotographyCustomerDetailScreenState
       if((item['extrasNotes']?.toString()??'').isNotEmpty)
         Text(item['extrasNotes'].toString()),
     ];
+    }
     return [
       for(final key in const ['policy','customerRequirements','delivery'])
         if((item[key]?.toString()??'').trim().isNotEmpty)
@@ -519,8 +529,10 @@ class _PhotographyCustomerDetailScreenState
   }
 
   String _detail(Object? value) {
-    if(value is Map)return value.entries.map((e)=>
+    if(value is Map) {
+      return value.entries.map((e)=>
       '${_heading(e.key.toString())}: ${e.value}').join(' · ');
+    }
     if(value is List)return value.map(_detail).join(' · ');
     return value?.toString()??'';
   }

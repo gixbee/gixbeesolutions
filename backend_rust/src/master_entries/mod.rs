@@ -330,12 +330,23 @@ async fn create(
 ) -> AppResult<Json<Value>> {
     require_admin_page(&user, "master-entries")?;
     let id = Uuid::new_v4();
-    let label = body.get("label").and_then(|v| v.as_str()).unwrap_or("").trim();
-    let value = body.get("value").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let label = body
+        .get("label")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let value = body
+        .get("value")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
     if label.is_empty() {
         return Err(AppError::BadRequest("Label is required".into()));
     }
-    let entry_type = body.get("type").and_then(|v| v.as_str()).unwrap_or("CONFIGURATION");
+    let entry_type = body
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("CONFIGURATION");
     let icon = body.get("icon").and_then(|v| v.as_str());
     let category = body.get("category").and_then(|v| v.as_str());
     let city_id = body
@@ -343,7 +354,10 @@ async fn create(
         .and_then(|v| v.as_str())
         .map(Uuid::parse_str)
         .transpose()?;
-    let is_active = body.get("isActive").and_then(|v| v.as_bool()).unwrap_or(true);
+    let is_active = body
+        .get("isActive")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
     let mut tx = state.db.begin().await?;
     sqlx::query(
         r#"INSERT INTO master_entries (id, type, label, value, icon, category, "cityId", "isActive") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
@@ -446,10 +460,12 @@ async fn remove(
     .ok_or_else(|| AppError::NotFound("Entry not found".into()))?;
     let before = entry_json(&before_row);
     let mut tx = state.db.begin().await?;
-    sqlx::query(r#"UPDATE master_entries SET "isActive" = false, "updatedAt" = NOW() WHERE id = $1"#)
-        .bind(uid)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        r#"UPDATE master_entries SET "isActive" = false, "updatedAt" = NOW() WHERE id = $1"#,
+    )
+    .bind(uid)
+    .execute(&mut *tx)
+    .await?;
     crate::master_audit::commit_with_audit(
         tx,
         crate::master_audit::AuditEvent {

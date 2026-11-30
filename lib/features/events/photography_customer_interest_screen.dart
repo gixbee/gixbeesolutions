@@ -131,8 +131,10 @@ class _PhotographyCustomerInterestScreenState
         _stage=2;
       });
     } catch(error){
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+      if(mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content:Text(eventError(error))));
+      }
     } finally {
       if(mounted)setState(()=>_sending=false);
     }
@@ -150,8 +152,11 @@ class _PhotographyCustomerInterestScreenState
         child:Row(children:[
           Expanded(child:OutlinedButton(
             onPressed:_sending?null:()=>setState(() {
-              if(_stage==1)_stage=0;
-              else Navigator.pop(context);
+              if(_stage==1) {
+                _stage=0;
+              } else {
+                Navigator.pop(context);
+              }
             }),
             child:Text(_stage==1?'Edit Requirements':'Back'),
           )),
@@ -188,7 +193,11 @@ class _PhotographyCustomerInterestScreenState
             FilterChip(label:Text(name),
               selected:_functions.contains(name),
               onSelected:(value)=>setState(() {
-                if(value)_functions.add(name);else _functions.remove(name);
+                if(value) {
+                  _functions.add(name);
+                } else {
+                  _functions.remove(name);
+                }
               })),
         ]),
       ],
@@ -212,8 +221,11 @@ class _PhotographyCustomerInterestScreenState
                 ((widget.item['extraPrices'] as Map)[name] as num).toInt())}; '
                 'final quote may vary.') : null,
             onChanged:(v)=>setState(() {
-              if(v==true)_selectedExtras.add(name);
-              else _selectedExtras.remove(name);
+              if(v==true) {
+                _selectedExtras.add(name);
+              } else {
+                _selectedExtras.remove(name);
+              }
             }),
           ),
       ],

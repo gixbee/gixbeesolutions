@@ -1,8 +1,8 @@
 //! Hall owner APIs: venue, halls, packages, calendar, operators, media.
 pub mod audit;
 pub mod availability;
-mod policy;
 mod customer;
+mod policy;
 mod saved;
 pub(crate) use customer::requested_slot;
 
@@ -22,9 +22,7 @@ use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
 use self::audit::{bump_hall_caches, write_audit};
-use self::availability::{
-    acquire_hall_scope_locks, availability_check, Interval,
-};
+use self::availability::{acquire_hall_scope_locks, availability_check, Interval};
 use self::policy::{enforce_booking_window, validate_deduction_basis, validate_policy_rules};
 
 pub fn public_routes() -> Router<AppState> {
@@ -47,22 +45,13 @@ pub fn routes() -> Router<AppState> {
             "/{business_id}/halls/{hall_id}/package",
             put(put_package).get(get_package),
         )
-        .route(
-            "/{business_id}/halls/{hall_id}/calendar",
-            get(get_calendar),
-        )
-        .route(
-            "/{business_id}/halls/{hall_id}/blocks",
-            post(create_block),
-        )
+        .route("/{business_id}/halls/{hall_id}/calendar", get(get_calendar))
+        .route("/{business_id}/halls/{hall_id}/blocks", post(create_block))
         .route(
             "/{business_id}/blocks/{block_id}/release",
             post(release_block),
         )
-        .route(
-            "/{business_id}/blocks",
-            post(create_venue_block),
-        )
+        .route("/{business_id}/blocks", post(create_venue_block))
         .route(
             "/{business_id}/halls/{hall_id}/operators",
             get(list_operators).post(add_operator),
@@ -102,7 +91,8 @@ async fn require_hall_business(
     .fetch_optional(db)
     .await?
     .ok_or_else(|| AppError::NotFound("Business not found".into()))?;
-    if row.get::<String, _>("t") != "SERVICE" || row.get::<Option<String>, _>("st").as_deref() != Some("HALL")
+    if row.get::<String, _>("t") != "SERVICE"
+        || row.get::<Option<String>, _>("st").as_deref() != Some("HALL")
     {
         return Err(AppError::BadRequest(
             "Hall APIs require a SERVICE business with serviceType HALL".into(),
@@ -311,7 +301,9 @@ async fn create_hall(
         return Err(AppError::BadRequest("Hall name is required".into()));
     }
     if !["indoor", "outdoor"].contains(&body.space_type.as_str()) {
-        return Err(AppError::BadRequest("spaceType must be indoor or outdoor".into()));
+        return Err(AppError::BadRequest(
+            "spaceType must be indoor or outdoor".into(),
+        ));
     }
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, None).await?;
@@ -420,7 +412,9 @@ async fn patch_hall(
     require_perm(&state.db, business_id, Some(hall_id), uid, Perm::Owner).await?;
     if let Some(ref st) = body.space_type {
         if !["indoor", "outdoor"].contains(&st.as_str()) {
-            return Err(AppError::BadRequest("spaceType must be indoor or outdoor".into()));
+            return Err(AppError::BadRequest(
+                "spaceType must be indoor or outdoor".into(),
+            ));
         }
     }
     let mut tx = state.db.begin().await?;
@@ -549,11 +543,14 @@ async fn put_package(
         .unwrap();
     validate_package(&pkg)?;
     for offer in pkg["slotOffers"].as_array_mut().unwrap() {
-        if offer["enabled"] == false || offer["offerAc"] != true { continue; }
+        if offer["enabled"] == false || offer["offerAc"] != true {
+            continue;
+        }
         let duration = validate_clock(offer.get("hallTo"), "hallTo")?
             - validate_clock(offer.get("hallFrom"), "hallFrom")?;
         if offer["acUsage"].as_str().unwrap_or("full") == "full"
-            || (offer["acHours"].as_f64().unwrap_or(0.0) * 60.0 - duration as f64).abs() < 0.000001 {
+            || (offer["acHours"].as_f64().unwrap_or(0.0) * 60.0 - duration as f64).abs() < 0.000001
+        {
             offer["acUsage"] = json!("full");
             offer["acHours"] = json!(duration as f64 / 60.0);
         }
@@ -632,9 +629,9 @@ fn optional_whole_number(value: Option<&Value>, field: &str, min: i64, max: i64)
 }
 
 fn whole_number(value: Option<&Value>, field: &str, min: i64, max: i64) -> AppResult<i64> {
-    let n = value.and_then(|v| v.as_i64()).ok_or_else(|| {
-        AppError::BadRequest(format!("{field} must be a whole number"))
-    })?;
+    let n = value
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| AppError::BadRequest(format!("{field} must be a whole number")))?;
     if !(min..=max).contains(&n) {
         return Err(AppError::BadRequest(format!(
             "{field} must be between {min} and {max}"
@@ -677,31 +674,48 @@ fn validate_parking(value: &Value) -> AppResult<()> {
 
 fn validate_ac_options(offer: &Value, from: u32, to: u32) -> AppResult<()> {
     let bad = |message: &str| AppError::BadRequest(message.into());
-    for field in ["offerAc", "offerNoAc", "discountAcEnabled", "discountNoAcEnabled"] {
+    for field in [
+        "offerAc",
+        "offerNoAc",
+        "discountAcEnabled",
+        "discountNoAcEnabled",
+    ] {
         if offer.get(field).is_some_and(|value| !value.is_boolean()) {
             return Err(bad("Pricing switches must be boolean"));
         }
     }
     if offer["offerAc"] != true {
-        if offer["offerNoAc"] == false { return Err(bad("Select a pricing option")); }
+        if offer["offerNoAc"] == false {
+            return Err(bad("Select a pricing option"));
+        }
         return Ok(());
     }
     let window = (to - from) as f64;
     let hours = match offer["acUsage"].as_str().unwrap_or("full") {
         "full" => window / 60.0,
-        "partial" => offer["acHours"].as_f64().ok_or_else(|| bad("AC hours required"))?,
+        "partial" => offer["acHours"]
+            .as_f64()
+            .ok_or_else(|| bad("AC hours required"))?,
         _ => return Err(bad("AC usage must be full or partial")),
     };
     if !hours.is_finite() || hours <= 0.0 || hours * 60.0 > window {
-        return Err(bad("AC hours must be positive and within the booking window"));
+        return Err(bad(
+            "AC hours must be positive and within the booking window",
+        ));
     }
     match offer["acTiming"].as_str().unwrap_or("flexible") {
         "flexible" => (),
         "fixed" => {
             let start = validate_clock(offer.get("acFrom"), "acFrom")?;
             let end = validate_clock(offer.get("acTo"), "acTo")?;
-            if start < from || end > to || end <= start || ((end - start) as f64 - hours * 60.0).abs() > 0.000001 {
-                return Err(bad("Fixed AC schedule must fit the booking window and match included hours"));
+            if start < from
+                || end > to
+                || end <= start
+                || ((end - start) as f64 - hours * 60.0).abs() > 0.000001
+            {
+                return Err(bad(
+                    "Fixed AC schedule must fit the booking window and match included hours",
+                ));
             }
         }
         _ => return Err(bad("AC timing must be flexible or fixed")),
@@ -734,7 +748,9 @@ mod ac_options_tests {
     fn legacy_ac_and_without_ac_are_supported() {
         assert!(validate_ac_options(&json!({"offerAc":true}), 600, 900).is_ok());
         assert!(validate_ac_options(&json!({"offerNoAc":true,"offerAc":false}), 600, 900).is_ok());
-        assert!(validate_ac_options(&json!({"offerNoAc":false,"offerAc":false}), 600, 900).is_err());
+        assert!(
+            validate_ac_options(&json!({"offerNoAc":false,"offerAc":false}), 600, 900).is_err()
+        );
     }
 }
 
@@ -787,14 +803,21 @@ fn validate_package(pkg: &Value) -> AppResult<()> {
                 "slotOffers[{i}] end time must be after its start time"
             )));
         }
-        let offer_ac = offer.get("offerAc").and_then(|v| v.as_bool()).unwrap_or(false);
+        let offer_ac = offer
+            .get("offerAc")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         validate_ac_options(offer, from, to)?;
         if offer_ac && !has_ac {
             return Err(AppError::BadRequest(
                 "AC pricing requires the AC facility".into(),
             ));
         }
-        if offer.get("offerNoAc").and_then(|v| v.as_bool()).unwrap_or(true) {
+        if offer
+            .get("offerNoAc")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+        {
             whole_number(
                 offer.get("priceNoAc"),
                 &format!("slotOffers[{i}].priceNoAc"),
@@ -814,12 +837,21 @@ fn validate_package(pkg: &Value) -> AppResult<()> {
             optional_whole_number(offer.get(field), field, 0, 99)?;
         }
     }
-    let payment = pkg.get("payment").ok_or_else(|| {
-        AppError::BadRequest("package.payment is required".into())
-    })?;
-    match payment.get("advanceType").and_then(|v| v.as_str()).unwrap_or("fixed") {
+    let payment = pkg
+        .get("payment")
+        .ok_or_else(|| AppError::BadRequest("package.payment is required".into()))?;
+    match payment
+        .get("advanceType")
+        .and_then(|v| v.as_str())
+        .unwrap_or("fixed")
+    {
         "fixed" => {
-            whole_number(payment.get("advanceFixed"), "payment.advanceFixed", 0, 100_000_000)?;
+            whole_number(
+                payment.get("advanceFixed"),
+                "payment.advanceFixed",
+                0,
+                100_000_000,
+            )?;
             optional_whole_number(payment.get("advancePct"), "payment.advancePct", 0, 100)?;
         }
         "percent" => {
@@ -841,13 +873,11 @@ fn validate_package(pkg: &Value) -> AppResult<()> {
     whole_number(pkg.get("bookWindowMonths"), "bookWindowMonths", 1, 36)?;
     whole_number(pkg.get("minNoticeDays"), "minNoticeDays", 0, 365)?;
     validate_policy_rules(
-        pkg.get("cancelRules")
-            .unwrap_or(&Value::Array(vec![])),
+        pkg.get("cancelRules").unwrap_or(&Value::Array(vec![])),
         "cancelRules",
     )?;
     validate_policy_rules(
-        pkg.get("rescheduleRules")
-            .unwrap_or(&Value::Array(vec![])),
+        pkg.get("rescheduleRules").unwrap_or(&Value::Array(vec![])),
         "rescheduleRules",
     )?;
     validate_deduction_basis(pkg.get("deductionBasis"))?;
@@ -893,19 +923,25 @@ async fn get_calendar(
     Query(q): Query<CalQuery>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    require_perm(&state.db, business_id, Some(hall_id), uid, Perm::HallCalendar).await?;
+    require_perm(
+        &state.db,
+        business_id,
+        Some(hall_id),
+        uid,
+        Perm::HallCalendar,
+    )
+    .await?;
     let from = parse_ts(&q.from)?;
     let to = parse_ts(&q.to)?;
     if to <= from {
         return Err(AppError::BadRequest("to must be after from".into()));
     }
-    let tz: String = sqlx::query_scalar(
-        r#"SELECT timezone FROM business_hall_venue WHERE "businessId" = $1"#,
-    )
-    .bind(business_id)
-    .fetch_optional(&state.db)
-    .await?
-    .unwrap_or_else(|| "Asia/Kolkata".into());
+    let tz: String =
+        sqlx::query_scalar(r#"SELECT timezone FROM business_hall_venue WHERE "businessId" = $1"#)
+            .bind(business_id)
+            .fetch_optional(&state.db)
+            .await?
+            .unwrap_or_else(|| "Asia/Kolkata".into());
 
     let blocks = sqlx::query(
         r#"SELECT to_jsonb(b) AS data FROM hall_calendar_blocks b
@@ -1011,12 +1047,7 @@ async fn create_block_inner(
         Some(h) => Some(vec![h]),
         None => None,
     };
-    acquire_hall_scope_locks(
-        &mut *tx,
-        business_id,
-        lock_ids.as_deref(),
-    )
-    .await?;
+    acquire_hall_scope_locks(&mut *tx, business_id, lock_ids.as_deref()).await?;
     availability_check(&mut *tx, business_id, hall_id, interval, None).await?;
     let id = Uuid::new_v4();
     sqlx::query(
@@ -1065,7 +1096,10 @@ async fn release_block(
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Block not found".into()))?;
-    if block.get::<Option<DateTime<Utc>>, _>("releasedAt").is_some() {
+    if block
+        .get::<Option<DateTime<Utc>>, _>("releasedAt")
+        .is_some()
+    {
         return Err(AppError::Conflict("Block already released".into()));
     }
     let hall_id: Option<Uuid> = block.get("hallId");
@@ -1330,8 +1364,12 @@ async fn discover_halls(
     _user: AuthUser,
     Query(q): Query<DiscoverQuery>,
 ) -> AppResult<Json<Vec<Value>>> {
-    let rows = sqlx::query(
-        r#"SELECT jsonb_build_object(
+    const PAGE_SIZE: usize = 100;
+    let mut offset = 0i64;
+    let mut results = Vec::new();
+    loop {
+        let rows = sqlx::query(
+            r#"SELECT jsonb_build_object(
              'hallId', h.id,
              'hallName', h.name,
              'spaceType', h."spaceType",
@@ -1362,58 +1400,66 @@ async fn discover_halls(
            ORDER BY COALESCE((SELECT MAX(CASE g.tier WHEN 'PRO' THEN 2 ELSE 1 END)
                     FROM platform_plan_grants g WHERE g.user_id=b."ownerId"
                       AND g.family='SERVICE' AND g.valid_until>NOW()),0) DESC,
-                    b.name, h."hallNumber"
-           LIMIT 100"#,
-    )
-    .bind(q.city_id)
-    .bind(q.day)
-    .fetch_all(&state.db)
-    .await?;
-    let Some(day) = q.day else {
-        return Ok(Json(rows.iter().map(|r| r.get("data")).collect()));
-    };
+                    b.name, h."hallNumber", h.id
+           LIMIT $3 OFFSET $4"#,
+        )
+        .bind(q.city_id)
+        .bind(q.day)
+        .bind(PAGE_SIZE as i64)
+        .bind(offset)
+        .fetch_all(&state.db)
+        .await?;
+        let Some(day) = q.day else {
+            return Ok(Json(rows.iter().map(|r| r.get("data")).collect()));
+        };
 
-    let mut slots = Vec::new();
-    let mut offers = Vec::new();
-    let mut halls = Vec::<Value>::with_capacity(rows.len());
-    for row in rows {
-        let hall_id = row.get("hall_id");
-        let business_id = row.get("business_id");
-        let package: Value = row.get("package");
-        for offer in package["slotOffers"].as_array().into_iter().flatten() {
-            let Some(interval) = customer::slot_interval(offer, day) else {
-                continue;
-            };
-            match customer::check_slot_window(&package, interval) {
-                Ok(()) => {
-                    slots.push((business_id, hall_id, interval));
-                    offers.push((halls.len(), offer.clone()));
+        let page_len = rows.len();
+        let mut slots = Vec::new();
+        let mut offers = Vec::new();
+        let mut halls = Vec::<Value>::with_capacity(rows.len());
+        for row in rows {
+            let hall_id = row.get("hall_id");
+            let business_id = row.get("business_id");
+            let package: Value = row.get("package");
+            for offer in package["slotOffers"].as_array().into_iter().flatten() {
+                let Some(interval) = customer::slot_interval(offer, day) else {
+                    continue;
+                };
+                match customer::check_slot_window(&package, interval) {
+                    Ok(()) => {
+                        slots.push((business_id, hall_id, interval));
+                        offers.push((halls.len(), offer.clone()));
+                    }
+                    Err(AppError::Conflict(_) | AppError::BadRequest(_)) => continue,
+                    Err(error) => return Err(error),
                 }
-                Err(AppError::Conflict(_) | AppError::BadRequest(_)) => continue,
-                Err(error) => return Err(error),
+            }
+            let mut hall: Value = row.get("data");
+            hall["slotOffers"] = json!([]);
+            halls.push(hall);
+        }
+
+        if !slots.is_empty() {
+            let mut conn = state.db.acquire().await?;
+            let conflicts = availability::hall_conflicts(&mut conn, &slots, None).await?;
+            for ((hall_index, offer), conflict) in offers.into_iter().zip(conflicts) {
+                if conflict == 0 {
+                    halls[hall_index]["slotOffers"]
+                        .as_array_mut()
+                        .expect("discovery slot offers are initialized as an array")
+                        .push(offer);
+                }
             }
         }
-        let mut hall: Value = row.get("data");
-        hall["slotOffers"] = json!([]);
-        halls.push(hall);
-    }
-    if slots.is_empty() {
-        return Ok(Json(Vec::new()));
-    }
-    let mut conn = state.db.acquire().await?;
-    let conflicts = availability::hall_conflicts(&mut conn, &slots, None).await?;
-    for ((hall_index, offer), conflict) in offers.into_iter().zip(conflicts) {
-        if conflict == 0 {
-            halls[hall_index]["slotOffers"]
-                .as_array_mut()
-                .expect("discovery slot offers are initialized as an array")
-                .push(offer);
+        halls.retain(|hall| {
+            hall["slotOffers"]
+                .as_array()
+                .is_some_and(|offers| !offers.is_empty())
+        });
+        results.extend(halls.into_iter().take(PAGE_SIZE - results.len()));
+        if page_len < PAGE_SIZE || results.len() == PAGE_SIZE {
+            return Ok(Json(results));
         }
+        offset += page_len as i64;
     }
-    halls.retain(|hall| {
-        hall["slotOffers"]
-            .as_array()
-            .is_some_and(|offers| !offers.is_empty())
-    });
-    Ok(Json(halls))
 }

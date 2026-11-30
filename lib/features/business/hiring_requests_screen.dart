@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -203,6 +204,18 @@ class HiringRequestDetailScreen extends ConsumerStatefulWidget {
 
 class _HiringRequestDetailScreenState
     extends ConsumerState<HiringRequestDetailScreen> {
+  Future<void> _saveResume(String id, String filename) async {
+    try {
+      final bytes = await ref.read(matchingRepositoryProvider).downloadResume(id);
+      if (!mounted) return;
+      await FilePicker.platform.saveFile(
+        fileName: filename.split(RegExp(r'[/\\]')).last,
+        bytes: bytes,
+      );
+    } catch (_) {
+      if (mounted) showGxSnack(context, 'The résumé could not be downloaded.');
+    }
+  }
   Map<String, dynamic>? _detail;
   bool _loading = true;
 
@@ -361,6 +374,7 @@ class _HiringRequestDetailScreenState
                           jobClosed: d['jobStatus'] == 'CLOSED' ||
                               d['filled'] == true,
                           onDecision: _setDecision,
+                          onDownloadResume: _saveResume,
                           onInvite: (id) async {
                             await ref
                                 .read(matchingRepositoryProvider)
@@ -388,6 +402,7 @@ class _HiringRequestDetailScreenState
 }
 
 class _CandidateCard extends StatelessWidget {
+  final Future<void> Function(String interestId, String filename) onDownloadResume;
   final Map<String, dynamic> candidate;
   final bool jobClosed;
   final Future<void> Function(String interestId, String decision) onDecision;
@@ -399,6 +414,7 @@ class _CandidateCard extends StatelessWidget {
     required this.candidate,
     required this.jobClosed,
     required this.onDecision,
+    required this.onDownloadResume,
     required this.onInvite,
     required this.onRequestContact,
     required this.onView,
@@ -406,6 +422,7 @@ class _CandidateCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final resumeName = candidate['resumeName'] as String?;
     final decision = candidate['decision']?.toString() ?? 'PENDING';
     final response = candidate['response']?.toString() ?? 'PENDING';
     final interestId = candidate['interestId']?.toString() ?? '';
@@ -520,6 +537,12 @@ class _CandidateCard extends StatelessWidget {
                       : context.gxMutedInk,
                 ),
               ),
+              if (resumeName != null)
+                TextButton.icon(
+                  onPressed: () => onDownloadResume(interestId, resumeName),
+                  icon: const Icon(Icons.download_outlined),
+                  label: const Text('Download résumé'),
+                ),
               if (response == 'PENDING' && !jobClosed) ...[
                 const SizedBox(height: 12),
                 GxButton(

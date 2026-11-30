@@ -28,12 +28,15 @@ pub fn routes() -> Router<AppState> {
 
 async fn get_balance(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let balance = sqlx::query_scalar::<_, i32>(r#"SELECT balance FROM job_credits WHERE "userId" = $1"#)
-        .bind(uid)
-        .fetch_optional(&state.db)
-        .await?
-        .unwrap_or(0);
-    Ok(Json(json!({ "balance": balance, "creditsPerAccept": get_credits_per_accept(&state).await })))
+    let balance =
+        sqlx::query_scalar::<_, i32>(r#"SELECT balance FROM job_credits WHERE "userId" = $1"#)
+            .bind(uid)
+            .fetch_optional(&state.db)
+            .await?
+            .unwrap_or(0);
+    Ok(Json(
+        json!({ "balance": balance, "creditsPerAccept": get_credits_per_accept(&state).await }),
+    ))
 }
 
 async fn get_booking_usage(
@@ -53,7 +56,9 @@ async fn get_booking_usage(
     .bind(bid.to_string())
     .fetch_one(&state.db)
     .await?;
-    Ok(Json(json!({ "creditsUsed": row.get::<i64, _>("used"), "creditsRefunded": row.get::<i64, _>("refunded") })))
+    Ok(Json(
+        json!({ "creditsUsed": row.get::<i64, _>("used"), "creditsRefunded": row.get::<i64, _>("refunded") }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -68,8 +73,16 @@ async fn get_transactions(
     Query(q): Query<PageQuery>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let page = q.page.and_then(|s| s.parse::<i64>().ok()).unwrap_or(1).clamp(1, 100000);
-    let limit = q.limit.and_then(|s| s.parse::<i64>().ok()).unwrap_or(50).clamp(1, 100);
+    let page = q
+        .page
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(1)
+        .clamp(1, 100000);
+    let limit = q
+        .limit
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(50)
+        .clamp(1, 100);
     let rows = sqlx::query(
         r#"SELECT c.id, c.delta, c.reason::text AS reason, c."bookingId"::text AS "bookingId",
           to_jsonb(c."createdAt") AS "createdAt", b.skill AS "bookingSkill"
@@ -111,6 +124,14 @@ async fn verify_payment(
     user: AuthUser,
     Json(body): Json<VerifyBody>,
 ) -> AppResult<Json<Value>> {
-    Ok(Json(purchases::verify(&state, &user.user_id, &body.razorpay_order_id,
-        &body.razorpay_payment_id, &body.razorpay_signature).await?))
+    Ok(Json(
+        purchases::verify(
+            &state,
+            &user.user_id,
+            &body.razorpay_order_id,
+            &body.razorpay_payment_id,
+            &body.razorpay_signature,
+        )
+        .await?,
+    ))
 }

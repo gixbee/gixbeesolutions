@@ -167,12 +167,10 @@ mod tests {
         let pkg = json!({"minNoticeDays": 3, "bookWindowMonths": 6});
         assert!(enforce_booking_window(&pkg, now + chrono::Duration::days(1), now).is_err());
         assert!(enforce_booking_window(&pkg, now + chrono::Duration::days(10), now).is_ok());
-        assert!(enforce_booking_window(
-            &pkg,
-            now.checked_add_months(Months::new(7)).unwrap(),
-            now
-        )
-        .is_err());
+        assert!(
+            enforce_booking_window(&pkg, now.checked_add_months(Months::new(7)).unwrap(), now)
+                .is_err()
+        );
     }
 
     #[test]

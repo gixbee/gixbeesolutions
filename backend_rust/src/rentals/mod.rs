@@ -5,21 +5,21 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
+use chrono::NaiveDate;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
-use chrono::NaiveDate;
 
 use crate::common::pg::{RENTAL_ITEM_COLS, RENTAL_RESERVATION_COLS};
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
+mod booking;
+mod fulfillment;
 mod listing;
 mod policy;
-mod fulfillment;
-mod booking;
 pub(crate) use booking::expire_owner_requests;
 
 pub fn routes() -> Router<AppState> {
@@ -29,8 +29,14 @@ pub fn routes() -> Router<AppState> {
         .route("/my-items", get(my_items))
         .route("/reservations/my", get(my_reservations))
         .route("/reservations/owner", get(owner_reservations))
-        .route("/reservations/{res_id}/ack/{action}", patch(fulfillment::acknowledge))
-        .route("/reservations/{res_id}/advance-order", post(booking::advance_order))
+        .route(
+            "/reservations/{res_id}/ack/{action}",
+            patch(fulfillment::acknowledge),
+        )
+        .route(
+            "/reservations/{res_id}/advance-order",
+            post(booking::advance_order),
+        )
         .route("/reservations/{res_id}/otp", post(booking::verify_otp))
         .route("/reservations/{res_id}/settle", post(booking::settle))
         .route("/reservations/{res_id}/confirm", patch(confirm_reservation))
@@ -109,10 +115,7 @@ async fn list_items(
     ))
 }
 
-async fn load_list_items_uncached(
-    state: &AppState,
-    q: &CatalogQuery,
-) -> AppResult<Vec<Value>> {
+async fn load_list_items_uncached(state: &AppState, q: &CatalogQuery) -> AppResult<Vec<Value>> {
     let coords = match (&q.lat, &q.lng) {
         (None, None) => None,
         (Some(lat), Some(lng)) => {
@@ -133,17 +136,27 @@ async fn load_list_items_uncached(
         }
         _ => return Err(AppError::BadRequest("lat and lng are required".into())),
     };
-    let city_id = match q.city_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let city_id = match q
+        .city_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         None => None,
-        Some(raw) => Some(
-            Uuid::parse_str(raw).map_err(|_| AppError::BadRequest("Invalid city".into()))?,
-        ),
+        Some(raw) => {
+            Some(Uuid::parse_str(raw).map_err(|_| AppError::BadRequest("Invalid city".into()))?)
+        }
     };
-    let store_id = match q.business_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let store_id = match q
+        .business_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         None => None,
-        Some(raw) => Some(
-            Uuid::parse_str(raw).map_err(|_| AppError::BadRequest("Invalid store".into()))?,
-        ),
+        Some(raw) => {
+            Some(Uuid::parse_str(raw).map_err(|_| AppError::BadRequest("Invalid store".into()))?)
+        }
     };
 
     if let Some(store_id) = store_id {
@@ -202,7 +215,10 @@ async fn load_list_items_uncached(
             (Some(a), Some(b)) => Some((a, b)),
             _ => None,
         };
-        let item_city = row.try_get::<Option<Uuid>, _>("businessCityId").ok().flatten();
+        let item_city = row
+            .try_get::<Option<Uuid>, _>("businessCityId")
+            .ok()
+            .flatten();
         if has_gps {
             if !listing::is_nearby(lat, lng, city_id, pin, item_city, radius) {
                 continue;
@@ -272,11 +288,16 @@ async fn list_stores(
         }
         _ => return Err(AppError::BadRequest("lat and lng are required".into())),
     };
-    let city_id = match q.city_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let city_id = match q
+        .city_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         None => None,
-        Some(raw) => Some(
-            Uuid::parse_str(raw).map_err(|_| AppError::BadRequest("Invalid city".into()))?,
-        ),
+        Some(raw) => {
+            Some(Uuid::parse_str(raw).map_err(|_| AppError::BadRequest("Invalid city".into()))?)
+        }
     };
     if coords.is_none() && city_id.is_none() {
         return Ok(Json(vec![]));
@@ -316,7 +337,7 @@ async fn list_stores(
              )
            )
            ORDER BY b."createdAt" DESC
-           LIMIT 200"#
+           LIMIT 200"#,
     )
     .bind(city_id)
     .bind(if has_gps { Some(lat) } else { None::<f64> })
@@ -360,7 +381,10 @@ async fn list_stores(
             }
         }
         scored.push((
-            value.get("distanceKm").and_then(|v| v.as_f64()).unwrap_or(f64::MAX),
+            value
+                .get("distanceKm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(f64::MAX),
             value,
         ));
     }
@@ -369,10 +393,16 @@ async fn list_stores(
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all="camelCase")]
-struct BusinessFilter { business_id:Option<Uuid> }
+#[serde(rename_all = "camelCase")]
+struct BusinessFilter {
+    business_id: Option<Uuid>,
+}
 
-async fn my_items(State(state): State<AppState>, user: AuthUser,Query(filter):Query<BusinessFilter>) -> AppResult<Json<Vec<Value>>> {
+async fn my_items(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(filter): Query<BusinessFilter>,
+) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
         r#"SELECT {RENTAL_ITEM_COLS} FROM rental_items WHERE "ownerId" = $1 AND ($2::uuid IS NULL OR "businessId"=$2) ORDER BY "createdAt" DESC LIMIT 100"#
@@ -425,8 +455,12 @@ async fn get_item(State(state): State<AppState>, Path(id): Path<String>) -> AppR
                  ) a
                ),'[]'::jsonb))
                FROM businesses b WHERE b.id=$1 AND b.type='RENTAL' AND b.status='VERIFIED'"#,
-        ).bind(business).bind(rid).bind(row.get::<String, _>("category"))
-            .fetch_optional(&state.db).await?;
+        )
+        .bind(business)
+        .bind(rid)
+        .bind(row.get::<String, _>("category"))
+        .fetch_optional(&state.db)
+        .await?;
         if let Some(vendor) = vendor {
             item["vendorName"] = vendor["name"].clone();
             item["vendorPhone"] = vendor["phone"].clone();
@@ -458,15 +492,24 @@ async fn create_item(
     let id = Uuid::new_v4();
     let input = listing::Listing::parse(&body)?;
     let basic = crate::master_admin::plan_value(&state.db, "rental_basic_limit").await?;
-    let mut tx=state.db.begin().await?;
-    validate_business(&mut tx,input.business_id,uid).await?;
-    let business = input.business_id.ok_or_else(|| AppError::BadRequest("Select your verified rental business".into()))?;
+    let mut tx = state.db.begin().await?;
+    validate_business(&mut tx, input.business_id, uid).await?;
+    let business = input
+        .business_id
+        .ok_or_else(|| AppError::BadRequest("Select your verified rental business".into()))?;
     crate::plans::lock_account(&mut tx, uid).await?;
-    let limit = crate::plans::capacity(&mut tx, uid, "RENTAL").await?.unwrap_or(basic);
-    let count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM rental_items WHERE "businessId"=$1"#)
-        .bind(business).fetch_one(&mut *tx).await?;
+    let limit = crate::plans::capacity(&mut tx, uid, "RENTAL")
+        .await?
+        .unwrap_or(basic);
+    let count: i64 =
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM rental_items WHERE "businessId"=$1"#)
+            .bind(business)
+            .fetch_one(&mut *tx)
+            .await?;
     crate::plans::check_limit(count, limit)?;
-    if input.pickup_address.trim().is_empty() {return Err(AppError::BadRequest("Provide the pickup address".into()));}
+    if input.pickup_address.trim().is_empty() {
+        return Err(AppError::BadRequest("Provide the pickup address".into()));
+    }
     let pin = listing::parse_pin(input.pickup_lat, input.pickup_lng)?;
     let (pickup_lat, pickup_lng) = resolve_pickup_pin(&mut tx, input.business_id, pin).await?;
     sqlx::query(
@@ -496,11 +539,8 @@ async fn create_item(
     .execute(&mut *tx)
     .await?;
     fill_business_city_from_pin(&mut tx, input.business_id, pickup_lat, pickup_lng).await?;
-    crate::cache::versions::bump_in_tx(
-        &mut tx,
-        crate::cache::versions::Domain::PublicListings,
-    )
-    .await?;
+    crate::cache::versions::bump_in_tx(&mut tx, crate::cache::versions::Domain::PublicListings)
+        .await?;
     tx.commit().await?;
     get_item(State(state), Path(id.to_string())).await
 }
@@ -523,7 +563,15 @@ async fn update_item(
     .await?
     .ok_or_else(|| AppError::NotFound("Item not found".into()))?;
     let mut merged = item_json(&row);
-    for key in ["hourlyRate", "dailyRate", "deliveryFee", "depositPerUnit", "advanceAmount", "advancePercent", "lateFeePerHour"] {
+    for key in [
+        "hourlyRate",
+        "dailyRate",
+        "deliveryFee",
+        "depositPerUnit",
+        "advanceAmount",
+        "advancePercent",
+        "lateFeePerHour",
+    ] {
         if let Some(number) = merged[key].as_str().and_then(|s| s.parse::<f64>().ok()) {
             merged[key] = json!(number);
         }
@@ -547,17 +595,23 @@ async fn update_item(
             _ => resolve_pickup_pin(&mut tx, input.business_id, None).await?,
         }
     };
-    if input.business_id!=row.get::<Option<Uuid>,_>("businessId") {
-        if row.get::<Option<Uuid>,_>("businessId").is_some() || input.business_id.is_none() {
-            return Err(AppError::BadRequest("A listed item's business cannot be reassigned".into()));
+    if input.business_id != row.get::<Option<Uuid>, _>("businessId") {
+        if row.get::<Option<Uuid>, _>("businessId").is_some() || input.business_id.is_none() {
+            return Err(AppError::BadRequest(
+                "A listed item's business cannot be reassigned".into(),
+            ));
         }
-        validate_business(&mut tx,input.business_id,uid).await?;
+        validate_business(&mut tx, input.business_id, uid).await?;
     }
-    if input.quantity<row.get::<i32,_>("quantity") {
+    if input.quantity < row.get::<i32, _>("quantity") {
         let booked:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM rental_reservations WHERE "itemId"=$1 AND status::text IN ('TEMP_HOLD','PAYMENT_PENDING','PENDING','PENDING_OWNER_CONFIRMATION','CONFIRMED','ACTIVE','RETURN_PENDING') AND (status::text NOT IN ('TEMP_HOLD','PAYMENT_PENDING') OR "holdExpiresAt" IS NULL OR "holdExpiresAt" > NOW())
           AND (status NOT IN ('PENDING','PENDING_OWNER_CONFIRMATION') OR "ownerConfirmationDueAt" IS NULL OR "ownerConfirmationDueAt">NOW()))"#)
             .bind(item_id).fetch_one(&mut *tx).await?;
-        if booked {return Err(AppError::Conflict("Resolve confirmed and active rentals before reducing inventory".into()));}
+        if booked {
+            return Err(AppError::Conflict(
+                "Resolve confirmed and active rentals before reducing inventory".into(),
+            ));
+        }
     }
     sqlx::query(
         r#"UPDATE rental_items SET name=$1,description=$2,"imageUrl"=$3,"imageUrls"=$4,"hourlyRate"=$5,
@@ -587,11 +641,8 @@ async fn update_item(
     .execute(&mut *tx)
     .await?;
     fill_business_city_from_pin(&mut tx, input.business_id, pickup_lat, pickup_lng).await?;
-    crate::cache::versions::bump_in_tx(
-        &mut tx,
-        crate::cache::versions::Domain::PublicListings,
-    )
-    .await?;
+    crate::cache::versions::bump_in_tx(&mut tx, crate::cache::versions::Domain::PublicListings)
+        .await?;
     tx.commit().await?;
     get_item(State(state), Path(id)).await
 }
@@ -600,15 +651,19 @@ async fn update_item(
 struct ReserveBody {
     startTime: String,
     endTime: String,
-    #[serde(default="one")]
-    quantity:i32,
-    #[serde(default="pickup")]
-    fulfillment:String,
+    #[serde(default = "one")]
+    quantity: i32,
+    #[serde(default = "pickup")]
+    fulfillment: String,
     #[serde(default)]
-    deliveryAddress:String,
+    deliveryAddress: String,
 }
-fn one()->i32 {1}
-fn pickup()->String {"PICKUP".into()}
+fn one() -> i32 {
+    1
+}
+fn pickup() -> String {
+    "PICKUP".into()
+}
 
 async fn create_reservation(
     State(state): State<AppState>,
@@ -631,7 +686,7 @@ async fn create_reservation(
     .ok_or_else(|| AppError::NotFound("Item not found".into()))?;
 
     let owner_id = item.get::<Uuid, _>("ownerId");
-    validate_business(&mut tx,item.get("businessId"),owner_id).await?;
+    validate_business(&mut tx, item.get("businessId"), owner_id).await?;
     if owner_id == uid {
         return Err(AppError::BadRequest(
             "You cannot reserve your own item.".into(),
@@ -670,28 +725,61 @@ async fn create_reservation(
         .try_get::<Option<rust_decimal::Decimal>, _>("dailyRate")
         .ok()
         .flatten();
-    if body.quantity<1 || body.quantity>item.get::<i32,_>("quantity") || !["PICKUP","DELIVERY"].contains(&body.fulfillment.as_str()) {
-        return Err(AppError::BadRequest("Select an available quantity and pickup or delivery".into()));
+    if body.quantity < 1
+        || body.quantity > item.get::<i32, _>("quantity")
+        || !["PICKUP", "DELIVERY"].contains(&body.fulfillment.as_str())
+    {
+        return Err(AppError::BadRequest(
+            "Select an available quantity and pickup or delivery".into(),
+        ));
     }
-    if body.fulfillment=="DELIVERY" && (!item.get::<bool,_>("deliveryAvailable") || body.deliveryAddress.trim().is_empty() || body.deliveryAddress.len()>2000) {
-        return Err(AppError::BadRequest("Delivery requires an address and an item offering delivery".into()));
+    if body.fulfillment == "DELIVERY"
+        && (!item.get::<bool, _>("deliveryAvailable")
+            || body.deliveryAddress.trim().is_empty()
+            || body.deliveryAddress.len() > 2000)
+    {
+        return Err(AppError::BadRequest(
+            "Delivery requires an address and an item offering delivery".into(),
+        ));
     }
     let unit = policy::price(start, end, hourly, daily, item.get("minHoursToRent"))?;
-    let rent=unit*rust_decimal::Decimal::from(body.quantity);
-    let deposit=item.get::<rust_decimal::Decimal,_>("depositPerUnit")*rust_decimal::Decimal::from(body.quantity);
-    let delivery=if body.fulfillment=="DELIVERY" {item.get::<rust_decimal::Decimal,_>("deliveryFee")} else {rust_decimal::Decimal::ZERO};
-    let total=rent+deposit+delivery;
-    if total>rust_decimal::Decimal::from(99_999_999) {return Err(AppError::BadRequest("Rental total is outside the supported range".into()));}
-    let address=if body.fulfillment=="DELIVERY" {body.deliveryAddress.trim().to_string()} else {item.get::<String,_>("pickupAddress")};
+    let rent = unit * rust_decimal::Decimal::from(body.quantity);
+    let deposit = item.get::<rust_decimal::Decimal, _>("depositPerUnit")
+        * rust_decimal::Decimal::from(body.quantity);
+    let delivery = if body.fulfillment == "DELIVERY" {
+        item.get::<rust_decimal::Decimal, _>("deliveryFee")
+    } else {
+        rust_decimal::Decimal::ZERO
+    };
+    let total = rent + deposit + delivery;
+    if total > rust_decimal::Decimal::from(99_999_999) {
+        return Err(AppError::BadRequest(
+            "Rental total is outside the supported range".into(),
+        ));
+    }
+    let address = if body.fulfillment == "DELIVERY" {
+        body.deliveryAddress.trim().to_string()
+    } else {
+        item.get::<String, _>("pickupAddress")
+    };
     let cancel_policy = item
         .try_get::<String, _>("cancellationPolicy")
         .unwrap_or_else(|_| "FLEXIBLE".into());
-    let breakdown=json!({"unitRental":unit,"rent":rent,"delivery":delivery,"deposit":deposit,"total":total,
+    let breakdown = json!({"unitRental":unit,"rent":rent,"delivery":delivery,"deposit":deposit,"total":total,
         "itemName":item.get::<String,_>("name"),"depositTerms":policy::deposit_terms(&cancel_policy),
         "cancellationPolicy":cancel_policy,
         "lateFeePerHour":item.try_get::<rust_decimal::Decimal,_>("lateFeePerHour").unwrap_or_default()});
     booking::expire_holds(&mut tx).await?;
-    ensure_available(&mut tx, item_id, start.naive_utc(), end.naive_utc(),body.quantity,item.get("quantity"), None).await?;
+    ensure_available(
+        &mut tx,
+        item_id,
+        start.naive_utc(),
+        end.naive_utc(),
+        body.quantity,
+        item.get("quantity"),
+        None,
+    )
+    .await?;
 
     let listed = item
         .try_get::<rust_decimal::Decimal, _>("advanceAmount")
@@ -755,7 +843,10 @@ async fn create_reservation(
     .bind(res_id)
     .fetch_one(&state.db)
     .await?;
-    Ok(Json(reservation_json_view(&row, Some(ReservationView::Renter))))
+    Ok(Json(reservation_json_view(
+        &row,
+        Some(ReservationView::Renter),
+    )))
 }
 
 async fn my_reservations(
@@ -774,13 +865,17 @@ async fn my_reservations(
     .bind(uid)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows.iter().map(|r| reservation_json_view(r, Some(ReservationView::Renter))).collect()))
+    Ok(Json(
+        rows.iter()
+            .map(|r| reservation_json_view(r, Some(ReservationView::Renter)))
+            .collect(),
+    ))
 }
 
 async fn owner_reservations(
     State(state): State<AppState>,
     user: AuthUser,
-    Query(filter):Query<BusinessFilter>,
+    Query(filter): Query<BusinessFilter>,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
@@ -799,7 +894,11 @@ async fn owner_reservations(
     .bind(filter.business_id)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows.iter().map(|r| reservation_json_view(r, Some(ReservationView::Owner))).collect()))
+    Ok(Json(
+        rows.iter()
+            .map(|r| reservation_json_view(r, Some(ReservationView::Owner)))
+            .collect(),
+    ))
 }
 async fn confirm_reservation(
     State(state): State<AppState>,
@@ -822,7 +921,7 @@ async fn start_reservation(
     user: AuthUser,
     Path(res_id): Path<String>,
 ) -> AppResult<Json<Value>> {
-    fulfillment::change(&state,&user,&res_id,"handover").await
+    fulfillment::change(&state, &user, &res_id, "handover").await
 }
 
 async fn complete_reservation(
@@ -830,7 +929,7 @@ async fn complete_reservation(
     user: AuthUser,
     Path(res_id): Path<String>,
 ) -> AppResult<Json<Value>> {
-    fulfillment::change(&state,&user,&res_id,"return").await
+    fulfillment::change(&state, &user, &res_id, "return").await
 }
 
 async fn cancel_reservation(
@@ -870,33 +969,47 @@ async fn update_reservation_status(
     let prior_status: String = reservation.get("status");
     let owner = item.get::<Uuid, _>("ownerId") == uid;
     let renter = reservation.get::<Uuid, _>("renterId") == uid;
-    if owner && status == "REJECTED" && prior_status == "REJECTED"
+    if owner
+        && status == "REJECTED"
+        && prior_status == "REJECTED"
         && reservation.get::<Value, _>("priceBreakdown")["cancellationReason"] == "OWNER_REJECTED"
     {
         tx.commit().await?;
-        return Ok(Json(reservation_json_view(&reservation, Some(ReservationView::Owner))));
+        return Ok(Json(reservation_json_view(
+            &reservation,
+            Some(ReservationView::Owner),
+        )));
     }
-    if renter && status == "CANCELLED" && prior_status == "CANCELLED"
-        && reservation.get::<Value, _>("priceBreakdown").get("cancellationRefund").is_some()
+    if renter
+        && status == "CANCELLED"
+        && prior_status == "CANCELLED"
+        && reservation
+            .get::<Value, _>("priceBreakdown")
+            .get("cancellationRefund")
+            .is_some()
     {
         tx.commit().await?;
-        return Ok(Json(reservation_json_view(&reservation, Some(ReservationView::Renter))));
+        return Ok(Json(reservation_json_view(
+            &reservation,
+            Some(ReservationView::Renter),
+        )));
     }
-    policy::transition(
-        &prior_status,
-        status,
-        owner,
-        renter,
-    )?;
-    if matches!(prior_status.as_str(), "PENDING" | "PENDING_OWNER_CONFIRMATION")
-        && reservation.get::<Option<chrono::DateTime<chrono::Utc>>, _>("ownerConfirmationDueAt")
-            .is_some_and(|due| due <= chrono::Utc::now()) {
-        return Err(AppError::Conflict("The owner's response window has ended".into()));
+    policy::transition(&prior_status, status, owner, renter)?;
+    if matches!(
+        prior_status.as_str(),
+        "PENDING" | "PENDING_OWNER_CONFIRMATION"
+    ) && reservation
+        .get::<Option<chrono::DateTime<chrono::Utc>>, _>("ownerConfirmationDueAt")
+        .is_some_and(|due| due <= chrono::Utc::now())
+    {
+        return Err(AppError::Conflict(
+            "The owner's response window has ended".into(),
+        ));
     }
-    let refund_on_rejection = status == "REJECTED"
-        && reservation.get::<String, _>("paymentStatus") == "ADVANCE_PAID";
+    let refund_on_rejection =
+        status == "REJECTED" && reservation.get::<String, _>("paymentStatus") == "ADVANCE_PAID";
     if status == "CONFIRMED" {
-        validate_business(&mut tx,item.get("businessId"),item.get("ownerId")).await?;
+        validate_business(&mut tx, item.get("businessId"), item.get("ownerId")).await?;
         if !item.get::<bool, _>("isAvailable") {
             return Err(AppError::Conflict(
                 "This item is no longer available".into(),
@@ -907,11 +1020,28 @@ async fn update_reservation_status(
         if end <= chrono::Utc::now().naive_utc() {
             return Err(AppError::Conflict("This reservation has expired".into()));
         }
-        ensure_available(&mut tx, item.get("id"), start, end,reservation.get("quantity"),item.get("quantity"), Some(rid)).await?;
+        ensure_available(
+            &mut tx,
+            item.get("id"),
+            start,
+            end,
+            reservation.get("quantity"),
+            item.get("quantity"),
+            Some(rid),
+        )
+        .await?;
     }
-    if status=="CANCELLED" && (reservation.get::<Option<chrono::DateTime<chrono::Utc>>,_>("ownerHandedOverAt").is_some()
-        || reservation.get::<Option<chrono::DateTime<chrono::Utc>>,_>("renterCollectedAt").is_some()) {
-        return Err(AppError::Conflict("Handover has begun. Record the return to close this rental".into()));
+    if status == "CANCELLED"
+        && (reservation
+            .get::<Option<chrono::DateTime<chrono::Utc>>, _>("ownerHandedOverAt")
+            .is_some()
+            || reservation
+                .get::<Option<chrono::DateTime<chrono::Utc>>, _>("renterCollectedAt")
+                .is_some())
+    {
+        return Err(AppError::Conflict(
+            "Handover has begun. Record the return to close this rental".into(),
+        ));
     }
     if status == "CONFIRMED" {
         let changed = sqlx::query(
@@ -930,7 +1060,9 @@ async fn update_reservation_status(
         .execute(&mut *tx)
         .await?;
         if changed.rows_affected() == 0 {
-            return Err(AppError::Conflict("The owner's response window has ended".into()));
+            return Err(AppError::Conflict(
+                "The owner's response window has ended".into(),
+            ));
         }
     } else if status == "REJECTED" {
         let changed = sqlx::query(
@@ -943,14 +1075,18 @@ async fn update_reservation_status(
                  AND ("ownerConfirmationDueAt" IS NULL OR "ownerConfirmationDueAt">clock_timestamp())"#,
         ).bind(rid).bind(refund_on_rejection).execute(&mut *tx).await?;
         if changed.rows_affected() == 0 {
-            return Err(AppError::Conflict("The owner's response window has ended".into()));
+            return Err(AppError::Conflict(
+                "The owner's response window has ended".into(),
+            ));
         }
         if refund_on_rejection {
             booking::enqueue_advance_refund(&mut tx, rid).await?;
         }
     } else if status == "CANCELLED" {
         let mut breakdown = reservation.get::<Value, _>("priceBreakdown");
-        let policy = breakdown["cancellationPolicy"].as_str().map(str::to_owned)
+        let policy = breakdown["cancellationPolicy"]
+            .as_str()
+            .map(str::to_owned)
             .or_else(|| item.try_get::<String, _>("cancellationPolicy").ok())
             .unwrap_or_else(|| "FLEXIBLE".into());
         let start = reservation
@@ -959,13 +1095,8 @@ async fn update_reservation_status(
         let advance = reservation
             .try_get::<rust_decimal::Decimal, _>("advanceAmount")
             .unwrap_or(rust_decimal::Decimal::ZERO);
-        let refund = policy::cancel_refund(
-            &policy,
-            &prior_status,
-            start,
-            chrono::Utc::now(),
-            advance,
-        );
+        let refund =
+            policy::cancel_refund(&policy, &prior_status, start, chrono::Utc::now(), advance);
         let automatic_refund = refund > rust_decimal::Decimal::ZERO
             && reservation.get::<String, _>("paymentStatus") == "ADVANCE_PAID";
         if let Some(obj) = breakdown.as_object_mut() {
@@ -1010,7 +1141,10 @@ async fn update_reservation_status(
         reservation.get("renterId")
     };
     let message = match status {
-        "REJECTED" if refund_on_rejection => "The shop declined your rental request. Your advance refund has been queued.".to_string(),
+        "REJECTED" if refund_on_rejection => {
+            "The shop declined your rental request. Your advance refund has been queued."
+                .to_string()
+        }
         "REJECTED" => "The shop declined your rental request.".to_string(),
         _ => format!("Your rental is now {}.", status.to_lowercase()),
     };
@@ -1037,8 +1171,8 @@ async fn ensure_available(
     item_id: Uuid,
     start: chrono::NaiveDateTime,
     end: chrono::NaiveDateTime,
-    requested:i32,
-    capacity:i32,
+    requested: i32,
+    capacity: i32,
     exclude: Option<Uuid>,
 ) -> AppResult<()> {
     // Check peak concurrent units, not the sum of non-overlapping reservations.
@@ -1056,7 +1190,7 @@ async fn ensure_available(
         points AS (SELECT $2::timestamp AS t UNION SELECT start FROM booked WHERE start>$2 AND start<$3)
         SELECT COALESCE(MAX((SELECT COALESCE(SUM(quantity),0) FROM booked WHERE start<=p.t AND finish>p.t)),0)::bigint FROM points p"#)
         .bind(item_id).bind(start).bind(end).bind(exclude).fetch_one(&mut **tx).await?;
-    if used+i64::from(requested)>i64::from(capacity) {
+    if used + i64::from(requested) > i64::from(capacity) {
         return Err(AppError::Conflict(
             "There are not enough available units for this interval".into(),
         ));
@@ -1111,7 +1245,10 @@ fn reservation_json(row: &sqlx::postgres::PgRow) -> Value {
     reservation_json_view(row, None)
 }
 
-pub(super) fn reservation_json_view(row: &sqlx::postgres::PgRow, view: Option<ReservationView>) -> Value {
+pub(super) fn reservation_json_view(
+    row: &sqlx::postgres::PgRow,
+    view: Option<ReservationView>,
+) -> Value {
     let mut value = json!({
         "id": row.get::<Uuid, _>("id").to_string(),
         "itemId": row.get::<Uuid, _>("itemId").to_string(),
@@ -1140,8 +1277,11 @@ pub(super) fn reservation_json_view(row: &sqlx::postgres::PgRow, view: Option<Re
         "damageAmount": row.try_get::<rust_decimal::Decimal,_>("damageAmount").ok(),
     });
     if matches!(view, Some(ReservationView::Renter)) {
-        value["handoverOtp"] = json!(row.try_get::<Option<String>,_>("handoverOtp").ok().flatten());
-        value["returnOtp"] = json!(row.try_get::<Option<String>,_>("returnOtp").ok().flatten());
+        value["handoverOtp"] = json!(row
+            .try_get::<Option<String>, _>("handoverOtp")
+            .ok()
+            .flatten());
+        value["returnOtp"] = json!(row.try_get::<Option<String>, _>("returnOtp").ok().flatten());
     }
     value
 }
@@ -1214,11 +1354,19 @@ async fn resolve_pickup_pin(
     ))
 }
 
-async fn validate_business(tx:&mut sqlx::Transaction<'_,sqlx::Postgres>,id:Option<Uuid>,owner:Uuid)->AppResult<()> {
-    if let Some(id)=id {
+async fn validate_business(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Option<Uuid>,
+    owner: Uuid,
+) -> AppResult<()> {
+    if let Some(id) = id {
         let valid:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM businesses WHERE id=$1 AND "ownerId"=$2 AND type='RENTAL' AND status='VERIFIED')"#)
             .bind(id).bind(owner).fetch_one(&mut **tx).await?;
-        if !valid {return Err(AppError::Forbidden("A verified rental business on your account is required".into()));}
+        if !valid {
+            return Err(AppError::Forbidden(
+                "A verified rental business on your account is required".into(),
+            ));
+        }
     }
     Ok(())
 }

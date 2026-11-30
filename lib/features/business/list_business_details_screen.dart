@@ -89,7 +89,7 @@ class _ListBusinessDetailsScreenState
       setState(() => _uploadingDoc = true);
       final bytes = await x.readAsBytes();
       final url =
-          await ref.read(businessRepositoryProvider).uploadImage(bytes, x.name);
+          await ref.read(businessRepositoryProvider).uploadVerificationDocument(bytes, x.name);
       if (!mounted) return;
       setState(() {
         _docUrl = url;

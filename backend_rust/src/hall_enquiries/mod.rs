@@ -13,8 +13,8 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 use crate::halls::audit::{bump_hall_caches, write_audit};
 use crate::halls::availability::{
-    acquire_hall_scope_locks, assign_hold_expires_at, availability_check,
-    release_held_for_enquiry, release_holds_for_enquiry, Interval,
+    acquire_hall_scope_locks, assign_hold_expires_at, availability_check, release_held_for_enquiry,
+    release_holds_for_enquiry, Interval,
 };
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
@@ -247,12 +247,11 @@ async fn lock_open_event_for_enquiry(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     enquiry_id: Uuid,
 ) -> AppResult<Uuid> {
-    let plan_id: Option<Uuid> = sqlx::query_scalar(
-        r#"SELECT "eventPlanId" FROM hall_enquiries WHERE id = $1"#,
-    )
-    .bind(enquiry_id)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let plan_id: Option<Uuid> =
+        sqlx::query_scalar(r#"SELECT "eventPlanId" FROM hall_enquiries WHERE id = $1"#)
+            .bind(enquiry_id)
+            .fetch_optional(&mut **tx)
+            .await?;
     let plan_id = plan_id.ok_or_else(|| AppError::NotFound("Enquiry not found".into()))?;
     let cancelled_at: Option<DateTime<Utc>> = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
         r#"SELECT "cancelledAt" FROM event_plans WHERE id = $1 FOR UPDATE"#,
@@ -262,9 +261,7 @@ async fn lock_open_event_for_enquiry(
     .await?
     .ok_or_else(|| AppError::NotFound("Event not found".into()))?;
     if cancelled_at.is_some() {
-        return Err(AppError::Conflict(
-            "This event has been cancelled".into(),
-        ));
+        return Err(AppError::Conflict("This event has been cancelled".into()));
     }
     Ok(plan_id)
 }
@@ -378,13 +375,11 @@ async fn transition_owner(
             "Enquiry must be {from} to {action}"
         )));
     }
-    sqlx::query(
-        r#"UPDATE hall_enquiries SET status = $2, "updatedAt" = NOW() WHERE id = $1"#,
-    )
-    .bind(enquiry_id)
-    .bind(to)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query(r#"UPDATE hall_enquiries SET status = $2, "updatedAt" = NOW() WHERE id = $1"#)
+        .bind(enquiry_id)
+        .bind(to)
+        .execute(&mut *tx)
+        .await?;
     write_audit(
         &mut *tx,
         business_id,
@@ -454,7 +449,9 @@ async fn assign_hall(
     .await?;
     if let Some((hall, requested_start, requested_end)) = requested {
         if hall != body.hall_id.to_string() || start != requested_start || end != requested_end {
-            return Err(AppError::Conflict("Assign the hall and time requested by the customer".into()));
+            return Err(AppError::Conflict(
+                "Assign the hall and time requested by the customer".into(),
+            ));
         }
     }
     if status == "QUOTE_OFFERED" {

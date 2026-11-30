@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::common::pg::ADMIN_STAFF_COLS;
 use crate::error::{AppError, AppResult};
-use crate::middleware::auth::{require_admin, require_admin_page, AuthUser};
+use crate::middleware::auth::{require_admin, require_admin_page, require_super_admin, AuthUser};
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -21,14 +21,9 @@ pub fn routes() -> Router<AppState> {
         .route("/{id}", patch(update).delete(remove))
 }
 
-async fn list_pages(_user: AuthUser) -> AppResult<Json<Value>> {
-    Ok(Json(json!({
-        "pages": [
-            "dashboard", "users", "bookings", "disputes", "verifications",
-            "businesses", "support", "cities", "master-entries", "pricing-policies",
-            "operational-settings", "staff", "logs", "monitoring"
-        ]
-    })))
+async fn list_pages(user: AuthUser) -> AppResult<Json<Value>> {
+    require_admin_page(&user, "staff")?;
+    Ok(Json(json!({"pages": crate::auth::admin_portal_pages()})))
 }
 
 async fn me(user: AuthUser) -> AppResult<Json<Value>> {
@@ -43,7 +38,7 @@ async fn me(user: AuthUser) -> AppResult<Json<Value>> {
 }
 
 async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
-    require_admin(&user)?;
+    require_admin_page(&user, "staff")?;
     let rows = sqlx::query(&format!(r#"SELECT {ADMIN_STAFF_COLS} FROM admin_staff"#))
         .fetch_all(&state.db)
         .await?;
@@ -56,7 +51,49 @@ struct CreateStaff {
     password: String,
     displayName: Option<String>,
     staffRole: Option<String>,
-    pages: Option<Vec<String>>,
+    #[serde(alias = "pages")]
+    allowedPages: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateStaff {
+    display_name: Option<String>,
+    password: Option<String>,
+    staff_role: Option<String>,
+    #[serde(alias = "pages")]
+    allowed_pages: Option<Vec<String>>,
+    is_active: Option<bool>,
+}
+
+fn role(value: &str) -> AppResult<&str> {
+    match value {
+        "SUPER_ADMIN" | "OPERATOR" => Ok(value),
+        _ => Err(AppError::BadRequest("Choose a valid staff role".into())),
+    }
+}
+
+fn pages(values: Vec<String>) -> AppResult<String> {
+    let allowed = crate::auth::admin_portal_pages();
+    if values.iter().any(|page| !allowed.contains(page)) {
+        return Err(AppError::BadRequest("Choose valid admin pages".into()));
+    }
+    let mut values = values;
+    values.sort();
+    values.dedup();
+    Ok(values.join(","))
+}
+
+async fn hash_password(password: String) -> AppResult<String> {
+    if password.is_empty() || password.len() > 72 {
+        return Err(AppError::BadRequest(
+            "Enter a password of up to 72 bytes".into(),
+        ));
+    }
+    tokio::task::spawn_blocking(move || bcrypt::hash(password, bcrypt::DEFAULT_COST))
+        .await
+        .map_err(|_| AppError::Internal("Password hashing failed".into()))?
+        .map_err(|_| AppError::BadRequest("Invalid password".into()))
 }
 
 async fn create(
@@ -64,25 +101,35 @@ async fn create(
     user: AuthUser,
     Json(body): Json<CreateStaff>,
 ) -> AppResult<Json<Value>> {
-    require_admin_page(&user, "staff")?;
+    require_super_admin(&user)?;
     let id = Uuid::new_v4();
-    let hash = bcrypt::hash(&body.password, bcrypt::DEFAULT_COST).map_err(|e| AppError::Internal(e.to_string()))?;
+    let username = body.username.trim();
+    if username.is_empty() || username.len() > 128 {
+        return Err(AppError::BadRequest(
+            "Enter a username of up to 128 bytes".into(),
+        ));
+    }
+    let role = role(body.staffRole.as_deref().unwrap_or("OPERATOR"))?;
+    let pages = pages(body.allowedPages.unwrap_or_default())?;
+    let hash = hash_password(body.password).await?;
     sqlx::query(
         r#"INSERT INTO admin_staff (id, username, "passwordHash", "displayName", "staffRole", "allowedPages", "isActive") VALUES ($1, $2, $3, $4, $5, $6, true)"#,
     )
     .bind(id)
-    .bind(&body.username)
+    .bind(username)
     .bind(&hash)
-    .bind(body.displayName.as_deref().unwrap_or(&body.username))
-    .bind(body.staffRole.as_deref().unwrap_or("OPERATOR"))
-    .bind(body.pages.map(|p| p.join(",")).unwrap_or_default())
+    .bind(body.displayName.as_deref().unwrap_or(username))
+    .bind(role)
+    .bind(pages)
     .execute(&state.db)
     .await?;
     Ok(Json(staff_json(
-        &sqlx::query(&format!(r#"SELECT {ADMIN_STAFF_COLS} FROM admin_staff WHERE id = $1"#))
-            .bind(id)
-            .fetch_one(&state.db)
-            .await?,
+        &sqlx::query(&format!(
+            r#"SELECT {ADMIN_STAFF_COLS} FROM admin_staff WHERE id = $1"#
+        ))
+        .bind(id)
+        .fetch_one(&state.db)
+        .await?,
     )))
 }
 
@@ -90,18 +137,32 @@ async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path(id): Path<String>,
-    Json(body): Json<Value>,
+    Json(body): Json<UpdateStaff>,
 ) -> AppResult<Json<Value>> {
-    require_admin_page(&user, "staff")?;
+    require_super_admin(&user)?;
     let sid = Uuid::parse_str(&id)?;
-    if let Some(active) = body.get("isActive").and_then(|v| v.as_bool()) {
-        sqlx::query(r#"UPDATE admin_staff SET "isActive" = $1 WHERE id = $2"#)
-            .bind(active)
-            .bind(sid)
-            .execute(&state.db)
-            .await?;
-    }
-    Ok(Json(json!({ "message": "Updated" })))
+    let role = body.staff_role.as_deref().map(role).transpose()?;
+    let pages = body.allowed_pages.map(pages).transpose()?;
+    let hash = match body.password {
+        Some(password) => Some(hash_password(password).await?),
+        None => None,
+    };
+    let row = sqlx::query(&format!(
+        r#"UPDATE admin_staff SET "isActive"=COALESCE($2,"isActive"),
+           "displayName"=COALESCE($3,"displayName"), "staffRole"=COALESCE($4,"staffRole"),
+           "allowedPages"=COALESCE($5,"allowedPages"), "passwordHash"=COALESCE($6,"passwordHash"),
+           "updatedAt"=now() WHERE id=$1 RETURNING {ADMIN_STAFF_COLS}"#,
+    ))
+    .bind(sid)
+    .bind(body.is_active)
+    .bind(body.display_name)
+    .bind(role)
+    .bind(pages)
+    .bind(hash)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Staff user not found".into()))?;
+    Ok(Json(staff_json(&row)))
 }
 
 async fn remove(
@@ -109,22 +170,26 @@ async fn remove(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
-    require_admin_page(&user, "staff")?;
+    require_super_admin(&user)?;
     let sid = Uuid::parse_str(&id)?;
     sqlx::query(r#"DELETE FROM admin_staff WHERE id = $1"#)
         .bind(sid)
         .execute(&state.db)
         .await?;
-    Ok(Json(json!({ "message": "Deleted" })))
+    Ok(Json(json!({ "deleted": true })))
 }
 
 fn staff_json(row: &sqlx::postgres::PgRow) -> Value {
+    let allowed_pages = row
+        .get::<Option<String>, _>("allowedPages")
+        .unwrap_or_default();
     json!({
         "id": row.get::<Uuid, _>("id").to_string(),
         "username": row.get::<String, _>("username"),
         "displayName": row.get::<Option<String>, _>("displayName"),
         "staffRole": row.get::<String, _>("staffRole"),
-        "allowedPages": row.get::<Option<String>, _>("allowedPages"),
+        "allowedPages": allowed_pages.split(',').map(str::trim).filter(|page| !page.is_empty()).collect::<Vec<_>>(),
         "isActive": row.get::<bool, _>("isActive"),
+        "createdAt": crate::common::pg::date_json(row, "createdAt"),
     })
 }

@@ -1,10 +1,12 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { AuthService } from '../../core/services/auth.service';
 import {
   AdminStaffApiService,
   AdminStaffUser,
   AdminStaffRole,
+  UpdateStaffPayload,
 } from '../../core/services/admin-staff.service';
 
 const PAGE_LABELS: Record<string, string> = {
@@ -35,7 +37,7 @@ const PAGE_LABELS: Record<string, string> = {
           <h4 class="mb-0 fw-bold">Admin staff</h4>
           <small class="text-muted">Create logins and map which portal pages each user can open</small>
         </div>
-        <button class="btn btn-primary btn-sm" (click)="openCreate()">
+        <button *ngIf="canManageStaff" class="btn btn-primary btn-sm" (click)="openCreate()">
           <i class="bi bi-person-plus me-1"></i> New staff user
         </button>
       </div>
@@ -81,8 +83,10 @@ const PAGE_LABELS: Record<string, string> = {
                   </span>
                 </td>
                 <td class="text-end px-4">
-                  <button class="btn btn-sm btn-light me-1" (click)="openEdit(s)">Edit</button>
-                  <button class="btn btn-sm btn-outline-danger" (click)="remove(s)">Delete</button>
+                  <ng-container *ngIf="canManageStaff">
+                    <button class="btn btn-sm btn-light me-1" (click)="openEdit(s)">Edit</button>
+                    <button class="btn btn-sm btn-outline-danger" (click)="remove(s)">Delete</button>
+                  </ng-container>
                 </td>
               </tr>
             </tbody>
@@ -160,6 +164,11 @@ const PAGE_LABELS: Record<string, string> = {
 })
 export class StaffComponent implements OnInit {
   private api = inject(AdminStaffApiService);
+  private auth = inject(AuthService);
+
+  get canManageStaff(): boolean {
+    return this.auth.isSuperAdmin();
+  }
 
   staff: AdminStaffUser[] = [];
   allPages: string[] = [];
@@ -298,7 +307,7 @@ export class StaffComponent implements OnInit {
       return;
     }
 
-    const body: any = {
+    const body: UpdateStaffPayload = {
       displayName: this.form.displayName,
       staffRole: this.form.staffRole,
       isActive: this.form.isActive,

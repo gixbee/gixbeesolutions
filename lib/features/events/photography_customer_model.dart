@@ -58,7 +58,9 @@ class PhotographyCustomerCatalogue {
       if (raw is! Map) continue;
       final item = Map<String,dynamic>.from(raw);
       if (item['active'] == false ||
-          (item['kind'] == 'PACKAGE') != wantedWedding) continue;
+          (item['kind'] == 'PACKAGE') != wantedWedding) {
+        continue;
+      }
       final price = priceOf(item);
       if (price == null || price < minPrice || price > maxPrice) continue;
       if (wantedWedding) {
@@ -74,7 +76,9 @@ class PhotographyCustomerCatalogue {
             .map((v)=>v.toString().toLowerCase()).toList();
         final target = _weddingFunctions[need] ?? 'wedding';
         if (functions.isNotEmpty &&
-            !functions.any((f) => f.contains(target))) continue;
+            !functions.any((f) => f.contains(target))) {
+          continue;
+        }
       } else {
         final category = '${item['category'] ?? ''} ${item['name'] ?? ''}'
             .toLowerCase();

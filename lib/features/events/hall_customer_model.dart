@@ -10,7 +10,9 @@ class HallCustomerModel {
     final pct = raw[ac ? 'discountAcEnabled' : 'discountNoAcEnabled'] == false
         ? 0 : raw[ac ? 'discountAcPct' : 'discountNoAcPct'] ?? 0;
     if (base is! int || base < 0 || base > 100000000 ||
-        pct is! int || pct < 0 || pct > 99) return null;
+        pct is! int || pct < 0 || pct > 99) {
+      return null;
+    }
     return (base * (100 - pct) + 50) ~/ 100;
   }
 
@@ -53,10 +55,14 @@ class HallCustomerModel {
       final events = (h['events'] as List? ?? const [])
           .whereType<String>().map((e)=>e.toLowerCase()).toList();
       if (event.trim().isNotEmpty && events.isNotEmpty &&
-          !events.contains(event.trim().toLowerCase())) return false;
+          !events.contains(event.trim().toLowerCase())) {
+        return false;
+      }
       if (needle.isNotEmpty &&
           !'${h['hallName']??''} ${h['businessName']??''} ${h['location']??''}'
-              .toLowerCase().contains(needle)) return false;
+              .toLowerCase().contains(needle)) {
+        return false;
+      }
       final price = minimumPrice(h,ac:ac);
       return price != null && price <= maxPrice;
     }).toList();

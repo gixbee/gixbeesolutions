@@ -58,8 +58,10 @@ void main() {
       if (o.path != '/events/catalogues/$businessId/PHOTOGRAPHY') {
         return h.reject(DioException(requestOptions:o,message:'Unexpected API route'));
       }
-      if (o.method == 'GET') return h.resolve(Response(requestOptions:o,
+      if (o.method == 'GET') {
+        return h.resolve(Response(requestOptions:o,
         data:{'revision':revision, 'catalogue':catalogue}));
+      }
       if (o.method == 'PUT') {
         final payload = Map<String,dynamic>.from(o.data as Map);
         if (payload['revision'] != revision) {

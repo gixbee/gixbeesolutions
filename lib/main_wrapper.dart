@@ -14,7 +14,6 @@ import 'features/messages/messages_list_screen.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/jobs/booking_detail_screen.dart';
 import 'features/activity/activity_screen.dart';
-import 'features/jobs/my_bookings_screen.dart';
 import 'features/jobs/find_job_module.dart';
 import 'features/business/hiring_requests_screen.dart';
 import 'features/business/hiring_pipeline_screen.dart';

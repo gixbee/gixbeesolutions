@@ -17,21 +17,23 @@ mod halls;
 mod hiring;
 mod hiring_catalogue;
 mod jobs;
+#[cfg(test)]
+mod marketplace_tests;
 mod master_admin;
 mod master_audit;
 mod master_entries;
-mod matching;
 mod match_engine;
+mod matching;
 mod messages;
 mod middleware;
 mod notifications;
 mod outbox;
 mod payments;
 mod plans;
+mod realtime;
 mod redis;
 mod redis_admin;
 mod rentals;
-mod realtime;
 mod routes;
 mod state;
 mod support;
@@ -42,16 +44,19 @@ mod uploads;
 mod users;
 mod wallets;
 mod workers;
-#[cfg(test)]
-mod marketplace_tests;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 
-use axum::{extract::{Request, State}, http::StatusCode, middleware::from_fn_with_state, routing::get, Json, Router};
+use axum::{
+    extract::{Request, State},
+    http::StatusCode,
+    middleware::from_fn_with_state,
+    routing::get,
+    Json, Router,
+};
 use tower::ServiceExt;
 use tower_http::cors::{Any, CorsLayer};
-use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
 use crate::config::{assert_production_secrets, connect_db, Config};
@@ -116,11 +121,9 @@ async fn main() -> anyhow::Result<()> {
     });
 
     let logging_state = state.clone();
-    let uploads = ServeDir::new(&config.uploads_dir);
     let http_app: Router = Router::new()
         .route("/", get(|| async { "Hello World!" }))
         .route("/readyz", get(readiness))
-        .nest_service("/uploads", uploads)
         .merge(api_router())
         .layer(from_fn_with_state(
             logging_state,
@@ -141,11 +144,14 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(async move {
         loop {
             let setup = async {
-                let (layer, io) = realtime::build_socket_layer(&state.config.redis_url, state.clone()).await?;
+                let (layer, io) =
+                    realtime::build_socket_layer(&state.config.redis_url, state.clone()).await?;
                 realtime::register_handlers(&io).await?;
                 Ok::<_, anyhow::Error>(layer)
             };
-            if let Ok(Ok(layer)) = tokio::time::timeout(std::time::Duration::from_secs(3), setup).await {
+            if let Ok(Ok(layer)) =
+                tokio::time::timeout(std::time::Duration::from_secs(3), setup).await
+            {
                 let _ = socket_slot.set(socket_base.layer(layer));
                 break;
             }
@@ -173,6 +179,13 @@ async fn readiness(State(state): State<AppState>) -> (StatusCode, Json<serde_jso
     );
     let postgres = matches!(postgres, Ok(Ok(_)));
     let redis = matches!(redis, Ok(true));
-    let status = if postgres { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
-    (status, Json(serde_json::json!({"postgres": postgres, "redis": redis})))
+    let status = if postgres {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        status,
+        Json(serde_json::json!({"postgres": postgres, "redis": redis})),
+    )
 }

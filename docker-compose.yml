@@ -1,4 +1,3 @@
-version: '3.9'
 
 # ─── Shared network ──────────────────────────────────────────────────────────
 networks:
@@ -250,7 +249,7 @@ services:
         max-file: "3"
     volumes:
       - ./nginx/lb.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/.htpasswd:/etc/nginx/infra.htpasswd:ro
+      - ${GIXBEE_INFRA_HTPASSWD:-./deploy/infra-auth-disabled.htpasswd}:/etc/nginx/infra.htpasswd:ro
       - ${GIXBEE_CERTBOT_WEBROOT:-./nginx/certbot}:/var/www/certbot:ro
       - uploads_data:/app/uploads
     networks:
@@ -279,6 +278,8 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    volumes:
+      - ${GIXBEE_INFRA_HTPASSWD:-./deploy/infra-auth-disabled.htpasswd}:/etc/nginx/infra.htpasswd:ro
     networks:
       - gixbee_net
     depends_on:
@@ -295,6 +296,7 @@ services:
 
   # ── Infrastructure Monitoring: Dozzle (Live Logs) ──────────────────────────
   dozzle:
+    profiles: [infrastructure]
     image: amir20/dozzle:latest
     container_name: gixbee_dozzle
     restart: unless-stopped
@@ -317,6 +319,7 @@ services:
 
   # ── Infrastructure Monitoring: Beszel (Resource Hub) ───────────────────────
   beszel:
+    profiles: [infrastructure]
     image: henrygd/beszel:latest
     container_name: gixbee_beszel
     restart: unless-stopped
@@ -339,6 +342,7 @@ services:
 
   # ── Infrastructure Monitoring: Beszel Agent ────────────────────────────────
   beszel-agent:
+    profiles: [infrastructure]
     image: henrygd/beszel-agent:latest
     container_name: gixbee_beszel_agent
     restart: unless-stopped
@@ -367,6 +371,7 @@ services:
   # the path; pgAdmin still requires its own login. Not published on a host
   # port — only reachable via the admin reverse proxy on gixbee_net.
   pgadmin:
+    profiles: [infrastructure]
     image: dpage/pgadmin4:8
     container_name: gixbee_pgadmin
     restart: unless-stopped
@@ -377,14 +382,15 @@ services:
         max-file: "3"
     environment:
       PGADMIN_DEFAULT_EMAIL: admin@gixbee.com
-      PGADMIN_DEFAULT_PASSWORD: gixbee-pgadmin-2026
+      PGADMIN_DEFAULT_PASSWORD_FILE: /run/pgadmin-password
       PGADMIN_CONFIG_SERVER_MODE: "True"
-      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "True"
       # Allow .local later if needed; use a real TLD so email validation passes.
       PGADMIN_CONFIG_CHECK_EMAIL_DELIVERABILITY: "False"
       SCRIPT_NAME: /infra/pgadmin
     volumes:
       - pgadmin_data:/var/lib/pgadmin
+      - ${GIXBEE_PGADMIN_PASSWORD_FILE:-./deploy/infra-auth-disabled.htpasswd}:/run/pgadmin-password:ro
       - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
     networks:
       - gixbee_net

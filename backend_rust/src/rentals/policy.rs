@@ -145,8 +145,10 @@ pub fn transition(current: &str, next: &str, is_owner: bool, is_renter: bool) ->
     }
     let valid = matches!(
         (current, next),
-        ("PENDING" | "PENDING_OWNER_CONFIRMATION", "CONFIRMED" | "REJECTED" | "CANCELLED")
-            | ("TEMP_HOLD" | "PAYMENT_PENDING", "CANCELLED" | "REJECTED")
+        (
+            "PENDING" | "PENDING_OWNER_CONFIRMATION",
+            "CONFIRMED" | "REJECTED" | "CANCELLED"
+        ) | ("TEMP_HOLD" | "PAYMENT_PENDING", "CANCELLED" | "REJECTED")
             | ("CONFIRMED", "ACTIVE" | "CANCELLED")
             | ("ACTIVE", "COMPLETED" | "RETURN_PENDING")
             | ("RETURN_PENDING", "COMPLETED")

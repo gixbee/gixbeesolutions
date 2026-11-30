@@ -13,9 +13,9 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
-mod shop_claims;
 mod operators;
 mod service_schedule;
+mod shop_claims;
 pub(crate) use service_schedule::require_schedule_access;
 
 pub fn routes() -> Router<AppState> {
@@ -30,15 +30,31 @@ pub fn routes() -> Router<AppState> {
         .route("/shop-enquiries", post(create_shop_enquiry))
         .route("/admin/all", get(admin_list))
         .route("/admin/{id}/status", patch(admin_status))
+        .route(
+            "/{id}/verification-document",
+            get(crate::uploads::business_document),
+        )
         .route("/{id}", get(get_one).patch(update).delete(remove))
-        .route("/{id}/operators", get(operators::list).post(operators::invite))
-        .route("/{id}/operators/{user_id}", axum::routing::delete(operators::remove))
+        .route(
+            "/{id}/operators",
+            get(operators::list).post(operators::invite),
+        )
+        .route(
+            "/{id}/operators/{user_id}",
+            axum::routing::delete(operators::remove),
+        )
         .route("/{id}/operator-invitation", patch(operators::respond))
-        .route("/{id}/operator-redemptions", post(shop_claims::redeem_as_operator))
+        .route(
+            "/{id}/operator-redemptions",
+            post(shop_claims::redeem_as_operator),
+        )
         .route("/{id}/operator-schedule", get(service_schedule::get))
         .route("/{id}/offers", get(list_own_offers).post(create_shop_offer))
         .route("/{id}/offer-claims", get(shop_claims::list))
-        .route("/{id}/offer-claims/{claim_id}/redeem", post(shop_claims::redeem))
+        .route(
+            "/{id}/offer-claims/{claim_id}/redeem",
+            post(shop_claims::redeem),
+        )
         .route("/{id}/enquiries", get(list_shop_enquiries))
         .route(
             "/{id}/calendar/offline",
@@ -106,14 +122,26 @@ async fn create(
     let phone = phone(body.get("phone"))?;
     let hiring_profile = hiring_profile(body.get("hiringProfile"), biz_type)?;
     let mut tx = state.db.begin().await?;
+    let document_url = body
+        .get("documentUrl")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    if let Some(url) = document_url {
+        crate::uploads::validate_business_document(&mut tx, uid, url).await?;
+    }
     if biz_type == "SERVICE" {
         let basic = crate::master_admin::plan_value(&state.db, "service_basic_limit").await?;
         crate::plans::lock_account(&mut tx, uid).await?;
-        let limit = crate::plans::capacity(&mut tx, uid, "SERVICE").await?.unwrap_or(basic);
+        let limit = crate::plans::capacity(&mut tx, uid, "SERVICE")
+            .await?
+            .unwrap_or(basic);
         let count: i64 = sqlx::query_scalar(
             r#"SELECT COUNT(*) FROM businesses WHERE "ownerId"=$1 AND type::text='SERVICE'
                AND status::text <> 'REJECTED'"#,
-        ).bind(uid).fetch_one(&mut *tx).await?;
+        )
+        .bind(uid)
+        .fetch_one(&mut *tx)
+        .await?;
         crate::plans::check_limit(count, limit)?;
     }
     sqlx::query(
@@ -134,7 +162,7 @@ async fn create(
     })
     .bind(city_id)
     .bind(body.get("description").and_then(Value::as_str))
-    .bind(body.get("documentUrl").and_then(Value::as_str))
+    .bind(document_url)
     .bind(phone)
     .bind(json!(if biz_type=="SERVICE" {event_services} else {vec![]}))
     .bind(hiring_profile)
@@ -146,10 +174,7 @@ async fn create(
 
 /// Accept a live city, or drop a stale cached UUID so POST /businesses does
 /// not 400 on `businesses_cityId_fkey` after cities are re-seeded.
-async fn resolve_city_id(
-    db: &sqlx::PgPool,
-    city_id: Option<Uuid>,
-) -> AppResult<Option<Uuid>> {
+async fn resolve_city_id(db: &sqlx::PgPool, city_id: Option<Uuid>) -> AppResult<Option<Uuid>> {
     let Some(id) = city_id else {
         return Ok(None);
     };
@@ -180,11 +205,13 @@ async fn get_one(
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Business not found".into()))?;
-    let mut result=business_json(&row);
-    let owns=row.get::<Uuid,_>("ownerId").to_string()==user.user_id;
-    let admin=crate::middleware::auth::require_admin_page(&user,"businesses").is_ok();
+    let mut result = business_json(&row);
+    let owns = row.get::<Uuid, _>("ownerId").to_string() == user.user_id;
+    let admin = crate::middleware::auth::require_admin_page(&user, "businesses").is_ok();
     if !owns && !admin {
-        if row.get::<String,_>("status")!="VERIFIED" {return Err(AppError::NotFound("Business not found".into()));}
+        if row.get::<String, _>("status") != "VERIFIED" {
+            return Err(AppError::NotFound("Business not found".into()));
+        }
         result.as_object_mut().unwrap().remove("documentUrl");
         result.as_object_mut().unwrap().remove("operatorIds");
         result.as_object_mut().unwrap().remove("hiringProfile");
@@ -239,36 +266,68 @@ async fn update(
         }
     }
     if body.get("phone").is_some() {
-        sqlx::query("UPDATE businesses SET phone=$1 WHERE id=$2").bind(phone(body.get("phone"))?).bind(bid).execute(&mut *tx).await?;
+        sqlx::query("UPDATE businesses SET phone=$1 WHERE id=$2")
+            .bind(phone(body.get("phone"))?)
+            .bind(bid)
+            .execute(&mut *tx)
+            .await?;
     }
     if body.get("eventServices").is_some() {
-        let services=event_services(body.get("eventServices"))?;
-        let primary=services.iter().find(|s|["HALL","CATERING","DECORATION","PHOTOGRAPHY"].contains(&s.as_str()));
+        let services = event_services(body.get("eventServices"))?;
+        let primary = services
+            .iter()
+            .find(|s| ["HALL", "CATERING", "DECORATION", "PHOTOGRAPHY"].contains(&s.as_str()));
         sqlx::query(r#"UPDATE businesses SET "eventServices"=$1,"serviceType"=$3::businesses_servicetype_enum WHERE id=$2 AND type='SERVICE'"#)
             .bind(json!(services)).bind(bid).bind(primary.map(String::as_str)).execute(&mut *tx).await?;
     }
-    if let Some(city)=body.get("cityId").and_then(Value::as_str) {
-        let city=Uuid::parse_str(city)?;
-        let active:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM cities WHERE id=$1 AND "isActive"=true)"#)
-            .bind(city).fetch_one(&mut *tx).await?;
-        if !active {return Err(AppError::BadRequest("Select an active serviceable city".into()));}
-        sqlx::query(r#"UPDATE businesses SET "cityId"=$1 WHERE id=$2"#).bind(city).bind(bid).execute(&mut *tx).await?;
+    if let Some(city) = body.get("cityId").and_then(Value::as_str) {
+        let city = Uuid::parse_str(city)?;
+        let active: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM cities WHERE id=$1 AND "isActive"=true)"#,
+        )
+        .bind(city)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !active {
+            return Err(AppError::BadRequest(
+                "Select an active serviceable city".into(),
+            ));
+        }
+        sqlx::query(r#"UPDATE businesses SET "cityId"=$1 WHERE id=$2"#)
+            .bind(city)
+            .bind(bid)
+            .execute(&mut *tx)
+            .await?;
     }
     let current_status = owned.get::<String, _>("status");
     let biz_type = owned.get::<String, _>("type");
     let mut resubmit = false;
     if body.get("documentUrl").is_some() {
-        if current_status == "VERIFIED" {
-            return Err(AppError::BadRequest(
-                "Contact support to change documents on a verified business".into(),
-            ));
+        let document_url = body
+            .get("documentUrl")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty());
+        let saved: Option<String> =
+            sqlx::query_scalar(r#"SELECT "documentUrl" FROM businesses WHERE id=$1"#)
+                .bind(bid)
+                .fetch_one(&mut *tx)
+                .await?;
+        if document_url != saved.as_deref() {
+            if current_status == "VERIFIED" {
+                return Err(AppError::BadRequest(
+                    "Contact support to change documents on a verified business".into(),
+                ));
+            }
+            if let Some(url) = document_url {
+                crate::uploads::validate_business_document(&mut tx, uid, url).await?;
+            }
+            sqlx::query(r#"UPDATE businesses SET "documentUrl"=$1 WHERE id=$2"#)
+                .bind(document_url)
+                .bind(bid)
+                .execute(&mut *tx)
+                .await?;
+            resubmit = true;
         }
-        sqlx::query(r#"UPDATE businesses SET "documentUrl"=$1 WHERE id=$2"#)
-            .bind(body.get("documentUrl").and_then(Value::as_str))
-            .bind(bid)
-            .execute(&mut *tx)
-            .await?;
-        resubmit = true;
     }
     if body.get("hiringProfile").is_some() {
         if biz_type != "HIRING" {
@@ -282,11 +341,7 @@ async fn update(
             ));
         }
         let cleaned = hiring_profile(body.get("hiringProfile"), "HIRING")?;
-        if cleaned
-            .as_object()
-            .map(|o| o.is_empty())
-            .unwrap_or(true)
-        {
+        if cleaned.as_object().map(|o| o.is_empty()).unwrap_or(true) {
             return Err(AppError::BadRequest(
                 "Hiring verification details are required".into(),
             ));
@@ -386,9 +441,7 @@ async fn admin_status(
         .trim()
         .to_string();
     if status == "NEEDS_CHANGES" && review_note.is_empty() {
-        return Err(AppError::BadRequest(
-            "Describe the changes needed".into(),
-        ));
+        return Err(AppError::BadRequest("Describe the changes needed".into()));
     }
     let bid = Uuid::parse_str(&id)?;
     let mut tx = state.db.begin().await?;
@@ -436,11 +489,8 @@ async fn admin_status(
         .await?;
     }
     if status_changed {
-        crate::cache::versions::bump_in_tx(
-            &mut tx,
-            crate::cache::versions::Domain::PublicListings,
-        )
-        .await?;
+        crate::cache::versions::bump_in_tx(&mut tx, crate::cache::versions::Domain::PublicListings)
+            .await?;
     }
     tx.commit().await?;
     get_one(State(state), user, Path(id)).await
@@ -497,7 +547,9 @@ async fn change_offline_day(
     Ok(())
 }
 
-fn ist_day_bounds(day: chrono::NaiveDate) -> AppResult<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
+fn ist_day_bounds(
+    day: chrono::NaiveDate,
+) -> AppResult<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
     use chrono::TimeZone;
     let offset = chrono::FixedOffset::east_opt(19800).unwrap();
     let next = day
@@ -670,7 +722,8 @@ async fn overlay_offline_days<'e>(
     .bind(&ids)
     .fetch_all(db)
     .await?;
-    let mut by_business: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let mut by_business: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
     for row in rows {
         let id: Uuid = row.get("businessId");
         let day: String = row.get("day");
@@ -716,9 +769,7 @@ fn hiring_profile(value: Option<&Value>, biz_type: &str) -> AppResult<Value> {
             .unwrap_or("")
             .trim();
         if !SHOP_CATEGORIES.contains(&category) {
-            return Err(AppError::BadRequest(
-                "Choose the shop category".into(),
-            ));
+            return Err(AppError::BadRequest("Choose the shop category".into()));
         }
         return Ok(json!({ "shopCategory": category }));
     }
@@ -792,9 +843,7 @@ fn hiring_profile(value: Option<&Value>, biz_type: &str) -> AppResult<Value> {
         ]
         .contains(&reg)
         {
-            return Err(AppError::BadRequest(
-                "Unsupported registration type".into(),
-            ));
+            return Err(AppError::BadRequest("Unsupported registration type".into()));
         }
     }
     let mut out = json!({
@@ -817,7 +866,12 @@ fn hiring_profile(value: Option<&Value>, biz_type: &str) -> AppResult<Value> {
             "documentName",
             "workEmail",
         ] {
-            if let Some(s) = src.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(s) = src
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 obj.insert(key.to_string(), json!(s));
             }
         }
@@ -831,10 +885,20 @@ fn hiring_profile(value: Option<&Value>, biz_type: &str) -> AppResult<Value> {
     Ok(out)
 }
 
-fn event_services(value:Option<&Value>)->AppResult<Vec<String>> {
-    let mut services:Vec<String>=match value {None=>vec![],Some(v)=>serde_json::from_value(v.clone()).map_err(|_|AppError::BadRequest("Invalid event services".into()))?};
-    services.sort();services.dedup();
-    if services.iter().any(|s|!crate::events::SERVICES.contains(&s.as_str())) {return Err(AppError::BadRequest("Unsupported event service".into()));}
+fn event_services(value: Option<&Value>) -> AppResult<Vec<String>> {
+    let mut services: Vec<String> = match value {
+        None => vec![],
+        Some(v) => serde_json::from_value(v.clone())
+            .map_err(|_| AppError::BadRequest("Invalid event services".into()))?,
+    };
+    services.sort();
+    services.dedup();
+    if services
+        .iter()
+        .any(|s| !crate::events::SERVICES.contains(&s.as_str()))
+    {
+        return Err(AppError::BadRequest("Unsupported event service".into()));
+    }
     Ok(services)
 }
 
@@ -1003,20 +1067,14 @@ fn shop_category_ok(category: &str) -> bool {
     SHOP_CATEGORIES.contains(&category)
 }
 
-async fn owned_shop(
-    state: &AppState,
-    user: &AuthUser,
-    id: &str,
-) -> AppResult<Uuid> {
+async fn owned_shop(state: &AppState, user: &AuthUser, id: &str) -> AppResult<Uuid> {
     let bid = Uuid::parse_str(id)?;
     let uid = Uuid::parse_str(&user.user_id)?;
-    let row = sqlx::query(
-        r#"SELECT "ownerId", type::text AS type FROM businesses WHERE id = $1"#,
-    )
-    .bind(bid)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Business not found".into()))?;
+    let row = sqlx::query(r#"SELECT "ownerId", type::text AS type FROM businesses WHERE id = $1"#)
+        .bind(bid)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Business not found".into()))?;
     if row.get::<Uuid, _>("ownerId") != uid {
         return Err(AppError::Forbidden("Not your business".into()));
     }
@@ -1161,20 +1219,23 @@ async fn create_shop_offer(
     let claim_mode = mode == "CLAIM";
     if !matches!(mode, "DISPLAY" | "CLAIM")
         || (claim_mode && kind == "PACKAGE")
-        || body.claimLimit.is_some_and(|limit| !claim_mode || limit < 1) {
-        return Err(AppError::BadRequest("Choose a valid offer claim mode and limit".into()));
-    }
-    if title.is_empty() || title.len() > 120 || (!claim_mode && code.is_empty()) || code.len() > 40 {
+        || body
+            .claimLimit
+            .is_some_and(|limit| !claim_mode || limit < 1)
+    {
         return Err(AppError::BadRequest(
-            "Add a title and a short code".into(),
+            "Choose a valid offer claim mode and limit".into(),
         ));
     }
-    let profile: Value = sqlx::query_scalar(
-        r#"SELECT "hiringProfile" FROM businesses WHERE id = $1"#,
-    )
-    .bind(bid)
-    .fetch_one(&state.db)
-    .await?;
+    if title.is_empty() || title.len() > 120 || (!claim_mode && code.is_empty()) || code.len() > 40
+    {
+        return Err(AppError::BadRequest("Add a title and a short code".into()));
+    }
+    let profile: Value =
+        sqlx::query_scalar(r#"SELECT "hiringProfile" FROM businesses WHERE id = $1"#)
+            .bind(bid)
+            .fetch_one(&state.db)
+            .await?;
     let category = body
         .category
         .as_deref()
@@ -1201,11 +1262,16 @@ async fn create_shop_offer(
     let basic = crate::master_admin::plan_value(&state.db, "shop_basic_limit").await?;
     let mut tx = state.db.begin().await?;
     crate::plans::lock_account(&mut tx, uid).await?;
-    let limit = crate::plans::capacity(&mut tx, uid, "SHOP").await?.unwrap_or(basic);
+    let limit = crate::plans::capacity(&mut tx, uid, "SHOP")
+        .await?
+        .unwrap_or(basic);
     let count: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM shop_offers WHERE "businessId"=$1
            AND "isActive" AND ("endsAt" IS NULL OR "endsAt">NOW())"#,
-    ).bind(bid).fetch_one(&mut *tx).await?;
+    )
+    .bind(bid)
+    .fetch_one(&mut *tx)
+    .await?;
     crate::plans::check_limit(count, limit)?;
     let offer_id = Uuid::new_v4();
     sqlx::query(
@@ -1260,7 +1326,12 @@ async fn create_shop_enquiry(
     .bind(customer_id)
     .bind(place)
     .bind(category)
-    .bind(body.package.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    .bind(
+        body.package
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    )
     .bind(message)
     .execute(&state.db)
     .await?;

@@ -144,7 +144,10 @@ async fn on_update_location<A: Adapter>(
 
     if let Some(job_id) = data.get("jobId").and_then(|v| v.as_str()) {
         if !job_id.is_empty()
-            && booking_participant(&state, job_id, &user_id).await.as_deref() == Ok("operator")
+            && booking_participant(&state, job_id, &user_id)
+                .await
+                .as_deref()
+                == Ok("operator")
         {
             state
                 .realtime

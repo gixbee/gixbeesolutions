@@ -174,15 +174,13 @@ async fn catalogue(
             trial_days = plan_value(&state.db, "seeker_trial_days").await?;
         }
     }
-    Ok(Json(
-        json!({
-            "plans": plans,
-            "basicCapacity": base_limit,
-            "active": active,
-            "trialDays": trial_days,
-            "renewWindowDays": 7,
-        }),
-    ))
+    Ok(Json(json!({
+        "plans": plans,
+        "basicCapacity": base_limit,
+        "active": active,
+        "trialDays": trial_days,
+        "renewWindowDays": 7,
+    })))
 }
 
 fn plan_offer_action(
@@ -209,10 +207,7 @@ fn plan_offer_action(
         }
         return (
             "renew",
-            format!(
-                "Renew to extend past {}.",
-                until.format("%d/%m/%Y %H:%M")
-            ),
+            format!("Renew to extend past {}.", until.format("%d/%m/%Y %H:%M")),
         );
     }
     ("buy", String::new())

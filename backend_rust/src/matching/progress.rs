@@ -11,10 +11,12 @@ pub(super) async fn detail(
         r#"SELECT hi.progress, hi.revision, hi.decision::text AS decision, hi.response::text AS response,
         hi."requestId", hi."candidateId", hr."jobType", hr.description, hr.location, hr."employerId",
         u.name AS "candidateName", b.name AS "businessName", b.phone AS "businessPhoneRaw",
-        cand."phoneNumber" AS "candidatePhoneRaw"
+        cand."phoneNumber" AS "candidatePhoneRaw",
+        CASE WHEN hi."candidateId"=$2 THEN p."seekerDetails"->>'resumeId' END AS "profileResumeId"
         FROM hiring_interests hi JOIN hiring_requests hr ON hr.id=hi."requestId"
         JOIN users u ON u.id=hi."candidateId"
         JOIN users cand ON cand.id=hi."candidateId"
+        LEFT JOIN job_preferences p ON p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
         LEFT JOIN businesses b ON b.id=hr."businessId"
         WHERE hi.id=$1 AND (hi."candidateId"=$2 OR hr."employerId"=$2)"#,
     )
@@ -27,6 +29,12 @@ pub(super) async fn detail(
     let decision = row.get::<String, _>("decision");
     let response = row.get::<String, _>("response");
     let unlocked = super::flow::contact_unlocked(&progress, &decision);
+    let profile_resume_id: Option<String> = row.try_get("profileResumeId")?;
+    let can_share_resume = response == "INTERESTED"
+        && progress["stage"] != "WITHDRAWN"
+        && profile_resume_id
+            .as_deref()
+            .is_some_and(|id| progress["sharedResumeId"].as_str() != Some(id));
     Ok(Json(json!({
         "interestId": id,
         "requestId": row.get::<Uuid, _>("requestId"),
@@ -40,6 +48,7 @@ pub(super) async fn detail(
         "canChat": super::flow::can_chat(&response, &decision),
         "contactShared": progress.get("contactShared").and_then(Value::as_bool).unwrap_or(false),
         "contactRequested": progress.get("contactRequested").and_then(Value::as_bool).unwrap_or(false),
+        "canShareResume": can_share_resume,
         "phoneLocked": !unlocked,
         "emailLocked": !unlocked,
         "jobType": row.get::<String, _>("jobType"),
@@ -90,7 +99,13 @@ pub(super) async fn action(
     let revision = interest.get::<i32, _>("revision");
     let early = matches!(
         action.as_str(),
-        "view" | "invite" | "accept-invite" | "request-contact" | "share-contact" | "decline-contact"
+        "view"
+            | "invite"
+            | "accept-invite"
+            | "request-contact"
+            | "share-contact"
+            | "share-resume"
+            | "decline-contact"
     );
     if !early {
         if response != "INTERESTED" {
@@ -111,9 +126,11 @@ pub(super) async fn action(
     let notify_counterpart = match action.as_str() {
         "invite" => progress["invited"].as_bool() != Some(true),
         "request-contact" => progress["contactRequested"].as_bool() != Some(true),
-        "joined" => progress["employerJoinedAt"].is_null() && progress["candidateJoinedAt"].is_null(),
-        "accept-invite" | "interview" | "accept-interview" | "decline-interview"
-        | "offer" | "accept-offer" | "decline-offer" | "withdraw" => true,
+        "joined" => {
+            progress["employerJoinedAt"].is_null() && progress["candidateJoinedAt"].is_null()
+        }
+        "accept-invite" | "interview" | "accept-interview" | "decline-interview" | "offer"
+        | "accept-offer" | "decline-offer" | "withdraw" => true,
         _ => false,
     };
     let stage = progress
@@ -147,12 +164,17 @@ pub(super) async fn action(
         "invite" => {
             require_role(is_employer, true)?;
             if next_response == "NOT_INTERESTED" {
-                return Err(AppError::Conflict("This candidate passed on the job".into()));
+                return Err(AppError::Conflict(
+                    "This candidate passed on the job".into(),
+                ));
             }
             if next_response == "INTERESTED" {
                 return Err(AppError::Conflict("Chat is already open".into()));
             }
-            super::flow::merge_progress(&mut progress, json!({"invited": true, "stage": "INVITED"}));
+            super::flow::merge_progress(
+                &mut progress,
+                json!({"invited": true, "stage": "INVITED"}),
+            );
         }
         "accept-invite" => {
             require_role(is_employer, false)?;
@@ -176,7 +198,9 @@ pub(super) async fn action(
         "request-contact" => {
             require_role(is_employer, true)?;
             if next_response != "INTERESTED" {
-                return Err(AppError::Conflict("Chat must be open before requesting contact".into()));
+                return Err(AppError::Conflict(
+                    "Chat must be open before requesting contact".into(),
+                ));
             }
             super::flow::merge_progress(&mut progress, json!({"contactRequested": true}));
         }
@@ -191,6 +215,21 @@ pub(super) async fn action(
                 &mut progress,
                 json!({"contactShared": true, "contactDeclined": false}),
             );
+        }
+        "share-resume" => {
+            require_role(is_employer, false)?;
+            if response != "INTERESTED" || stage == "WITHDRAWN" {
+                return Err(AppError::Conflict(
+                    "This application cannot share a résumé".into(),
+                ));
+            }
+            let resume: Uuid = sqlx::query_scalar(
+                r#"SELECT r.id FROM hiring_interests hi JOIN job_preferences p ON p.id=hi."preferenceId"
+                   JOIN seeker_resume_uploads r ON r.id::text=p."seekerDetails"->>'resumeId'
+                   WHERE hi.id=$1 AND p."userId"=$2 AND r."userId"=$2"#,
+            ).bind(iid).bind(uid).fetch_optional(&mut *tx).await?
+                .ok_or_else(|| AppError::NotFound("Attach a résumé to the job profile first".into()))?;
+            super::flow::merge_progress(&mut progress, json!({"sharedResumeId": resume}));
         }
         "decline-contact" => {
             require_role(is_employer, false)?;
@@ -248,7 +287,12 @@ pub(super) async fn action(
             require_role(is_employer, true)?;
             require_stage(
                 &stage,
-                &["SHORTLISTED", "INTERVIEW_COMPLETED", "OFFER_DECLINED", "OFFERED"],
+                &[
+                    "SHORTLISTED",
+                    "INTERVIEW_COMPLETED",
+                    "OFFER_DECLINED",
+                    "OFFERED",
+                ],
             )?;
             let occupied: i64 = sqlx::query_scalar(
                 r#"SELECT count(*) FROM hiring_interests WHERE "requestId"=$1 AND id<>$2
@@ -265,7 +309,9 @@ pub(super) async fn action(
             }
             let salary = body.get("salary").and_then(Value::as_f64).unwrap_or(0.0);
             if !salary.is_finite() || !(0.01..=99_999_999.0).contains(&salary) {
-                return Err(AppError::BadRequest("Enter a positive monthly salary".into()));
+                return Err(AppError::BadRequest(
+                    "Enter a positive monthly salary".into(),
+                ));
             }
             let at = future_time(&body, "joiningAt")?;
             let terms = required_text(&body, "offerTerms", 5000)?;
@@ -302,8 +348,7 @@ pub(super) async fn action(
             } else {
                 "candidateJoinedAt"
             }] = json!(Utc::now());
-            if !progress["employerJoinedAt"].is_null() && !progress["candidateJoinedAt"].is_null()
-            {
+            if !progress["employerJoinedAt"].is_null() && !progress["candidateJoinedAt"].is_null() {
                 progress["stage"] = json!("JOINED");
                 next_decision = "HIRED".into();
             }

@@ -93,8 +93,12 @@ fn profile_can_go_online(profile: &sqlx::postgres::PgRow, credits: i32) -> bool 
     if profile.get::<String, _>("verificationStatus") != "VERIFIED" {
         return false;
     }
-    let languages =
-        parse_skills(profile.try_get::<Option<String>, _>("languages").ok().flatten());
+    let languages = parse_skills(
+        profile
+            .try_get::<Option<String>, _>("languages")
+            .ok()
+            .flatten(),
+    );
     if languages.is_empty() {
         return false;
     }
@@ -273,11 +277,13 @@ async fn skill_worker_ids_from_db(state: &AppState, skill: &str) -> AppResult<Ve
         .iter()
         .filter_map(|r| {
             let all = parse_skills(r.try_get::<Option<String>, _>("skills").ok().flatten());
-            let active =
-                parse_skills(r.try_get::<Option<String>, _>("activeSkills").ok().flatten());
+            let active = parse_skills(
+                r.try_get::<Option<String>, _>("activeSkills")
+                    .ok()
+                    .flatten(),
+            );
             let dispatch = dispatchable_skills(&all, &active);
-            if dispatch.iter().any(|s| s.eq_ignore_ascii_case(skill))
-                || skill_matches(&all, skill)
+            if dispatch.iter().any(|s| s.eq_ignore_ascii_case(skill)) || skill_matches(&all, skill)
             {
                 r.try_get::<Uuid, _>("userId").ok().map(|u| u.to_string())
             } else {
@@ -387,7 +393,9 @@ async fn load_nearby_for_dispatch(
         if status_by_id.get(&worker_id).map(String::as_str) != Some("available") {
             continue;
         }
-        let Some(coords) = location_by_id.get(&worker_id).copied() else { continue };
+        let Some(coords) = location_by_id.get(&worker_id).copied() else {
+            continue;
+        };
         let distance = haversine_km(lat, lng, coords.0, coords.1);
         if distance > MAX_DISPATCH_RADIUS_KM {
             continue;
@@ -431,7 +439,9 @@ async fn load_nearby_for_dispatch(
         if dist != std::cmp::Ordering::Equal {
             return dist;
         }
-        b.rating.partial_cmp(&a.rating).unwrap_or(std::cmp::Ordering::Equal)
+        b.rating
+            .partial_cmp(&a.rating)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
     Ok(in_radius)
@@ -515,7 +525,9 @@ async fn find_nearby_for_dispatch(
         Err(_) => tracing::warn!("Worker presence lookup timed out"),
         Ok(result) => return result,
     }
-    Err(AppError::ServiceUnavailable("Live worker matching is temporarily unavailable. Please try again shortly.".into()))
+    Err(AppError::ServiceUnavailable(
+        "Live worker matching is temporarily unavailable. Please try again shortly.".into(),
+    ))
 }
 
 async fn get_nearby(
@@ -529,8 +541,7 @@ async fn get_nearby(
         return Err(AppError::BadRequest("skill is required".into()));
     }
 
-    let candidates =
-        find_nearby_for_dispatch(&state, &user.user_id, skill, lat, lng, 1.0).await?;
+    let candidates = find_nearby_for_dispatch(&state, &user.user_id, skill, lat, lng, 1.0).await?;
     if candidates.is_empty() {
         return Ok(Json(vec![]));
     }
@@ -628,7 +639,11 @@ async fn get_nearby_counts(
 
     let mut counts = serde_json::Map::new();
     for label in &labels {
-        let ids = state.redis.get_worker_ids_by_skill(label).await.unwrap_or_default();
+        let ids = state
+            .redis
+            .get_worker_ids_by_skill(label)
+            .await
+            .unwrap_or_default();
         let count = match &near_set {
             None => ids.len(),
             Some(set) => ids.iter().filter(|id| set.contains(*id)).count(),
@@ -637,10 +652,7 @@ async fn get_nearby_counts(
     }
 
     let payload = Value::Object(counts);
-    let _ = state
-        .redis
-        .set(&cache_key, &payload.to_string(), 45)
-        .await;
+    let _ = state.redis.set(&cache_key, &payload.to_string(), 45).await;
     Ok(Json(payload))
 }
 
@@ -649,9 +661,18 @@ async fn get_my_dashboard(State(state): State<AppState>, user: AuthUser) -> AppR
     let profile = ensure_profile(&state, uid).await?;
     let credits = job_credits(&state, uid).await?;
 
-    let skills = parse_skills(profile.try_get::<Option<String>, _>("skills").ok().flatten());
-    let active_skills =
-        parse_skills(profile.try_get::<Option<String>, _>("activeSkills").ok().flatten());
+    let skills = parse_skills(
+        profile
+            .try_get::<Option<String>, _>("skills")
+            .ok()
+            .flatten(),
+    );
+    let active_skills = parse_skills(
+        profile
+            .try_get::<Option<String>, _>("activeSkills")
+            .ok()
+            .flatten(),
+    );
     let is_active = profile.get::<bool, _>("isActive");
     let verification = profile.get::<String, _>("verificationStatus");
     let rating = profile
@@ -712,8 +733,7 @@ async fn get_my_dashboard(State(state): State<AppState>, user: AuthUser) -> AppR
 
     let strike_count = profile.try_get::<i32, _>("strikeCount").unwrap_or(0);
     let suspended = strike_count >= SUSPENSION_STRIKE_THRESHOLD;
-    let can_accept_instant =
-        profile_show_availability_control(&profile, credits, is_active);
+    let can_accept_instant = profile_show_availability_control(&profile, credits, is_active);
 
     Ok(Json(json!({
         "skills": skills,
@@ -779,7 +799,10 @@ async fn register(
                 .collect()
         })
         .unwrap_or_default();
-    let hourly_rate = body.get("hourlyRate").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let hourly_rate = body
+        .get("hourlyRate")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
     let bio = body.get("bio").and_then(|v| v.as_str());
     let title = body.get("title").and_then(|v| v.as_str());
 
@@ -865,8 +888,12 @@ async fn live_toggle(
                     "Your profile is not verified yet. Please complete the verification process to go live.".into(),
                 ));
             }
-            let languages =
-                parse_skills(profile.try_get::<Option<String>, _>("languages").ok().flatten());
+            let languages = parse_skills(
+                profile
+                    .try_get::<Option<String>, _>("languages")
+                    .ok()
+                    .flatten(),
+            );
             if languages.is_empty() {
                 return Err(AppError::BadRequest(
                     "Select at least one language you speak before going live.".into(),
@@ -877,8 +904,16 @@ async fn live_toggle(
             ));
         }
         let has_coords = body.lat.is_some() && body.lng.is_some()
-            || (profile.try_get::<Option<rust_decimal::Decimal>, _>("lastLat").ok().flatten().is_some()
-                && profile.try_get::<Option<rust_decimal::Decimal>, _>("lastLng").ok().flatten().is_some());
+            || (profile
+                .try_get::<Option<rust_decimal::Decimal>, _>("lastLat")
+                .ok()
+                .flatten()
+                .is_some()
+                && profile
+                    .try_get::<Option<rust_decimal::Decimal>, _>("lastLng")
+                    .ok()
+                    .flatten()
+                    .is_some());
         if !has_coords {
             return Err(AppError::BadRequest(
                 "Location is required to go live — customers are matched to pros by live GPS. Enable location and try again.".into(),
@@ -918,15 +953,27 @@ async fn live_toggle(
     .execute(&state.db)
     .await?;
 
-    let all_skills = parse_skills(profile.try_get::<Option<String>, _>("skills").ok().flatten());
-    let active_skills =
-        parse_skills(profile.try_get::<Option<String>, _>("activeSkills").ok().flatten());
+    let all_skills = parse_skills(
+        profile
+            .try_get::<Option<String>, _>("skills")
+            .ok()
+            .flatten(),
+    );
+    let active_skills = parse_skills(
+        profile
+            .try_get::<Option<String>, _>("activeSkills")
+            .ok()
+            .flatten(),
+    );
     let dispatch_skills = dispatchable_skills(&all_skills, &active_skills);
 
     if target {
         sync_worker_availability(&state, &user.user_id).await;
         if let (Some(lat), Some(lng)) = (body.lat, body.lng) {
-            let _ = state.redis.update_worker_location(&user.user_id, lat, lng).await;
+            let _ = state
+                .redis
+                .update_worker_location(&user.user_id, lat, lng)
+                .await;
         }
         let _ = state
             .redis
@@ -1007,7 +1054,12 @@ async fn set_active_skills(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let profile = ensure_profile(&state, uid).await?;
-    let allowed = parse_skills(profile.try_get::<Option<String>, _>("skills").ok().flatten());
+    let allowed = parse_skills(
+        profile
+            .try_get::<Option<String>, _>("skills")
+            .ok()
+            .flatten(),
+    );
     let requested: Vec<String> = body
         .get("skills")
         .and_then(|v| v.as_array())
@@ -1033,11 +1085,10 @@ async fn set_active_skills(
     Ok(Json(json!({ "skills": allowed, "activeSkills": active })))
 }
 
-async fn pay_period_fee(
-    State(_state): State<AppState>,
-    _user: AuthUser,
-) -> AppResult<Json<Value>> {
-    Ok(Json(json!({ "message": "Use Razorpay period-fee checkout" })))
+async fn pay_period_fee(State(_state): State<AppState>, _user: AuthUser) -> AppResult<Json<Value>> {
+    Ok(Json(
+        json!({ "message": "Use Razorpay period-fee checkout" }),
+    ))
 }
 
 async fn get_my_strikes(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
@@ -1048,7 +1099,9 @@ async fn get_my_strikes(State(state): State<AppState>, user: AuthUser) -> AppRes
     .bind(uid)
     .fetch_one(&state.db)
     .await?;
-    Ok(Json(json!({ "strikeCount": count, "suspended": false, "threshold": 3, "strikes": [] })))
+    Ok(Json(
+        json!({ "strikeCount": count, "suspended": false, "threshold": 3, "strikes": [] }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1093,9 +1146,17 @@ async fn update_location(
         .fetch_optional(&state.db)
         .await?;
     if live == Some(true) {
-        let _ = state.redis.update_worker_location(&user.user_id, body.lat, body.lng).await;
-        let status = state.redis.get(&format!("worker:status:{}", user.user_id)).await;
-        if matches!(status, Ok(None)) || matches!(status.as_ref(), Ok(Some(value)) if value == "offline") {
+        let _ = state
+            .redis
+            .update_worker_location(&user.user_id, body.lat, body.lng)
+            .await;
+        let status = state
+            .redis
+            .get(&format!("worker:status:{}", user.user_id))
+            .await;
+        if matches!(status, Ok(None))
+            || matches!(status.as_ref(), Ok(Some(value)) if value == "offline")
+        {
             sync_worker_availability(&state, &user.user_id).await;
         }
     }
@@ -1291,7 +1352,12 @@ pub async fn force_offline(state: &AppState, user_id: &str) -> AppResult<()> {
         return Ok(());
     }
 
-    let all_skills = parse_skills(profile.try_get::<Option<String>, _>("skills").ok().flatten());
+    let all_skills = parse_skills(
+        profile
+            .try_get::<Option<String>, _>("skills")
+            .ok()
+            .flatten(),
+    );
 
     sqlx::query(r#"UPDATE worker_profiles SET "isActive" = false WHERE "userId" = $1"#)
         .bind(uid)
@@ -1307,7 +1373,9 @@ pub async fn force_offline(state: &AppState, user_id: &str) -> AppResult<()> {
 }
 
 pub async fn sync_worker_availability(state: &AppState, user_id: &str) {
-    let Ok(uid) = Uuid::parse_str(user_id) else { return };
+    let Ok(uid) = Uuid::parse_str(user_id) else {
+        return;
+    };
     let update = async {
         let token = state.redis.begin_worker_status_update(user_id).await?;
         let status: Option<String> = sqlx::query_scalar(
@@ -1316,9 +1384,15 @@ pub async fn sync_worker_availability(state: &AppState, user_id: &str) {
                            AND status IN ('ACCEPTED','ARRIVED','ACTIVE')) THEN 'busy'
                        ELSE 'available' END
                FROM worker_profiles w WHERE w."userId"=$1"#,
-        ).bind(uid).fetch_optional(&state.db).await?;
+        )
+        .bind(uid)
+        .fetch_optional(&state.db)
+        .await?;
         if let Some(status) = status {
-            state.redis.finish_worker_status_update(user_id, &token, &status).await?;
+            state
+                .redis
+                .finish_worker_status_update(user_id, &token, &status)
+                .await?;
         }
         Ok::<(), anyhow::Error>(())
     };
@@ -1363,10 +1437,7 @@ async fn config_number(state: &AppState, key: &str, fallback: i32) -> i32 {
 }
 
 pub async fn refresh_worker_snapshot(state: &AppState, user_id: &str) -> AppResult<()> {
-    let _ = state
-        .redis
-        .del(&format!("worker:snapshot:{user_id}"))
-        .await;
+    let _ = state.redis.del(&format!("worker:snapshot:{user_id}")).await;
     Ok(())
 }
 
@@ -1384,20 +1455,35 @@ pub async fn record_strike(
     let uid = Uuid::parse_str(user_id)?;
     let bid = Uuid::parse_str(booking_id)?;
 
-    let mut tx=state.db.begin().await?;
-    let profile = sqlx::query(&format!(r#"SELECT {WORKER_PROFILE_COLS} FROM worker_profiles WHERE "userId"=$1 FOR UPDATE"#))
-        .bind(uid).fetch_optional(&mut *tx).await?;
+    let mut tx = state.db.begin().await?;
+    let profile = sqlx::query(&format!(
+        r#"SELECT {WORKER_PROFILE_COLS} FROM worker_profiles WHERE "userId"=$1 FOR UPDATE"#
+    ))
+    .bind(uid)
+    .fetch_optional(&mut *tx)
+    .await?;
     if profile.is_none() {
         return Ok(());
     }
     let profile = profile.unwrap();
-    let skills = parse_skills(profile.try_get::<Option<String>, _>("skills").ok().flatten());
+    let skills = parse_skills(
+        profile
+            .try_get::<Option<String>, _>("skills")
+            .ok()
+            .flatten(),
+    );
     let duplicate:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM worker_strikes WHERE "workerUserId"=$1 AND "bookingId"=$2 AND type::text=$3)"#)
         .bind(user_id).bind(bid).bind(strike_type).fetch_one(&mut *tx).await?;
     if duplicate {
-        let suspended=profile.get::<i32,_>("strikeCount")>=SUSPENSION_STRIKE_THRESHOLD;
+        let suspended = profile.get::<i32, _>("strikeCount") >= SUSPENSION_STRIKE_THRESHOLD;
         tx.commit().await?;
-        if suspended {state.redis.clear_worker_live_state(user_id,&skills).await.map_err(|e|AppError::Internal(e.to_string()))?;}
+        if suspended {
+            state
+                .redis
+                .clear_worker_live_state(user_id, &skills)
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+        }
         return Ok(());
     }
 
@@ -1448,10 +1534,24 @@ pub async fn record_strike(
             ),
         )
     };
-    crate::outbox::notify(&mut tx,bid,uid,&title,&body,json!({"type":"worker_strike",
-        "strikeCount":strike_count.to_string(),"suspended":suspended.to_string()})).await?;
+    crate::outbox::notify(
+        &mut tx,
+        bid,
+        uid,
+        &title,
+        &body,
+        json!({"type":"worker_strike",
+        "strikeCount":strike_count.to_string(),"suspended":suspended.to_string()}),
+    )
+    .await?;
     tx.commit().await?;
-    if suspended {state.redis.clear_worker_live_state(user_id,&skills).await.map_err(|e|AppError::Internal(e.to_string()))?;}
+    if suspended {
+        state
+            .redis
+            .clear_worker_live_state(user_id, &skills)
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+    }
 
     Ok(())
 }
@@ -1472,7 +1572,10 @@ pub async fn mark_period_fee_paid(
         payment_order_id,
         uid,
         "Payment received",
-        &format!("Your next {} jobs are unlocked — go live when ready!", jobs_included),
+        &format!(
+            "Your next {} jobs are unlocked — go live when ready!",
+            jobs_included
+        ),
         json!({"type": "period_fee_paid"}),
     )
     .await?;

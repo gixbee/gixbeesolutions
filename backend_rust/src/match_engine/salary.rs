@@ -29,7 +29,13 @@ fn period_code(period: &str) -> Option<&'static str> {
 /// 1.0 when the expectation sits inside the offer for the same pay period.
 /// Different periods score neutral. A blank job period is monthly only when
 /// the seeker is also monthly.
-pub fn compatibility(job_min: f32, job_max: f32, job_period: &str, expected: f32, expected_period: &str) -> f32 {
+pub fn compatibility(
+    job_min: f32,
+    job_max: f32,
+    job_period: &str,
+    expected: f32,
+    expected_period: &str,
+) -> f32 {
     if expected <= 0.0 || (job_min <= 0.0 && job_max <= 0.0) {
         return 0.7;
     }

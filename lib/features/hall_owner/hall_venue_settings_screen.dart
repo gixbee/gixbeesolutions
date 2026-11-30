@@ -38,9 +38,11 @@ class _HallVenueSettingsScreenState
       _bike.text='${parking['bike']??0}';
       setState(()=>_loading=false);
     } catch(e) {
-      if(mounted)setState((){
+      if(mounted) {
+        setState((){
         _error='$e';_loading=false;
       });
+      }
     }
   }
 
@@ -72,8 +74,10 @@ class _HallVenueSettingsScreenState
       showGxSnack(context,'Venue settings saved');
       Navigator.pop(context,true);
     } catch(e) {
-      if(mounted)showGxSnack(context,'Save failed: $e',
+      if(mounted) {
+        showGxSnack(context,'Save failed: $e',
         type:GxSnackType.error);
+      }
     } finally {
       if(mounted)setState(()=>_saving=false);
     }

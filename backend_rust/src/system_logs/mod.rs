@@ -16,8 +16,7 @@ use crate::error::{ApiFailureLog, AppResult};
 use crate::middleware::auth::{require_admin_page, verify_access, AuthUser};
 use crate::state::AppState;
 
-const LOG_COLS: &str =
-    r#"id, level, type, method, path, "statusCode", "durationMs", "userId", ip, message, detail, "createdAt""#;
+const LOG_COLS: &str = r#"id, level, type, method, path, "statusCode", "durationMs", "userId", ip, message, detail, "createdAt""#;
 
 const SKIP_PREFIXES: &[&str] = &[
     "/system-logs",
@@ -208,7 +207,12 @@ async fn list_admin(
 ) -> AppResult<Json<Value>> {
     require_admin_page(&user, "logs")?;
 
-    let page = q.page.as_deref().and_then(|p| p.parse().ok()).unwrap_or(1).max(1);
+    let page = q
+        .page
+        .as_deref()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(1)
+        .max(1);
     let limit = q
         .limit
         .as_deref()
@@ -280,23 +284,24 @@ async fn list_admin(
         if !term.is_empty() {
             binds.push(SqlBind::Text(format!("%{}%", term)));
             let idx = binds.len();
-            where_sql.push_str(
-                format!(" AND (path ILIKE ${} OR message ILIKE ${})", idx, idx).as_str(),
-            );
+            where_sql
+                .push_str(format!(" AND (path ILIKE ${} OR message ILIKE ${})", idx, idx).as_str());
         }
     }
 
     if let Some(from) = &q.from {
         if !from.is_empty() {
             binds.push(SqlBind::Text(from.clone()));
-            where_sql.push_str(format!(" AND \"createdAt\" >= ${}::timestamptz", binds.len()).as_str());
+            where_sql
+                .push_str(format!(" AND \"createdAt\" >= ${}::timestamptz", binds.len()).as_str());
         }
     }
 
     if let Some(to) = &q.to {
         if !to.is_empty() {
             binds.push(SqlBind::Text(to.clone()));
-            where_sql.push_str(format!(" AND \"createdAt\" <= ${}::timestamptz", binds.len()).as_str());
+            where_sql
+                .push_str(format!(" AND \"createdAt\" <= ${}::timestamptz", binds.len()).as_str());
         }
     }
 
@@ -312,9 +317,7 @@ async fn list_admin(
 
     let list_sql = format!(
         "SELECT {LOG_COLS} FROM system_logs {} ORDER BY \"createdAt\" DESC LIMIT {} OFFSET {}",
-        where_sql,
-        limit,
-        offset
+        where_sql, limit, offset
     );
     let mut list_q = sqlx::query(&list_sql);
     for b in &binds {
@@ -359,8 +362,14 @@ async fn stats(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<
         let n = r.get::<i64, _>("count");
         let t = r.get::<String, _>("type");
         let l = r.get::<String, _>("level");
-        by_type.insert(t.clone(), json!(by_type.get(&t).and_then(|v| v.as_i64()).unwrap_or(0) + n));
-        by_level.insert(l.clone(), json!(by_level.get(&l).and_then(|v| v.as_i64()).unwrap_or(0) + n));
+        by_type.insert(
+            t.clone(),
+            json!(by_type.get(&t).and_then(|v| v.as_i64()).unwrap_or(0) + n),
+        );
+        by_level.insert(
+            l.clone(),
+            json!(by_level.get(&l).and_then(|v| v.as_i64()).unwrap_or(0) + n),
+        );
         total += n;
     }
 

@@ -174,11 +174,20 @@ async fn business_ownership_and_calendar_persist() {
     )
     .await;
     assert_eq!(status, 200, "{catering}");
-    let calendar = format!("/businesses/{}/calendar/offline", catering["id"].as_str().unwrap());
+    let calendar = format!(
+        "/businesses/{}/calendar/offline",
+        catering["id"].as_str().unwrap()
+    );
     assert_eq!(
-        api(&app, &stranger, "POST", &calendar, json!({"date":"2027-01-10"}))
-            .await
-            .0,
+        api(
+            &app,
+            &stranger,
+            "POST",
+            &calendar,
+            json!({"date":"2027-01-10"})
+        )
+        .await
+        .0,
         404
     );
     let (status, result) = api(
@@ -367,15 +376,21 @@ async fn hiring_deadline_returns_full_fee_once_when_nobody_is_interested() {
             .await
             .unwrap();
     }
-    sqlx::query(r#"INSERT INTO hiring_interests ("requestId","candidateId",response)
-        VALUES ($1,$2,'INTERESTED')"#)
-        .bind(has_response)
-        .bind(candidate)
-        .execute(&state.db)
-        .await
-        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO hiring_interests ("requestId","candidateId",response)
+        VALUES ($1,$2,'INTERESTED')"#,
+    )
+    .bind(has_response)
+    .bind(candidate)
+    .execute(&state.db)
+    .await
+    .unwrap();
 
-    for (id, expected_coins) in [(no_response, 99.0), (has_response, 0.0), (closed_early, 0.0)] {
+    for (id, expected_coins) in [
+        (no_response, 99.0),
+        (has_response, 0.0),
+        (closed_early, 0.0),
+    ] {
         let path = format!("/hiring/match/requests/{id}/close");
         let (status, detail) = api(&app, &token, "POST", &path, Value::Null).await;
         assert_eq!(status, 200, "{detail}");
@@ -517,10 +532,7 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
         "/hiring/match/interests/{}/progress/share-contact",
         detail["candidates"][0]["interestId"].as_str().unwrap()
     );
-    assert_eq!(
-        api(&app, &stranger, "POST", &share, json!({})).await.0,
-        200
-    );
+    assert_eq!(api(&app, &stranger, "POST", &share, json!({})).await.0, 200);
     let (_, detail) = api(&app, &owner, "GET", &path, Value::Null).await;
     assert!(detail["candidates"][0]["phone"].is_string(), "{detail}");
 }

@@ -156,7 +156,8 @@ impl FcmService {
         data: Option<&[(&str, &str)]>,
     ) -> bool {
         matches!(
-            self.send_tracked_push(fcm_token, title, body, data, None).await,
+            self.send_tracked_push(fcm_token, title, body, data, None)
+                .await,
             PushOutcome::Accepted
         )
     }
@@ -192,7 +193,9 @@ impl FcmService {
             "https://fcm.googleapis.com/v1/projects/{}/messages:send",
             creds.project_id
         );
-        let delivery_id = data_map.get("eventId").and_then(Value::as_str)
+        let delivery_id = data_map
+            .get("eventId")
+            .and_then(Value::as_str)
             .map(str::to_owned);
         let mut payload = json!({
             "message": {
@@ -229,7 +232,8 @@ impl FcmService {
                 return PushOutcome::Expired;
             }
             payload["message"]["android"]["ttl"] = json!(format!("{remaining}s"));
-            payload["message"]["apns"]["headers"]["apns-expiration"] = json!(expires_at.timestamp().to_string());
+            payload["message"]["apns"]["headers"]["apns-expiration"] =
+                json!(expires_at.timestamp().to_string());
         }
 
         let resp = self
@@ -244,17 +248,30 @@ impl FcmService {
             Ok(r) if r.status().is_success() => PushOutcome::Accepted,
             Ok(r) => {
                 let status = r.status();
-                let retry_after = r.headers().get("retry-after").and_then(|v| v.to_str().ok())
-                    .and_then(|value| value.parse::<u32>().ok().or_else(|| {
-                        chrono::DateTime::parse_from_rfc2822(value).ok().map(|date|
-                            (date.timestamp() - chrono::Utc::now().timestamp()).clamp(0, 86_400) as u32
-                        )
-                    })).unwrap_or(0);
+                let retry_after = r
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|value| {
+                        value.parse::<u32>().ok().or_else(|| {
+                            chrono::DateTime::parse_from_rfc2822(value)
+                                .ok()
+                                .map(|date| {
+                                    (date.timestamp() - chrono::Utc::now().timestamp())
+                                        .clamp(0, 86_400) as u32
+                                })
+                        })
+                    })
+                    .unwrap_or(0);
                 let body: Value = r.json().await.unwrap_or(Value::Null);
-                let unregistered = body.pointer("/error/details").and_then(Value::as_array)
-                    .is_some_and(|details| details.iter().any(|detail|
-                        detail["errorCode"].as_str() == Some("UNREGISTERED")
-                    ));
+                let unregistered = body
+                    .pointer("/error/details")
+                    .and_then(Value::as_array)
+                    .is_some_and(|details| {
+                        details
+                            .iter()
+                            .any(|detail| detail["errorCode"].as_str() == Some("UNREGISTERED"))
+                    });
                 error!(%status, "[FCM] send failed");
                 if unregistered {
                     PushOutcome::InvalidToken
@@ -291,12 +308,8 @@ impl FcmService {
             "iat": now,
             "exp": now + 3600,
         });
-        let jwt = encode(
-            &Header::new(Algorithm::RS256),
-            &claims,
-            &creds.private_key,
-        )
-        .map_err(|e| e.to_string())?;
+        let jwt = encode(&Header::new(Algorithm::RS256), &claims, &creds.private_key)
+            .map_err(|e| e.to_string())?;
 
         let resp = self
             .http

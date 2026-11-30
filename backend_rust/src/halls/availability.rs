@@ -28,20 +28,18 @@ impl Interval {
 /// `hall_enquiries` take a key-share lock on `businesses` through their foreign
 /// keys, and that conflicts with `FOR UPDATE`, so the business row must already
 /// be held here.
-pub async fn lock_business_rows(
-    tx: &mut PgConnection,
-    business_ids: &[Uuid],
-) -> AppResult<()> {
+pub async fn lock_business_rows(tx: &mut PgConnection, business_ids: &[Uuid]) -> AppResult<()> {
     if business_ids.is_empty() {
         return Ok(());
     }
     let mut sorted = business_ids.to_vec();
     sorted.sort();
     sorted.dedup();
-    let rows = sqlx::query(r#"SELECT id FROM businesses WHERE id = ANY($1) ORDER BY id FOR UPDATE"#)
-        .bind(&sorted)
-        .fetch_all(&mut *tx)
-        .await?;
+    let rows =
+        sqlx::query(r#"SELECT id FROM businesses WHERE id = ANY($1) ORDER BY id FOR UPDATE"#)
+            .bind(&sorted)
+            .fetch_all(&mut *tx)
+            .await?;
     if rows.len() != sorted.len() {
         return Err(AppError::NotFound("Business not found".into()));
     }
@@ -117,14 +115,7 @@ pub async fn availability_check(
     exclude_reservation_id: Option<Uuid>,
 ) -> AppResult<()> {
     if let Some(hid) = hall_id {
-        check_hall_path(
-            tx,
-            business_id,
-            hid,
-            interval,
-            exclude_reservation_id,
-        )
-        .await?;
+        check_hall_path(tx, business_id, hid, interval, exclude_reservation_id).await?;
     } else {
         check_legacy_path(tx, business_id, interval, exclude_reservation_id).await?;
     }
@@ -231,8 +222,12 @@ async fn check_hall_path(
     interval: Interval,
     exclude_reservation_id: Option<Uuid>,
 ) -> AppResult<()> {
-    let conflicts =
-        hall_conflicts(conn, &[(business_id, hall_id, interval)], exclude_reservation_id).await?;
+    let conflicts = hall_conflicts(
+        conn,
+        &[(business_id, hall_id, interval)],
+        exclude_reservation_id,
+    )
+    .await?;
     let message = match conflicts[0] {
         0 => return Ok(()),
         1 => "This hall already has a booking or hold in that time window",
@@ -282,10 +277,7 @@ async fn check_legacy_path(
     Ok(())
 }
 
-pub async fn release_reservation(
-    tx: &mut PgConnection,
-    reservation_id: Uuid,
-) -> AppResult<()> {
+pub async fn release_reservation(tx: &mut PgConnection, reservation_id: Uuid) -> AppResult<()> {
     sqlx::query(
         r#"UPDATE hall_reservations
            SET status = 'RELEASED', "releasedAt" = NOW(), "updatedAt" = NOW()
@@ -297,10 +289,7 @@ pub async fn release_reservation(
     Ok(())
 }
 
-pub async fn release_holds_for_quote(
-    tx: &mut PgConnection,
-    quote_id: Uuid,
-) -> AppResult<()> {
+pub async fn release_holds_for_quote(tx: &mut PgConnection, quote_id: Uuid) -> AppResult<()> {
     sqlx::query(
         r#"UPDATE hall_reservations
            SET status = 'RELEASED', "releasedAt" = NOW(), "updatedAt" = NOW()
@@ -314,10 +303,7 @@ pub async fn release_holds_for_quote(
 
 /// Release an assignment hold so the same enquiry can be assigned again.
 /// Confirmed bookings stay, and still block the overlap check.
-pub async fn release_held_for_enquiry(
-    tx: &mut PgConnection,
-    enquiry_id: Uuid,
-) -> AppResult<()> {
+pub async fn release_held_for_enquiry(tx: &mut PgConnection, enquiry_id: Uuid) -> AppResult<()> {
     sqlx::query(
         r#"UPDATE hall_reservations
            SET status = 'RELEASED', "releasedAt" = NOW(), "updatedAt" = NOW()
@@ -329,10 +315,7 @@ pub async fn release_held_for_enquiry(
     Ok(())
 }
 
-pub async fn release_holds_for_enquiry(
-    tx: &mut PgConnection,
-    enquiry_id: Uuid,
-) -> AppResult<()> {
+pub async fn release_holds_for_enquiry(tx: &mut PgConnection, enquiry_id: Uuid) -> AppResult<()> {
     sqlx::query(
         r#"UPDATE hall_reservations
            SET status = 'RELEASED', "releasedAt" = NOW(), "updatedAt" = NOW()

@@ -94,13 +94,17 @@ class CateringCustomerPrice {
       if (item['kind'] != 'PACKAGE') return false;
       final quote = forItem(item, guests);
       if (quote == null || quote.offerPerPlate < minPlate ||
-          quote.offerPerPlate > maxPlate) return false;
+          quote.offerPerPlate > maxPlate) {
+        return false;
+      }
       if (eventCategory != 'all' && item['category'] != eventCategory) {
         return false;
       }
       if (diet != 'all' && item['diet'] != diet) return false;
       if (serving != 'all' && item['serveStyle'] != serving &&
-          item['serveStyle'] != 'both') return false;
+          item['serveStyle'] != 'both') {
+        return false;
+      }
       return true;
     }).toList();
   }

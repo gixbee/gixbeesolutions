@@ -2,11 +2,7 @@ use serde_json::{json, Value};
 
 /// Phone / email only after the candidate shares, or after they are hired.
 pub fn contact_unlocked(progress: &Value, decision: &str) -> bool {
-    decision == "HIRED"
-        || progress
-            .get("contactShared")
-            .and_then(Value::as_bool)
-            == Some(true)
+    decision == "HIRED" || progress.get("contactShared").and_then(Value::as_bool) == Some(true)
 }
 
 /// Shared recruitment pipeline label for employer + seeker surfaces.
@@ -121,13 +117,19 @@ mod tests {
         let p = json!({});
         assert!(!contact_unlocked(&p, "SHORTLISTED"));
         assert!(!contact_unlocked(&p, "PENDING"));
-        assert!(contact_unlocked(&json!({"contactShared": true}), "SHORTLISTED"));
+        assert!(contact_unlocked(
+            &json!({"contactShared": true}),
+            "SHORTLISTED"
+        ));
         assert!(contact_unlocked(&p, "HIRED"));
     }
 
     #[test]
     fn pipeline_moves_interested_to_chatting() {
-        assert_eq!(pipeline_label("INTERESTED", "PENDING", &json!({})), "CHATTING");
+        assert_eq!(
+            pipeline_label("INTERESTED", "PENDING", &json!({})),
+            "CHATTING"
+        );
         assert_eq!(
             pipeline_label("PENDING", "PENDING", &json!({"invited": true})),
             "INVITED"

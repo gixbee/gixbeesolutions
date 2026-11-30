@@ -24,7 +24,11 @@ pub fn admit(gate: &GateInput) -> Result<(), &'static str> {
         return Err("inactive candidate");
     }
     let job_mode = gate.work_mode.trim().to_ascii_uppercase();
-    if let Some(pref) = gate.seeker_work_mode.as_deref().map(|s| s.trim().to_ascii_uppercase()) {
+    if let Some(pref) = gate
+        .seeker_work_mode
+        .as_deref()
+        .map(|s| s.trim().to_ascii_uppercase())
+    {
         if pref == "REMOTE" && job_mode == "ONSITE" {
             return Err("work mode");
         }
@@ -42,15 +46,26 @@ pub fn admit(gate: &GateInput) -> Result<(), &'static str> {
             .map(|part| super::skills::normalize_employment(part.trim()))
             .filter(|code| known(code))
             .collect();
-        if known(&job_code) && !selected.is_empty() && !selected.iter().any(|code| code == &job_code) {
+        if known(&job_code)
+            && !selected.is_empty()
+            && !selected.iter().any(|code| code == &job_code)
+        {
             return Err("employment type");
         }
     }
     if let (Some(job_position), Some(seeker_positions)) = (
-        gate.job_position_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        gate.seeker_position_ids.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        gate.job_position_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        gate.seeker_position_ids
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
     ) {
-        let matches = seeker_positions.split(',').any(|id| id.trim() == job_position);
+        let matches = seeker_positions
+            .split(',')
+            .any(|id| id.trim() == job_position);
         if !matches {
             return Err("position");
         }

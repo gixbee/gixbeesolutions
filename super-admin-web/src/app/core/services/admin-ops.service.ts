@@ -73,6 +73,11 @@ export interface WorkerStrike {
 export class AdminOpsService {
   private http = inject(HttpClient);
 
+  businessVerificationDocument(id: string): Observable<Blob> {
+    return this.http.get(`/api/businesses/${id}/verification-document`, { responseType: 'blob' });
+  }
+
+
   // ── Worker verification ──
   getVerificationQueue(status?: string): Observable<WorkerVerification[]> {
     const params: any = {};

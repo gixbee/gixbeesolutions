@@ -231,30 +231,36 @@ class _HallCustomerSearchScreenState
         if(snapshot.connectionState!=ConnectionState.done) {
           return const Center(child:CircularProgressIndicator());
         }
-        if (snapshot.hasError) return GxNetworkError(
+        if (snapshot.hasError) {
+          return GxNetworkError(
           error: snapshot.error,
           title: 'Hall search unavailable',
           onRetry: _search,
         );
+        }
         final rows=HallCustomerModel.matches(snapshot.data??[],
           guests:int.tryParse(_guests.text.trim())??0,
           event:_event,ac:_ac,venue:_venue,
           maxPrice:_priceMax==200000?100000000:_priceMax,
           query:_query.text,sort:_sort);
-        if (rows.isEmpty) return const GxEmptyState(
+        if (rows.isEmpty) {
+          return const GxEmptyState(
           icon: Icons.meeting_room_outlined,
           title: 'No matching halls',
           message: 'Try a different date, location, AC preference, or budget.',
         );
+        }
         return ListView.builder(
           padding:const EdgeInsets.fromLTRB(12,0,12,22),
           itemCount:rows.length+1,
           itemBuilder:(context,i) {
-            if(i==0)return Padding(
+            if(i==0) {
+              return Padding(
               padding:const EdgeInsets.only(bottom:8),
               child:Text('${rows.length} halls found',
                 style:const TextStyle(color:_navy,
                   fontWeight:FontWeight.w800)));
+            }
             final hall=rows[i-1];
             final capacity=hall['capacity'] as Map? ?? {};
             final parking=hall['parking'] as Map? ?? {};

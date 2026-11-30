@@ -301,17 +301,21 @@ class _CateringCustomerSearchScreenState
         if (snapshot.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (snapshot.hasError) return GxNetworkError(
+        if (snapshot.hasError) {
+          return GxNetworkError(
           error: snapshot.error,
           title: 'Catering search unavailable',
           onRetry: _search,
         );
+        }
         final providers = _matches(snapshot.data ?? []);
-        if (providers.isEmpty) return const GxEmptyState(
+        if (providers.isEmpty) {
+          return const GxEmptyState(
           icon: Icons.restaurant_menu_outlined,
           title: 'No matching caterers',
           message: 'Try increasing your budget or changing the function filter.',
         );
+        }
         return ListView.builder(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
           itemCount: providers.length,

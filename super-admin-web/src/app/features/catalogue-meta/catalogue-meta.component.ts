@@ -27,13 +27,13 @@ export class CatalogueMetaComponent implements OnInit {
       this.heading = 'Event catalogue';
       this.api.eventMeta().subscribe((m) => {
         this.meta = m;
-        this.note = (m as any)?.note ?? '';
+        this.note = m.note;
       });
     } else {
       this.heading = 'Rental catalogue choices';
       this.api.rentalMeta().subscribe((m) => {
         this.meta = m;
-        this.note = (m as any)?.note ?? '';
+        this.note = m.note;
       });
     }
   }

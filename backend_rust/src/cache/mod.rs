@@ -112,7 +112,11 @@ async fn redis_get(redis: &RedisStore, key: &str) -> Option<String> {
 }
 
 async fn redis_set(redis: &RedisStore, key: &str, value: &str, ttl: u64) -> bool {
-    match tokio::time::timeout(REDIS_OP_TIMEOUT, redis.set(key, value, ttl_with_jitter(ttl))).await
+    match tokio::time::timeout(
+        REDIS_OP_TIMEOUT,
+        redis.set(key, value, ttl_with_jitter(ttl)),
+    )
+    .await
     {
         Ok(Ok(())) => true,
         Ok(Err(e)) => {
@@ -127,7 +131,12 @@ async fn redis_set(redis: &RedisStore, key: &str, value: &str, ttl: u64) -> bool
 }
 
 fn etag_for(domain: Domain, version: i64, key_suffix: &str) -> String {
-    format!("\"{}-{}-{}\"", domain.as_str(), version, fnv1a64(key_suffix))
+    format!(
+        "\"{}-{}-{}\"",
+        domain.as_str(),
+        version,
+        fnv1a64(key_suffix)
+    )
 }
 
 pub fn cache_key_hash(parts: &[&str]) -> u64 {
@@ -166,7 +175,12 @@ where
 {
     stats::record_read_through_request(state.cache_redis.clone(), domain);
     let version = current_version(&state.db, domain).await?;
-    let redis_key = format!("gx:v1:{}:{}:{}", domain.as_str(), version, fnv1a64(key_suffix));
+    let redis_key = format!(
+        "gx:v1:{}:{}:{}",
+        domain.as_str(),
+        version,
+        fnv1a64(key_suffix)
+    );
     let etag = etag_for(domain, version, key_suffix);
 
     if let Some(client) = if_none_match {
@@ -254,7 +268,9 @@ where
     let body = loader().await?;
     let _ = INFLIGHT.lock().await.remove(&redis_key);
 
-    let fresh_version = current_version(&state.db, domain).await.unwrap_or(load_version);
+    let fresh_version = current_version(&state.db, domain)
+        .await
+        .unwrap_or(load_version);
     if fresh_version != load_version {
         tracing::debug!(
             target: "cache",

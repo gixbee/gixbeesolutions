@@ -2,6 +2,8 @@
 set -euo pipefail
 ROOT=/root/gixbeesolutions
 ARCHIVE=/tmp/gixbee-milesweb.tgz
+exec 9>/root/.gixbee-release.lock
+flock -n 9 || { echo "Another release is already in progress." >&2; exit 1; }
 
 rm -rf /root/gixbeesolutions_new
 mkdir -p /root/gixbeesolutions_new
@@ -44,6 +46,63 @@ if [[ -f "$ROOT_ENV_CANDIDATE" ]] \
   fi
 fi
 
+release_id=$(date -u +%Y%m%dT%H%M%SZ)-$$
+backup_root="${ROOT}.bak.${release_id}"
+rollback_dir=/root/gixbee-release-backups
+install -d -m 0700 "$rollback_dir"
+umask 077
+
+declare -a previous_names=() previous_tags=()
+previous_tls=0
+for service in backend_rust admin api_balancer; do
+  container=$(docker ps --filter label=com.docker.compose.project=gixbeesolutions \
+    --filter "label=com.docker.compose.service=$service" --format '{{.ID}}' | sed -n '1p')
+  [[ -n "$container" ]] || continue
+  if [[ "$service" == api_balancer ]]; then
+    if docker port "$container" 443/tcp >/dev/null 2>&1; then previous_tls=1; fi
+    continue
+  fi
+  image_name=$(docker inspect --format '{{.Config.Image}}' "$container")
+  image_id=$(docker inspect --format '{{.Image}}' "$container")
+  backup_tag="gixbee-rollback/$service:$release_id"
+  docker image tag "$image_id" "$backup_tag"
+  previous_names+=("$image_name")
+  previous_tags+=("$backup_tag")
+done
+
+snapshot="$rollback_dir/${release_id}.dump"
+
+rollback_release() {
+  local release_error=$?
+  trap - ERR
+  set +e
+  for index in "${!previous_names[@]}"; do
+    docker image tag "${previous_tags[$index]}" "${previous_names[$index]}"
+  done
+  if [[ -d "$backup_root" ]]; then
+    if [[ -d "$ROOT" ]]; then mv "$ROOT" "${ROOT}.failed.${release_id}"; fi
+    if mv "$backup_root" "$ROOT"; then
+      cd "$ROOT" || exit "$release_error"
+      previous=(docker compose --project-name gixbeesolutions -f docker-compose.yml)
+      if [[ "$previous_tls" -eq 1 ]]; then
+        previous+=(--env-file "$ROOT/.env" -f docker-compose.production.yml)
+      fi
+      if "${previous[@]}" up -d --no-build --wait --wait-timeout 180 \
+          --scale backend_rust=2 backend_rust admin api_balancer; then
+        echo "Previous application release restored." >&2
+      else
+        echo "Previous release failed its health check; inspect Docker services." >&2
+      fi
+    fi
+  fi
+  if [[ -f "$snapshot" ]]; then
+    echo "Database backup: $snapshot. Review migration effects before restoring it." >&2
+  fi
+  exit "$release_error"
+}
+
+trap rollback_release ERR
+
 if [[ "$use_tls" -eq 1 ]]; then
   echo "Deploy mode: HTTPS production overlay"
   staged=(docker compose --project-name gixbeesolutions --env-file "$ROOT_ENV_CANDIDATE"
@@ -56,12 +115,15 @@ if [[ "$use_tls" -eq 1 ]]; then
     -f - < /root/gixbeesolutions_new/scripts/runtime_database_role.sql
   "${staged[@]}" build backend_rust admin
   "${staged[@]}" run --rm --no-deps -T backend_rust /app/gixbee-backend --check-config
+  docker exec gixbee_postgres pg_dump -U postgres -d gixbee_db -Fc > "$snapshot.tmp"
+  docker exec -i gixbee_postgres pg_restore --list < "$snapshot.tmp" >/dev/null
+  mv "$snapshot.tmp" "$snapshot"
 else
   echo "Deploy mode: HTTP base compose (TLS/DB role env not ready)"
   docker compose -f /root/gixbeesolutions_new/docker-compose.yml config --quiet
 fi
 
-if [[ -d "$ROOT" ]]; then mv "$ROOT" "/root/gixbeesolutions.bak.$(date +%s)"; fi
+if [[ -d "$ROOT" ]]; then mv "$ROOT" "$backup_root"; fi
 mv /root/gixbeesolutions_new "$ROOT"
 cd "$ROOT"
 if [[ "$use_tls" -eq 1 ]]; then
@@ -90,6 +152,9 @@ docker exec -i gixbee_postgres psql -U postgres -d gixbee_db -v ON_ERROR_STOP=1 
 docker exec -i gixbee_postgres psql -U postgres -d gixbee_db -v ON_ERROR_STOP=1 -f - < scripts/booking_delivery_guards.sql
 docker exec -i gixbee_postgres psql -U postgres -d gixbee_db -v ON_ERROR_STOP=1 -f - < scripts/booking_maintenance.sql
 docker exec -i gixbee_postgres psql -U postgres -d gixbee_db -v ON_ERROR_STOP=1 -f - < scripts/hiring_checkout_expiry.sql
+if [[ -f scripts/private_business_documents.sql ]]; then
+  docker exec -i gixbee_postgres psql -U postgres -d gixbee_db -v ON_ERROR_STOP=1 -f - < scripts/private_business_documents.sql
+fi
 if [[ "$use_tls" -eq 1 ]]; then
   docker exec -i gixbee_postgres psql -U postgres -d gixbee_db -v ON_ERROR_STOP=1 -f - < scripts/runtime_database_role.sql
 fi
@@ -137,4 +202,5 @@ else
   done
 fi
 "${compose[@]}" ps
+trap - ERR
 echo DEPLOY_OK

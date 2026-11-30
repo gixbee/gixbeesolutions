@@ -79,14 +79,20 @@ pub async fn cache_and_emit_status(
             if status != "ACCEPTED" && status != "ARRIVED" {
                 p["arrivalOtp"] = Value::Null;
             }
-            state.realtime.emit_to_user(cid, "booking_status_update", &p).await;
+            state
+                .realtime
+                .emit_to_user(cid, "booking_status_update", &p)
+                .await;
         }
     };
     let worker_update = async {
         if let Some(oid) = operator_id {
             let mut p = patch.clone();
             p["arrivalOtp"] = Value::Null;
-            state.realtime.emit_to_user(oid, "booking_status_update", &p).await;
+            state
+                .realtime
+                .emit_to_user(oid, "booking_status_update", &p)
+                .await;
         }
     };
     let _ = tokio::time::timeout(OPTIONAL_REDIS_TIMEOUT, async {
@@ -117,10 +123,7 @@ pub async fn verify_arrival_otp(
     .await?
     .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
 
-    let operator_id = row
-        .try_get::<Option<Uuid>, _>("operatorId")
-        .ok()
-        .flatten();
+    let operator_id = row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();
     if operator_id != Some(caller) {
         return Err(AppError::Forbidden(
             "Only the assigned pro can submit the arrival OTP".into(),
@@ -163,10 +166,11 @@ pub async fn verify_arrival_otp(
     }
 
     let customer_id = row.get::<Uuid, _>("customerId").to_string();
-    let operator_name: Option<String> = sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
-        .bind(caller)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let operator_name: Option<String> =
+        sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
+            .bind(caller)
+            .fetch_optional(&mut *tx)
+            .await?;
     tx.commit().await?;
 
     cache_and_emit_status(
@@ -225,10 +229,11 @@ pub async fn notify_arrival(
             .bind(bid)
             .execute(&state.db)
             .await?;
-        let operator_name: Option<String> = sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
-            .bind(wid)
-            .fetch_optional(&state.db)
-            .await?;
+        let operator_name: Option<String> =
+            sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
+                .bind(wid)
+                .fetch_optional(&state.db)
+                .await?;
         cache_and_emit_status(
             state,
             booking_id,
@@ -356,12 +361,19 @@ pub async fn verify_completion_otp(
         return Err(AppError::BadRequest("Invalid completion OTP".into()));
     }
     if status != "ACTIVE" {
-        return Err(AppError::BadRequest("Job must be active to complete".into()));
+        return Err(AppError::BadRequest(
+            "Job must be active to complete".into(),
+        ));
     }
 
     let booking_type = locked.get::<String, _>("type");
     let configured_petrol_rate = if booking_type == "INSTANT" {
-        config_number(state, "instant_petrol_per_km", INSTANT_PETROL_PER_KM_DEFAULT).await
+        config_number(
+            state,
+            "instant_petrol_per_km",
+            INSTANT_PETROL_PER_KM_DEFAULT,
+        )
+        .await
     } else {
         0.0
     };
@@ -416,8 +428,12 @@ pub async fn verify_completion_otp(
         0.0
     };
     let petrol_rate_per_km = if booking_type == "INSTANT" {
-        locked.try_get::<Option<Decimal>, _>("petrolRatePerKm").ok().flatten()
-            .and_then(|rate| rate.to_f64()).unwrap_or(configured_petrol_rate)
+        locked
+            .try_get::<Option<Decimal>, _>("petrolRatePerKm")
+            .ok()
+            .flatten()
+            .and_then(|rate| rate.to_f64())
+            .unwrap_or(configured_petrol_rate)
     } else {
         0.0
     };
@@ -428,10 +444,8 @@ pub async fn verify_completion_otp(
     };
     let total_amount = service_amount + petrol_amount;
 
-    let petrol_distance_dec = Decimal::from_f64_retain(petrol_distance_km)
-        .unwrap_or(Decimal::ZERO);
-    let petrol_rate_dec =
-        Decimal::from_f64_retain(petrol_rate_per_km).unwrap_or(Decimal::ZERO);
+    let petrol_distance_dec = Decimal::from_f64_retain(petrol_distance_km).unwrap_or(Decimal::ZERO);
+    let petrol_rate_dec = Decimal::from_f64_retain(petrol_rate_per_km).unwrap_or(Decimal::ZERO);
     let total_dec = Decimal::from_i32(total_amount).unwrap_or(Decimal::ZERO);
 
     let payment_method = locked
@@ -495,10 +509,11 @@ pub async fn verify_completion_otp(
     } else {
         None
     };
-    let customer_name: Option<String> = sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
-        .bind(customer_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let customer_name: Option<String> =
+        sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
+            .bind(customer_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let outbox_payload = json!({
         "bookingId": booking_id,
@@ -567,20 +582,17 @@ async fn mark_first_job_done(
     tx: &mut Transaction<'_, Postgres>,
     operator_id: Uuid,
 ) -> AppResult<()> {
-    let is_done: bool = sqlx::query_scalar(
-        r#"SELECT "isFirstJobDone" FROM worker_profiles WHERE "userId" = $1"#,
-    )
-    .bind(operator_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .unwrap_or(false);
+    let is_done: bool =
+        sqlx::query_scalar(r#"SELECT "isFirstJobDone" FROM worker_profiles WHERE "userId" = $1"#)
+            .bind(operator_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or(false);
     if !is_done {
-        sqlx::query(
-            r#"UPDATE worker_profiles SET "isFirstJobDone" = true WHERE "userId" = $1"#,
-        )
-        .bind(operator_id)
-        .execute(&mut **tx)
-        .await?;
+        sqlx::query(r#"UPDATE worker_profiles SET "isFirstJobDone" = true WHERE "userId" = $1"#)
+            .bind(operator_id)
+            .execute(&mut **tx)
+            .await?;
     }
     Ok(())
 }
@@ -593,13 +605,11 @@ pub async fn refresh_completion_otp(
     let bid = Uuid::parse_str(booking_id)?;
     let uid = Uuid::parse_str(customer_user_id)?;
 
-    let row = sqlx::query(
-        r#"SELECT "customerId", "completionOtp" FROM bookings WHERE id = $1"#,
-    )
-    .bind(bid)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
+    let row = sqlx::query(r#"SELECT "customerId", "completionOtp" FROM bookings WHERE id = $1"#)
+        .bind(bid)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
 
     if row.get::<Uuid, _>("customerId") != uid {
         return Err(AppError::BadRequest(

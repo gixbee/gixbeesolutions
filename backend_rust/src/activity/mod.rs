@@ -175,12 +175,11 @@ async fn categories_available(state: &AppState, uid: Uuid) -> AppResult<Vec<&'st
     if apps {
         out.push("job_applications");
     }
-    let hire: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM hiring_requests WHERE "employerId"=$1)"#,
-    )
-    .bind(uid)
-    .fetch_one(&state.db)
-    .await?;
+    let hire: bool =
+        sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM hiring_requests WHERE "employerId"=$1)"#)
+            .bind(uid)
+            .fetch_one(&state.db)
+            .await?;
     if hire {
         out.push("hiring");
     }
@@ -212,12 +211,12 @@ fn row_to_item(row: sqlx::postgres::PgRow) -> Value {
 
 fn services_union_sql(phase: Phase) -> String {
     let phase_filter = match phase {
-        Phase::Active => r#"b.status::text IN (
+        Phase::Active => {
+            r#"b.status::text IN (
             'REQUESTED','CUSTOM_REQUESTED','PENDING','ACCEPTED','CONFIRMED',
-            'ACTIVE','ARRIVED','IN_PROGRESS','CANCEL_REQUESTED')"#,
-        Phase::History => {
-            r#"b.status::text IN ('COMPLETED','CANCELLED','REJECTED')"#
+            'ACTIVE','ARRIVED','IN_PROGRESS','CANCEL_REQUESTED')"#
         }
+        Phase::History => r#"b.status::text IN ('COMPLETED','CANCELLED','REJECTED')"#,
     };
     format!(
         r#"SELECT
@@ -262,9 +261,11 @@ fn services_union_sql(phase: Phase) -> String {
 
 fn rentals_union_sql(phase: Phase) -> String {
     let phase_filter = match phase {
-        Phase::Active => r#"r.status::text IN (
+        Phase::Active => {
+            r#"r.status::text IN (
             'TEMP_HOLD','PAYMENT_PENDING','PENDING','PENDING_OWNER_CONFIRMATION',
-            'CONFIRMED','ACTIVE','RETURN_PENDING')"#,
+            'CONFIRMED','ACTIVE','RETURN_PENDING')"#
+        }
         Phase::History => r#"r.status::text IN ('COMPLETED','CANCELLED','REJECTED')"#,
     };
     format!(

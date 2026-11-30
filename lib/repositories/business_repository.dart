@@ -142,6 +142,14 @@ class BusinessRepository {
     return response.data['url'] as String;
   }
 
+  Future<String> uploadVerificationDocument(List<int> bytes, String filename) async {
+    final form = FormData.fromMap({
+      'file': MultipartFile.fromBytes(bytes, filename: filename),
+    });
+    final response = await _dio.post('/business-verification-uploads', data: form);
+    return response.data['url'] as String;
+  }
+
   /// Name/phone lookup so an operator can be picked by a human-readable query
   /// instead of pasting a raw user id (P106 operator picker). Hits the backend
   /// `GET /admin-user-list/search` (lean projection: id/name/phone/role/photo).

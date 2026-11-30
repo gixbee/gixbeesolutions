@@ -49,7 +49,6 @@ bool _isUnauthorized(Object? error) =>
 /// Loading or refreshing profile must not count: after OTP we invalidate
 /// [currentUserProvider] and the previous `AsyncData(null)` is still
 /// visible with [AsyncValue.isRefreshing] until `/auth/profile` returns.
-@visibleForTesting
 bool shouldLeaveAppShell(
   AsyncValue<bool> auth,
   AsyncValue<User?> user, {

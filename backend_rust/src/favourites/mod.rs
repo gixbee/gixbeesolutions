@@ -17,16 +17,26 @@ pub fn routes() -> Router<AppState> {
         .route("/{workerId}", get(is_favourite).post(add).delete(remove))
 }
 
-async fn get_my_favourites(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
+async fn get_my_favourites(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let rows = sqlx::query(r#"SELECT * FROM favourites WHERE "userId" = $1 ORDER BY "createdAt" DESC"#)
-        .bind(uid)
-        .fetch_all(&state.db)
-        .await?;
-    Ok(Json(rows.iter().map(|r| json!({
-        "id": r.get::<Uuid, _>("id").to_string(),
-        "workerId": r.get::<String, _>("workerId"),
-    })).collect()))
+    let rows =
+        sqlx::query(r#"SELECT * FROM favourites WHERE "userId" = $1 ORDER BY "createdAt" DESC"#)
+            .bind(uid)
+            .fetch_all(&state.db)
+            .await?;
+    Ok(Json(
+        rows.iter()
+            .map(|r| {
+                json!({
+                    "id": r.get::<Uuid, _>("id").to_string(),
+                    "workerId": r.get::<String, _>("workerId"),
+                })
+            })
+            .collect(),
+    ))
 }
 
 async fn is_favourite(
@@ -51,13 +61,12 @@ async fn add(
     Path(worker_id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let existing = sqlx::query(
-        r#"SELECT * FROM favourites WHERE "userId" = $1 AND "workerId" = $2"#,
-    )
-    .bind(uid)
-    .bind(&worker_id)
-    .fetch_optional(&state.db)
-    .await?;
+    let existing =
+        sqlx::query(r#"SELECT * FROM favourites WHERE "userId" = $1 AND "workerId" = $2"#)
+            .bind(uid)
+            .bind(&worker_id)
+            .fetch_optional(&state.db)
+            .await?;
     if let Some(r) = existing {
         return Ok(Json(json!({
             "id": r.get::<Uuid, _>("id").to_string(),

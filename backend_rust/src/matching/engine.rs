@@ -119,17 +119,41 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
     let experience_min = request.get::<i32, _>("experienceMinYears");
     let location = request.get::<Option<String>, _>("location");
 
-    let position_id = request.try_get::<Option<String>, _>("positionId").ok().flatten();
-    let specialization_ids = split_ids(request.try_get::<String, _>("specializationIds").unwrap_or_default());
+    let position_id = request
+        .try_get::<Option<String>, _>("positionId")
+        .ok()
+        .flatten();
+    let specialization_ids = split_ids(
+        request
+            .try_get::<String, _>("specializationIds")
+            .unwrap_or_default(),
+    );
     let skill_ids = split_ids(request.try_get::<String, _>("skillIds").unwrap_or_default());
-    let qualification_id = request.try_get::<Option<String>, _>("qualificationId").ok().flatten();
-    let qualification_required = request.try_get::<bool, _>("qualificationRequired").unwrap_or(false);
+    let qualification_id = request
+        .try_get::<Option<String>, _>("qualificationId")
+        .ok()
+        .flatten();
+    let qualification_required = request
+        .try_get::<bool, _>("qualificationRequired")
+        .unwrap_or(false);
     let qualification_course_status: Option<String> = request.get("qualificationCourseStatus");
-    let hiring_terms: Option<sqlx::types::Json<super::terms::HiringTerms>> = request.try_get("hiringTerms")?;
-    let salary_period = request.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into());
-    let location_id = request.try_get::<Option<String>, _>("locationId").ok().flatten();
-    let work_mode = request.try_get::<String, _>("workMode").unwrap_or_else(|_| "ONSITE".into());
-    let language_ids = split_ids(request.try_get::<String, _>("languageIds").unwrap_or_default());
+    let hiring_terms: Option<sqlx::types::Json<super::terms::HiringTerms>> =
+        request.try_get("hiringTerms")?;
+    let salary_period = request
+        .try_get::<String, _>("salaryPeriod")
+        .unwrap_or_else(|_| "MONTHLY".into());
+    let location_id = request
+        .try_get::<Option<String>, _>("locationId")
+        .ok()
+        .flatten();
+    let work_mode = request
+        .try_get::<String, _>("workMode")
+        .unwrap_or_else(|_| "ONSITE".into());
+    let language_ids = split_ids(
+        request
+            .try_get::<String, _>("languageIds")
+            .unwrap_or_default(),
+    );
     let query = MatchQuery {
         position_id: position_id.as_deref(),
         job_type: &request.get::<String, _>("jobType"),
@@ -149,14 +173,9 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         work_mode: &work_mode,
         language_ids: &language_ids,
     };
-    let matches = find_matching_preferences(
-        state,
-        &query,
-        employer_id,
-        &already_notified,
-        batch_size,
-    )
-    .await?;
+    let matches =
+        find_matching_preferences(state, &query, employer_id, &already_notified, batch_size)
+            .await?;
 
     if matches.is_empty() {
         info!(
@@ -353,28 +372,7 @@ fn split_ids(value: String) -> Vec<String> {
         .collect()
 }
 
-pub(super) async fn find_matching_preferences(
-    state: &AppState,
-    query: &MatchQuery<'_>,
-    employer_id: Uuid,
-    exclude_user_ids: &[Uuid],
-    limit: i32,
-) -> AppResult<Vec<MatchedPreference>> {
-    let excluded = exclude_user_ids
-        .iter()
-        .copied()
-        .chain(std::iter::once(employer_id))
-        .collect::<Vec<_>>();
-    let salary_floor = if query.salary.salary_negotiable {
-        0.0
-    } else {
-        query.salary.salary_min
-    };
-    let specialization_ids = query.specialization_ids.to_vec();
-    let skill_ids = query.skill_ids.to_vec();
-    let language_ids = query.language_ids.to_vec();
-    let rows = sqlx::query(
-        r#"SELECT id, "userId" FROM (
+const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
         SELECT DISTINCT ON (p."userId")
           p.id,
           p."userId",
@@ -563,28 +561,22 @@ pub(super) async fn find_matching_preferences(
           p.id ASC
         ) best
         ORDER BY career_priority DESC, location_rank ASC, skill_score DESC, lang_score DESC, avail_rank ASC, pref_created ASC, id ASC
-        LIMIT $15"#,
+        LIMIT $15"#;
+
+pub(super) async fn find_matching_preferences(
+    state: &AppState,
+    query: &MatchQuery<'_>,
+    employer_id: Uuid,
+    exclude_user_ids: &[Uuid],
+    limit: i32,
+) -> AppResult<Vec<MatchedPreference>> {
+    let rows = matching_query(
+        MATCHING_SQL,
+        query,
+        employer_id,
+        exclude_user_ids,
+        Some(i64::from(limit.max(1))),
     )
-    .bind(query.experience_min.max(0))
-    .bind(excluded)
-    .bind(query.salary_period)
-    .bind(rust_decimal::Decimal::from_f64_retain(query.salary.salary_max).unwrap_or_default())
-    .bind(rust_decimal::Decimal::from_f64_retain(salary_floor).unwrap_or_default())
-    .bind(query.employment_type)
-    .bind(query.position_id)
-    .bind(query.job_type.trim())
-    .bind(&specialization_ids)
-    .bind(query.qualification_required)
-    .bind(query.qualification_id)
-    .bind(query.location_id)
-    .bind(query.location_text.unwrap_or("").trim().to_lowercase())
-    .bind(&skill_ids)
-    .bind(i64::from(limit.max(1)))
-    .bind(query.work_mode)
-    .bind(&language_ids)
-    .bind(query.minimum_marks_bps)
-    .bind(query.qualification_course_status)
-    .bind(query.hiring_terms.map(sqlx::types::Json))
     .fetch_all(&state.db)
     .await?;
     Ok(rows
@@ -594,6 +586,60 @@ pub(super) async fn find_matching_preferences(
             user_id: row.get("userId"),
         })
         .collect())
+}
+pub(super) async fn count_matching_preferences(
+    state: &AppState,
+    query: &MatchQuery<'_>,
+    employer_id: Uuid,
+) -> AppResult<i64> {
+    let sql = format!("SELECT COUNT(*) AS count FROM ({MATCHING_SQL}) eligible");
+    let row = matching_query(&sql, query, employer_id, &[], None)
+        .fetch_one(&state.db)
+        .await?;
+    Ok(row.try_get("count")?)
+}
+
+fn matching_query<'a>(
+    sql: &'a str,
+    query: &MatchQuery<'a>,
+    employer_id: Uuid,
+    exclude_user_ids: &[Uuid],
+    limit: Option<i64>,
+) -> sqlx::query::Query<'a, sqlx::Postgres, sqlx::postgres::PgArguments> {
+    let excluded = exclude_user_ids
+        .iter()
+        .copied()
+        .chain(std::iter::once(employer_id))
+        .collect::<Vec<_>>();
+    let salary_floor = if query.salary.salary_negotiable {
+        0.0
+    } else {
+        query.salary.salary_min
+    };
+    let specialization_ids = query.specialization_ids.to_vec();
+    let skill_ids = query.skill_ids.to_vec();
+    let language_ids = query.language_ids.to_vec();
+    sqlx::query(sql)
+        .bind(query.experience_min.max(0))
+        .bind(excluded)
+        .bind(query.salary_period)
+        .bind(rust_decimal::Decimal::from_f64_retain(query.salary.salary_max).unwrap_or_default())
+        .bind(rust_decimal::Decimal::from_f64_retain(salary_floor).unwrap_or_default())
+        .bind(query.employment_type)
+        .bind(query.position_id)
+        .bind(query.job_type.trim())
+        .bind(specialization_ids)
+        .bind(query.qualification_required)
+        .bind(query.qualification_id)
+        .bind(query.location_id)
+        .bind(query.location_text.unwrap_or("").trim().to_lowercase())
+        .bind(skill_ids)
+        .bind(limit)
+        .bind(query.work_mode)
+        .bind(language_ids)
+        .bind(query.minimum_marks_bps)
+        .bind(query.qualification_course_status)
+        .bind(query.hiring_terms.map(sqlx::types::Json))
 }
 
 fn employer_salary_from_row(row: &sqlx::postgres::PgRow) -> EmployerSalary {
@@ -645,4 +691,3 @@ fn format_salary_label(salary: &EmployerSalary, salary_period: &str) -> String {
         format!("₹{}{suffix}", salary.salary_max.round())
     }
 }
-

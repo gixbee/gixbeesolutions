@@ -44,13 +44,12 @@ pub async fn consume_credit(
 ) -> AppResult<i32> {
     let cost = get_credits_per_accept(state).await;
     if cost == 0 {
-        let balance = sqlx::query_scalar::<_, i32>(
-            r#"SELECT balance FROM job_credits WHERE "userId" = $1"#,
-        )
-        .bind(user_id)
-        .fetch_optional(&mut **tx)
-        .await?
-        .unwrap_or(0);
+        let balance =
+            sqlx::query_scalar::<_, i32>(r#"SELECT balance FROM job_credits WHERE "userId" = $1"#)
+                .bind(user_id)
+                .fetch_optional(&mut **tx)
+                .await?
+                .unwrap_or(0);
         return Ok(balance);
     }
 

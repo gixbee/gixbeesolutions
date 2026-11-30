@@ -10,7 +10,9 @@ use crate::workers;
 
 fn validate_rating(rating: i32) -> AppResult<()> {
     if rating < 1 || rating > 5 {
-        return Err(AppError::BadRequest("Rating must be between 1 and 5".into()));
+        return Err(AppError::BadRequest(
+            "Rating must be between 1 and 5".into(),
+        ));
     }
     Ok(())
 }
@@ -52,10 +54,7 @@ pub async fn submit_worker_rating(
         .execute(&mut *tx)
         .await?;
 
-    let operator_id = row
-        .try_get::<Option<Uuid>, _>("operatorId")
-        .ok()
-        .flatten();
+    let operator_id = row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();
 
     if let Some(op) = operator_id {
         update_worker_rating_average(&mut tx, op, rating).await?;
@@ -75,24 +74,21 @@ async fn update_worker_rating_average(
     operator_id: Uuid,
     rating: i32,
 ) -> AppResult<()> {
-    let profile_id: Option<Uuid> = sqlx::query_scalar(
-        r#"SELECT id FROM worker_profiles WHERE "userId" = $1 FOR UPDATE"#,
-    )
-    .bind(operator_id)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let profile_id: Option<Uuid> =
+        sqlx::query_scalar(r#"SELECT id FROM worker_profiles WHERE "userId" = $1 FOR UPDATE"#)
+            .bind(operator_id)
+            .fetch_optional(&mut **tx)
+            .await?;
 
     let profile_id = match profile_id {
         Some(id) => id,
         None => return Ok(()),
     };
 
-    let row = sqlx::query(
-        r#"SELECT rating, "reviewCount" FROM worker_profiles WHERE id = $1"#,
-    )
-    .bind(profile_id)
-    .fetch_one(&mut **tx)
-    .await?;
+    let row = sqlx::query(r#"SELECT rating, "reviewCount" FROM worker_profiles WHERE id = $1"#)
+        .bind(profile_id)
+        .fetch_one(&mut **tx)
+        .await?;
 
     let current_rating = row
         .try_get::<Option<rust_decimal::Decimal>, _>("rating")
@@ -108,14 +104,12 @@ async fn update_worker_rating_average(
     let new_count = review_count + 1;
     let new_rating = (current_rating * review_count as f64 + rating as f64) / new_count as f64;
 
-    sqlx::query(
-        r#"UPDATE worker_profiles SET rating = $1, "reviewCount" = $2 WHERE id = $3"#,
-    )
-    .bind(new_rating)
-    .bind(new_count)
-    .bind(profile_id)
-    .execute(&mut **tx)
-    .await?;
+    sqlx::query(r#"UPDATE worker_profiles SET rating = $1, "reviewCount" = $2 WHERE id = $3"#)
+        .bind(new_rating)
+        .bind(new_count)
+        .bind(profile_id)
+        .execute(&mut **tx)
+        .await?;
 
     Ok(())
 }
@@ -130,13 +124,12 @@ pub async fn rate_customer(
     let bid = Uuid::parse_str(booking_id)?;
     let operator_id = Uuid::parse_str(operator_user_id)?;
 
-    let row = sqlx::query(
-        r#"SELECT status::text AS status, "operatorId" FROM bookings WHERE id = $1"#,
-    )
-    .bind(bid)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
+    let row =
+        sqlx::query(r#"SELECT status::text AS status, "operatorId" FROM bookings WHERE id = $1"#)
+            .bind(bid)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
 
     if row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten() != Some(operator_id) {
         return Err(AppError::BadRequest(
@@ -170,19 +163,14 @@ pub async fn report_dispute(
     let bid = Uuid::parse_str(booking_id)?;
     let uid = Uuid::parse_str(user_id)?;
 
-    let row = sqlx::query(
-        r#"SELECT "customerId", "operatorId" FROM bookings WHERE id = $1"#,
-    )
-    .bind(bid)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
+    let row = sqlx::query(r#"SELECT "customerId", "operatorId" FROM bookings WHERE id = $1"#)
+        .bind(bid)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
 
     let customer_id = row.get::<Uuid, _>("customerId");
-    let operator_id = row
-        .try_get::<Option<Uuid>, _>("operatorId")
-        .ok()
-        .flatten();
+    let operator_id = row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();
     let is_customer = customer_id == uid;
     let is_operator = operator_id == Some(uid);
     if !is_customer && !is_operator {
@@ -289,7 +277,9 @@ pub async fn resolve_dispute(
         .flatten()
         .is_none()
     {
-        return Err(AppError::BadRequest("This booking has no dispute to resolve".into()));
+        return Err(AppError::BadRequest(
+            "This booking has no dispute to resolve".into(),
+        ));
     }
 
     sqlx::query(

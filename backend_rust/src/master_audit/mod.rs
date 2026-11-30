@@ -18,10 +18,7 @@ pub struct AuditEvent {
     pub after: Option<Value>,
 }
 
-pub async fn insert_in_tx(
-    tx: &mut Transaction<'_, Postgres>,
-    event: &AuditEvent,
-) -> AppResult<()> {
+pub async fn insert_in_tx(tx: &mut Transaction<'_, Postgres>, event: &AuditEvent) -> AppResult<()> {
     let actor = Uuid::parse_str(&event.actor_user_id).unwrap_or_else(|_| Uuid::nil());
     sqlx::query(
         r#"INSERT INTO master_data_audit
@@ -53,14 +50,7 @@ pub async fn commit_with_audit(
 
 pub fn redact_secrets(mut value: Value) -> Value {
     if let Some(obj) = value.as_object_mut() {
-        for key in [
-            "password",
-            "token",
-            "secret",
-            "apiKey",
-            "razorpay",
-            "otp",
-        ] {
+        for key in ["password", "token", "secret", "apiKey", "razorpay", "otp"] {
             if obj.contains_key(key) {
                 obj.insert(key.into(), Value::String("[redacted]".into()));
             }

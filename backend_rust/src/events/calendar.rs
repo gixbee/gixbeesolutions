@@ -14,8 +14,14 @@ pub(super) fn routes() -> Router<AppState> {
             "/vendor/calendar/{business}/unavailable",
             post(block_day).delete(release_day),
         )
-        .route("/vendor/calendar/{business}/{entry}", delete(cancel).put(edit))
-        .route("/vendor/calendar/{business}/{entry}/history", get(calendar_history::list))
+        .route(
+            "/vendor/calendar/{business}/{entry}",
+            delete(cancel).put(edit),
+        )
+        .route(
+            "/vendor/calendar/{business}/{entry}/history",
+            get(calendar_history::list),
+        )
 }
 
 #[derive(Deserialize)]
@@ -31,7 +37,12 @@ struct OverviewQuery {
     service: Option<String>,
 }
 
-pub(super) async fn require_outside_calendar(conn: &mut PgConnection, business: Uuid, uid: Uuid, lock: bool) -> AppResult<()> {
+pub(super) async fn require_outside_calendar(
+    conn: &mut PgConnection,
+    business: Uuid,
+    uid: Uuid,
+    lock: bool,
+) -> AppResult<()> {
     let access = crate::businesses::require_schedule_access(conn, business, uid, lock).await?;
     if !access.outside_bookings {
         return Err(AppError::NotFound("Business calendar not found".into()));
@@ -82,7 +93,10 @@ async fn overview(
            WHERE e."businessId"=$1 AND e."cancelledAt" IS NULL
              AND e.title <> 'Unavailable'
            ORDER BY e."startAt" DESC LIMIT 500"#,
-    ).bind(business).fetch_all(&mut *conn).await?;
+    )
+    .bind(business)
+    .fetch_all(&mut *conn)
+    .await?;
     let booked: Vec<Value> = sqlx::query_scalar(
         r#"SELECT jsonb_build_object(
             'id', q.id, 'source', 'gixbee',
@@ -173,7 +187,9 @@ async fn edit(
     Json(input): Json<EntryInput>,
 ) -> AppResult<Json<Value>> {
     let title = input.title.trim();
-    if title.is_empty() || title == UNAVAILABLE_TITLE || title.chars().count() > 160
+    if title.is_empty()
+        || title == UNAVAILABLE_TITLE
+        || title.chars().count() > 160
         || input.start_at <= Utc::now()
         || input.end_at <= input.start_at
         || input.end_at - input.start_at > chrono::Duration::days(14)
@@ -198,8 +214,12 @@ async fn edit(
                AND q."serviceType"<>'HALL'
                AND COALESCE(q."intervalStart",p."startTime")<$3
                AND COALESCE(q."intervalEnd",p."endTime")>$2)"#,
-    ).bind(business).bind(input.start_at).bind(input.end_at)
-       .fetch_one(&mut *tx).await?;
+    )
+    .bind(business)
+    .bind(input.start_at)
+    .bind(input.end_at)
+    .fetch_one(&mut *tx)
+    .await?;
     if confirmed {
         return Err(AppError::Conflict(
             "A confirmed booking already uses this time".into(),
@@ -210,11 +230,17 @@ async fn edit(
            SET title=$3,"startAt"=$4,"endAt"=$5
            WHERE "businessId"=$1 AND id=$2 AND "cancelledAt" IS NULL
            RETURNING to_jsonb(event_vendor_calendar)"#,
-    ).bind(business).bind(entry).bind(title)
-      .bind(input.start_at).bind(input.end_at)
-      .fetch_one(&mut *tx).await?;
+    )
+    .bind(business)
+    .bind(entry)
+    .bind(title)
+    .bind(input.start_at)
+    .bind(input.end_at)
+    .fetch_one(&mut *tx)
+    .await?;
     if result != previous {
-        calendar_history::record(&mut tx, entry, actor, "UPDATED", Some(&previous), &result).await?;
+        calendar_history::record(&mut tx, entry, actor, "UPDATED", Some(&previous), &result)
+            .await?;
     }
     tx.commit().await?;
     Ok(Json(result))
@@ -233,8 +259,20 @@ async fn cancel(
         let current: Value = sqlx::query_scalar(
             r#"UPDATE event_vendor_calendar e SET "cancelledAt"=NOW()
                WHERE id=$1 AND "businessId"=$2 RETURNING to_jsonb(e)"#,
-        ).bind(entry).bind(business).fetch_one(&mut *tx).await?;
-        calendar_history::record(&mut tx, entry, actor, "CANCELLED", Some(&previous), &current).await?;
+        )
+        .bind(entry)
+        .bind(business)
+        .fetch_one(&mut *tx)
+        .await?;
+        calendar_history::record(
+            &mut tx,
+            entry,
+            actor,
+            "CANCELLED",
+            Some(&previous),
+            &current,
+        )
+        .await?;
     }
     tx.commit().await?;
     Ok(Json(json!({"cancelled": true})))
@@ -249,7 +287,10 @@ async fn outside_booking_for_update(
         r#"SELECT to_jsonb(e) FROM event_vendor_calendar e
            WHERE "businessId"=$1 AND id=$2 AND title<>'Unavailable' FOR UPDATE"#,
     )
-    .bind(business).bind(entry).fetch_optional(conn).await?
+    .bind(business)
+    .bind(entry)
+    .fetch_optional(conn)
+    .await?
     .ok_or_else(|| AppError::NotFound("Outside booking not found".into()))
 }
 pub(super) async fn check_overlap(

@@ -69,7 +69,11 @@ async fn list_conversations(
 }
 
 fn phone_if_shared(phone: Option<String>, unlocked: bool) -> Option<String> {
-    if unlocked { phone.filter(|value| !value.is_empty()) } else { None }
+    if unlocked {
+        phone.filter(|value| !value.is_empty())
+    } else {
+        None
+    }
 }
 
 async fn contact_shared(state: &AppState, left: Uuid, right: Uuid) -> bool {
@@ -177,11 +181,16 @@ async fn send_message(
     .fetch_one(&state.db)
     .await?;
     if !allowed {
-        return Err(AppError::Forbidden("You can only message someone you already work with".into()));
+        return Err(AppError::Forbidden(
+            "You can only message someone you already work with".into(),
+        ));
     }
 
     let id = Uuid::new_v4();
-    let booking_id = body.bookingId.as_ref().and_then(|b| Uuid::parse_str(b).ok());
+    let booking_id = body
+        .bookingId
+        .as_ref()
+        .and_then(|b| Uuid::parse_str(b).ok());
     let content = body.body.trim();
     sqlx::query(
         r#"INSERT INTO messages (id, "senderId", "recipientId", body, "bookingId", "isRead") VALUES ($1, $2, $3, $4, $5, false)"#,
@@ -228,6 +237,9 @@ mod tests {
     #[test]
     fn phone_stays_hidden_until_contact_is_shared() {
         assert!(super::phone_if_shared(Some("999".into()), false).is_none());
-        assert_eq!(super::phone_if_shared(Some("999".into()), true).as_deref(), Some("999"));
+        assert_eq!(
+            super::phone_if_shared(Some("999".into()), true).as_deref(),
+            Some("999")
+        );
     }
 }

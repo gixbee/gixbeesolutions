@@ -18,6 +18,7 @@ use crate::notifications;
 use crate::payments;
 use crate::redis_admin;
 use crate::rentals;
+use crate::state::AppState;
 use crate::support;
 use crate::system_logs;
 use crate::system_metrics;
@@ -26,7 +27,6 @@ use crate::uploads;
 use crate::users;
 use crate::wallets;
 use crate::workers;
-use crate::state::AppState;
 
 pub fn api_router() -> Router<AppState> {
     Router::new()
@@ -47,7 +47,10 @@ pub fn api_router() -> Router<AppState> {
         .nest("/events", crate::events::routes())
         .nest("/hiring", hiring::routes())
         .nest("/hiring/catalogue", crate::hiring_catalogue::routes())
-        .nest("/hiring/locations", crate::hiring_catalogue::location_routes())
+        .nest(
+            "/hiring/locations",
+            crate::hiring_catalogue::location_routes(),
+        )
         .nest("/hiring/match", matching::routes())
         .nest("/master-admin", master_admin::routes())
         .nest("/master-entries", master_entries::routes())

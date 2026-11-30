@@ -44,24 +44,30 @@ impl Config {
         let node_env = env::var("NODE_ENV").unwrap_or_else(|_| "development".into());
         let is_production = node_env == "production";
 
-        let database_url = env::var("DATABASE_URL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| {
-            let host = env::var("DATABASE_HOST").unwrap_or_else(|_| "postgres".into());
-            let port = env::var("DATABASE_PORT").unwrap_or_else(|_| "5432".into());
-            let user = env::var("DATABASE_USER").unwrap_or_else(|_| "postgres".into());
-            let password = env::var("DATABASE_PASSWORD").unwrap_or_else(|_| "gixbee123".into());
-            let name = env::var("DATABASE_NAME").unwrap_or_else(|_| "gixbee_db".into());
-            format!("postgres://{user}:{password}@{host}:{port}/{name}")
-        });
+        let database_url = env::var("DATABASE_URL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let host = env::var("DATABASE_HOST").unwrap_or_else(|_| "postgres".into());
+                let port = env::var("DATABASE_PORT").unwrap_or_else(|_| "5432".into());
+                let user = env::var("DATABASE_USER").unwrap_or_else(|_| "postgres".into());
+                let password = env::var("DATABASE_PASSWORD").unwrap_or_else(|_| "gixbee123".into());
+                let name = env::var("DATABASE_NAME").unwrap_or_else(|_| "gixbee_db".into());
+                format!("postgres://{user}:{password}@{host}:{port}/{name}")
+            });
 
-        let redis_url = env::var("REDIS_URL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| {
-            let host = env::var("REDIS_HOST").unwrap_or_else(|_| "redis".into());
-            let port = env::var("REDIS_PORT").unwrap_or_else(|_| "6379".into());
-            let password = env::var("REDIS_PASSWORD").ok().filter(|s| !s.is_empty());
-            match password {
-                Some(p) => format!("redis://:{p}@{host}:{port}"),
-                None => format!("redis://{host}:{port}"),
-            }
-        });
+        let redis_url = env::var("REDIS_URL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let host = env::var("REDIS_HOST").unwrap_or_else(|_| "redis".into());
+                let port = env::var("REDIS_PORT").unwrap_or_else(|_| "6379".into());
+                let password = env::var("REDIS_PASSWORD").ok().filter(|s| !s.is_empty());
+                match password {
+                    Some(p) => format!("redis://:{p}@{host}:{port}"),
+                    None => format!("redis://{host}:{port}"),
+                }
+            });
 
         Ok(Self {
             port: env::var("PORT")
@@ -75,22 +81,37 @@ impl Config {
             redis_allow_memory_fallback: env::var("REDIS_ALLOW_MEMORY_FALLBACK")
                 .map(|v| v == "true")
                 .unwrap_or(!is_production),
-            jwt_secret: env::var("JWT_SECRET").unwrap_or_else(|_| "super-secret-key-for-gixbee".into()),
+            jwt_secret: env::var("JWT_SECRET")
+                .unwrap_or_else(|_| "super-secret-key-for-gixbee".into()),
             admin_username: env::var("ADMIN_USERNAME").ok().filter(|s| !s.is_empty()),
             admin_password: env::var("ADMIN_PASSWORD").ok().filter(|s| !s.is_empty()),
-            allow_otp_echo: env::var("ALLOW_OTP_ECHO").map(|v| v == "true").unwrap_or(false),
+            allow_otp_echo: env::var("ALLOW_OTP_ECHO")
+                .map(|v| v == "true")
+                .unwrap_or(false),
             msg91_auth_key: env::var("MSG91_AUTH_KEY").ok().filter(|s| !s.is_empty()),
             msg91_template_id: env::var("MSG91_TEMPLATE_ID").ok().filter(|s| !s.is_empty()),
             msg91_sender_id: env::var("MSG91_SENDER_ID").unwrap_or_else(|_| "GIXBEE".into()),
             razorpay_key_id: env::var("RAZORPAY_KEY_ID").ok().filter(|s| !s.is_empty()),
-            razorpay_key_secret: env::var("RAZORPAY_KEY_SECRET").ok().filter(|s| !s.is_empty()),
-            razorpay_webhook_secret: env::var("RAZORPAY_WEBHOOK_SECRET").ok().filter(|s| !s.is_empty()),
+            razorpay_key_secret: env::var("RAZORPAY_KEY_SECRET")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            razorpay_webhook_secret: env::var("RAZORPAY_WEBHOOK_SECRET")
+                .ok()
+                .filter(|s| !s.is_empty()),
             firebase_key_path: env::var("FIREBASE_KEY_PATH").ok().filter(|s| !s.is_empty()),
-            firebase_project_id: env::var("FIREBASE_PROJECT_ID").ok().filter(|s| !s.is_empty()),
-            firebase_client_email: env::var("FIREBASE_CLIENT_EMAIL").ok().filter(|s| !s.is_empty()),
-            firebase_private_key: env::var("FIREBASE_PRIVATE_KEY").ok().filter(|s| !s.is_empty()),
+            firebase_project_id: env::var("FIREBASE_PROJECT_ID")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            firebase_client_email: env::var("FIREBASE_CLIENT_EMAIL")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            firebase_private_key: env::var("FIREBASE_PRIVATE_KEY")
+                .ok()
+                .filter(|s| !s.is_empty()),
             aadhaar_client_id: env::var("AADHAAR_CLIENT_ID").ok().filter(|s| !s.is_empty()),
-            aadhaar_client_secret: env::var("AADHAAR_CLIENT_SECRET").ok().filter(|s| !s.is_empty()),
+            aadhaar_client_secret: env::var("AADHAAR_CLIENT_SECRET")
+                .ok()
+                .filter(|s| !s.is_empty()),
             aadhaar_api_base: env::var("AADHAAR_API_BASE")
                 .unwrap_or_else(|_| "https://sandbox.surepass.app".into()),
             log_retention_days: env::var("LOG_RETENTION_DAYS")
@@ -98,11 +119,16 @@ impl Config {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(30),
             uploads_dir: env::var("UPLOADS_DIR").unwrap_or_else(|_| "./uploads".into()),
-            webrtc_stun_urls: env::var("WEBRTC_STUN_URLS")
-                .unwrap_or_else(|_| "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302".into()),
+            webrtc_stun_urls: env::var("WEBRTC_STUN_URLS").unwrap_or_else(|_| {
+                "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302".into()
+            }),
             webrtc_turn_urls: env::var("WEBRTC_TURN_URLS").ok().filter(|s| !s.is_empty()),
-            webrtc_turn_username: env::var("WEBRTC_TURN_USERNAME").ok().filter(|s| !s.is_empty()),
-            webrtc_turn_credential: env::var("WEBRTC_TURN_CREDENTIAL").ok().filter(|s| !s.is_empty()),
+            webrtc_turn_username: env::var("WEBRTC_TURN_USERNAME")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            webrtc_turn_credential: env::var("WEBRTC_TURN_CREDENTIAL")
+                .ok()
+                .filter(|s| !s.is_empty()),
         })
     }
 
@@ -134,7 +160,9 @@ pub fn assert_production_secrets(config: &Config) -> Result<()> {
     }
 
     let mut problems = Vec::new();
-    if !config.database_url.parse::<sqlx::postgres::PgConnectOptions>()
+    if !config
+        .database_url
+        .parse::<sqlx::postgres::PgConnectOptions>()
         .is_ok_and(|options| options.get_username() == "gixbee_app")
     {
         problems.push("Production DATABASE_URL must authenticate as gixbee_app");
@@ -143,7 +171,12 @@ pub fn assert_production_secrets(config: &Config) -> Result<()> {
     if weak_jwt.contains(&config.jwt_secret.as_str()) || config.jwt_secret.len() < 32 {
         problems.push("JWT_SECRET is missing, default, or shorter than 32 chars");
     }
-    if config.admin_username.as_deref().map(|u| u.is_empty() || u == "admin").unwrap_or(true) {
+    if config
+        .admin_username
+        .as_deref()
+        .map(|u| u.is_empty() || u == "admin")
+        .unwrap_or(true)
+    {
         problems.push("ADMIN_USERNAME is missing or the default \"admin\"");
     }
     let pass = config.admin_password.as_deref().unwrap_or("");
@@ -156,7 +189,8 @@ pub fn assert_production_secrets(config: &Config) -> Result<()> {
     if !is_real_secret(config.msg91_auth_key.as_deref())
         || !is_real_secret(config.msg91_template_id.as_deref())
     {
-        problems.push("MSG91_AUTH_KEY / MSG91_TEMPLATE_ID missing — login OTP SMS will not deliver");
+        problems
+            .push("MSG91_AUTH_KEY / MSG91_TEMPLATE_ID missing — login OTP SMS will not deliver");
     }
     if !is_real_secret(config.razorpay_key_id.as_deref())
         || !is_real_secret(config.razorpay_key_secret.as_deref())

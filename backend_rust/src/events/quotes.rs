@@ -49,15 +49,22 @@ pub(super) async fn offer(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::Conflict("This event is no longer accepting quotes".into()))?;
-    if plan.get::<Option<DateTime<Utc>>, _>("cancelledAt").is_some()
+    if plan
+        .get::<Option<DateTime<Utc>>, _>("cancelledAt")
+        .is_some()
         || plan.get::<DateTime<Utc>, _>("startTime") <= Utc::now()
     {
         return Err(AppError::Conflict(
             "This event is no longer accepting quotes".into(),
         ));
     }
-    if plan.get::<Option<Uuid>, _>("targetBusinessId").is_some_and(|id| id != input.business_id) {
-        return Err(AppError::NotFound("This enquiry belongs to another provider".into()));
+    if plan
+        .get::<Option<Uuid>, _>("targetBusinessId")
+        .is_some_and(|id| id != input.business_id)
+    {
+        return Err(AppError::NotFound(
+            "This enquiry belongs to another provider".into(),
+        ));
     }
     if let Err(err) = lock_business_rows(&mut *tx, &[input.business_id]).await {
         return Err(match err {
@@ -84,7 +91,10 @@ pub(super) async fn offer(
         || business
             .get::<Value, _>("eventServices")
             .as_array()
-            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(input.service_type.as_str())));
+            .is_some_and(|a| {
+                a.iter()
+                    .any(|v| v.as_str() == Some(input.service_type.as_str()))
+            });
     if business.get::<String, _>("status") != "VERIFIED"
         || business.get::<String, _>("type") != "SERVICE"
         || !supports
@@ -101,7 +111,9 @@ pub(super) async fn offer(
     }
     let city: Option<Uuid> = plan.get("cityId");
     if plan.get::<Option<Uuid>, _>("targetBusinessId").is_none()
-        && city.is_some() && city != business.get::<Option<Uuid>, _>("cityId") {
+        && city.is_some()
+        && city != business.get::<Option<Uuid>, _>("cityId")
+    {
         return Err(AppError::BadRequest(
             "This event is outside your business city".into(),
         ));
@@ -109,7 +121,10 @@ pub(super) async fn offer(
     if !plan
         .get::<Value, _>("services")
         .as_array()
-        .is_some_and(|a| a.iter().any(|s| s.as_str() == Some(input.service_type.as_str())))
+        .is_some_and(|a| {
+            a.iter()
+                .any(|s| s.as_str() == Some(input.service_type.as_str()))
+        })
     {
         return Err(AppError::BadRequest(
             "This service was not requested".into(),
@@ -151,7 +166,9 @@ pub(super) async fn offer(
             })?);
             true
         } else if input.hall_enquiry_id.is_some() || input.hall_id.is_some() {
-            return Err(AppError::NotFound("Hall enquiry not found for this event".into()));
+            return Err(AppError::NotFound(
+                "Hall enquiry not found for this event".into(),
+            ));
         } else {
             false
         }
@@ -258,7 +275,9 @@ async fn offer_hall_revision(
         && (start != plan.get::<DateTime<Utc>, _>("startTime")
             || end != plan.get::<DateTime<Utc>, _>("endTime"))
     {
-        return Err(AppError::Conflict("Use the hall slot requested by the customer".into()));
+        return Err(AppError::Conflict(
+            "Use the hall slot requested by the customer".into(),
+        ));
     }
     let package = crate::halls::load_hall_package(&mut **tx, hall_id).await?;
     crate::halls::ensure_package_window(package.as_ref(), start)?;
@@ -488,7 +507,8 @@ pub(super) async fn action(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("Quote not found".into()))?;
-    if quote.get::<Uuid, _>("planId") != plan_id || quote.get::<Uuid, _>("businessId") != business_id
+    if quote.get::<Uuid, _>("planId") != plan_id
+        || quote.get::<Uuid, _>("businessId") != business_id
     {
         return Err(AppError::Conflict(
             "This quote has changed. Refresh and review its current price and terms".into(),
@@ -504,9 +524,7 @@ pub(super) async fn action(
     let status = quote.get::<String, _>("status");
     let hall_id: Option<Uuid> = quote.try_get("hallId").ok().flatten();
     let service_type: String = quote.get("serviceType");
-    if (hall_id.is_some() || service_type == "HALL")
-        && hall_id != preview_hall
-    {
+    if (hall_id.is_some() || service_type == "HALL") && hall_id != preview_hall {
         // The event lock blocks other quote writers, so this is a stale preview.
         return Err(AppError::Conflict(
             "This quote has changed. Refresh and review its current price and terms".into(),
@@ -535,7 +553,9 @@ pub(super) async fn action(
             }
             if status != "OFFERED"
                 || quote.get::<DateTime<Utc>, _>("expiresAt") <= Utc::now()
-                || plan.get::<Option<DateTime<Utc>>, _>("cancelledAt").is_some()
+                || plan
+                    .get::<Option<DateTime<Utc>>, _>("cancelledAt")
+                    .is_some()
                 || plan.get::<DateTime<Utc>, _>("startTime") <= Utc::now()
                 || business.get::<String, _>("status") != "VERIFIED"
             {
@@ -575,8 +595,14 @@ pub(super) async fn action(
                 // Legacy path (non-hall).
                 super::calendar::check_overlap(&mut tx, biz_id, start, end).await?;
                 super::catalogues::check_daily_limit(
-                    &mut tx, biz_id, &service_type, plan_id, start, end,
-                ).await?;
+                    &mut tx,
+                    biz_id,
+                    &service_type,
+                    plan_id,
+                    start,
+                    end,
+                )
+                .await?;
                 let conflict: bool = sqlx::query_scalar(
                     r#"SELECT EXISTS(SELECT 1 FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
                 WHERE q."businessId"=$1 AND q.status IN ('CONFIRMED','CANCEL_REQUESTED') AND p."startTime"<$3 AND p."endTime">$2
@@ -640,14 +666,23 @@ pub(super) async fn action(
                 .bind(Uuid::new_v4())
                 .bind(biz_id)
                 .bind(h)
-                .bind(quote.try_get::<Option<Uuid>, _>("hallEnquiryId").ok().flatten())
+                .bind(
+                    quote
+                        .try_get::<Option<Uuid>, _>("hallEnquiryId")
+                        .ok()
+                        .flatten(),
+                )
                 .bind(quote_id)
                 .bind(start)
                 .bind(end)
                 .execute(&mut *tx)
                 .await?;
             }
-            if let Some(eid) = quote.try_get::<Option<Uuid>, _>("hallEnquiryId").ok().flatten() {
+            if let Some(eid) = quote
+                .try_get::<Option<Uuid>, _>("hallEnquiryId")
+                .ok()
+                .flatten()
+            {
                 sqlx::query(
                     r#"UPDATE hall_enquiries SET status='CUSTOMER_ACCEPTED',"updatedAt"=NOW() WHERE id=$1"#,
                 )
@@ -680,7 +715,11 @@ pub(super) async fn action(
             .execute(&mut *tx)
             .await?;
             release_holds_for_quote(&mut *tx, quote_id).await?;
-            if let Some(eid) = quote.try_get::<Option<Uuid>, _>("hallEnquiryId").ok().flatten() {
+            if let Some(eid) = quote
+                .try_get::<Option<Uuid>, _>("hallEnquiryId")
+                .ok()
+                .flatten()
+            {
                 sqlx::query(
                     r#"UPDATE hall_enquiries SET status='QUOTE_DECLINED',"updatedAt"=NOW() WHERE id=$1"#,
                 )
@@ -693,10 +732,14 @@ pub(super) async fn action(
             let open_disputes: bool = sqlx::query_scalar(
                 r#"SELECT EXISTS(SELECT 1 FROM event_quote_disputes
                    WHERE "quoteId"=$1 AND status='OPEN')"#,
-            ).bind(quote_id).fetch_one(&mut *tx).await?;
+            )
+            .bind(quote_id)
+            .fetch_one(&mut *tx)
+            .await?;
             if open_disputes {
                 return Err(AppError::Conflict(
-                    "Resolve outstanding payment disputes before completing this quote".into()));
+                    "Resolve outstanding payment disputes before completing this quote".into(),
+                ));
             }
             if status != "CONFIRMED" {
                 return Err(AppError::Conflict(
@@ -711,7 +754,11 @@ pub(super) async fn action(
                    WHERE "quoteId"=$1 AND kind=$2 AND "completedAt" IS NULL"#,
             )
             .bind(quote_id)
-            .bind(if action == "payment" { "PAYMENT" } else { "DELIVERY" })
+            .bind(if action == "payment" {
+                "PAYMENT"
+            } else {
+                "DELIVERY"
+            })
             .fetch_one(&mut *tx)
             .await?;
             if outstanding > 0 {
@@ -770,7 +817,9 @@ pub(super) async fn action(
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0),
             )?;
-            if reason.is_empty() || reason.len() > 2000 || refund > quote.get::<Decimal, _>("amount")
+            if reason.is_empty()
+                || reason.len() > 2000
+                || refund > quote.get::<Decimal, _>("amount")
             {
                 return Err(AppError::BadRequest(
                     "Provide a cancellation reason and a refund within the quote total".into(),
@@ -814,8 +863,10 @@ pub(super) async fn action(
                 .bind(quote_id)
                 .execute(&mut *tx)
                 .await?;
-                if let Some(eid) =
-                    quote.try_get::<Option<Uuid>, _>("hallEnquiryId").ok().flatten()
+                if let Some(eid) = quote
+                    .try_get::<Option<Uuid>, _>("hallEnquiryId")
+                    .ok()
+                    .flatten()
                 {
                     // Re-offer only while the parent event is still active.
                     // A whole-event cancel leaves the enquiry CANCELLED.
@@ -838,9 +889,7 @@ pub(super) async fn action(
             if status != "CANCELLED"
                 || quote.get::<Decimal, _>("cancellationRefund") <= Decimal::ZERO
             {
-                return Err(AppError::Conflict(
-                    "No cancellation refund is due".into(),
-                ));
+                return Err(AppError::Conflict("No cancellation refund is due".into()));
             }
             let column = if is_customer {
                 "customerRefundReceivedAt"

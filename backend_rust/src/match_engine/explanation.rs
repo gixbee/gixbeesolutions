@@ -91,8 +91,14 @@ mod tests {
         let explained = build(&features);
         assert!(explained.reasons.iter().any(|r| r.contains("5 of 6")));
         assert!(explained.reasons.iter().any(|r| r.contains("3.2 km")));
-        assert!(explained.reasons.iter().any(|r| r.contains("Salary matches")));
-        assert!(explained.reasons.iter().any(|r| r.contains("Available immediately")));
+        assert!(explained
+            .reasons
+            .iter()
+            .any(|r| r.contains("Salary matches")));
+        assert!(explained
+            .reasons
+            .iter()
+            .any(|r| r.contains("Available immediately")));
         assert!(explained.warnings.iter().any(|w| w.contains("1.5")));
         assert!(explained.match_score > 0);
     }

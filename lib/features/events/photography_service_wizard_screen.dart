@@ -241,8 +241,10 @@ class _PhotographyServiceWizardScreenState
             'Service not saved. Check the catalogue and retry.');
       }
     } catch (_) {
-      if (mounted) setState(() => _saveError =
+      if (mounted) {
+        setState(() => _saveError =
           'Unable to contact the API. Your changes are still here.');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }

@@ -25,10 +25,16 @@ pub(super) async fn access(
         FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
         JOIN businesses b ON b.id=q."businessId"
         WHERE q.id=$1 AND (p."customerId"=$2 OR b."ownerId"=$2)"#;
-    let sql = if lock { format!("{query} FOR UPDATE OF q") } else { query.to_owned() };
+    let sql = if lock {
+        format!("{query} FOR UPDATE OF q")
+    } else {
+        query.to_owned()
+    };
     let row = sqlx::query(&sql)
-        .bind(quote_id).bind(user_id)
-        .fetch_optional(&mut **tx).await?
+        .bind(quote_id)
+        .bind(user_id)
+        .fetch_optional(&mut **tx)
+        .await?
         .ok_or_else(|| AppError::NotFound("Event quote not found".into()))?;
     let customer_id: Uuid = row.get("customerId");
     Ok(CommerceContext {
@@ -44,7 +50,9 @@ pub(super) async fn access(
 
 pub(super) fn active(context: &CommerceContext) -> AppResult<()> {
     if context.status != "CONFIRMED" || context.cancelled {
-        return Err(AppError::Conflict("This action requires a confirmed, active quote".into()));
+        return Err(AppError::Conflict(
+            "This action requires a confirmed, active quote".into(),
+        ));
     }
     Ok(())
 }
@@ -59,8 +67,11 @@ pub(super) async fn milestone(
         r#"SELECT id,kind,amount,"completedAt" FROM event_quote_milestones
            WHERE id=$1 AND "quoteId"=$2 AND kind=$3 FOR UPDATE"#,
     )
-    .bind(milestone_id).bind(quote_id).bind(kind)
-    .fetch_optional(&mut **tx).await?
+    .bind(milestone_id)
+    .bind(quote_id)
+    .bind(kind)
+    .fetch_optional(&mut **tx)
+    .await?
     .ok_or_else(|| AppError::NotFound("Milestone not found".into()))?;
     Ok(row)
 }
@@ -72,11 +83,18 @@ pub(super) async fn notify_other(
     message: &str,
 ) -> AppResult<()> {
     crate::outbox::notify(
-        tx, context.plan_id,
-        if context.customer { context.vendor_id } else { context.customer_id },
-        title, message,
+        tx,
+        context.plan_id,
+        if context.customer {
+            context.vendor_id
+        } else {
+            context.customer_id
+        },
+        title,
+        message,
         json!({"type":"event_update","planId":context.plan_id}),
-    ).await?;
+    )
+    .await?;
     Ok(())
 }
 
@@ -104,7 +122,10 @@ pub(super) async fn complete_milestone(
            "vendorAcknowledgedAt"=COALESCE("vendorAcknowledgedAt",NOW()),
            "completedAt"=COALESCE("completedAt",NOW()),"updatedAt"=NOW()
            WHERE id=$1"#,
-    ).bind(milestone_id).execute(&mut **tx).await?;
+    )
+    .bind(milestone_id)
+    .execute(&mut **tx)
+    .await?;
     for (actor, action) in [
         (customer, "CUSTOMER_ACKNOWLEDGED"),
         (vendor, "VENDOR_ACKNOWLEDGED"),
@@ -114,8 +135,12 @@ pub(super) async fn complete_milestone(
                (id,"milestoneId","actorId",action)
                VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING"#,
         )
-        .bind(Uuid::new_v4()).bind(milestone_id).bind(actor).bind(action)
-        .execute(&mut **tx).await?;
+        .bind(Uuid::new_v4())
+        .bind(milestone_id)
+        .bind(actor)
+        .bind(action)
+        .execute(&mut **tx)
+        .await?;
     }
     Ok(())
 }

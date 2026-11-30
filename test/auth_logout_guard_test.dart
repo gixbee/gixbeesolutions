@@ -24,8 +24,10 @@ void main() {
   group('authSessionIsGone', () {
     test('does not exit while auth is loading or refreshing after re-login', () {
       expect(authSessionIsGone(const AsyncLoading<bool>()), isFalse);
-      final refreshing =
-          const AsyncLoading<bool>().copyWithPrevious(const AsyncData(false));
+      final refreshing = const AsyncLoading<bool>()
+          // The previous-value state models Riverpod's in-flight refresh.
+          // ignore: invalid_use_of_internal_member
+          .copyWithPrevious(const AsyncData(false));
       expect(refreshing.isRefreshing, isTrue);
       expect(authSessionIsGone(refreshing), isFalse);
     });
@@ -50,6 +52,8 @@ void main() {
         isFalse,
       );
       final refreshing = const AsyncLoading<User?>()
+          // The previous-value state models Riverpod's in-flight refresh.
+          // ignore: invalid_use_of_internal_member
           .copyWithPrevious(const AsyncData<User?>(null));
       expect(refreshing.isRefreshing, isTrue);
       expect(shouldLeaveAppShell(authed, refreshing), isFalse);

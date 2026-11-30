@@ -110,7 +110,9 @@ class _PhotographyCustomerSearchScreenState
     final result = rows.where((vendor) {
       if (search.isNotEmpty &&
           !'${vendor['name'] ?? ''} ${vendor['location'] ?? ''}'
-              .toLowerCase().contains(search)) return false;
+              .toLowerCase().contains(search)) {
+        return false;
+      }
       return PhotographyCustomerCatalogue.lowestPrice(
         vendor, _need,
         level:_level, community:_community,
@@ -285,25 +287,31 @@ class _PhotographyCustomerSearchScreenState
         if(snapshot.connectionState!=ConnectionState.done) {
           return const Center(child:CircularProgressIndicator());
         }
-        if (snapshot.hasError) return GxNetworkError(
+        if (snapshot.hasError) {
+          return GxNetworkError(
           error: snapshot.error,
           title: 'Photography search unavailable',
           onRetry: _search,
         );
+        }
         final matches=_filter(snapshot.data??[]);
-        if (matches.isEmpty) return const GxEmptyState(
+        if (matches.isEmpty) {
+          return const GxEmptyState(
           icon: Icons.camera_alt_outlined,
           title: 'No matching studios',
           message: 'Try another district, budget, or photography service.',
         );
+        }
         return ListView.builder(
           padding:const EdgeInsets.fromLTRB(12,0,12,18),
           itemCount:matches.length+1,
           itemBuilder:(context,index) {
-            if(index==0) return Padding(
+            if(index==0) {
+              return Padding(
               padding:const EdgeInsets.only(bottom:8),
               child:Text('${matches.length} studios found',
                 style:const TextStyle(color:_navy,fontWeight:FontWeight.w800)));
+            }
             final vendor=matches[index-1];
             final amount=PhotographyCustomerCatalogue.lowestPrice(vendor,_need,
               level:_level,community:_community,

@@ -257,7 +257,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     });
     final statusFilters = _statusFiltersForPhase();
     final visible = _visibleItems().toList();
-    final showCat = (String key) =>
+    bool showCat(String key) =>
         _category == 'all' ||
         _categoriesAvailable.contains(key) ||
         _categoriesAvailable.isEmpty;

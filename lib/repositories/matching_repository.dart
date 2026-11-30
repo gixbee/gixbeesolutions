@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +14,13 @@ final matchingRepositoryProvider = Provider<MatchingRepository>((ref) {
 
 /// Smart Hiring client for `/hiring/match/*` (FRD Find a Job + Hire Employee).
 class MatchingRepository {
+  Future<Uint8List> downloadResume(String interestId) async {
+    final response = await _dio.get<List<int>>(
+      '/hiring/match/interests/$interestId/resume',
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return Uint8List.fromList(response.data!);
+  }
   final Dio _dio;
 
   MatchingRepository(this._dio);

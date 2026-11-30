@@ -1,28 +1,6 @@
 import { Routes } from '@angular/router';
 import { LayoutComponent } from './core/components/layout/layout.component';
-import { MasterEntriesComponent } from './features/master-entries/master-entries.component';
-import { UsersComponent } from './features/users/users.component';
-import { BusinessesComponent } from './features/businesses/businesses.component';
-import { CitiesComponent } from './features/cities/cities.component';
-import { VerificationsComponent } from './features/verifications/verifications.component';
-import { DisputesComponent } from './features/disputes/disputes.component';
-import { StrikesComponent } from './features/strikes/strikes.component';
-import { BookingsComponent } from './features/bookings/bookings.component';
-import { SupportComponent } from './features/support/support.component';
 import { LoginComponent } from './features/auth/login/login.component';
-import { DashboardComponent } from './features/dashboard/dashboard.component';
-import { StaffComponent } from './features/staff/staff.component';
-import { LogsComponent } from './features/logs/logs.component';
-import { InfrastructureComponent } from './features/infrastructure/infrastructure.component';
-import { RentalsFlowComponent } from './features/rentals-flow/rentals-flow.component';
-import { HiringCatalogueComponent } from './features/hiring-catalogue/hiring-catalogue.component';
-import { LocationMasterComponent } from './features/location-master/location-master.component';
-import { ServiceCatalogueComponent } from './features/service-catalogue/service-catalogue.component';
-import { RentalCatalogueComponent } from './features/rental-catalogue/rental-catalogue.component';
-import { EventCatalogueComponent } from './features/event-catalogue/event-catalogue.component';
-import { PricingPoliciesComponent } from './features/pricing-policies/pricing-policies.component';
-import { OperationalSettingsComponent } from './features/operational-settings/operational-settings.component';
-import { ContentReasonsComponent } from './features/content-reasons/content-reasons.component';
 import { authGuard } from './core/guards/auth.guard';
 import { pageGuard } from './core/guards/page.guard';
 
@@ -33,30 +11,30 @@ export const routes: Routes = [
     component: LayoutComponent,
     canActivate: [authGuard],
     children: [
-      { path: '', component: DashboardComponent, canActivate: [pageGuard], data: { page: 'dashboard' } },
-      { path: 'bookings', component: BookingsComponent, canActivate: [pageGuard], data: { page: 'bookings' } },
-      { path: 'verifications', component: VerificationsComponent, canActivate: [pageGuard], data: { page: 'verifications' } },
-      { path: 'disputes', component: DisputesComponent, canActivate: [pageGuard], data: { page: 'disputes' } },
+      { path: '', loadComponent: () => import('./features/dashboard/dashboard.component').then(m => m.DashboardComponent), canActivate: [pageGuard], data: { page: 'dashboard' } },
+      { path: 'bookings', loadComponent: () => import('./features/bookings/bookings.component').then(m => m.BookingsComponent), canActivate: [pageGuard], data: { page: 'bookings' } },
+      { path: 'verifications', loadComponent: () => import('./features/verifications/verifications.component').then(m => m.VerificationsComponent), canActivate: [pageGuard], data: { page: 'verifications' } },
+      { path: 'disputes', loadComponent: () => import('./features/disputes/disputes.component').then(m => m.DisputesComponent), canActivate: [pageGuard], data: { page: 'disputes' } },
       // Strike appeals share the disputes permission — same operational job
       // (reviewing worker conduct), so no staff-permission change needed.
-      { path: 'strikes', component: StrikesComponent, canActivate: [pageGuard], data: { page: 'disputes' } },
-      { path: 'support', component: SupportComponent, canActivate: [pageGuard], data: { page: 'support' } },
-      { path: 'master-entries', component: MasterEntriesComponent, canActivate: [pageGuard], data: { page: 'master-entries' } },
-      { path: 'cities', component: CitiesComponent, canActivate: [pageGuard], data: { page: 'cities' } },
-      { path: 'hiring-catalogue', component: HiringCatalogueComponent, canActivate: [pageGuard], data: { page: 'master-entries' } },
-      { path: 'location-master', component: LocationMasterComponent, canActivate: [pageGuard], data: { page: 'master-entries' } },
-      { path: 'service-catalogue', component: ServiceCatalogueComponent, canActivate: [pageGuard], data: { page: 'master-entries' } },
-      { path: 'rental-catalogue', component: RentalCatalogueComponent, canActivate: [pageGuard], data: { page: 'master-entries' } },
-      { path: 'event-catalogue', component: EventCatalogueComponent, canActivate: [pageGuard], data: { page: 'master-entries' } },
-      { path: 'pricing-policies', component: PricingPoliciesComponent, canActivate: [pageGuard], data: { page: 'pricing-policies' } },
-      { path: 'operational-settings', component: OperationalSettingsComponent, canActivate: [pageGuard], data: { page: 'operational-settings' } },
-      { path: 'content-reasons', component: ContentReasonsComponent, canActivate: [pageGuard], data: { page: 'master-entries' } },
-      { path: 'users', component: UsersComponent, canActivate: [pageGuard], data: { page: 'users' } },
-      { path: 'businesses', component: BusinessesComponent, canActivate: [pageGuard], data: { page: 'businesses' } },
-      { path: 'rentals-flow', component: RentalsFlowComponent, canActivate: [pageGuard], data: { page: 'businesses' } },
-      { path: 'staff', component: StaffComponent, canActivate: [pageGuard], data: { page: 'staff' } },
-      { path: 'logs', component: LogsComponent, canActivate: [pageGuard], data: { page: 'logs' } },
-      { path: 'monitoring', component: InfrastructureComponent, canActivate: [pageGuard], data: { page: 'monitoring' } },
+      { path: 'strikes', loadComponent: () => import('./features/strikes/strikes.component').then(m => m.StrikesComponent), canActivate: [pageGuard], data: { page: 'disputes' } },
+      { path: 'support', loadComponent: () => import('./features/support/support.component').then(m => m.SupportComponent), canActivate: [pageGuard], data: { page: 'support' } },
+      { path: 'master-entries', loadComponent: () => import('./features/master-entries/master-entries.component').then(m => m.MasterEntriesComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
+      { path: 'cities', loadComponent: () => import('./features/cities/cities.component').then(m => m.CitiesComponent), canActivate: [pageGuard], data: { page: 'cities' } },
+      { path: 'hiring-catalogue', loadComponent: () => import('./features/hiring-catalogue/hiring-catalogue.component').then(m => m.HiringCatalogueComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
+      { path: 'location-master', loadComponent: () => import('./features/location-master/location-master.component').then(m => m.LocationMasterComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
+      { path: 'service-catalogue', loadComponent: () => import('./features/service-catalogue/service-catalogue.component').then(m => m.ServiceCatalogueComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
+      { path: 'rental-catalogue', loadComponent: () => import('./features/rental-catalogue/rental-catalogue.component').then(m => m.RentalCatalogueComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
+      { path: 'event-catalogue', loadComponent: () => import('./features/event-catalogue/event-catalogue.component').then(m => m.EventCatalogueComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
+      { path: 'pricing-policies', loadComponent: () => import('./features/pricing-policies/pricing-policies.component').then(m => m.PricingPoliciesComponent), canActivate: [pageGuard], data: { page: 'pricing-policies' } },
+      { path: 'operational-settings', loadComponent: () => import('./features/operational-settings/operational-settings.component').then(m => m.OperationalSettingsComponent), canActivate: [pageGuard], data: { page: 'operational-settings' } },
+      { path: 'content-reasons', loadComponent: () => import('./features/content-reasons/content-reasons.component').then(m => m.ContentReasonsComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
+      { path: 'users', loadComponent: () => import('./features/users/users.component').then(m => m.UsersComponent), canActivate: [pageGuard], data: { page: 'users' } },
+      { path: 'businesses', loadComponent: () => import('./features/businesses/businesses.component').then(m => m.BusinessesComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
+      { path: 'rentals-flow', loadComponent: () => import('./features/rentals-flow/rentals-flow.component').then(m => m.RentalsFlowComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
+      { path: 'staff', loadComponent: () => import('./features/staff/staff.component').then(m => m.StaffComponent), canActivate: [pageGuard], data: { page: 'staff' } },
+      { path: 'logs', loadComponent: () => import('./features/logs/logs.component').then(m => m.LogsComponent), canActivate: [pageGuard], data: { page: 'logs' } },
+      { path: 'monitoring', loadComponent: () => import('./features/infrastructure/infrastructure.component').then(m => m.InfrastructureComponent), canActivate: [pageGuard], data: { page: 'monitoring' } },
       { path: 'infrastructure', redirectTo: 'monitoring' },
     ],
   },

@@ -1,6 +1,6 @@
 use super::*;
 use axum::extract::Path;
-use rust_decimal::{Decimal,prelude::ToPrimitive};
+use rust_decimal::{prelude::ToPrimitive, Decimal};
 
 pub(crate) async fn run_reconciliation(state: AppState) {
     if !razorpay_configured(&state) {
@@ -33,11 +33,14 @@ async fn reconcile_pending_refunds(state: &AppState) -> AppResult<()> {
            UPDATE payment_orders p SET "updatedAt"=NOW()
            FROM candidate c WHERE p.id=c.id RETURNING p.id"#,
     ).fetch_all(&state.db).await?;
-    stream::iter(ids).for_each_concurrent(4, |id| async move {
-        if let Err(error) = process_refund_required(state, &json!({"paymentOrderId": id})).await {
-            tracing::warn!(%id, %error, "Refund reconciliation failed");
-        }
-    }).await;
+    stream::iter(ids)
+        .for_each_concurrent(4, |id| async move {
+            if let Err(error) = process_refund_required(state, &json!({"paymentOrderId": id})).await
+            {
+                tracing::warn!(%id, %error, "Refund reconciliation failed");
+            }
+        })
+        .await;
     Ok(())
 }
 
@@ -72,23 +75,41 @@ async fn reconcile_recent_orders(state: &AppState) -> AppResult<()> {
 }
 
 async fn fetch_order_payments(state: &AppState, order_id: &str) -> AppResult<Vec<Value>> {
-    let response = state.http
-        .get(format!("https://api.razorpay.com/v1/orders/{order_id}/payments"))
-        .basic_auth(state.config.razorpay_key_id.as_deref().unwrap_or(""), state.config.razorpay_key_secret.as_deref())
+    let response = state
+        .http
+        .get(format!(
+            "https://api.razorpay.com/v1/orders/{order_id}/payments"
+        ))
+        .basic_auth(
+            state.config.razorpay_key_id.as_deref().unwrap_or(""),
+            state.config.razorpay_key_secret.as_deref(),
+        )
         .timeout(std::time::Duration::from_secs(8))
-        .send().await.map_err(|_| AppError::ServiceUnavailable("Razorpay reconciliation is unavailable".into()))?;
+        .send()
+        .await
+        .map_err(|_| {
+            AppError::ServiceUnavailable("Razorpay reconciliation is unavailable".into())
+        })?;
     if !response.status().is_success() {
-        return Err(AppError::ServiceUnavailable(format!("Razorpay reconciliation returned {}", response.status())));
+        return Err(AppError::ServiceUnavailable(format!(
+            "Razorpay reconciliation returned {}",
+            response.status()
+        )));
     }
-    let body: Value = response.json().await.map_err(|_| AppError::ServiceUnavailable("Invalid Razorpay reconciliation response".into()))?;
-    body["items"].as_array().cloned()
+    let body: Value = response.json().await.map_err(|_| {
+        AppError::ServiceUnavailable("Invalid Razorpay reconciliation response".into())
+    })?;
+    body["items"]
+        .as_array()
+        .cloned()
         .ok_or_else(|| AppError::ServiceUnavailable("Missing Razorpay payment list".into()))
 }
 
 async fn reconcile_order(state: &AppState, order_id: &str) -> AppResult<bool> {
     let payments = fetch_order_payments(state, order_id).await?;
-    if let Some(payment) = payments.iter().find(|p| p["status"].as_str() == Some("captured")
-        && p["amount_refunded"].as_i64() == Some(0)) {
+    if let Some(payment) = payments.iter().find(|p| {
+        p["status"].as_str() == Some("captured") && p["amount_refunded"].as_i64() == Some(0)
+    }) {
         queue_captured_order(state, order_id, payment).await?;
         return Ok(true);
     }
@@ -110,13 +131,22 @@ async fn expire_hiring_checkouts(state: &AppState) -> AppResult<()> {
            FROM candidate c WHERE p.id=c.id
            RETURNING p.id,p."userId",p."razorpayOrderId",p.amount"#,
     ).fetch_all(&state.db).await?;
-    stream::iter(candidates).for_each_concurrent(4, |row| async move {
-        let id: Uuid = row.get("id");
-        if let Err(error) = release_unpaid_checkout(state, id, row.get("userId"),
-            row.get("razorpayOrderId"), row.get("amount")).await {
-            tracing::warn!(%id, %error, "Expired hiring checkout reconciliation failed");
-        }
-    }).await;
+    stream::iter(candidates)
+        .for_each_concurrent(4, |row| async move {
+            let id: Uuid = row.get("id");
+            if let Err(error) = release_unpaid_checkout(
+                state,
+                id,
+                row.get("userId"),
+                row.get("razorpayOrderId"),
+                row.get("amount"),
+            )
+            .await
+            {
+                tracing::warn!(%id, %error, "Expired hiring checkout reconciliation failed");
+            }
+        })
+        .await;
     Ok(())
 }
 
@@ -131,39 +161,71 @@ async fn release_unpaid_checkout(
     let order_id = if let Some(ref id) = attached_order {
         Some(id.clone())
     } else {
-        let receipt = format!("{}_{}", razorpay_receipt_prefix(PURPOSE_HIRING_MATCH), intent.simple());
-        let result: Value = state.http.get("https://api.razorpay.com/v1/orders")
-            .basic_auth(state.config.razorpay_key_id.as_deref().unwrap_or(""),state.config.razorpay_key_secret.as_deref())
-            .query(&[("receipt",receipt.as_str())])
+        let receipt = format!(
+            "{}_{}",
+            razorpay_receipt_prefix(PURPOSE_HIRING_MATCH),
+            intent.simple()
+        );
+        let result: Value = state
+            .http
+            .get("https://api.razorpay.com/v1/orders")
+            .basic_auth(
+                state.config.razorpay_key_id.as_deref().unwrap_or(""),
+                state.config.razorpay_key_secret.as_deref(),
+            )
+            .query(&[("receipt", receipt.as_str())])
             .timeout(std::time::Duration::from_secs(8))
-            .send().await.and_then(reqwest::Response::error_for_status)
-            .map_err(|_| AppError::ServiceUnavailable("Could not verify the hiring checkout".into()))?
-            .json().await.map_err(|_| AppError::ServiceUnavailable("Invalid provider order list".into()))?;
-        let items = result["items"].as_array()
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|_| {
+                AppError::ServiceUnavailable("Could not verify the hiring checkout".into())
+            })?
+            .json()
+            .await
+            .map_err(|_| AppError::ServiceUnavailable("Invalid provider order list".into()))?;
+        let items = result["items"]
+            .as_array()
             .ok_or_else(|| AppError::ServiceUnavailable("Missing provider order list".into()))?;
-        provider_order = items.iter().find(|order| order["receipt"].as_str()==Some(receipt.as_str())).cloned();
+        provider_order = items
+            .iter()
+            .find(|order| order["receipt"].as_str() == Some(receipt.as_str()))
+            .cloned();
         if let Some(order) = provider_order.as_ref() {
-            if order["currency"].as_str()!=Some("INR")
-                || order["amount"].as_i64().map(Decimal::from)!=Some(amount*Decimal::from(100)) {
-                return Err(AppError::Conflict("Provider checkout amount mismatch".into()));
+            if order["currency"].as_str() != Some("INR")
+                || order["amount"].as_i64().map(Decimal::from) != Some(amount * Decimal::from(100))
+            {
+                return Err(AppError::Conflict(
+                    "Provider checkout amount mismatch".into(),
+                ));
             }
-            Some(order["id"].as_str().ok_or_else(|| AppError::ServiceUnavailable(
-                "Missing provider order reference".into()))?.to_owned())
+            Some(
+                order["id"]
+                    .as_str()
+                    .ok_or_else(|| {
+                        AppError::ServiceUnavailable("Missing provider order reference".into())
+                    })?
+                    .to_owned(),
+            )
         } else {
             None
         }
     };
     if let Some(id) = order_id.as_deref() {
         let payments = fetch_order_payments(state, id).await?;
-        if let Some(payment) = payments.iter().find(|payment|
-            payment["status"].as_str()==Some("captured") && payment["amount_refunded"].as_i64()==Some(0)
-        ) {
+        if let Some(payment) = payments.iter().find(|payment| {
+            payment["status"].as_str() == Some("captured")
+                && payment["amount_refunded"].as_i64() == Some(0)
+        }) {
             if attached_order.is_none() {
                 attach_captured_order(state, id, provider_order.as_ref(), payment).await?;
             }
             return queue_captured_order(state, id, payment).await;
         }
-        if payments.iter().any(|payment| !matches!(payment["status"].as_str(), Some("failed" | "refunded"))) {
+        if payments
+            .iter()
+            .any(|payment| !matches!(payment["status"].as_str(), Some("failed" | "refunded")))
+        {
             return Ok(());
         }
     }
@@ -171,7 +233,9 @@ async fn release_unpaid_checkout(
     // Use the same user lock as hiring fulfillment and new credit reservations.
     let mut tx = state.db.begin().await?;
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
-        .bind(employer).fetch_one(&mut *tx).await?;
+        .bind(employer)
+        .fetch_one(&mut *tx)
+        .await?;
     // Compare the attachment against the snapshot we reconciled. A concurrent
     // attach or verified capture leaves the reservation available for fulfillment.
     sqlx::query(r#"UPDATE payment_orders p SET "creditReleasedAt"=NOW(),"updatedAt"=NOW()
@@ -204,16 +268,21 @@ pub(super) async fn admin_recovery(
            WHERE p.status='CREATED' AND p.purpose::text=ANY($1)
            ORDER BY (e.status IS NOT DISTINCT FROM 'failed') DESC,p."createdAt" DESC LIMIT 100"#,
     ).bind(RECOVERABLE_PAYMENT_PURPOSES).fetch_all(&state.db).await?;
-    let items: Vec<Value> = rows.iter().map(|r| json!({
-        "id":r.get::<Uuid,_>("id"),
-        "razorpayOrderId":r.get::<Option<String>,_>("razorpayOrderId"),
-        "purpose":r.get::<String,_>("purpose"),
-        "createdAt":crate::common::pg::date_json(r,"createdAt"),
-        "creditReleasedAt":crate::common::pg::date_json(r,"creditReleasedAt"),
-        "deliveryStatus":r.get::<Option<String>,_>("deliveryStatus"),
-        "lastError":r.get::<Option<String>,_>("lastError"),
-        "attempts":r.get::<Option<i32>,_>("attempts"),
-    })).collect();
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "id":r.get::<Uuid,_>("id"),
+                "razorpayOrderId":r.get::<Option<String>,_>("razorpayOrderId"),
+                "purpose":r.get::<String,_>("purpose"),
+                "createdAt":crate::common::pg::date_json(r,"createdAt"),
+                "creditReleasedAt":crate::common::pg::date_json(r,"creditReleasedAt"),
+                "deliveryStatus":r.get::<Option<String>,_>("deliveryStatus"),
+                "lastError":r.get::<Option<String>,_>("lastError"),
+                "attempts":r.get::<Option<i32>,_>("attempts"),
+            })
+        })
+        .collect();
     Ok(Json(json!({"items":items})))
 }
 
@@ -229,10 +298,12 @@ pub(super) async fn admin_retry(
            WHERE p.id=$1 AND p.purpose::text=ANY($2)"#,
     ).bind(id).bind(RECOVERABLE_PAYMENT_PURPOSES).fetch_optional(&state.db).await?
         .ok_or_else(|| AppError::NotFound("Recoverable payment order not found".into()))?;
-    if row.get::<String,_>("status") != "CREATED" {
-        return Err(AppError::Conflict("Payment no longer needs fulfillment".into()));
+    if row.get::<String, _>("status") != "CREATED" {
+        return Err(AppError::Conflict(
+            "Payment no longer needs fulfillment".into(),
+        ));
     }
-    match row.get::<Option<String>,_>("deliveryStatus").as_deref() {
+    match row.get::<Option<String>, _>("deliveryStatus").as_deref() {
         Some("failed" | "processed") => {
             sqlx::query(
                 r#"UPDATE outbox_events e SET status='pending',attempts=0,"availableAt"=NOW(),"processedAt"=NULL
@@ -243,10 +314,17 @@ pub(super) async fn admin_retry(
         Some("pending" | "processing") => {}
         _ => {
             if !razorpay_configured(&state) {
-                return Err(AppError::ServiceUnavailable("Payment gateway is unavailable".into()));
+                return Err(AppError::ServiceUnavailable(
+                    "Payment gateway is unavailable".into(),
+                ));
             }
-            let order_id = row.get::<Option<String>,_>("razorpayOrderId")
-                .ok_or_else(|| AppError::Conflict("Provider order is not attached. Resume checkout first.".into()))?;
+            let order_id = row
+                .get::<Option<String>, _>("razorpayOrderId")
+                .ok_or_else(|| {
+                    AppError::Conflict(
+                        "Provider order is not attached. Resume checkout first.".into(),
+                    )
+                })?;
             if !reconcile_order(&state, &order_id).await? {
                 return Ok(Json(json!({"status":"no_eligible_capture"})));
             }
@@ -255,21 +333,33 @@ pub(super) async fn admin_retry(
     Ok(Json(json!({"status":"queued"})))
 }
 
-pub(super) async fn pending(State(state):State<AppState>,user:AuthUser)->AppResult<Json<Vec<Value>>> {
-    let rows=sqlx::query(r#"SELECT "razorpayOrderId",amount,purpose::text AS purpose,meta,"createdAt"
+pub(super) async fn pending(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Vec<Value>>> {
+    let rows = sqlx::query(
+        r#"SELECT "razorpayOrderId",amount,purpose::text AS purpose,meta,"createdAt"
         FROM payment_orders WHERE "userId"=$1 AND status='CREATED' AND "razorpayOrderId" IS NOT NULL
           AND "creditReleasedAt" IS NULL
           AND purpose::text IN ('HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN')
-        ORDER BY "createdAt" DESC LIMIT 100"#).bind(Uuid::parse_str(&user.user_id)?).fetch_all(&state.db).await?;
+        ORDER BY "createdAt" DESC LIMIT 100"#,
+    )
+    .bind(Uuid::parse_str(&user.user_id)?)
+    .fetch_all(&state.db)
+    .await?;
     Ok(Json(rows.iter().map(|r|json!({"orderId":r.get::<String,_>("razorpayOrderId"),"amount":(r.get::<Decimal,_>("amount")*Decimal::from(100)).to_i64(),
         "currency":"INR","keyId":state.config.razorpay_key_id,"purpose":r.get::<String,_>("purpose"),
         "meta":r.get::<Option<Value>,_>("meta"),"createdAt":crate::common::pg::date_json(r,"createdAt")})).collect()))
 }
 
-pub(super) async fn status(State(state):State<AppState>,user:AuthUser,Path(id):Path<String>)->AppResult<Json<Value>> {
-    let r=owned(&state,&user,&id).await?;
+pub(super) async fn status(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let r = owned(&state, &user, &id).await?;
     let status: String = r.get("status");
-    let status = if status=="CREATED" && r.get::<bool,_>("creditReleased") {
+    let status = if status == "CREATED" && r.get::<bool, _>("creditReleased") {
         "EXPIRED"
     } else {
         &status
@@ -280,8 +370,10 @@ pub(super) async fn status(State(state):State<AppState>,user:AuthUser,Path(id):P
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all="camelCase")]
-pub(super) struct VerifyInput {payment_id:String}
+#[serde(rename_all = "camelCase")]
+pub(super) struct VerifyInput {
+    payment_id: String,
+}
 
 async fn verification_result(
     state: &AppState,
@@ -290,53 +382,106 @@ async fn verification_result(
 ) -> AppResult<Json<Value>> {
     let mut result = json!({"status": status});
     if status == "CREDITED" && order.get::<String, _>("purpose") == "HIRING_MATCH_FEE" {
-        let request_id: Option<Uuid> = sqlx::query_scalar(
-            r#"SELECT id FROM hiring_requests WHERE "paymentOrderId"=$1"#,
-        )
-        .bind(order.get::<Uuid, _>("id"))
-        .fetch_optional(&state.db)
-        .await?;
+        let request_id: Option<Uuid> =
+            sqlx::query_scalar(r#"SELECT id FROM hiring_requests WHERE "paymentOrderId"=$1"#)
+                .bind(order.get::<Uuid, _>("id"))
+                .fetch_optional(&state.db)
+                .await?;
         result["hiringRequestId"] = json!(request_id);
     }
     Ok(Json(result))
 }
 
-pub(super) async fn verify(State(state):State<AppState>,user:AuthUser,Path(id):Path<String>,Json(input):Json<VerifyInput>)->AppResult<Json<Value>> {
-    let order=owned(&state,&user,&id).await?;
+pub(super) async fn verify(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(input): Json<VerifyInput>,
+) -> AppResult<Json<Value>> {
+    let order = owned(&state, &user, &id).await?;
     let order_status: String = order.get("status");
-    if matches!(order_status.as_str(), "CREDITED" | "REFUND_REQUIRED" | "REFUND_PENDING" | "REFUNDED") {
+    if matches!(
+        order_status.as_str(),
+        "CREDITED" | "REFUND_REQUIRED" | "REFUND_PENDING" | "REFUNDED"
+    ) {
         return verification_result(&state, &order, &order_status).await;
     }
-    if order_status!="CREATED" {return Err(AppError::Conflict("This order is not payable".into()));}
-    if !razorpay_configured(&state) {return Err(AppError::ServiceUnavailable("Payment gateway is unavailable".into()));}
-    if !input.payment_id.starts_with("pay_") || input.payment_id.len()<=4 || input.payment_id.len()>100
-        || !input.payment_id[4..].chars().all(|c|c.is_ascii_alphanumeric()) {return Err(AppError::BadRequest("Invalid payment reference".into()));}
+    if order_status != "CREATED" {
+        return Err(AppError::Conflict("This order is not payable".into()));
+    }
+    if !razorpay_configured(&state) {
+        return Err(AppError::ServiceUnavailable(
+            "Payment gateway is unavailable".into(),
+        ));
+    }
+    if !input.payment_id.starts_with("pay_")
+        || input.payment_id.len() <= 4
+        || input.payment_id.len() > 100
+        || !input.payment_id[4..]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric())
+    {
+        return Err(AppError::BadRequest("Invalid payment reference".into()));
+    }
     // Trust only the provider's captured record, never a client success callback.
-    let response=state.http.get(format!("https://api.razorpay.com/v1/payments/{}",input.payment_id))
-        .basic_auth(state.config.razorpay_key_id.as_deref().unwrap_or(""),state.config.razorpay_key_secret.as_deref())
-        .timeout(std::time::Duration::from_secs(15)).send().await
-        .map_err(|_|AppError::ServiceUnavailable("Payment verification is unavailable. Your order remains saved".into()))?;
-    if !response.status().is_success() {return Err(AppError::ServiceUnavailable("Payment provider has not confirmed this payment yet".into()));}
-    let payment:Value=response.json().await.map_err(|_|AppError::ServiceUnavailable("Invalid payment provider response".into()))?;
-    let amount:Decimal=order.get("amount");
-    if payment["id"].as_str()!=Some(input.payment_id.as_str()) || payment["order_id"].as_str()!=Some(id.as_str())
-        || payment["status"].as_str()!=Some("captured") || payment["currency"].as_str()!=Some("INR")
-        || payment["amount"].as_i64().map(Decimal::from)!=Some(amount*Decimal::from(100)) {
-        return Err(AppError::Conflict("Payment is not captured for this order and amount yet".into()));
+    let response = state
+        .http
+        .get(format!(
+            "https://api.razorpay.com/v1/payments/{}",
+            input.payment_id
+        ))
+        .basic_auth(
+            state.config.razorpay_key_id.as_deref().unwrap_or(""),
+            state.config.razorpay_key_secret.as_deref(),
+        )
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|_| {
+            AppError::ServiceUnavailable(
+                "Payment verification is unavailable. Your order remains saved".into(),
+            )
+        })?;
+    if !response.status().is_success() {
+        return Err(AppError::ServiceUnavailable(
+            "Payment provider has not confirmed this payment yet".into(),
+        ));
+    }
+    let payment: Value = response
+        .json()
+        .await
+        .map_err(|_| AppError::ServiceUnavailable("Invalid payment provider response".into()))?;
+    let amount: Decimal = order.get("amount");
+    if payment["id"].as_str() != Some(input.payment_id.as_str())
+        || payment["order_id"].as_str() != Some(id.as_str())
+        || payment["status"].as_str() != Some("captured")
+        || payment["currency"].as_str() != Some("INR")
+        || payment["amount"].as_i64().map(Decimal::from) != Some(amount * Decimal::from(100))
+    {
+        return Err(AppError::Conflict(
+            "Payment is not captured for this order and amount yet".into(),
+        ));
     }
     fulfil_captured_order(&state, &id, &payment).await?;
     let status: String = sqlx::query_scalar("SELECT status::text FROM payment_orders WHERE id=$1")
-        .bind(order.get::<Uuid,_>("id")).fetch_one(&state.db).await?;
+        .bind(order.get::<Uuid, _>("id"))
+        .fetch_one(&state.db)
+        .await?;
     verification_result(&state, &order, &status).await
 }
 
-async fn owned(state:&AppState,user:&AuthUser,id:&str)->AppResult<sqlx::postgres::PgRow> {
-    sqlx::query(r#"SELECT id,amount,status::text AS status,purpose::text AS purpose,meta,
+async fn owned(state: &AppState, user: &AuthUser, id: &str) -> AppResult<sqlx::postgres::PgRow> {
+    sqlx::query(
+        r#"SELECT id,amount,status::text AS status,purpose::text AS purpose,meta,
             "creditReleasedAt" IS NOT NULL AS "creditReleased" FROM payment_orders
         WHERE "razorpayOrderId"=$1 AND "userId"=$2 AND purpose::text IN (
             'HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN',
             'PERIOD_FEE','LATE_CANCEL_COMPENSATION','RENTAL_ADVANCE','RENTAL_SETTLEMENT'
-        )"#)
-        .bind(id).bind(Uuid::parse_str(&user.user_id)?).fetch_optional(&state.db).await?
-        .ok_or_else(||AppError::NotFound("Payment order not found on your account".into()))
+        )"#,
+    )
+    .bind(id)
+    .bind(Uuid::parse_str(&user.user_id)?)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Payment order not found on your account".into()))
 }
