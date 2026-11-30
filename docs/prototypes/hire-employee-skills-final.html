@@ -107,6 +107,12 @@
   .shift-opt b{display:block;font-size:12px;font-weight:800;color:#111827;margin-bottom:4px}
   .shift-opt span{display:block;font-size:10px;line-height:1.35;color:var(--mut)}
   .shift-opt.on b{color:#065F46}
+  .join-pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0 4px}
+  .join-opt{display:block;width:100%;border:1.5px solid #E5E7EB;border-radius:14px;background:#fff;padding:10px 6px;text-align:center;cursor:pointer;font:inherit;min-height:52px}
+  .join-opt.on{border-color:var(--gn);background:#F0FDF4;box-shadow:0 0 0 3px #D1FADF}
+  .join-opt b{display:block;font-size:11px;font-weight:800;color:#111827;line-height:1.25}
+  .join-opt span{display:none}
+  .join-opt.on b{color:#065F46}
   .qual-status{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 4px}
   .qual-st{display:block;width:100%;border:1.5px solid #E5E7EB;border-radius:14px;background:#fff;padding:12px 10px;text-align:center;cursor:pointer;font:inherit}
   .qual-st.on{border-color:var(--gn);background:#F0FDF4;box-shadow:0 0 0 3px #D1FADF}
@@ -379,6 +385,11 @@
           <label class="req">Work schedule</label>
           <p class="hint" style="margin-top:0">Day-time job or shift-based work — helps match the right candidates.</p>
           <div class="shift-pick" id="shiftChips"></div>
+        </div>
+        <div class="fld">
+          <label class="req">Available to join</label>
+          <p class="hint" style="margin-top:0">How soon you need the candidate to start — matched to what job seekers set on their profile (Immediately, 7, 15, 30, 60, or 90 days).</p>
+          <div class="join-pick" id="joinChips" role="group" aria-label="Available to join"></div>
         </div>
         <div class="match match-bottom">
           <div class="pdot">👥</div>
@@ -9150,7 +9161,16 @@ const state = {
   includePwd: false,
   pwdCategories: [],
   pwdMinPercent: 40,
+  joinWithin: 'immediate',
 };
+const JOIN_AVAILABILITY = [
+  { code: 'immediate', label: 'Immediately' },
+  { code: 'd7', label: 'Within 7 days' },
+  { code: 'd15', label: 'Within 15 days' },
+  { code: 'd30', label: 'Within 30 days' },
+  { code: 'd60', label: 'Within 60 days' },
+  { code: 'd90', label: 'Within 90 days' },
+];
 const GENDERS = ['Male', 'Female', 'Transgender'];
 const DISABILITY_CATEGORIES = [
   { id: 'locomotor', label: 'Locomotor disability' },
@@ -9593,6 +9613,18 @@ function syncAgeUI(){
 function workScheduleLabel(){
   return WORK_SCHEDULES.find(w => w.id === state.workSchedule)?.label || '—';
 }
+function joinLabel(code) {
+  return JOIN_AVAILABILITY.find((o) => o.code === code)?.label || code || '—';
+}
+function renderJoinUI() {
+  const root = document.getElementById('joinChips');
+  if (!root) return;
+  if (!state.joinWithin) state.joinWithin = 'immediate';
+  root.innerHTML = JOIN_AVAILABILITY.map(
+    (o) =>
+      `<button type="button" class="join-opt ${state.joinWithin === o.code ? 'on' : ''}" data-join="${o.code}"><b>${o.label}</b><span>${o.label}</span></button>`,
+  ).join('');
+}
 function disabilityCategoryLabel(id) {
   return DISABILITY_CATEGORIES.find((c) => c.id === id)?.label || id || '';
 }
@@ -9741,6 +9773,7 @@ function renderS4(){
   if(maxEl) maxEl.value = state.ageMax;
   syncAgeUI();
   renderPwdUI();
+  renderJoinUI();
   matchCount();
 }
 function benefitsSummary(){
@@ -9780,6 +9813,7 @@ function renderS5(){
     ['Age range', state.ageMin + ' – ' + state.ageMax + ' years'],
     ['PwD inclusion', pwdMatchingSummary()],
     ['Work schedule', workScheduleLabel()],
+    ['Available to join', joinLabel(state.joinWithin)],
     ['Location', loc],
     isInternHire()
       ? ['Compensation', internComp || '—']
@@ -9961,6 +9995,13 @@ document.getElementById('shiftChips').addEventListener('click', e => {
   state.workSchedule = b.dataset.shift;
   renderS4();
 });
+document.getElementById('joinChips')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-join]');
+  if (!b) return;
+  state.joinWithin = b.getAttribute('data-join');
+  renderJoinUI();
+  matchCount();
+});
 document.getElementById('pwdInclude')?.addEventListener('click', function () {
   state.includePwd = !state.includePwd;
   if (!state.includePwd) state.pwdCategories = [];
@@ -9987,6 +10028,10 @@ document.getElementById('c4').onclick = () => {
   if(!state.genders.length){ toast('Select at least one preferred gender.'); return; }
   if (!validatePwdPreferences()) return;
   if(!state.workSchedule){ toast('Select day time or shift job.'); return; }
+  if (!state.joinWithin) {
+    toast('Select when the candidate should be available to join.');
+    return;
+  }
   if(isInternHire() && state.internStipend === 'PAID'){
     const min = +(document.getElementById('smin')?.value || 0);
     if(!min || min < 1){ toast('Enter minimum stipend per month.'); return; }
