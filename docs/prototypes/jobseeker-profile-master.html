@@ -621,6 +621,22 @@
             <option>Other</option>
           </select>
         </div>
+        <div class="fld" id="qualStatusBlock" hidden>
+          <label class="req">Course status</label>
+          <p class="hint" style="margin-top:0">For internships, say if you already completed this qualification or still studying.</p>
+          <div class="qual-status" id="qualStatusPick" role="group" aria-label="Course status">
+            <button type="button" class="qual-st" data-qst="PURSUING"><b>Degree in progress</b><span>Still studying</span></button>
+            <button type="button" class="qual-st" data-qst="COMPLETED"><b>Degree completed</b><span>Passed this qualification</span></button>
+          </div>
+        </div>
+        <div class="fld" id="qualMarksBlock" hidden>
+          <label class="req" for="qualPct" id="qualPctLbl">Your marks (%)</label>
+          <p class="hint" id="qualPctHintText" style="margin-top:0">Enter the percentage you scored (0 to 100).</p>
+          <div class="pct-in">
+            <input id="qualPct" type="text" inputmode="decimal" maxlength="6" placeholder="e.g. 72.5" autocomplete="off">
+            <span class="pct-sym" aria-hidden="true">%</span>
+          </div>
+        </div>
         <div class="fld diversity-block" data-disability-prefix="s3">
           <h3>Diversity &amp; inclusion</h3>
           <p class="diversity-sub">Optional — saved on your account for inclusive hiring, not per profile.</p>
@@ -637,22 +653,6 @@
               <input id="s3DisabilityPct" type="text" inputmode="numeric" maxlength="3" placeholder="e.g. 40" autocomplete="off" aria-label="Disability percentage">
               <span aria-hidden="true">%</span>
             </div>
-          </div>
-        </div>
-        <div class="fld" id="qualStatusBlock" hidden>
-          <label class="req">Course status</label>
-          <p class="hint" style="margin-top:0">For internships, say if you already completed this qualification or still studying.</p>
-          <div class="qual-status" id="qualStatusPick" role="group" aria-label="Course status">
-            <button type="button" class="qual-st" data-qst="PURSUING"><b>Degree in progress</b><span>Still studying</span></button>
-            <button type="button" class="qual-st" data-qst="COMPLETED"><b>Degree completed</b><span>Passed this qualification</span></button>
-          </div>
-        </div>
-        <div class="fld" id="qualMarksBlock" hidden>
-          <label class="req" for="qualPct" id="qualPctLbl">Your marks (%)</label>
-          <p class="hint" id="qualPctHintText" style="margin-top:0">Enter the percentage you scored (0 to 100).</p>
-          <div class="pct-in">
-            <input id="qualPct" type="text" inputmode="decimal" maxlength="6" placeholder="e.g. 72.5" autocomplete="off">
-            <span class="pct-sym" aria-hidden="true">%</span>
           </div>
         </div>
         <div class="fld">
