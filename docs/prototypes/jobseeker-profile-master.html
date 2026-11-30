@@ -4744,7 +4744,7 @@ function syncQualUI(){
   }
   const lbl = el('qualPctLbl');
   const hint = el('qualPctHintText');
-  const pursuing = intern && state.qualStatus === 'PURSUING';
+  const pursuing = isInternHire() && !!q && state.qualStatus === 'PURSUING';
   if(lbl) lbl.textContent = pursuing ? 'Latest year marks (%)' : 'Your marks (%)';
   if(hint){
     hint.textContent = pursuing
