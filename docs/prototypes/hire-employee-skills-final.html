@@ -248,9 +248,16 @@
           <p class="hint" style="margin-top:0">Choose the minimum education level candidates must have.</p>
           <select id="qual" required aria-required="true">
             <option value="">Select qualification</option>
-            <option>10th</option><option>12th</option><option>ITI / Diploma</option>
-            <option>Graduate</option><option>Post graduate</option>
-            <option>MBBS</option><option>MD / MS</option><option>B.Sc Nursing</option>
+            <option>Any qualification</option>
+            <option>Below 10th</option>
+            <option>10th pass</option>
+            <option>12th pass</option>
+            <option>ITI / Diploma</option>
+            <option>Graduate</option>
+            <option>Post graduate</option>
+            <option>MBBS</option>
+            <option>MD / MS</option>
+            <option>B.Sc Nursing</option>
             <option>Other</option>
           </select>
         </div>
@@ -9264,6 +9271,30 @@ function visibleTypes(p){
   if(p.fieldPattern==='specializationMulti') return p.types.slice(0,6);
   return p.types;
 }
+const QUALIFICATION_OPTIONS = [
+  'Any qualification',
+  'Below 10th',
+  '10th pass',
+  '12th pass',
+  'ITI / Diploma',
+  'Graduate',
+  'Post graduate',
+  'MBBS',
+  'MD / MS',
+  'B.Sc Nursing',
+  'Other',
+];
+function normalizeQualificationLabel(q) {
+  const x = (q || '').trim();
+  if (!x) return '';
+  if (x === '10th') return '10th pass';
+  if (x === '12th') return '12th pass';
+  return x;
+}
+function qualificationSkipsMarks(q) {
+  const x = normalizeQualificationLabel(q).toLowerCase();
+  return x === 'any qualification' || x === 'below 10th';
+}
 function isInternHire(){ return state.emp === 'INTERN'; }
 function syncQualUI(){
   const qualSel = document.getElementById('qual');
@@ -9288,6 +9319,12 @@ function syncQualUI(){
   }
   if(intern && !state.qualStatus){
     if(marksBlock) marksBlock.hidden = true;
+    return;
+  }
+  if (qualificationSkipsMarks(q)) {
+    state.qualMarks = '';
+    if (pct) pct.value = '';
+    if (marksBlock) marksBlock.hidden = true;
     return;
   }
   if(intern && state.qualStatus){
@@ -9371,6 +9408,10 @@ function validateQualification(){
     toast('Select whether the degree is in progress or completed.');
     return false;
   }
+  if (qualificationSkipsMarks(state.qualification)) {
+    state.qualMarks = null;
+    return true;
+  }
   sanitizeQualPctInput();
   const marks = readQualMarks();
   if(marks === null){
@@ -9408,7 +9449,11 @@ function renderS3(){
   ).join('');
   document.getElementById('expV').textContent = state.exp;
   const qualSel = document.getElementById('qual');
-  if(qualSel && state.qualification) qualSel.value = state.qualification;
+  if (qualSel && state.qualification) {
+    const norm = normalizeQualificationLabel(state.qualification);
+    qualSel.value = QUALIFICATION_OPTIONS.includes(norm) ? norm : state.qualification;
+    state.qualification = qualSel.value;
+  }
   const pctEl = document.getElementById('qualPct');
   if(pctEl && state.qualMarks) pctEl.value = state.qualMarks;
   syncQualUI();

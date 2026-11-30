@@ -478,7 +478,7 @@
             <button type="button" id="homeSeekerCta">Complete now</button>
           </div>
           <div id="homeSeekerHint" class="seeker-hint" hidden>
-            <strong>Matching is on.</strong> Gender, age &amp; languages are saved on your account and used for every career profile. Learned a new language later? Update under <strong>Profiles → My details</strong>.
+            <strong>Matching is on.</strong> Gender, age, languages &amp; optional diversity details are saved on your account and used for every career profile. Update anytime under <strong>Profiles → My details</strong>.
             <button type="button" id="homeSeekerHintEdit">Edit matching details</button>
           </div>
           <div class="home-hdr-row">
@@ -615,9 +615,16 @@
           <p class="hint" style="margin-top:0">Employers match on education — enter your highest relevant qualification.</p>
           <select id="qual" required aria-required="true">
             <option value="">Select qualification</option>
-            <option>10th</option><option>12th</option><option>ITI / Diploma</option>
-            <option>Graduate</option><option>Post graduate</option>
-            <option>MBBS</option><option>MD / MS</option><option>B.Sc Nursing</option>
+            <option>Any qualification</option>
+            <option>Below 10th</option>
+            <option>10th pass</option>
+            <option>12th pass</option>
+            <option>ITI / Diploma</option>
+            <option>Graduate</option>
+            <option>Post graduate</option>
+            <option>MBBS</option>
+            <option>MD / MS</option>
+            <option>B.Sc Nursing</option>
             <option>Other</option>
           </select>
         </div>
@@ -4604,6 +4611,30 @@ function empTypeCard(e){
     <div class="emptitle">${e.label}</div>
     <div class="empdesc">${ui.desc}</div>${badge}</button>`;
 }
+const QUALIFICATION_OPTIONS = [
+  'Any qualification',
+  'Below 10th',
+  '10th pass',
+  '12th pass',
+  'ITI / Diploma',
+  'Graduate',
+  'Post graduate',
+  'MBBS',
+  'MD / MS',
+  'B.Sc Nursing',
+  'Other',
+];
+function normalizeQualificationLabel(q) {
+  const x = (q || '').trim();
+  if (!x) return '';
+  if (x === '10th') return '10th pass';
+  if (x === '12th') return '12th pass';
+  return x;
+}
+function qualificationSkipsMarks(q) {
+  const x = normalizeQualificationLabel(q).toLowerCase();
+  return x === 'any qualification' || x === 'below 10th';
+}
 function isInternHire(){ return state.emp === 'INTERN'; }
 function syncQualUI(){
   const qualSel = el('qual');
@@ -4628,6 +4659,12 @@ function syncQualUI(){
   }
   if(intern && !state.qualStatus){
     if(marksBlock) marksBlock.hidden = true;
+    return;
+  }
+  if (qualificationSkipsMarks(q)) {
+    state.qualMarks = '';
+    if (pct) pct.value = '';
+    if (marksBlock) marksBlock.hidden = true;
     return;
   }
   const lbl = el('qualPctLbl');
@@ -4672,6 +4709,10 @@ function validateQualification(){
   if(isInternHire() && !state.qualStatus){
     toast('Select whether your degree is in progress or completed.');
     return false;
+  }
+  if (qualificationSkipsMarks(state.qualification)) {
+    state.qualMarks = null;
+    return true;
   }
   sanitizeQualPctInput();
   const marks = readQualMarks();
@@ -5888,8 +5929,9 @@ function applyPayload(profile) {
   state.skills = [...(profile.skills || [])];
   state.exp = profile.experienceYears ?? 2;
   state.neg = profile.salary?.negotiable !== false;
-  document.getElementById('qual').value = profile.qualification || '';
-  state.qualification = profile.qualification || '';
+  const qualNorm = normalizeQualificationLabel(profile.qualification || '');
+  document.getElementById('qual').value = qualNorm;
+  state.qualification = qualNorm;
   state.qualStatus = profile.qualStatus || '';
   state.qualMarks = profile.qualMarks != null ? String(profile.qualMarks) : '';
   state.internStipend = profile.internStipend || (profile.salary?.unpaidOk ? 'UNPAID' : 'PAID');
@@ -6048,7 +6090,11 @@ function renderS3() {
     .join('');
   document.getElementById('expV').textContent = state.exp;
   const qualSel = el('qual');
-  if(qualSel && state.qualification) qualSel.value = state.qualification;
+  if (qualSel && state.qualification) {
+    const norm = normalizeQualificationLabel(state.qualification);
+    qualSel.value = QUALIFICATION_OPTIONS.includes(norm) ? norm : state.qualification;
+    state.qualification = qualSel.value;
+  }
   const pctEl = el('qualPct');
   if(pctEl && state.qualMarks) pctEl.value = state.qualMarks;
   syncQualUI();
