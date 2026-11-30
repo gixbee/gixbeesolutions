@@ -65,7 +65,15 @@ for service in backend_rust admin api_balancer; do
   image_name=$(docker inspect --format '{{.Config.Image}}' "$container")
   image_id=$(docker inspect --format '{{.Image}}' "$container")
   backup_tag="gixbee-rollback/$service:$release_id"
-  docker image tag "$image_id" "$backup_tag"
+  # Containers can keep a deleted image digest after prune; fall back to the
+  # named tag or commit the running container so rollback still has a snapshot.
+  if docker image inspect "$image_id" >/dev/null 2>&1; then
+    docker image tag "$image_id" "$backup_tag"
+  elif docker image inspect "$image_name" >/dev/null 2>&1; then
+    docker image tag "$image_name" "$backup_tag"
+  else
+    docker commit "$container" "$backup_tag" >/dev/null
+  fi
   previous_names+=("$image_name")
   previous_tags+=("$backup_tag")
 done
