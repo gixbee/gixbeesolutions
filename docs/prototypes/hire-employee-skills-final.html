@@ -113,6 +113,13 @@
   .qual-st b{display:block;font-size:12px;font-weight:800;color:#111;margin-bottom:3px}
   .qual-st span{display:block;font-size:10px;line-height:1.35;color:var(--mut)}
   .qual-st.on b{color:#065F46}
+  .diversity-block{border:1px solid #E5E7EB;border-radius:14px;padding:12px 12px 14px;background:#F9FAFB;margin:8px 0 14px}
+  .diversity-block h3{font-size:14px;font-weight:800;margin:0 0 4px;color:#111827}
+  .diversity-block .diversity-sub{margin:0 0 10px;font-size:11px;line-height:1.45;color:var(--mut)}
+  .diversity-block>label{font-size:13px;font-weight:800;margin:0 0 6px;display:block}
+  .disability-pct-row{display:flex;align-items:center;gap:6px;max-width:160px;margin-top:6px}
+  .disability-pct-row input{flex:1;margin:0}
+  .disability-pct-row span{font-size:13px;font-weight:800;color:var(--mut)}
   /* —— Interested Candidates / packages —— */
   .ic-top{align-items:flex-start;padding-top:10px}
   .ic-top h1{font-size:16px;line-height:1.25;flex:1;min-width:0}
@@ -348,6 +355,25 @@
           <div class="age-range-lbl" id="ageRangeLbl">30 – 50 years</div>
           <div class="age-row"><span>From</span><input type="range" id="ageMin" min="18" max="65" value="30" aria-label="Minimum age"><b id="ageMinV">30</b></div>
           <div class="age-row"><span>To</span><input type="range" id="ageMax" min="18" max="65" value="50" aria-label="Maximum age"><b id="ageMaxV">50</b></div>
+        </div>
+        <div class="fld diversity-block" id="hirePwdBlock" style="margin-bottom:14px">
+          <h3>Diversity &amp; inclusion (PwD)</h3>
+          <p class="diversity-sub">Optional — open this role to persons with disability who choose to share verified details on Gixbee.</p>
+          <div class="tog" style="margin:0 0 4px">
+            <div><b>Include PwD candidates</b><div class="s" style="font-size:11px;color:var(--mut);margin-top:2px">When off, disability is not used to filter this job.</div></div>
+            <button type="button" class="sw" id="pwdInclude" aria-pressed="false"><i></i></button>
+          </div>
+          <div id="pwdPrefs" hidden>
+            <label>Disability categories accepted</label>
+            <p class="hint" style="margin-top:0">Select all that apply — or leave none selected to allow any declared category.</p>
+            <div class="chips" id="pwdCatChips"></div>
+            <label class="req" for="pwdMinPct" style="margin-top:10px;display:block">Minimum disability %</label>
+            <p class="hint" style="margin-top:0">Match candidates who declare <strong>Yes</strong> with certificate % at or above this value (1–100).</p>
+            <div class="disability-pct-row">
+              <input id="pwdMinPct" type="text" inputmode="numeric" maxlength="3" placeholder="e.g. 40" autocomplete="off" aria-label="Minimum disability percentage">
+              <span aria-hidden="true">%</span>
+            </div>
+          </div>
         </div>
         <div class="fld">
           <label class="req">Work schedule</label>
@@ -9121,8 +9147,20 @@ const state = {
   benefitFood: false,
   workSchedule: 'DAY',
   internStipend: 'PAID',
+  includePwd: false,
+  pwdCategories: [],
+  pwdMinPercent: 40,
 };
 const GENDERS = ['Male', 'Female', 'Transgender'];
+const DISABILITY_CATEGORIES = [
+  { id: 'locomotor', label: 'Locomotor disability' },
+  { id: 'visual', label: 'Visual impairment' },
+  { id: 'hearing', label: 'Hearing impairment' },
+  { id: 'speech', label: 'Speech & language' },
+  { id: 'intellectual', label: 'Intellectual disability' },
+  { id: 'multiple', label: 'Multiple disabilities' },
+  { id: 'other', label: 'Other' },
+];
 const WORK_SCHEDULES = [
   {id:'DAY', label:'Day time job', hint:'Regular daytime hours'},
   {id:'SHIFT', label:'Shift job', hint:'Rotating, evening, or night shifts'},
@@ -9555,6 +9593,68 @@ function syncAgeUI(){
 function workScheduleLabel(){
   return WORK_SCHEDULES.find(w => w.id === state.workSchedule)?.label || '—';
 }
+function disabilityCategoryLabel(id) {
+  return DISABILITY_CATEGORIES.find((c) => c.id === id)?.label || id || '';
+}
+function syncPwdPrefsVisibility() {
+  const prefs = document.getElementById('pwdPrefs');
+  const toggle = document.getElementById('pwdInclude');
+  if (prefs) prefs.hidden = !state.includePwd;
+  if (toggle) {
+    toggle.classList.toggle('on', !!state.includePwd);
+    toggle.setAttribute('aria-pressed', state.includePwd ? 'true' : 'false');
+  }
+}
+function renderPwdUI() {
+  syncPwdPrefsVisibility();
+  const root = document.getElementById('pwdCatChips');
+  if (root) {
+    root.innerHTML = DISABILITY_CATEGORIES.map(
+      (c) =>
+        `<button type="button" class="chip ${state.pwdCategories.includes(c.id) ? 'on' : ''}" data-pwd-cat="${c.id}">${c.label}</button>`,
+    ).join('');
+  }
+  const pct = document.getElementById('pwdMinPct');
+  if (pct) {
+    pct.value = state.pwdMinPercent != null && state.pwdMinPercent !== '' ? String(state.pwdMinPercent) : '';
+  }
+}
+function togglePwdCategory(id) {
+  if (state.pwdCategories.includes(id)) {
+    state.pwdCategories = state.pwdCategories.filter((x) => x !== id);
+  } else {
+    state.pwdCategories = [...state.pwdCategories, id];
+  }
+  renderPwdUI();
+  matchCount();
+}
+function readPwdMinPercent() {
+  const raw = (document.getElementById('pwdMinPct')?.value || '').replace(/\D/g, '');
+  if (!raw) return null;
+  const n = parseInt(raw, 10);
+  if (Number.isNaN(n) || n < 1 || n > 100) return null;
+  return n;
+}
+function validatePwdPreferences() {
+  if (!state.includePwd) return true;
+  const min = readPwdMinPercent();
+  if (min === null) {
+    toast('Enter minimum disability % (1–100) when including PwD candidates.');
+    document.getElementById('pwdMinPct')?.focus();
+    return false;
+  }
+  state.pwdMinPercent = min;
+  return true;
+}
+function pwdMatchingSummary() {
+  if (!state.includePwd) return 'Not included';
+  const cats =
+    state.pwdCategories.length > 0
+      ? state.pwdCategories.map(disabilityCategoryLabel).join(', ')
+      : 'Any declared category';
+  const min = state.pwdMinPercent != null ? `${state.pwdMinPercent}% min` : '—';
+  return `Yes · ${cats} · ${min}`;
+}
 function syncCompUI(){
   const intern = isInternHire();
   const payBlock = document.getElementById('internPayBlock');
@@ -9640,6 +9740,7 @@ function renderS4(){
   if(minEl) minEl.value = state.ageMin;
   if(maxEl) maxEl.value = state.ageMax;
   syncAgeUI();
+  renderPwdUI();
   matchCount();
 }
 function benefitsSummary(){
@@ -9677,6 +9778,7 @@ function renderS5(){
     ['Languages', state.languages.join(', ')||'—'],
     ['Preferred gender', state.genders.join(', ') || '—'],
     ['Age range', state.ageMin + ' – ' + state.ageMax + ' years'],
+    ['PwD inclusion', pwdMatchingSummary()],
     ['Work schedule', workScheduleLabel()],
     ['Location', loc],
     isInternHire()
@@ -9690,9 +9792,10 @@ function matchCount(){
   const loc = document.getElementById('loc').value.length;
   const span = Math.max(1, (state.ageMax - state.ageMin) + 1);
   const genderF = Math.max(1, state.genders.length);
+  const pwdBoost = state.includePwd ? 1.08 : 1;
   const n = Math.max(5, Math.round(
     (12 + (state.skills.length*3) + (state.types.length*2) + (state.languages.length*2) + Math.min(20, loc))
-    * (span / 20) * (genderF / 3)
+    * (span / 20) * (genderF / 3) * pwdBoost
   ));
   const el = document.getElementById('matchN');
   if(el) el.textContent = n;
@@ -9858,6 +9961,22 @@ document.getElementById('shiftChips').addEventListener('click', e => {
   state.workSchedule = b.dataset.shift;
   renderS4();
 });
+document.getElementById('pwdInclude')?.addEventListener('click', function () {
+  state.includePwd = !state.includePwd;
+  if (!state.includePwd) state.pwdCategories = [];
+  renderPwdUI();
+  matchCount();
+});
+document.getElementById('pwdCatChips')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-pwd-cat]');
+  if (!b) return;
+  togglePwdCategory(b.getAttribute('data-pwd-cat'));
+});
+document.getElementById('pwdMinPct')?.addEventListener('input', () => {
+  const n = readPwdMinPercent();
+  if (n !== null) state.pwdMinPercent = n;
+  matchCount();
+});
 document.getElementById('expV');
 document.getElementById('vacM').onclick = () => { state.vac=Math.max(1,state.vac-1); document.getElementById('vacV').textContent=state.vac; matchCount(); };
 document.getElementById('vacP').onclick = () => { state.vac=Math.min(20,state.vac+1); document.getElementById('vacV').textContent=state.vac; matchCount(); };
@@ -9866,6 +9985,7 @@ document.getElementById('clrLoc').onclick = () => { document.getElementById('loc
 ['loc','smin','smax'].forEach(id => document.getElementById(id).addEventListener('input', matchCount));
 document.getElementById('c4').onclick = () => {
   if(!state.genders.length){ toast('Select at least one preferred gender.'); return; }
+  if (!validatePwdPreferences()) return;
   if(!state.workSchedule){ toast('Select day time or shift job.'); return; }
   if(isInternHire() && state.internStipend === 'PAID'){
     const min = +(document.getElementById('smin')?.value || 0);
