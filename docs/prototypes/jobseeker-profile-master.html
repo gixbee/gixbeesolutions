@@ -147,6 +147,15 @@
   .qual-st b{display:block;font-size:12px;font-weight:800;color:#111;margin-bottom:3px}
   .qual-st span{display:block;font-size:10px;line-height:1.35;color:var(--mut)}
   .qual-st.on b{color:#065F46}
+  .diversity-block{border:1px solid #E5E7EB;border-radius:14px;padding:12px 12px 14px;background:#F9FAFB;margin:4px 0 14px}
+  .diversity-block h3{font-size:14px;font-weight:800;margin:0 0 4px;color:#111827}
+  .diversity-block .diversity-sub{margin:0 0 10px;font-size:11px;line-height:1.45;color:var(--mut)}
+  .diversity-block>label{font-size:13px;font-weight:800;margin:0 0 6px;display:block}
+  .disability-radios{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0 10px}
+  .disability-radios .chip{margin:0;width:100%;min-height:42px;font-size:10px;line-height:1.25;padding:8px 4px;text-align:center;white-space:normal}
+  .disability-pct-row{display:flex;align-items:center;gap:6px;max-width:160px;margin-top:6px}
+  .disability-pct-row input{flex:1;margin:0}
+  .disability-pct-row span{font-size:13px;font-weight:800;color:var(--mut)}
   .ic-info{display:flex;gap:10px;align-items:flex-start;background:#ECFDF3;border-radius:14px;padding:12px;margin:14px 0 4px;font-size:11px;line-height:1.5;color:#065F46}
   .ic-info i{width:24px;height:24px;border-radius:50%;background:#12B76A;color:#fff;display:grid;place-items:center;font-style:normal;font-weight:800;font-size:13px;flex:none}
   #s1 .prog{display:none}
@@ -379,7 +388,7 @@
       <div class="top"><button type="button" class="back" id="seekerBack">←</button><h1>Find a Job</h1></div>
       <div class="pad" style="padding-top:8px">
         <h2 style="font-size:18px;margin-bottom:6px">Job matching details</h2>
-        <p class="sub">Saved once on your account. Employers match on gender, age, and languages. You must be 18 or older.</p>
+        <p class="sub">Saved once on your account. Employers match on gender, age, and languages. Optional disability details support inclusive hiring. You must be 18 or older.</p>
         <div class="fld">
           <label class="req">Gender</label>
           <p class="hint" style="margin-top:0">Select as on your ID.</p>
@@ -398,9 +407,27 @@
           <div class="chips" id="seekerLangChips" style="margin-top:8px"></div>
           <button class="addsk" type="button" id="seekerAddLangs" style="margin-top:8px">+ Add languages</button>
         </div>
+        <div class="fld diversity-block" data-disability-prefix="seeker" style="margin-bottom:0">
+          <h3>Diversity &amp; inclusion</h3>
+          <p class="diversity-sub">Optional. Shared across all career profiles on this account.</p>
+          <label>Do you have a disability?</label>
+          <div class="disability-radios" id="seekerDisabilityStatus" role="group" aria-label="Disability status"></div>
+          <div id="seekerDisabilityDetails" hidden>
+            <label class="req" for="seekerDisabilityCategory">Disability category</label>
+            <select id="seekerDisabilityCategory" aria-label="Disability category">
+              <option value="">Select category</option>
+            </select>
+            <label class="req" for="seekerDisabilityPct" style="margin-top:10px;display:block">Disability percentage</label>
+            <p class="hint" style="margin-top:0">As on your certificate (1–100).</p>
+            <div class="disability-pct-row">
+              <input id="seekerDisabilityPct" type="text" inputmode="numeric" maxlength="3" placeholder="e.g. 40" autocomplete="off" aria-label="Disability percentage">
+              <span aria-hidden="true">%</span>
+            </div>
+          </div>
+        </div>
         <label class="ck" style="border:1px solid #E5E7EB;border-radius:12px;padding:12px;margin:12px 0 0">
           <input type="checkbox" id="seekerConsent">
-          <span>I agree Gixbee may use my gender, date of birth, and languages to show me suitable job posts and employer matches.</span>
+          <span>I agree Gixbee may use my gender, date of birth, languages, and any optional disability details I provide to show me suitable job posts and employer matches.</span>
         </label>
         <label class="ck" style="border:1px solid #E5E7EB;border-radius:12px;padding:12px;margin:8px 0 0">
           <input type="checkbox" id="seekerIntegrity">
@@ -512,6 +539,24 @@
           <div class="chips" id="settingsLangChips" style="margin-top:8px"></div>
           <button class="addsk" type="button" id="settingsAddLangs" style="margin-top:8px">+ Add languages</button>
         </div>
+        <div class="fld diversity-block" data-disability-prefix="settings">
+          <h3>Diversity &amp; inclusion</h3>
+          <p class="diversity-sub">Optional. Used for inclusive job matching on every career profile.</p>
+          <label>Do you have a disability?</label>
+          <div class="disability-radios" id="settingsDisabilityStatus" role="group" aria-label="Disability status"></div>
+          <div id="settingsDisabilityDetails" hidden>
+            <label class="req" for="settingsDisabilityCategory">Disability category</label>
+            <select id="settingsDisabilityCategory" aria-label="Disability category">
+              <option value="">Select category</option>
+            </select>
+            <label class="req" for="settingsDisabilityPct" style="margin-top:10px;display:block">Disability percentage</label>
+            <p class="hint" style="margin-top:0">As on your certificate (1–100).</p>
+            <div class="disability-pct-row">
+              <input id="settingsDisabilityPct" type="text" inputmode="numeric" maxlength="3" placeholder="e.g. 40" autocomplete="off" aria-label="Disability percentage">
+              <span aria-hidden="true">%</span>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="cta"><button type="button" class="btn" id="settingsSave">Save changes</button></div>
     </section>
@@ -575,6 +620,24 @@
             <option>MBBS</option><option>MD / MS</option><option>B.Sc Nursing</option>
             <option>Other</option>
           </select>
+        </div>
+        <div class="fld diversity-block" data-disability-prefix="s3">
+          <h3>Diversity &amp; inclusion</h3>
+          <p class="diversity-sub">Optional — saved on your account for inclusive hiring, not per profile.</p>
+          <label>Do you have a disability?</label>
+          <div class="disability-radios" id="s3DisabilityStatus" role="group" aria-label="Disability status"></div>
+          <div id="s3DisabilityDetails" hidden>
+            <label class="req" for="s3DisabilityCategory">Disability category</label>
+            <select id="s3DisabilityCategory" aria-label="Disability category">
+              <option value="">Select category</option>
+            </select>
+            <label class="req" for="s3DisabilityPct" style="margin-top:10px;display:block">Disability percentage</label>
+            <p class="hint" style="margin-top:0">As on your certificate (1–100).</p>
+            <div class="disability-pct-row">
+              <input id="s3DisabilityPct" type="text" inputmode="numeric" maxlength="3" placeholder="e.g. 40" autocomplete="off" aria-label="Disability percentage">
+              <span aria-hidden="true">%</span>
+            </div>
+          </div>
         </div>
         <div class="fld" id="qualStatusBlock" hidden>
           <label class="req">Course status</label>
@@ -4432,6 +4495,20 @@ const DEMO_OTP = '1234';
 const DEMO_DISPLAY_NAME = 'Nithin';
 const SEEKER_BUILD = '2026-11-29-seeker-eco-v3';
 const GENDERS = ['Male', 'Female', 'Transgender'];
+const DISABILITY_CATEGORIES = [
+  { id: 'locomotor', label: 'Locomotor disability' },
+  { id: 'visual', label: 'Visual impairment' },
+  { id: 'hearing', label: 'Hearing impairment' },
+  { id: 'speech', label: 'Speech & language' },
+  { id: 'intellectual', label: 'Intellectual disability' },
+  { id: 'multiple', label: 'Multiple disabilities' },
+  { id: 'other', label: 'Other' },
+];
+const DISABILITY_STATUS_OPTIONS = [
+  { id: 'no', label: 'No' },
+  { id: 'yes', label: 'Yes' },
+  { id: 'prefer_not_to_say', label: 'Prefer not to say' },
+];
 const WORK_SCHEDULES_SEEKER = [
   { id: 'DAY', label: 'Day time job', hint: 'Regular daytime hours' },
   { id: 'SHIFT', label: 'Shift job', hint: 'Evening or night shifts OK' },
@@ -4953,6 +5030,107 @@ function ageFromDob(dob) {
   if (m < 0 || (m === 0 && today.getDate() < born.getDate())) age--;
   return age;
 }
+function disabilityCategoryLabel(id) {
+  return DISABILITY_CATEGORIES.find((c) => c.id === id)?.label || id || '—';
+}
+function disabilitySummaryText(j) {
+  const st = j?.disabilityStatus;
+  if (!st) return 'Not answered';
+  if (st === 'no') return 'No';
+  if (st === 'prefer_not_to_say') return 'Prefer not to say';
+  if (st === 'yes') {
+    const cat = disabilityCategoryLabel(j.disabilityCategory);
+    const pct = j.disabilityPercent != null && j.disabilityPercent !== '' ? `${j.disabilityPercent}%` : '—';
+    return `${cat} · ${pct}`;
+  }
+  return '—';
+}
+function fillDisabilityCategorySelect(selectId) {
+  const sel = el(selectId);
+  if (!sel || sel.options.length > 1) return;
+  DISABILITY_CATEGORIES.forEach((c) => {
+    const o = document.createElement('option');
+    o.value = c.id;
+    o.textContent = c.label;
+    sel.appendChild(o);
+  });
+}
+function renderDisabilityStatusChips(containerId, selected) {
+  const root = el(containerId);
+  if (!root) return;
+  root.innerHTML = DISABILITY_STATUS_OPTIONS.map(
+    (o) =>
+      `<button type="button" class="chip disability-opt ${selected === o.id ? 'on' : ''}" data-ds="${o.id}">${o.label}</button>`,
+  ).join('');
+}
+function syncDisabilityDetailsVisibility(prefix) {
+  const root = el(`${prefix}DisabilityStatus`);
+  const details = el(`${prefix}DisabilityDetails`);
+  if (!details) return;
+  const on = root?.querySelector('[data-ds].on');
+  const status = on?.getAttribute('data-ds') || '';
+  details.hidden = status !== 'yes';
+}
+function renderDisabilitySection(prefix) {
+  fillDisabilityCategorySelect(`${prefix}DisabilityCategory`);
+  const j = loadJobSeeker();
+  renderDisabilityStatusChips(`${prefix}DisabilityStatus`, j.disabilityStatus || '');
+  const cat = el(`${prefix}DisabilityCategory`);
+  if (cat) cat.value = j.disabilityCategory || '';
+  const pct = el(`${prefix}DisabilityPct`);
+  if (pct) {
+    pct.value =
+      j.disabilityPercent != null && j.disabilityPercent !== '' ? String(j.disabilityPercent) : '';
+  }
+  syncDisabilityDetailsVisibility(prefix);
+}
+function readDisabilityFromUI(prefix) {
+  const root = el(`${prefix}DisabilityStatus`);
+  const on = root?.querySelector('[data-ds].on');
+  const status = on?.getAttribute('data-ds') || '';
+  if (!status) return { ok: true, patch: null };
+  if (status === 'no' || status === 'prefer_not_to_say') {
+    return {
+      ok: true,
+      patch: { disabilityStatus: status, disabilityCategory: null, disabilityPercent: null },
+    };
+  }
+  if (status === 'yes') {
+    const category = el(`${prefix}DisabilityCategory`)?.value || '';
+    const raw = (el(`${prefix}DisabilityPct`)?.value || '').replace(/\D/g, '');
+    const percent = raw ? parseInt(raw, 10) : null;
+    if (!category) {
+      toast('Select disability category.');
+      return { ok: false };
+    }
+    if (!percent || percent < 1 || percent > 100) {
+      toast('Enter disability percentage (1–100).');
+      return { ok: false };
+    }
+    return {
+      ok: true,
+      patch: { disabilityStatus: 'yes', disabilityCategory: category, disabilityPercent: percent },
+    };
+  }
+  return { ok: true, patch: null };
+}
+function applyDisabilityPatch(patch) {
+  if (!patch) return;
+  const prev = loadJobSeeker();
+  saveJobSeeker({ ...prev, ...patch });
+}
+function onDisabilitySectionClick(e, prefix) {
+  const btn = e.target.closest('[data-ds]');
+  if (!btn) return false;
+  const block = btn.closest('[data-disability-prefix]');
+  if (!block || block.getAttribute('data-disability-prefix') !== prefix) return false;
+  const root = el(`${prefix}DisabilityStatus`);
+  if (!root) return true;
+  root.querySelectorAll('[data-ds]').forEach((b) => b.classList.remove('on'));
+  btn.classList.add('on');
+  syncDisabilityDetailsVisibility(prefix);
+  return true;
+}
 function workScheduleLabel(code) {
   return WORK_SCHEDULES_SEEKER.find((w) => w.id === code)?.label || code || '—';
 }
@@ -4989,6 +5167,7 @@ function renderSeekerSetupUI() {
   syncSeekerAgeHint('seekerDob', 'seekerAgeHint');
   accountLangEdit = accountLanguagesFromStore();
   renderAccountLangUI('seekerLangQuick', 'seekerLangChips', accountLangEdit);
+  renderDisabilitySection('seeker');
 }
 function renderAccountLangUI(quickId, chipsId, langs) {
   const quick = el(quickId);
@@ -5040,6 +5219,7 @@ function renderSettingsUI() {
   syncSeekerAgeHint('settingsDob', 'settingsAgeHint');
   accountLangEdit = accountLanguagesFromStore();
   renderAccountLangUI('settingsLangQuick', 'settingsLangChips', accountLangEdit);
+  renderDisabilitySection('settings');
 }
 function myDetailsSummaryRows() {
   const s = loadSession() || {};
@@ -5054,6 +5234,7 @@ function myDetailsSummaryRows() {
     ['Date of birth', formatDobDisplay(j.dob)],
     ['Age', age > 0 ? `${age} years` : '—'],
     ['Languages', langs.length ? langs.join(', ') : '—'],
+    ['Disability (optional)', disabilitySummaryText(j)],
   ];
 }
 function renderProfileAccountView() {
@@ -5889,6 +6070,7 @@ function renderS3() {
   const pctEl = el('qualPct');
   if(pctEl && state.qualMarks) pctEl.value = state.qualMarks;
   syncQualUI();
+  renderDisabilitySection('s3');
 }
 
 function captureS4Draft() {
@@ -6076,6 +6258,7 @@ function renderS5() {
     ['Experience', state.exp + ' years'],
     ['Skills', state.skills.join(', ') || '—'],
     ['Languages', accountLanguagesFromStore().join(', ') || '—'],
+    ['Diversity & inclusion', disabilitySummaryText(loadJobSeeker())],
     ['Bio', bio || '—'],
     ['Work locations (priority)', priorities.length ? priorities.map((p, i) => `${i + 1}. ${p}`).join(' · ') : '—'],
     isInternHire()
@@ -6325,6 +6508,9 @@ document.getElementById('c3').onclick = () => {
     show('sSeeker');
     return;
   }
+  const disc = readDisabilityFromUI('s3');
+  if (!disc.ok) return;
+  if (disc.patch) applyDisabilityPatch(disc.patch);
   renderS4();
   show('s4');
 };
@@ -6489,7 +6675,11 @@ el('seekerBack')?.addEventListener('click', () => {
 });
 el('seekerDob')?.addEventListener('change', () => syncSeekerAgeHint('seekerDob', 'seekerAgeHint'));
 el('settingsDob')?.addEventListener('change', () => syncSeekerAgeHint('settingsDob', 'settingsAgeHint'));
+document.getElementById('s3')?.addEventListener('click', (e) => {
+  if (onDisabilitySectionClick(e, 's3')) return;
+});
 el('sSeeker')?.addEventListener('click', (e) => {
+  if (onDisabilitySectionClick(e, 'seeker')) return;
   if (e.target.closest('#seekerAddLangs')) {
     openAccountLangs();
     return;
@@ -6503,6 +6693,7 @@ el('sSeeker')?.addEventListener('click', (e) => {
   if (lx) toggleAccountLang(lx.getAttribute('data-account-lx'));
 });
 el('sMyDetails')?.addEventListener('click', (e) => {
+  if (onDisabilitySectionClick(e, 'settings')) return;
   if (e.target.closest('#settingsAddLangs')) {
     openAccountLangs();
     return;
@@ -6539,7 +6730,12 @@ el('seekerSave')?.addEventListener('click', () => {
     requireIntegrity: true,
   });
   if (!data) return;
-  saveJobSeeker({ ...data, languages: [...accountLangEdit] });
+  const disc = readDisabilityFromUI('seeker');
+  if (!disc.ok) return;
+  const prevSeeker = loadJobSeeker();
+  const nextSeeker = { ...prevSeeker, ...data, languages: [...accountLangEdit] };
+  if (disc.patch) Object.assign(nextSeeker, disc.patch);
+  saveJobSeeker(nextSeeker);
   renderHome();
   show('sHome');
   toast('Job matching details saved.');
@@ -6587,12 +6783,17 @@ el('settingsSave')?.addEventListener('click', () => {
     toast('Select at least one language.');
     return;
   }
-  saveJobSeeker({
+  const disc = readDisabilityFromUI('settings');
+  if (!disc.ok) return;
+  const nextSeeker = {
+    ...prevSeeker,
     ...data,
     languages: [...accountLangEdit],
     consentAt: prevSeeker.consentAt || data.consentAt,
     integrityAcceptedAt: prevSeeker.integrityAcceptedAt || data.integrityAcceptedAt,
-  });
+  };
+  if (disc.patch) Object.assign(nextSeeker, disc.patch);
+  saveJobSeeker(nextSeeker);
   renderProfileAccountView();
   show('sProfileAccount');
   toast('Details saved.');
