@@ -262,11 +262,11 @@
           </select>
         </div>
         <div class="fld" id="qualStatusBlock" hidden>
-          <label class="req">Course status</label>
-          <p class="hint" style="margin-top:0">For internships, tell us if the candidate should already hold this qualification or still be studying.</p>
+          <label class="req" id="qualStatusLbl">Course status</label>
+          <p class="hint" id="qualStatusHint" style="margin-top:0">For internships, tell us if the candidate should already hold this qualification or still be studying.</p>
           <div class="qual-status" id="qualStatusPick" role="group" aria-label="Course status">
-            <button type="button" class="qual-st" data-qst="PURSUING"><b>Degree in progress</b><span>Still studying; not graduated yet</span></button>
-            <button type="button" class="qual-st" data-qst="COMPLETED"><b>Degree completed</b><span>Already passed this qualification</span></button>
+            <button type="button" class="qual-st" data-qst="PURSUING"><b>In progress</b><span>Still studying</span></button>
+            <button type="button" class="qual-st" data-qst="COMPLETED"><b>Completed</b><span>Already qualified</span></button>
           </div>
         </div>
         <div class="fld" id="qualMarksBlock" hidden>
@@ -9295,6 +9295,74 @@ function qualificationSkipsMarks(q) {
   const x = normalizeQualificationLabel(q).toLowerCase();
   return x === 'any qualification' || x === 'below 10th';
 }
+function qualStatusTier(q) {
+  const x = normalizeQualificationLabel(q).toLowerCase();
+  if (x === 'any qualification') return 'none';
+  if (x === 'below 10th' || x === '10th pass' || x === '12th pass') return 'school';
+  if (x === 'iti / diploma') return 'diploma';
+  return 'degree';
+}
+const QUAL_INTERN_STATUS_COPY = {
+  school: {
+    blockLabel: 'Study status',
+    hint: 'For internships, should the candidate still be in school at this level, or already finished it?',
+    pursuing: { t: 'Still studying', s: 'In school; not finished this level yet' },
+    completed: { t: 'Level completed', s: 'Finished 10th / 12th (or equivalent)' },
+    statusRequiredToast: 'Select study status: still studying or level completed.',
+    summaryProgress: 'Still studying',
+    summaryCompleted: 'Level completed',
+  },
+  diploma: {
+    blockLabel: 'Course status',
+    hint: 'For internships, should candidates be mid ITI / diploma or already completed?',
+    pursuing: { t: 'Course in progress', s: 'Still in ITI or diploma' },
+    completed: { t: 'Course completed', s: 'ITI or diploma finished' },
+    statusRequiredToast: 'Select course status: in progress or completed.',
+    summaryProgress: 'Course in progress',
+    summaryCompleted: 'Course completed',
+  },
+  degree: {
+    blockLabel: 'Course status',
+    hint: 'For internships, should candidates still be studying or already hold this degree?',
+    pursuing: { t: 'Degree in progress', s: 'Still studying; not graduated yet' },
+    completed: { t: 'Degree completed', s: 'Already passed this qualification' },
+    statusRequiredToast: 'Select whether the degree is in progress or completed.',
+    summaryProgress: 'Degree in progress',
+    summaryCompleted: 'Degree completed',
+  },
+};
+function internShowsQualStatus(q) {
+  return isInternHire() && !!normalizeQualificationLabel(q) && qualStatusTier(q) !== 'none';
+}
+function updateQualStatusCopy(q) {
+  const tier = qualStatusTier(q);
+  const copy = QUAL_INTERN_STATUS_COPY[tier] || QUAL_INTERN_STATUS_COPY.degree;
+  const lbl = document.getElementById('qualStatusLbl');
+  const hint = document.getElementById('qualStatusHint');
+  if (lbl) lbl.textContent = copy.blockLabel;
+  if (hint) hint.textContent = copy.hint;
+  const pick = document.getElementById('qualStatusPick');
+  if (!pick) return;
+  const pursuingBtn = pick.querySelector('[data-qst="PURSUING"]');
+  const completedBtn = pick.querySelector('[data-qst="COMPLETED"]');
+  if (pursuingBtn) {
+    const tb = pursuingBtn.querySelector('b');
+    const ts = pursuingBtn.querySelector('span');
+    if (tb) tb.textContent = copy.pursuing.t;
+    if (ts) ts.textContent = copy.pursuing.s;
+  }
+  if (completedBtn) {
+    const tb = completedBtn.querySelector('b');
+    const ts = completedBtn.querySelector('span');
+    if (tb) tb.textContent = copy.completed.t;
+    if (ts) ts.textContent = copy.completed.s;
+  }
+}
+function qualStatusSummaryLabel(q, status) {
+  if (!status) return '—';
+  const copy = QUAL_INTERN_STATUS_COPY[qualStatusTier(q)] || QUAL_INTERN_STATUS_COPY.degree;
+  return status === 'PURSUING' ? copy.summaryProgress : copy.summaryCompleted;
+}
 function isInternHire(){ return state.emp === 'INTERN'; }
 function syncQualUI(){
   const qualSel = document.getElementById('qual');
@@ -9303,12 +9371,17 @@ function syncQualUI(){
   const statusBlock = document.getElementById('qualStatusBlock');
   const marksBlock = document.getElementById('qualMarksBlock');
   const pct = document.getElementById('qualPct');
-  const intern = isInternHire() && !!q;
-  if(statusBlock){
-    statusBlock.hidden = !intern;
-    statusBlock.querySelectorAll('.qual-st').forEach(btn => {
-      btn.classList.toggle('on', btn.dataset.qst === state.qualStatus);
-    });
+  const showStatus = internShowsQualStatus(q);
+  if (statusBlock) {
+    statusBlock.hidden = !showStatus;
+    if (showStatus) {
+      updateQualStatusCopy(q);
+      statusBlock.querySelectorAll('.qual-st').forEach((btn) => {
+        btn.classList.toggle('on', btn.dataset.qst === state.qualStatus);
+      });
+    } else if (isInternHire() && qualStatusTier(q) === 'none') {
+      state.qualStatus = '';
+    }
   }
   if(!q){
     state.qualStatus = '';
@@ -9317,23 +9390,25 @@ function syncQualUI(){
     if(marksBlock) marksBlock.hidden = true;
     return;
   }
-  if(intern && !state.qualStatus){
-    if(marksBlock) marksBlock.hidden = true;
-    return;
-  }
   if (qualificationSkipsMarks(q)) {
     state.qualMarks = '';
     if (pct) pct.value = '';
     if (marksBlock) marksBlock.hidden = true;
+    if (!showStatus) return;
+    if (!state.qualStatus) return;
     return;
   }
-  if(intern && state.qualStatus){
+  if (showStatus && !state.qualStatus) {
+    if (marksBlock) marksBlock.hidden = true;
+    return;
+  }
+  if (isInternHire() && state.qualStatus) {
     updateQualMarksCopy();
-    if(marksBlock) marksBlock.hidden = false;
+    if (marksBlock) marksBlock.hidden = false;
     return;
   }
   updateQualMarksCopy();
-  if(marksBlock) marksBlock.hidden = false;
+  if (marksBlock) marksBlock.hidden = false;
 }
 function updateQualMarksCopy(){
   const lbl = document.getElementById('qualPctLbl');
@@ -9404,8 +9479,9 @@ function validateQualification(){
     toast('Select a qualification.');
     return false;
   }
-  if(isInternHire() && !state.qualStatus){
-    toast('Select whether the degree is in progress or completed.');
+  if (internShowsQualStatus(state.qualification) && !state.qualStatus) {
+    const copy = QUAL_INTERN_STATUS_COPY[qualStatusTier(state.qualification)] || QUAL_INTERN_STATUS_COPY.degree;
+    toast(copy.statusRequiredToast);
     return false;
   }
   if (qualificationSkipsMarks(state.qualification)) {
@@ -9592,7 +9668,9 @@ function renderS5(){
     ['Position', p.label + (state.types[0]? ' ('+state.types.join(', ')+')':'')],
     ['Experience', state.exp+'+ years'],
     ['Qualification required', state.qualification || '—'],
-    ...(isInternHire() && state.qualStatus ? [['Course status', state.qualStatus === 'PURSUING' ? 'Degree in progress' : 'Degree completed']] : []),
+    ...(isInternHire() && state.qualStatus
+      ? [[QUAL_INTERN_STATUS_COPY[qualStatusTier(state.qualification)]?.blockLabel || 'Course status', qualStatusSummaryLabel(state.qualification, state.qualStatus)]]
+      : []),
     [isInternHire() && state.qualStatus === 'PURSUING' ? 'Latest year marks % (min)' : 'Minimum marks % (at or above)',
       state.qualMarks !== '' && state.qualMarks != null ? state.qualMarks + '%' : '—'],
     ['Skills', state.skills.join(', ')||'—'],
