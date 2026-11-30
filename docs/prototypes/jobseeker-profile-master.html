@@ -474,7 +474,7 @@
         <div class="home-scroll" style="padding-top:14px">
           <button type="button" class="hub-link" id="homeToEco">← Gixbee home</button>
           <div id="homeSeekerBanner" class="seeker-banner" hidden>
-            Complete <strong>job matching details</strong> (gender, date of birth &amp; languages) to turn on matching and get alerts.
+            Complete <strong>job matching details</strong> (gender, date of birth, languages &amp; optional diversity info) to turn on matching and get alerts.
             <button type="button" id="homeSeekerCta">Complete now</button>
           </div>
           <div id="homeSeekerHint" class="seeker-hint" hidden>
@@ -635,24 +635,6 @@
           <div class="pct-in">
             <input id="qualPct" type="text" inputmode="decimal" maxlength="6" placeholder="e.g. 72.5" autocomplete="off">
             <span class="pct-sym" aria-hidden="true">%</span>
-          </div>
-        </div>
-        <div class="fld diversity-block" data-disability-prefix="s3">
-          <h3>Diversity &amp; inclusion</h3>
-          <p class="diversity-sub">Optional — saved on your account for inclusive hiring, not per profile.</p>
-          <label>Do you have a disability?</label>
-          <div class="disability-radios" id="s3DisabilityStatus" role="group" aria-label="Disability status"></div>
-          <div id="s3DisabilityDetails" hidden>
-            <label class="req" for="s3DisabilityCategory">Disability category</label>
-            <select id="s3DisabilityCategory" aria-label="Disability category">
-              <option value="">Select category</option>
-            </select>
-            <label class="req" for="s3DisabilityPct" style="margin-top:10px;display:block">Disability percentage</label>
-            <p class="hint" style="margin-top:0">As on your certificate (1–100).</p>
-            <div class="disability-pct-row">
-              <input id="s3DisabilityPct" type="text" inputmode="numeric" maxlength="3" placeholder="e.g. 40" autocomplete="off" aria-label="Disability percentage">
-              <span aria-hidden="true">%</span>
-            </div>
           </div>
         </div>
         <div class="fld">
@@ -6070,7 +6052,6 @@ function renderS3() {
   const pctEl = el('qualPct');
   if(pctEl && state.qualMarks) pctEl.value = state.qualMarks;
   syncQualUI();
-  renderDisabilitySection('s3');
 }
 
 function captureS4Draft() {
@@ -6508,9 +6489,6 @@ document.getElementById('c3').onclick = () => {
     show('sSeeker');
     return;
   }
-  const disc = readDisabilityFromUI('s3');
-  if (!disc.ok) return;
-  if (disc.patch) applyDisabilityPatch(disc.patch);
   renderS4();
   show('s4');
 };
@@ -6675,9 +6653,6 @@ el('seekerBack')?.addEventListener('click', () => {
 });
 el('seekerDob')?.addEventListener('change', () => syncSeekerAgeHint('seekerDob', 'seekerAgeHint'));
 el('settingsDob')?.addEventListener('change', () => syncSeekerAgeHint('settingsDob', 'settingsAgeHint'));
-document.getElementById('s3')?.addEventListener('click', (e) => {
-  if (onDisabilitySectionClick(e, 's3')) return;
-});
 el('sSeeker')?.addEventListener('click', (e) => {
   if (onDisabilitySectionClick(e, 'seeker')) return;
   if (e.target.closest('#seekerAddLangs')) {
