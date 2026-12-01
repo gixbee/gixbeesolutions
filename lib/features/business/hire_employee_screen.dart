@@ -16,6 +16,7 @@ import '../jobs/hiring_master_picker.dart';
 import '../jobs/qualification_marks.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../../shared/widgets/hiring_coin_icon.dart';
 import '../../theme.dart';
 import 'hiring_employment_cards.dart';
 import 'hiring_language_picker.dart';
@@ -1684,12 +1685,18 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             ),
             if (_creditBalance > 0) ...[
               const SizedBox(height: 4),
-              Text(
-                'Hiring Coins available: $_creditBalance',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: context.gxSuccessInk,
-                ),
+              Row(
+                children: [
+                  const HiringCoinIcon(size: 18),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Hiring Coins available: $_creditBalance',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: context.gxSuccessInk,
+                    ),
+                  ),
+                ],
               ),
             ],
             if (_fee != null) ...[
@@ -2068,43 +2075,288 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         ],
       );
     }
+    final remaining = _creditBalance - creditApplied;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionTitle('Choose your package',
-            'Set how many interested candidates you want to receive.'),
-        for (final package in _packages.entries)
-          ListTile(
-            selected: package.key == _candidatePackage,
-            leading: Icon(package.key == _candidatePackage
-                ? Icons.radio_button_checked
-                : Icons.radio_button_unchecked),
-            title: Text('Up to ${package.key} interested candidates'),
-            subtitle: Text('${package.value} Hiring Coins'),
-            onTap: _submitting || package.key == _candidatePackage
-                ? null
-                : () => setState(() {
-                      _candidatePackage = package.key;
-                      _packageTermsAccepted = false;
-                    }),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _sectionTitle(
+                'Interested Candidates',
+                'Choose how many interested candidates you want to receive.',
+              ),
+            ),
+            const SizedBox(width: 8),
+            _walletBalanceChip(),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final package in _packages.entries) ...[
+              if (package.key != _packages.keys.first) const SizedBox(width: 8),
+              Expanded(child: _packageCard(package.key, package.value)),
+            ],
+          ],
+        ),
+        const SizedBox(height: 16),
+        _coinsSummaryRow(
+          'Package Price',
+          '${_fee ?? 0} Coins (₹${_fee ?? 0})',
+        ),
+        _coinsSummaryRow(
+          'Use from Wallet',
+          '- $creditApplied Coins (₹$creditApplied)',
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: context.gxSuccessSurface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: context.gxSuccessInk.withValues(alpha: 0.35),
+            ),
           ),
-        _summaryRow('Wallet balance', '$_creditBalance Hiring Coins'),
-        _summaryRow('Package price', '${_fee ?? 0} Hiring Coins'),
-        _summaryRow('Coins applied', '$creditApplied'),
-        _summaryRow('Amount due', due == null ? '—' : '₹$due'),
-        _summaryRow('Wallet balance after checkout',
-            '${_creditBalance - creditApplied} Hiring Coins'),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Remaining Wallet Balance',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: context.gx.ink,
+                  ),
+                ),
+              ),
+              const HiringCoinIcon(size: 16),
+              const SizedBox(width: 6),
+              Text(
+                '$remaining Coins (₹$remaining)',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: context.gxSuccessInk,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           value: _packageTermsAccepted,
-          title: const Text(
-              'I agree that unused candidate value returns as Hiring Coins at the matching deadline.'),
+          controlAffinity: ListTileControlAffinity.leading,
+          title: Text(
+            'I agree that unused candidate value returns to the Gixbee wallet '
+            'as Hiring Coins (platform credits, not cash).',
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.35,
+              color: context.gx.ink.withValues(alpha: 0.8),
+            ),
+          ),
           onChanged: _submitting
               ? null
               : (value) =>
                   setState(() => _packageTermsAccepted = value == true),
         ),
+        const SizedBox(height: 4),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: context.gx.card2,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: context.gx.border),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline, size: 18, color: context.gxSuccessInk),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.4,
+                      color: context.gxMutedInk,
+                    ),
+                    children: [
+                      TextSpan(
+                        text: '1 Coin = ₹1',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: context.gx.ink,
+                        ),
+                      ),
+                      const TextSpan(
+                        text:
+                            ' towards eligible Gixbee services. Your wallet is '
+                            'applied first; you only pay the remaining amount.',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (due != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            due == 0
+                ? 'No extra payment needed — coins cover this package.'
+                : 'Amount due after wallet: ₹$due',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: context.gx.ink,
+            ),
+          ),
+        ],
       ],
+    );
+  }
+
+  Widget _walletBalanceChip() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: context.gx.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.gx.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const HiringCoinIcon(size: 18),
+              const SizedBox(width: 6),
+              Text(
+                '$_creditBalance Coins',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: context.gx.ink,
+                ),
+              ),
+            ],
+          ),
+          Text(
+            'Wallet Balance',
+            style: TextStyle(fontSize: 10.5, color: context.gxMutedInk),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _packageCard(int candidates, int coins) {
+    final selected = candidates == _candidatePackage;
+    final per = candidates > 0 ? (coins / candidates) : 0.0;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: _submitting || selected
+            ? null
+            : () => setState(() {
+                  _candidatePackage = candidates;
+                  _packageTermsAccepted = false;
+                }),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+          decoration: BoxDecoration(
+            color: selected ? context.gxSuccessSurface : context.gx.card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected
+                  ? context.gxSuccessInk.withValues(alpha: 0.55)
+                  : context.gx.border,
+              width: selected ? 1.5 : 1,
+            ),
+          ),
+          child: Column(
+            children: [
+              const HiringCoinIcon(size: 36),
+              const SizedBox(height: 8),
+              Text(
+                '$candidates',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
+                  color: context.gx.ink,
+                ),
+              ),
+              Text(
+                'Candidates',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: context.gxMutedInk,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '$coins Coins',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: context.gx.ink,
+                ),
+              ),
+              Text(
+                '(₹$coins)',
+                style: TextStyle(fontSize: 11, color: context.gxMutedInk),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '₹${per.toStringAsFixed(0)} per candidate',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: context.gxMutedInk,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _coinsSummaryRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 13, color: context.gxMutedInk),
+            ),
+          ),
+          const HiringCoinIcon(size: 14),
+          const SizedBox(width: 6),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: context.gx.ink,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2118,7 +2370,33 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         _summaryRow(
             'Package', 'Up to $_candidatePackage interested candidates'),
         _summaryRow('Package price', '₹${quote.fee}'),
-        _summaryRow('Hiring Coins applied', '${quote.credit}'),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 2,
+                child: Text(
+                  'Hiring Coins applied',
+                  style: TextStyle(fontSize: 13, color: context.gxMutedInk),
+                ),
+              ),
+              const HiringCoinIcon(size: 16),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  '${quote.credit}',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: context.gx.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
         _summaryRow('Amount due', '₹${quote.due}'),
         const SizedBox(height: 12),
         const Text(

@@ -89,6 +89,7 @@ flutter:
     - assets/sounds/gixbee_alert.wav
     - assets/sounds/booking_alert.wav
     - assets/sounds/job_accepted.wav
+    - assets/images/hiring_coin.jpg
 
 flutter_launcher_icons:
   android: true

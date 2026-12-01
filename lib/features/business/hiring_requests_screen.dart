@@ -11,6 +11,7 @@ import '../../shared/widgets/dribbble_background.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_empty.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../../shared/widgets/hiring_coin_icon.dart';
 import '../../theme.dart';
 import '../jobs/hiring_progress_screen.dart';
 import '../jobs/hiring_flow.dart';
@@ -307,7 +308,7 @@ class _HiringRequestDetailScreenState
                       const SizedBox(height: 14),
                       Card(
                         child: ListTile(
-                          leading: const Icon(Icons.toll_outlined),
+                          leading: const HiringCoinIcon(size: 28),
                           title: Text(
                             '${NumberFormat('0.##').format(returned)} Hiring Coins credited',
                           ),
