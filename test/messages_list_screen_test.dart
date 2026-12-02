@@ -31,6 +31,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/messages/messages_list_screen.dart';
 import 'package:gixbee/repositories/chat_repository.dart';
 import 'package:gixbee/shared/widgets/gx_empty.dart';
+import 'package:gixbee/shared/widgets/gx_network_error.dart';
 import 'package:gixbee/shared/widgets/gx_skeleton.dart';
 
 /// Hosts the screen under a `ProviderScope` whose `conversationsProvider` is
@@ -39,6 +40,7 @@ import 'package:gixbee/shared/widgets/gx_skeleton.dart';
 /// runtime font fetch.
 Widget _host(FutureOr<List<ChatConversation>> Function() create) =>
     ProviderScope(
+      retry: (_, __) => null,
       overrides: [
         conversationsProvider.overrideWith((ref) => create()),
       ],
@@ -110,8 +112,9 @@ void main() {
       await tester.pump(); // provider resolves → error branch
       await tester.pump(const Duration(milliseconds: 400)); // GxFade settles
 
+      expect(find.byType(GxNetworkError), findsOneWidget);
       expect(find.text('Could not load messages'), findsOneWidget);
-      expect(find.byType(GxEmptyState), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
     });
 
     testWidgets('search filters the visible conversations', (tester) async {

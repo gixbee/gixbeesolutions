@@ -102,6 +102,14 @@ void main() {
   group('showGxCalendar', () {
     testWidgets('opens the date picker and returns the seeded date on confirm',
         (tester) async {
+      // Use a phone-sized portrait viewport so the 7-column square calendar
+      // grid fits cleanly inside the bottom sheet (default 800x600 landscape
+      // makes the 640px-wide sheet's square day cells overflow vertically).
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       DateTime? result;
       var popped = false;
       // Seed relative to now so the initial date is always inside the default

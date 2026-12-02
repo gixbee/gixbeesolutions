@@ -123,10 +123,15 @@ void main() {
       // Each seeded job title renders on its own card (tab 0 = "All").
       expect(find.text('Plumber'), findsOneWidget);
       expect(find.text('Electrician'), findsOneWidget);
+      // Scroll the ListView so the 3rd card is built in the 800x600 test viewport.
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      await tester.pump();
       expect(find.text('Cleaner'), findsOneWidget);
 
-      // Header sub-label reflects the loaded count.
-      expect(find.text('3 total · track every stage'), findsOneWidget);
+      // Header subtitle and total stat bubble reflect the loaded state.
+      expect(
+          find.text('Track applications you send from Jobs.'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
 
       // Skeletons are gone once loading finished.
       expect(find.byType(GxSkeleton), findsNothing);
@@ -140,7 +145,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
 
       expect(find.text('No applications here'), findsOneWidget);
-      expect(find.text('0 total · track every stage'), findsOneWidget);
+      expect(
+          find.text('Track applications you send from Jobs.'), findsOneWidget);
       // All four stat bubbles show a '0' count.
       expect(find.text('0'), findsNWidgets(4));
       // Skeletons must be gone once loading finished.

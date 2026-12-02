@@ -10,15 +10,16 @@ import '../../services/socket_service.dart';
 /// Keeps Redis GPS + socket live presence in sync when the worker is online
 /// from the bottom-nav control or the Go Live screen.
 final workerLivePresenceProvider = Provider<WorkerLivePresence>((ref) {
-  final presence = WorkerLivePresence(ref);
+  final presence = WorkerLivePresence(ref, ref.read(socketServiceProvider));
   ref.onDispose(presence.dispose);
   return presence;
 });
 
 class WorkerLivePresence {
-  WorkerLivePresence(this._ref);
+  WorkerLivePresence(this._ref, this._socket);
 
   final Ref _ref;
+  final SocketService _socket;
   Timer? _locationHeartbeat;
   bool _started = false;
 
@@ -59,7 +60,7 @@ class WorkerLivePresence {
     _started = false;
     _locationHeartbeat?.cancel();
     _locationHeartbeat = null;
-    _ref.read(socketServiceProvider).stopLocationStream();
+    _socket.stopLocationStream();
   }
 
   void dispose() {

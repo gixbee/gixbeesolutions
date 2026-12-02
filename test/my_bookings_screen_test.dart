@@ -24,6 +24,7 @@
 // pumps explicit, bounded frames instead — never `pumpAndSettle`.
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +32,20 @@ import 'package:gixbee/features/jobs/my_bookings_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/booking_repository.dart';
 import 'package:gixbee/shared/widgets/gx_skeleton.dart';
+
+/// Stub repository so the default `UPCOMING` paginated tab's initial
+/// `_loadPage('UPCOMING')` completes cleanly without hitting the network.
+class _FakeBookingRepository extends BookingRepository {
+  _FakeBookingRepository() : super(Dio());
+
+  @override
+  Future<List<dynamic>> getMyBookings({
+    String? status,
+    int page = 1,
+    int limit = 50,
+  }) async =>
+      <dynamic>[];
+}
 
 /// Hosts the screen under a `ProviderScope` whose `myBookingsProvider` is
 /// replaced by [create]. `currentUserProvider` is overridden to `null` so the
@@ -40,6 +55,7 @@ import 'package:gixbee/shared/widgets/gx_skeleton.dart';
 /// font fetch.
 Widget _host(FutureOr<List<dynamic>> Function() create) => ProviderScope(
       overrides: [
+        bookingRepositoryProvider.overrideWithValue(_FakeBookingRepository()),
         myBookingsProvider.overrideWith((ref) => create()),
         currentUserProvider.overrideWith((ref) async => null),
       ],
@@ -48,6 +64,14 @@ Widget _host(FutureOr<List<dynamic>> Function() create) => ProviderScope(
         home: const MyBookingsScreen(),
       ),
     );
+
+/// Switches from the default `Upcoming` tab (index 0) to the `Active` tab
+/// (index 1), which is driven by `myBookingsProvider`.
+Future<void> _switchToActiveTab(WidgetTester tester) async {
+  await tester.tap(find.text('Active'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
 
 /// A minimal booking map shaped like the backend `/bookings/my` payload the
 /// screen reads (`skill`, `status`, `totalAmount`, `scheduledAt`, `customer`).
@@ -68,7 +92,8 @@ void main() {
       // A future that never completes keeps the provider in AsyncLoading.
       final never = Completer<List<dynamic>>();
       await tester.pumpWidget(_host(() => never.future));
-      await tester.pump(); // build (loading branch)
+      await tester.pump(); // initial Upcoming tab build
+      await _switchToActiveTab(tester);
       await tester.pump(const Duration(milliseconds: 300)); // skeleton frame
 
       expect(find.byType(GxSkeleton), findsWidgets);
@@ -82,7 +107,7 @@ void main() {
             _booking('bk_0002', 'Cleaning', 'IN_PROGRESS', 850),
           ]));
       await tester.pump(); // loading
-      await tester.pump(); // provider resolves → data branch
+      await _switchToActiveTab(tester);
       await tester.pump(const Duration(milliseconds: 400)); // GxFade settles
 
       expect(find.text('Plumbing'), findsOneWidget);
@@ -100,7 +125,7 @@ void main() {
             _booking('bk_9001', 'Painting', 'COMPLETED', 500),
           ]));
       await tester.pump(); // loading
-      await tester.pump(); // data branch (filtered to empty)
+      await _switchToActiveTab(tester);
       await tester.pump(const Duration(milliseconds: 400));
 
       expect(find.text('No active bookings found'), findsOneWidget);
@@ -109,7 +134,7 @@ void main() {
     testWidgets('empty list → shows the empty state', (tester) async {
       await tester.pumpWidget(_host(() async => <dynamic>[]));
       await tester.pump(); // loading
-      await tester.pump(); // data branch (empty)
+      await _switchToActiveTab(tester);
       await tester.pump(const Duration(milliseconds: 400));
 
       expect(find.text('No active bookings found'), findsOneWidget);
@@ -121,7 +146,7 @@ void main() {
       await tester.pumpWidget(
           _host(() => Future<List<dynamic>>.error(StateError('boom'))));
       await tester.pump(); // loading
-      await tester.pump(); // provider resolves → error branch
+      await _switchToActiveTab(tester);
       await tester.pump(const Duration(milliseconds: 400));
 
       expect(find.textContaining('Could not load bookings'), findsOneWidget);

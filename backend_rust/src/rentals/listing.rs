@@ -339,9 +339,12 @@ impl Listing {
             .round_dp(2)
     }
     pub fn advance(&self) -> Decimal {
-        Decimal::from_f64_retain(self.advance_amount)
+        let mut amount = Decimal::from_f64_retain(self.advance_amount)
             .unwrap()
-            .round_dp(2)
+            .round_dp(2);
+        // Always carry two decimal places so 150.5 renders as "150.50".
+        amount.rescale(2);
+        amount
     }
     pub fn daily(&self) -> Option<Decimal> {
         self.daily_rate

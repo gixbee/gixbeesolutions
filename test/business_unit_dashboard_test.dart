@@ -31,6 +31,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/business/business_unit_dashboard.dart';
+import 'package:gixbee/features/notifications/notifications_screen.dart';
 import 'package:gixbee/shared/models/business.dart';
 import 'package:gixbee/shared/widgets/gx_empty.dart';
 import 'package:gixbee/shared/widgets/gx_skeleton.dart';
@@ -42,6 +43,7 @@ import 'package:gixbee/shared/widgets/gx_skeleton.dart';
 Widget _host(FutureOr<List<Business>> Function() create) => ProviderScope(
       overrides: [
         myBusinessesProvider.overrideWith((ref) => create()),
+        hasUnreadNotificationsProvider.overrideWith((ref) async => false),
       ],
       child: MaterialApp(
         theme: ThemeData(brightness: Brightness.dark),
@@ -90,12 +92,14 @@ void main() {
       expect(find.text('Sharma Plumbing'), findsOneWidget);
       expect(find.text('Grand Banquet Hall'), findsOneWidget);
       // Type-specific sub-labels.
-      expect(find.text('Hiring Unit'), findsOneWidget);
-      expect(find.text('Rental Unit'), findsOneWidget);
+      expect(find.text('For Hire'), findsOneWidget);
+      expect(find.text('Rental Business'), findsOneWidget);
       expect(find.text('Hire Employee'), findsOneWidget);
-      expect(find.text('Requests'), findsOneWidget);
-      expect(find.text('My rentals'), findsOneWidget);
+      expect(find.text('Hire Employee Status'), findsOneWidget);
       expect(find.text('Operators'), findsOneWidget);
+      expect(find.text('Items'), findsOneWidget);
+      expect(find.text('Requests'), findsOneWidget);
+      expect(find.text('Manage'), findsOneWidget);
       // No empty state when there is data.
       expect(find.byType(GxEmptyState), findsNothing);
     });
@@ -110,7 +114,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.text('VERIFIED'), findsOneWidget);
+      expect(find.text('Verified'), findsOneWidget);
       expect(find.text('PENDING'), findsOneWidget);
     });
 
@@ -136,7 +140,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.byType(GxEmptyState), findsOneWidget);
-      expect(find.text("Couldn't load your businesses"), findsOneWidget);
+      expect(find.text('Couldn’t load your businesses'), findsOneWidget);
     });
 
     testWidgets('empty list → single add CTA (no duplicate FAB)', (tester) async {
@@ -146,8 +150,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.text('List My Business'), findsOneWidget);
-      expect(find.text('Add a business'), findsOneWidget);
-      expect(find.text('Add Business'), findsNothing);
+      expect(find.text('Add Business'), findsOneWidget);
       expect(find.byType(FloatingActionButton), findsNothing);
     });
   });

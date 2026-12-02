@@ -3,7 +3,7 @@
 // PostJobScreen (lib/features/jobs/post_job_screen.dart — the business-quad
 // "Post a Job" form reached from the hiring flow, accentBlue) has THREE data
 // seams, all plain Riverpod `Provider`s over Dio-backed repositories:
-//   • masterEntriesRepositoryProvider.getByType('SKILL')  → skill chips (initState)
+//   • matchingRepositoryProvider.searchHiringPositions / hiringPosition → position & skill chips
 //   • businessRepositoryProvider.getMyBusinesses()        → employer lookup (submit)
 //   • hiringRepositoryProvider.postJob(JobPost)           → the POST (submit)
 // Each is overridden with a hand-rolled fake that `extends` the real repository
@@ -21,36 +21,51 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/jobs/post_job_screen.dart';
-import 'package:gixbee/repositories/master_entries_repository.dart';
 import 'package:gixbee/repositories/business_repository.dart';
 import 'package:gixbee/repositories/hiring_repository.dart';
+import 'package:gixbee/repositories/matching_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
 import 'package:gixbee/shared/models/job_post.dart';
 import 'package:gixbee/shared/widgets/gx_button.dart';
+import 'package:gixbee/shared/widgets/gx_text_field.dart';
 
 // ── Fakes ────────────────────────────────────────────────────────────────────
 
-/// Returns a fixed skill list, or throws to exercise the initState fallback.
-class _FakeMasterRepo extends MasterEntriesRepository {
-  _FakeMasterRepo({this.fail = false}) : super(Dio());
-  final List<String> labels = const ['Plumbing', 'Welding'];
-  final bool fail;
+/// Returns a fixed position search result and skill list, or throws on
+/// `hiringPosition` to exercise the skill-fetch failure fallback.
+class _FakeMatchingRepo extends MatchingRepository {
+  _FakeMatchingRepo({this.failSkills = false}) : super(Dio());
+  final bool failSkills;
 
   @override
-  Future<List<MasterEntry>> getByType(
-    String type, {
-    String? category,
-    String? cityId,
+  Future<List<Map<String, dynamic>>> searchHiringPositions({
+    String query = '',
+    String? sectorId,
+    int limit = 30,
   }) async {
-    if (fail) throw 'boom';
-    return labels
-        .map((l) => MasterEntry(id: l, label: l, type: 'SKILL'))
-        .toList();
+    return [
+      {'id': 'pos-1', 'label': 'Welder', 'subtitle': 'Fabrication & welding'},
+    ];
+  }
+
+  @override
+  Future<Map<String, dynamic>> hiringPosition(String id) async {
+    if (failSkills) throw 'boom';
+    return {
+      'id': id,
+      'sectors': [
+        {'id': 'sec-1', 'label': 'Manufacturing'},
+      ],
+      'skills': [
+        {'id': 'sk-1', 'label': 'Plumbing', 'isActive': true},
+        {'id': 'sk-2', 'label': 'Welding', 'isActive': true},
+      ],
+    };
   }
 }
 
-/// Returns a configurable list of businesses (empty → the "list a business
-/// first" error branch).
+/// Returns a configurable list of businesses (empty → the "verified hiring
+/// business is required" error branch).
 class _FakeBusinessRepo extends BusinessRepository {
   _FakeBusinessRepo({required this.businesses}) : super(Dio());
   final List<Business> businesses;
@@ -59,25 +74,27 @@ class _FakeBusinessRepo extends BusinessRepository {
   Future<List<Business>> getMyBusinesses() async => businesses;
 }
 
-/// Captures the posted JobPost (or throws if [fail]).
+/// Captures the posted JobPost and businessId (or throws if [fail]).
 class _FakeHiringRepo extends HiringRepository {
   _FakeHiringRepo() : super(Dio());
   final bool fail = false;
   JobPost? posted;
+  String? postedBusinessId;
 
   @override
   Future<void> postJob(JobPost jobData, {String? businessId}) async {
     if (fail) throw 'server down';
     posted = jobData;
+    postedBusinessId = businessId;
   }
 }
 
 Business _biz(String id) => Business(
       id: id,
       name: 'Acme Corp',
-      type: 'company',
+      type: 'HIRING',
       ownerId: 'owner-1',
-      status: 'active',
+      status: 'VERIFIED',
     );
 
 // ── Harnesses ────────────────────────────────────────────────────────────────
@@ -113,22 +130,52 @@ Widget _pushHost(List<dynamic> overrides) => ProviderScope(
       ),
     );
 
-/// Scrolls the long post form so off-screen controls can be tapped.
+/// Scrolls the long post form so off-screen controls are visible and tappable.
 Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
-  await tester.pump();
+  await tester.pumpAndSettle();
   await tester.tap(finder);
 }
 
-/// Fills the four required text fields (order: title, salary, location,
-/// description) so `_formKey.validate()` passes.
+/// Fills the three required GxTextField inputs (title, salary, description)
+/// so `_formKey.validate()` passes.
 Future<void> _fillForm(WidgetTester tester) async {
-  final fields = find.byType(EditableText);
-  await tester.enterText(fields.at(0), 'Senior Welder');
-  await tester.enterText(fields.at(1), '25000');
-  await tester.enterText(fields.at(2), 'Pune');
-  await tester.enterText(fields.at(3), 'Fabrication work');
-  await tester.pump();
+  final titleField = find.descendant(
+    of: find.widgetWithText(GxTextField, 'Job Title'),
+    matching: find.byType(EditableText),
+  );
+  final salaryField = find.descendant(
+    of: find.widgetWithText(GxTextField, 'Salary (₹/month)'),
+    matching: find.byType(EditableText),
+  );
+  final descField = find.descendant(
+    of: find.widgetWithText(GxTextField, 'Job Description'),
+    matching: find.byType(EditableText),
+  );
+
+  await tester.ensureVisible(titleField);
+  await tester.pumpAndSettle();
+  await tester.enterText(titleField, 'Senior Welder');
+  await tester.ensureVisible(salaryField);
+  await tester.pumpAndSettle();
+  await tester.enterText(salaryField, '25000');
+  await tester.ensureVisible(descField);
+  await tester.pumpAndSettle();
+  await tester.enterText(descField, 'Fabrication work');
+  await tester.pumpAndSettle();
+}
+
+/// Searches for and picks the fake "Welder" position so catalogue skills load.
+Future<void> _pickPosition(WidgetTester tester) async {
+  final searchField = find.widgetWithText(TextField, 'Search position');
+  await tester.ensureVisible(searchField);
+  await tester.enterText(searchField, 'Weld');
+  await tester.pump(const Duration(milliseconds: 350)); // debounce timer
+  await tester.pump(); // resolve searchHiringPositions
+
+  await _tap(tester, find.text('Welder'));
+  await tester.pump(); // start _loadPositionSkills
+  await tester.pump(); // resolve hiringPosition
 }
 
 void main() {
@@ -136,59 +183,81 @@ void main() {
     testWidgets('renders header, section labels, dropdowns and fetched skills',
         (tester) async {
       await tester.pumpWidget(_host([
-        masterEntriesRepositoryProvider.overrideWithValue(_FakeMasterRepo()),
+        matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()),
       ]));
-      await tester.pump(); // drain the initState skill fetch microtask
+      await tester.pump();
 
       expect(find.text('Post a Job'), findsOneWidget);
       expect(find.text('Job Details'), findsOneWidget);
       expect(find.text('Skills Required'), findsOneWidget);
       expect(find.text('Experience Required'), findsOneWidget);
       expect(find.text('Job Type'), findsOneWidget);
-      // Fetched skill chips (from the fake, not the fallback defaults).
-      expect(find.widgetWithText(FilterChip, 'Plumbing'), findsOneWidget);
-      expect(find.widgetWithText(FilterChip, 'Welding'), findsOneWidget);
+      expect(
+        find.text('Pick a position above to see catalogue skills.'),
+        findsOneWidget,
+      );
       // Default dropdown selections.
       expect(find.text('Fresher'), findsOneWidget);
       expect(find.text('Full Time'), findsOneWidget);
       // The submit CTA.
       expect(find.widgetWithText(GxButton, 'Post Job'), findsOneWidget);
+
+      // Pick a position and verify fetched catalogue skill chips appear.
+      await _pickPosition(tester);
+      expect(find.widgetWithText(FilterChip, 'Plumbing'), findsOneWidget);
+      expect(find.widgetWithText(FilterChip, 'Welding'), findsOneWidget);
     });
 
     testWidgets('falls back to default skills when the fetch fails',
         (tester) async {
       await tester.pumpWidget(_host([
-        masterEntriesRepositoryProvider
-            .overrideWithValue(_FakeMasterRepo(fail: true)),
+        matchingRepositoryProvider
+            .overrideWithValue(_FakeMatchingRepo(failSkills: true)),
       ]));
-      await tester.pump(); // fetch throws → catch sets the defaults
+      await tester.pump();
 
-      for (final s in ['General Labor', 'Technician', 'Engineer', 'Designer']) {
-        expect(find.widgetWithText(FilterChip, s), findsOneWidget);
-      }
+      await _pickPosition(tester);
+
+      // When catalogue skill fetch fails, no catalogue chips are shown and the
+      // user is guided to add custom skills.
+      expect(
+        find.text('No catalogue skills for this role — add custom skills below.'),
+        findsOneWidget,
+      );
       expect(find.widgetWithText(FilterChip, 'Plumbing'), findsNothing);
+
+      // Adding a custom skill still works.
+      final customField = find.widgetWithText(TextField, 'Add another skill');
+      await tester.ensureVisible(customField);
+      await tester.enterText(customField, 'TIG Welding');
+      await _tap(tester, find.byIcon(Icons.add));
+      await tester.pump();
+      expect(find.widgetWithText(InputChip, 'TIG Welding'), findsOneWidget);
     });
 
     testWidgets('empty submit shows validation errors and no skill snack',
         (tester) async {
       await tester.pumpWidget(_host([
-        masterEntriesRepositoryProvider.overrideWithValue(_FakeMasterRepo()),
+        matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()),
       ]));
       await tester.pump();
 
       await _tap(tester, find.widgetWithText(GxButton, 'Post Job'));
       await tester.pump();
 
-      // Form.validate() fails first → four 'Required' errors, and the code
-      // returns before the skill-empty check, so no snack.
-      expect(find.text('Required'), findsNWidgets(4));
-      expect(find.text('Please select at least one skill'), findsNothing);
+      // Form.validate() fails first → three 'Required' errors (title, salary,
+      // description), and the code returns before the skill-empty check.
+      expect(find.text('Required'), findsNWidgets(3));
+      expect(
+        find.text('Pick a position and select at least one skill'),
+        findsNothing,
+      );
     });
 
     testWidgets('valid form but no skill selected shows the skill snack',
         (tester) async {
       await tester.pumpWidget(_host([
-        masterEntriesRepositoryProvider.overrideWithValue(_FakeMasterRepo()),
+        matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()),
       ]));
       await tester.pump();
 
@@ -198,7 +267,10 @@ void main() {
       await tester.pump(); // enqueue the toast
       await tester.pump(const Duration(milliseconds: 400)); // animate in
 
-      expect(find.text('Please select at least one skill'), findsOneWidget);
+      expect(
+        find.text('Pick a position and select at least one skill'),
+        findsOneWidget,
+      );
 
       await tester.pump(const Duration(seconds: 3));
       await tester.pump(const Duration(milliseconds: 500));
@@ -207,13 +279,14 @@ void main() {
     testWidgets('no business → error snack, no post', (tester) async {
       final hiring = _FakeHiringRepo();
       await tester.pumpWidget(_host([
-        masterEntriesRepositoryProvider.overrideWithValue(_FakeMasterRepo()),
+        matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()),
         businessRepositoryProvider
             .overrideWithValue(_FakeBusinessRepo(businesses: const [])),
         hiringRepositoryProvider.overrideWithValue(hiring),
       ]));
       await tester.pump();
 
+      await _pickPosition(tester);
       await _fillForm(tester);
       await _tap(tester, find.widgetWithText(FilterChip, 'Plumbing'));
       await tester.pump();
@@ -222,7 +295,10 @@ void main() {
       await tester.pump(); // await getMyBusinesses → throws → catch
       await tester.pump(const Duration(milliseconds: 400)); // error toast in
 
-      expect(find.textContaining('must list a business'), findsOneWidget);
+      expect(
+        find.textContaining('A verified hiring business is required'),
+        findsOneWidget,
+      );
       expect(hiring.posted, isNull);
 
       await tester.pump(const Duration(seconds: 4));
@@ -233,7 +309,7 @@ void main() {
         (tester) async {
       final hiring = _FakeHiringRepo();
       await tester.pumpWidget(_pushHost([
-        masterEntriesRepositoryProvider.overrideWithValue(_FakeMasterRepo()),
+        matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()),
         businessRepositoryProvider
             .overrideWithValue(_FakeBusinessRepo(businesses: [_biz('emp-9')])),
         hiringRepositoryProvider.overrideWithValue(hiring),
@@ -241,9 +317,9 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('open'));
-      await tester.pumpAndSettle(); // route transition (no data loop yet)
-      await tester.pump(); // skill fetch microtask
+      await tester.pumpAndSettle(); // route transition
 
+      await _pickPosition(tester);
       await _fillForm(tester);
       await _tap(tester, find.widgetWithText(FilterChip, 'Plumbing'));
       await tester.pump();
@@ -257,7 +333,7 @@ void main() {
       // postJob got the right payload.
       expect(hiring.posted, isNotNull);
       expect(hiring.posted!.title, 'Senior Welder');
-      expect(hiring.posted!.employerId, 'emp-9');
+      expect(hiring.postedBusinessId, 'emp-9');
       expect(hiring.posted!.requiredSkills, contains('Plumbing'));
       expect(hiring.posted!.jobType, 'Full Time');
       expect(hiring.posted!.experience, 'Fresher');

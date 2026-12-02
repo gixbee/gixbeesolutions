@@ -247,14 +247,15 @@ void main() {
       expect(find.text('Weekdays'), findsOneWidget);
     });
 
-    testWidgets('available worker → shows Book Now + Chat Now CTAs',
+    testWidgets(
+        'available worker → shows Request this service + Chat Now CTAs',
         (tester) async {
       phone(tester);
       await tester.pumpWidget(_host(_worker(status: 'available')));
       await settle(tester);
 
       expect(find.text('Chat Now'), findsOneWidget);
-      expect(find.text('Book Now'), findsOneWidget);
+      expect(find.text('Request this service'), findsOneWidget);
       expect(find.text('Worker is Busy'), findsNothing);
     });
 
@@ -265,7 +266,7 @@ void main() {
       await settle(tester);
 
       expect(find.text('Worker is Busy'), findsOneWidget);
-      expect(find.text('Book Now'), findsNothing);
+      expect(find.text('Request this service'), findsNothing);
       // Chat is still offered regardless of availability.
       expect(find.text('Chat Now'), findsOneWidget);
     });
