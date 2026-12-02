@@ -1,16 +1,9 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { User, UserService } from '../../core/services/user.service';
+import { DashboardSummary, UserService } from '../../core/services/user.service';
 import { AuthService } from '../../core/services/auth.service';
-
-interface DashboardSummary {
-  totalUsers: number;
-  totalWorkers: number;
-  totalBookings: number;
-  pendingApprovals: number;
-  recentUsers: (User & { profileImageUrl?: string })[];
-}
+import { adminMediaUrl } from '../../core/media/admin-media-url';
 
 @Component({
   selector: 'app-dashboard',
@@ -73,11 +66,16 @@ interface DashboardSummary {
                     <tr>
                       <td>
                         <div class="d-flex align-items-center gap-2">
-                          <span class="gx-user-avatar" aria-hidden="true">{{ (user.name || 'U').charAt(0).toUpperCase() }}</span>
+                          @if (failedAvatars.has(user.id) ? null : mediaUrl(user.profileImageUrl); as photo) {
+                            <img class="gx-user-avatar object-fit-cover" [src]="photo" alt=""
+                                 loading="lazy" referrerpolicy="no-referrer" (error)="failedAvatars.add(user.id)">
+                          } @else {
+                            <span class="gx-user-avatar" aria-hidden="true">{{ (user.name || 'U').charAt(0).toUpperCase() }}</span>
+                          }
                           <span class="fw-semibold">{{ user.name || 'Unnamed user' }}</span>
                         </div>
                       </td>
-                      <td class="gx-nowrap">{{ user.phoneNumber }}</td>
+                      <td class="gx-nowrap">{{ user.phoneNumber || '—' }}</td>
                       <td class="gx-nowrap">{{ user.createdAt | date:'d MMM, HH:mm' }}</td>
                       <td class="text-end"><span class="badge" [ngClass]="user.isVerified ? 'bg-success' : 'bg-warning'">{{ user.isVerified ? 'Verified' : 'Pending' }}</span></td>
                     </tr>
@@ -114,6 +112,8 @@ export class DashboardComponent implements OnInit {
   summary: DashboardSummary | null = null;
   loading = false;
   error = '';
+  readonly mediaUrl = adminMediaUrl;
+  readonly failedAvatars = new Set<string>();
 
   readonly metrics: { key: Exclude<keyof DashboardSummary, 'recentUsers'>; label: string; icon: string }[] = [
     { key: 'totalUsers', label: 'Total users', icon: 'bi-people' },
@@ -144,6 +144,7 @@ export class DashboardComponent implements OnInit {
     this.error = '';
     this.userService.getSummary().subscribe({
       next: result => {
+        this.failedAvatars.clear();
         this.summary = result;
         this.loading = false;
       },

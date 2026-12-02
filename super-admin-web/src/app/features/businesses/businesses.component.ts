@@ -1,6 +1,7 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { AdminOpsService, AdminBusiness } from '../../core/services/admin-ops.service';
 
 /// Business moderation: listings created from the app land as PENDING with an
@@ -8,13 +9,13 @@ import { AdminOpsService, AdminBusiness } from '../../core/services/admin-ops.se
 @Component({
   selector: 'app-businesses',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
     <div class="gx-page-title">Businesses</div>
     <div class="gx-page-sub">Review and moderate business listings.</div>
 
     <div class="card">
-      <div class="card-header d-flex justify-content-between align-middle align-items-center py-3">
+      <div class="card-header d-flex flex-wrap gap-2 align-items-center py-3">
         <select class="form-select" style="width: 180px" [(ngModel)]="filter" (change)="load()">
           <option value="PENDING">Pending</option>
           <option value="NEEDS_CHANGES">Needs changes</option>
@@ -22,6 +23,11 @@ import { AdminOpsService, AdminBusiness } from '../../core/services/admin-ops.se
           <option value="REJECTED">Rejected</option>
           <option value="">All</option>
         </select>
+        <form class="input-group w-auto flex-grow-1" (ngSubmit)="search()">
+          <input class="form-control" type="search" name="query" [(ngModel)]="query" maxlength="100"
+                 placeholder="Business name or ID" aria-label="Search businesses">
+          <button type="submit" class="btn btn-outline-primary">Search</button>
+        </form>
         <button class="btn btn-sm btn-outline-primary" (click)="load()">
           <i class="bi bi-arrow-clockwise me-1"></i>Refresh
         </button>
@@ -98,6 +104,11 @@ import { AdminOpsService, AdminBusiness } from '../../core/services/admin-ops.se
                   }">{{ b.status }}</span>
                 </td>
                 <td class="text-end" style="white-space: nowrap">
+                  @if (b.type === 'HIRING') {
+                    <a class="btn btn-sm btn-outline-primary me-1" [routerLink]="['/businesses', b.id, 'hiring']">
+                      Hiring requests
+                    </a>
+                  }
                   @if (b.status !== 'VERIFIED') {
                     <button class="btn btn-sm btn-primary me-2" (click)="decide(b, 'VERIFIED')">
                       <i class="bi bi-check-lg me-1"></i>Verify
@@ -144,6 +155,8 @@ export class BusinessesComponent implements OnInit {
 
   businesses: AdminBusiness[] = [];
   filter = 'PENDING';
+  query = '';
+  private loadGeneration = 0;
   documentError = '';
   needsId: string | null = null;
   needsNote = '';
@@ -153,9 +166,15 @@ export class BusinessesComponent implements OnInit {
   }
 
   load() {
-    this.ops.getBusinesses(this.filter || undefined).subscribe(res => {
-      this.businesses = res;
+    const generation = ++this.loadGeneration;
+    this.ops.getBusinesses(this.filter || undefined, this.query.trim()).subscribe(res => {
+      if (generation === this.loadGeneration) this.businesses = res;
     });
+  }
+
+  search() {
+    if (this.query.trim()) this.filter = '';
+    this.load();
   }
 
   decide(b: AdminBusiness, status: 'VERIFIED' | 'REJECTED' | 'PENDING' | 'NEEDS_CHANGES') {

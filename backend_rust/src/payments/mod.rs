@@ -183,6 +183,7 @@ struct HiringMatchBody {
     qualificationCourseStatus: Option<String>,
     hiringTerms: Option<Value>,
     candidatePackage: Option<i32>,
+    expectedPackageFee: Option<i32>,
     packageTermsAccepted: Option<bool>,
     salaryPeriod: Option<String>,
     locationId: Option<String>,
@@ -296,6 +297,10 @@ async fn create_hiring_match_order(
         }))?,
     )
     .await?;
+    crate::matching::validate_expected_package_fee(
+        body.expectedPackageFee.map(i64::from),
+        fee,
+    )?;
     if amount_due <= 0 {
         return Err(AppError::BadRequest(
             "No payment due — create the hiring request directly (credit covers the fee).".into(),

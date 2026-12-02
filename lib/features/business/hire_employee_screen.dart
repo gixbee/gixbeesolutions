@@ -128,7 +128,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             _packages[row['candidates'] as int] = row['fee'] as int;
           }
         }
-        _candidatePackage = _packages.keys.firstOrNull;
+        if (!_packages.containsKey(_candidatePackage)) {
+          _candidatePackage = _packages.keys.firstOrNull;
+        }
         _packageLoadFailed = _packages.isEmpty;
       });
     } catch (_) {
@@ -319,6 +321,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       'salaryPeriod': _isIntern ? 'MONTHLY' : _salaryPeriod,
       'hiringTerms': _hiringTerms,
       'candidatePackage': _candidatePackage,
+      'expectedPackageFee': _fee,
       'packageTermsAccepted': _packageTermsAccepted,
       if (_sectorId != null) 'sectorId': _sectorId,
       if (_positionId != null) 'positionId': _positionId,
@@ -428,6 +431,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           ? (e.response!.data['message']?.toString() ?? e.message)
           : e.message;
       if (!mounted) return;
+      if (await _refreshChangedPrice(msg) || !mounted) return;
       showGxSnack(context, _friendlyPayMessage(msg), type: GxSnackType.error);
       setState(() => _submitting = false);
     } catch (e) {
@@ -450,6 +454,21 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           'Your hiring business must be verified by admin before Hire Employee.';
     }
     return msg ?? 'Could not start hiring';
+  }
+
+  Future<bool> _refreshChangedPrice(String? message) async {
+    if (message?.contains('HIRING_PACKAGE_PRICE_CHANGED') != true) return false;
+    setState(() {
+      _paymentQuote = null;
+      _step = 5;
+      _submitting = false;
+    });
+    await _loadPackages();
+    if (mounted) {
+      showGxSnack(
+          context, 'The package price changed. Review the updated price before continuing.');
+    }
+    return true;
   }
 
   Future<void> _payAndCreate(Map<String, dynamic> draft) async {
@@ -483,6 +502,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           ? (e.response!.data['message']?.toString() ?? e.message)
           : e.message;
       if (!mounted) return;
+      if (await _refreshChangedPrice(msg) || !mounted) return;
       showGxSnack(context, _friendlyPayMessage(msg), type: GxSnackType.error);
       setState(() => _submitting = false);
     }

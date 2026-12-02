@@ -131,9 +131,14 @@ async fn catalog() -> Json<Value> {
 }
 
 async fn pricing(State(state): State<AppState>) -> AppResult<Json<Value>> {
+    let mut packages = Vec::with_capacity(HIRING_PACKAGES.len());
+    for (candidates, setting) in HIRING_PACKAGES {
+        let fee = crate::master_admin::plan_value(&state.db, setting).await?;
+        packages.push(json!({"candidates": candidates, "fee": fee}));
+    }
     Ok(Json(json!({
         "tiers": [{"maxVacancies":1,"fee":49},{"maxVacancies":5,"fee":99},{"maxVacancies":10,"fee":199},{"maxVacancies":25,"fee":399}],
-        "candidatePackages": HIRING_PACKAGES.map(|(candidates, fee)| json!({"candidates": candidates, "fee": fee})),
+        "candidatePackages": packages,
         "guaranteeHours": 24,
         "extraJobTypeFee": crate::master_admin::plan_value(&state.db, "extra_profile_fee").await?,
         "extraJobTypeDays": crate::master_admin::plan_value(&state.db, "extra_profile_days").await?,
@@ -370,6 +375,7 @@ async fn create_request(
     let vacancies = body.get("vacancies").and_then(Value::as_i64).unwrap_or(1) as i32;
     let (fee, credit_applied, amount_due) =
         quote_match_fee(&state, &user.user_id, vacancies, candidate_package(&body)?).await?;
+    validate_expected_package_fee(body["expectedPackageFee"].as_i64(), fee)?;
     if amount_due > 0 {
         return Ok(Json(
             json!({"needsPayment":true,"fee":fee,"creditApplied":credit_applied,"amountDue":amount_due}),
@@ -795,7 +801,11 @@ async fn assert_verified_hiring_business(state: &AppState, employer_id: &str) ->
     Ok(())
 }
 
-const HIRING_PACKAGES: [(i32, i32); 3] = [(5, 40), (10, 70), (15, 90)];
+const HIRING_PACKAGES: [(i32, &str); 3] = [
+    (5, "hiring_package_5_coins"),
+    (10, "hiring_package_10_coins"),
+    (15, "hiring_package_15_coins"),
+];
 
 pub(crate) fn candidate_package(meta: &Value) -> AppResult<Option<i32>> {
     match meta
@@ -820,14 +830,22 @@ pub(crate) fn candidate_package(meta: &Value) -> AppResult<Option<i32>> {
     }
 }
 
-fn request_fee(vacancies: i32, package: Option<i32>) -> AppResult<i32> {
-    match package {
-        None => fee_for_vacancies(vacancies),
-        Some(count) => HIRING_PACKAGES
-            .iter()
-            .find_map(|(size, fee)| (*size == count).then_some(*fee))
-            .ok_or_else(|| AppError::BadRequest("Invalid candidate package".into())),
+pub(crate) fn validate_expected_package_fee(expected: Option<i64>, fee: i32) -> AppResult<()> {
+    if expected.is_some_and(|value| value != i64::from(fee)) {
+        return Err(AppError::Conflict("HIRING_PACKAGE_PRICE_CHANGED".into()));
     }
+    Ok(())
+}
+
+async fn request_fee(state: &AppState, vacancies: i32, package: Option<i32>) -> AppResult<i32> {
+    let Some(count) = package else {
+        return fee_for_vacancies(vacancies);
+    };
+    let setting = HIRING_PACKAGES
+        .into_iter()
+        .find_map(|(size, setting)| (size == count).then_some(setting))
+        .ok_or_else(|| AppError::BadRequest("Invalid candidate package".into()))?;
+    crate::master_admin::plan_value(&state.db, setting).await
 }
 
 pub async fn quote_match_fee(
@@ -837,7 +855,7 @@ pub async fn quote_match_fee(
     package: Option<i32>,
 ) -> AppResult<(i32, i32, i32)> {
     assert_verified_hiring_business(state, employer_id).await?;
-    let fee = request_fee(vacancies, package)?;
+    let fee = request_fee(state, vacancies, package).await?;
     let uid = Uuid::parse_str(employer_id)?;
     let credit: rust_decimal::Decimal =
         sqlx::query_scalar(r#"SELECT "hiringCreditBalance" FROM users WHERE id = $1"#)
@@ -1525,14 +1543,19 @@ async fn start_request(
         }
     }
     if let Some(payment_id) = payment_order_id {
-        let credit_released: bool = sqlx::query_scalar(
-            r#"SELECT "creditReleasedAt" IS NOT NULL FROM payment_orders WHERE id=$1"#,
+        let (credit_released, order_amount): (bool, rust_decimal::Decimal) = sqlx::query_as(
+            r#"SELECT "creditReleasedAt" IS NOT NULL, amount FROM payment_orders
+               WHERE id=$1 AND "userId"=$2 AND purpose='HIRING_MATCH_FEE'"#,
         )
         .bind(payment_id)
+        .bind(employer)
         .fetch_one(&mut *tx)
         .await?;
         if credit_released {
             return Err(AppError::Conflict("HIRING_CHECKOUT_EXPIRED".into()));
+        }
+        if order_amount != fee_dec - credit_dec || order_amount <= rust_decimal::Decimal::ZERO {
+            return Err(AppError::Conflict("Hiring checkout amount does not match the saved quote".into()));
         }
     }
     let business = resolve_business(state, employer_id, meta).await?;
@@ -1540,8 +1563,9 @@ async fn start_request(
         crate::plans::check_hiring_limit(&mut tx, employer, business, basic).await?;
     }
     let other_reserved = reserved_hiring_credit(&mut *tx, employer, payment_order_id).await?;
-    if fee != request_fee(vacancies, qualification.candidate_package)?
-        || credit_applied < 0
+    // Fee and credit split were calculated by the server at checkout. Paid
+    // orders must still fulfill when a package setting changes afterward.
+    if fee <= 0 || credit_applied < 0
         || credit_applied > fee
         || balance - other_reserved < credit_dec
     {

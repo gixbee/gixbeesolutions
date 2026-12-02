@@ -30,6 +30,7 @@ export const routes: Routes = [
       { path: 'operational-settings', loadComponent: () => import('./features/operational-settings/operational-settings.component').then(m => m.OperationalSettingsComponent), canActivate: [pageGuard], data: { page: 'operational-settings' } },
       { path: 'content-reasons', loadComponent: () => import('./features/content-reasons/content-reasons.component').then(m => m.ContentReasonsComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
       { path: 'users', loadComponent: () => import('./features/users/users.component').then(m => m.UsersComponent), canActivate: [pageGuard], data: { page: 'users' } },
+      { path: 'businesses/:id/hiring', loadComponent: () => import('./features/businesses/business-hiring.component').then(m => m.BusinessHiringComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
       { path: 'businesses', loadComponent: () => import('./features/businesses/businesses.component').then(m => m.BusinessesComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
       { path: 'rentals-flow', loadComponent: () => import('./features/rentals-flow/rentals-flow.component').then(m => m.RentalsFlowComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
       { path: 'staff', loadComponent: () => import('./features/staff/staff.component').then(m => m.StaffComponent), canActivate: [pageGuard], data: { page: 'staff' } },

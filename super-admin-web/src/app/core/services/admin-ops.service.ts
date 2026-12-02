@@ -69,12 +69,43 @@ export interface WorkerStrike {
   createdAt: string;
 }
 
+export interface AdminHiringRecord {
+  id: string;
+  kind: 'REQUEST' | 'CHECKOUT';
+  jobType: string | null;
+  status?: string;
+  createdAt: string;
+  deadlineAt?: string;
+  candidateTarget?: number | null;
+  notified?: number;
+  interested?: number;
+  declined?: number;
+  awaitingResponse?: number;
+  fee: number | null;
+  creditApplied: number | null;
+  creditReturned?: number | null;
+  creditReviewPending?: boolean;
+  creditReleasedAt?: string | null;
+  paymentStatus: string | null;
+  cashDue?: number;
+}
+
+export interface AdminHiringPage {
+  businessName: string;
+  items: AdminHiringRecord[];
+  hasMore: boolean;
+}
+
 @Injectable({ providedIn: 'root' })
 export class AdminOpsService {
   private http = inject(HttpClient);
 
   businessVerificationDocument(id: string): Observable<Blob> {
     return this.http.get(`/api/businesses/${id}/verification-document`, { responseType: 'blob' });
+  }
+
+  businessHiring(id: string, offset: number): Observable<AdminHiringPage> {
+    return this.http.get<AdminHiringPage>(`/api/businesses/${id}/admin-hiring`, { params: { offset } });
   }
 
 
@@ -122,9 +153,9 @@ export class AdminOpsService {
   }
 
   // ── Businesses ──
-  getBusinesses(status?: string): Observable<AdminBusiness[]> {
-    const params: any = {};
-    if (status) params.status = status;
+  getBusinesses(status?: string, q = ''): Observable<AdminBusiness[]> {
+    const params: Record<string, string> = { q };
+    if (status) params['status'] = status;
     return this.http.get<AdminBusiness[]>('/api/businesses/admin/all', { params });
   }
 

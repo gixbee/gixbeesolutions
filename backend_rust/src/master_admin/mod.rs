@@ -114,6 +114,33 @@ struct SettingDef {
 
 const PRICING_SETTINGS: &[SettingDef] = &[
     SettingDef {
+        key: "hiring_package_5_coins",
+        label: "Hiring package · 5 candidates",
+        unit: "Hiring Coins",
+        min: 1,
+        max: 10000,
+        fallback: 40,
+        description: "Price for new hiring requests for up to 5 interested candidates.",
+    },
+    SettingDef {
+        key: "hiring_package_10_coins",
+        label: "Hiring package · 10 candidates",
+        unit: "Hiring Coins",
+        min: 1,
+        max: 10000,
+        fallback: 70,
+        description: "Price for new hiring requests for up to 10 interested candidates.",
+    },
+    SettingDef {
+        key: "hiring_package_15_coins",
+        label: "Hiring package · 15 candidates",
+        unit: "Hiring Coins",
+        min: 1,
+        max: 10000,
+        fallback: 90,
+        description: "Price for new hiring requests for up to 15 interested candidates.",
+    },
+    SettingDef {
         key: "seeker_pro_month",
         label: "Jobseeker Pro monthly price",
         unit: "INR",

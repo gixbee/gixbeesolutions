@@ -18,6 +18,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/summary", get(get_summary))
         .route("/search", get(search_users))
+        .route("/{id}/matching-status", get(get_matching_status))
         .route("/", get(get_all_users))
         .route("/skill/{skill_id}/status", patch(update_skill_status))
         .route("/{id}/stats", get(get_user_stats))
@@ -41,19 +42,86 @@ fn assert_self_or_admin(user: &AuthUser, id: &str) -> AppResult<()> {
 }
 
 async fn get_summary(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
-    if user.staff_role.is_none() {
-        return Err(AppError::Forbidden("Admin access required".into()));
-    }
-    let total = sqlx::query_scalar::<_, i64>(r#"SELECT COUNT(*) FROM users"#)
-        .fetch_one(&state.db)
-        .await?;
-    Ok(Json(json!({ "totalUsers": total })))
+    require_admin_page(&user, "dashboard")?;
+    let metrics = sqlx::query(
+        r#"SELECT (SELECT count(*) FROM users) AS users,
+                  (SELECT count(*) FROM worker_profiles) AS workers,
+                  (SELECT count(*) FROM bookings) AS bookings,
+                  (SELECT count(*) FROM worker_profiles
+                    WHERE "verificationStatus" = 'PENDING') AS pending"#,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    let can_view_phone = require_admin_page(&user, "users").is_ok();
+    let recent = sqlx::query(
+        r#"SELECT id, name, "profileImageUrl", "isVerified", "createdAt",
+                  CASE WHEN $1 THEN "phoneNumber" END AS phone
+           FROM users ORDER BY "createdAt" DESC, id DESC LIMIT 10"#,
+    )
+    .bind(can_view_phone)
+    .fetch_all(&state.db)
+    .await?;
+    let recent_users: Vec<Value> = recent.iter().map(|row| json!({
+        "id": row.get::<Uuid, _>("id"),
+        "name": row.get::<Option<String>, _>("name"),
+        "phoneNumber": row.get::<Option<String>, _>("phone"),
+        "profileImageUrl": row.get::<Option<String>, _>("profileImageUrl"),
+        "isVerified": row.get::<bool, _>("isVerified"),
+        "createdAt": date_json(row, "createdAt"),
+    })).collect();
+    Ok(Json(json!({
+        "totalUsers": metrics.get::<i64, _>("users"),
+        "totalWorkers": metrics.get::<i64, _>("workers"),
+        "totalBookings": metrics.get::<i64, _>("bookings"),
+        "pendingApprovals": metrics.get::<i64, _>("pending"),
+        "recentUsers": recent_users,
+    })))
+}
+
+async fn get_matching_status(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<Value>> {
+    require_admin_page(&user, "users")?;
+    let status: Value = sqlx::query_scalar(
+        r#"SELECT jsonb_build_object(
+             'detailsComplete', COALESCE(jsonb_typeof(u."jobMatchingDetails"->'consentAt') = 'string'
+                 AND jsonb_typeof(u."jobMatchingDetails"->'integrityAcceptedAt') = 'string', false),
+             'openToWork', COALESCE(t."profileStatus" <> 'PAUSED', true),
+             'alertsEnabled', COALESCE(t."jobAlertsEnabled", true),
+             'profileCount', p.total,
+             'pausedProfileCount', p.paused,
+             'expiredProfileCount', p.expired
+           ) FROM users u
+           LEFT JOIN talent_profiles t ON t."userId" = u.id
+           CROSS JOIN LATERAL (
+             SELECT count(*) AS total,
+                    count(*) FILTER (WHERE p."matchingPaused") AS paused,
+                    count(*) FILTER (
+                      WHERE NOT COALESCE(p."matchingPaused", false) AND (
+                        (p."isPaid" AND p."paidUntil" <= NOW())
+                        OR (p."requiresCareerPlan" AND NOT EXISTS (
+                          SELECT 1 FROM platform_plan_grants g
+                          WHERE g.user_id = u.id AND g.family = 'CAREER' AND g.valid_until > NOW()
+                        ))
+                      )
+                    ) AS expired
+             FROM job_preferences p WHERE p."userId" = u.id AND p."isActive"
+           ) p WHERE u.id = $1"#,
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("User not found".into()))?;
+    Ok(Json(status))
 }
 
 #[derive(Deserialize)]
 struct PageQuery {
     page: Option<String>,
     limit: Option<String>,
+    q: Option<String>,
 }
 
 async fn get_all_users(
@@ -64,11 +132,20 @@ async fn get_all_users(
     require_admin_page(&user, "users")?;
     let (page, limit) = parse_pagination(q.page.as_deref(), q.limit.as_deref());
     let offset = pagination_offset(page, limit);
+    let search = q.q.as_deref().unwrap_or_default().trim();
+    if search.chars().count() > 100 {
+        return Err(AppError::BadRequest("Search must be 100 characters or fewer".into()));
+    }
     let rows = sqlx::query(
-        r#"SELECT id, "phoneNumber", name, role::text AS role, "isVerified", "hasWorkerProfile", "approvalStatus"::text AS "approvalStatus", "createdAt" FROM users ORDER BY "createdAt" DESC LIMIT $1 OFFSET $2"#,
+        r#"SELECT id, "phoneNumber", name, role::text AS role, "isVerified", "hasWorkerProfile",
+                  "approvalStatus"::text AS "approvalStatus", "createdAt" FROM users
+           WHERE $3 = '' OR strpos(lower(COALESCE(name, '')), lower($3)) > 0
+             OR strpos("phoneNumber", $3) > 0 OR id::text = lower($3)
+           ORDER BY "createdAt" DESC, id DESC LIMIT $1 OFFSET $2"#,
     )
     .bind(limit)
     .bind(offset)
+    .bind(search)
     .fetch_all(&state.db)
     .await?;
     let mut users: Vec<Value> = rows.iter().map(user_list_json).collect();

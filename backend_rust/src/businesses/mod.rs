@@ -14,6 +14,7 @@ use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
 mod operators;
+mod hiring_admin;
 mod service_schedule;
 mod shop_claims;
 pub(crate) use service_schedule::require_schedule_access;
@@ -22,6 +23,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", post(create))
         .route("/my", get(list))
+        .route("/{id}/admin-hiring", get(hiring_admin::list))
         .route("/my-operator-access", get(operators::my_access))
         .route("/shop-directory", get(shop_directory))
         .route("/shop-offers", get(list_shop_offers))
@@ -445,6 +447,7 @@ async fn remove(
 #[derive(Deserialize)]
 struct AdminQuery {
     status: Option<String>,
+    q: Option<String>,
 }
 
 async fn admin_list(
@@ -459,10 +462,16 @@ async fn admin_list(
     {
         return Err(AppError::BadRequest("Invalid moderation status".into()));
     }
+    let search = q.q.as_deref().unwrap_or_default().trim();
+    if search.chars().count() > 100 {
+        return Err(AppError::BadRequest("Search must be 100 characters or fewer".into()));
+    }
     let rows=sqlx::query(&format!(r#"SELECT {BUSINESS_COLS},
         (SELECT jsonb_build_object('id',u.id,'name',u.name,'phoneNumber',u."phoneNumber") FROM users u WHERE u.id=businesses."ownerId") AS owner
-        FROM businesses WHERE ($1::text IS NULL OR status::text=$1) ORDER BY "createdAt" DESC LIMIT 500"#))
-        .bind(q.status).fetch_all(&state.db).await?;
+        FROM businesses WHERE ($1::text IS NULL OR status::text=$1)
+          AND ($2 = '' OR strpos(lower(name), lower($2)) > 0 OR id::text = lower($2))
+        ORDER BY "createdAt" DESC, id DESC LIMIT 500"#))
+        .bind(q.status).bind(search).fetch_all(&state.db).await?;
     let mut items: Vec<Value> = rows
         .iter()
         .map(|row| {

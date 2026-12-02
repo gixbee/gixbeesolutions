@@ -1,21 +1,27 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { UserService, User } from '../../core/services/user.service';
+import { FormsModule } from '@angular/forms';
+import { JobMatchingStatus, UserService, User } from '../../core/services/user.service';
 
 @Component({
   selector: 'app-users',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, FormsModule],
   providers: [UserService],
   template: `
     <div class="card shadow-sm border-0">
       <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center border-bottom-0">
         <h4 class="mb-0 fw-bold text-dark">Platform Users</h4>
         <span class="badge bg-primary-subtle text-primary rounded-pill px-3 py-2">
-          {{ users.length }} Total Users
+          {{ users.length }} shown
         </span>
       </div>
       <div class="card-body">
+        <form class="input-group mb-3" (ngSubmit)="loadUsers()">
+          <input class="form-control" type="search" name="query" [(ngModel)]="query" maxlength="100"
+                 placeholder="Name, phone or user ID" aria-label="Search users">
+          <button type="submit" class="btn btn-outline-primary">Search</button>
+        </form>
         <div class="table-responsive">
           <table class="table table-hover align-middle mb-0">
             <thead class="bg-light">
@@ -158,6 +164,26 @@ import { UserService, User } from '../../core/services/user.service';
               </div>
             </div>
           </div>
+          <section class="mx-4 mb-3 border rounded p-3" aria-label="Job matching">
+            <h6 class="fw-semibold">Job matching</h6>
+            @if (matchingStatus; as status) {
+              <p class="mb-1">Matching details: {{ status.detailsComplete ? 'Complete' : 'Incomplete' }}</p>
+              <ul class="small mb-0">
+                @if (!status.detailsComplete) { <li>Finish job matching details to receive matches.</li> }
+                @if (!status.openToWork) { <li>Open to work is off.</li> }
+                @if (!status.alertsEnabled) { <li>Job alerts are turned off.</li> }
+                @if (status.profileCount === 0) { <li>No active career profiles.</li> }
+                @if (status.pausedProfileCount > 0) { <li>Paused profiles: {{ status.pausedProfileCount }}</li> }
+                @if (status.expiredProfileCount > 0) { <li>Profiles with expired matching access: {{ status.expiredProfileCount }}</li> }
+                @if (status.detailsComplete && status.openToWork && status.alertsEnabled &&
+                     status.profileCount > 0 && !status.pausedProfileCount && !status.expiredProfileCount) {
+                  <li>Matching is enabled for {{ status.profileCount }} active career profile(s).</li>
+                }
+              </ul>
+            } @else {
+              <p role="status" class="small text-muted mb-0">{{ matchingStatusError || 'Loading matching status…' }}</p>
+            }
+          </section>
           <div class="modal-footer border-0 p-4 pt-2">
              <button type="button" class="btn btn-light rounded-pill px-4" (click)='closeDetails()'>Close</button>
              <ng-container *ngIf="selectedUser.approvalStatus === 'PENDING'">
@@ -205,19 +231,22 @@ import { UserService, User } from '../../core/services/user.service';
 export class UsersComponent implements OnInit {
   private userService = inject(UserService);
   users: User[] = [];
+  query = '';
+  private loadGeneration = 0;
   selectedUser: User | null = null;
+  matchingStatus: JobMatchingStatus | null = null;
+  matchingStatusError = '';
 
   ngOnInit(): void {
     this.loadUsers();
   }
 
   loadUsers(): void {
-    console.log('Angular: Loading users...');
+    const generation = ++this.loadGeneration;
     // Server-paginated (default 50, max 100) — never pull the whole users table.
-    this.userService.getAll(1, 100).subscribe({
+    this.userService.getAll(1, 100, this.query.trim()).subscribe({
       next: (users) => {
-        console.log('Angular: Users fetched:', users);
-        this.users = users;
+        if (generation === this.loadGeneration) this.users = users;
       },
       error: (err) => {
         console.error('Angular: Failed to fetch users:', err);
@@ -260,6 +289,16 @@ export class UsersComponent implements OnInit {
 
   showDetails(user: User): void {
     this.selectedUser = user;
+    this.matchingStatus = null;
+    this.matchingStatusError = '';
+    this.userService.getJobMatchingStatus(user.id).subscribe({
+      next: status => {
+        if (this.selectedUser === user) this.matchingStatus = status;
+      },
+      error: () => {
+        if (this.selectedUser === user) this.matchingStatusError = 'Could not load job matching status.';
+      },
+    });
   }
 
   closeDetails(): void {
