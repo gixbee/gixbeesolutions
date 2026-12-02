@@ -1,0 +1,168 @@
+{
+  "electrical": [
+    {"label": "Electrician", "subtitle": "Homes, shops and sites", "positionIds": ["electrician"]},
+    {"label": "Industrial Electrician", "subtitle": "Factories and plants", "positionIds": ["industrial-electrician"]},
+    {"label": "Panel & Control Technician", "subtitle": "Switchboards and controls", "positionIds": ["panel-technician"]},
+    {"label": "PLC / Automation Technician", "subtitle": "Automation and controls", "positionIds": ["plc---automation-technician"]},
+    {"label": "Solar Technician", "subtitle": "Solar PV", "positionIds": ["solar-technician"]},
+    {"label": "Generator / UPS Technician", "subtitle": "Backup power", "positionIds": ["generator-technician", "ups-inverter-technician"]},
+    {"label": "ELV Technician", "subtitle": "Low-voltage systems", "positionIds": ["cctv-elv-technician"]},
+    {"label": "Electrical Supervisor", "subtitle": "Supervision", "positionIds": ["electrical-supervisor"]},
+    {"label": "Electrical Engineer", "subtitle": "Design and projects", "positionIds": ["electrical-engineer"]},
+    {"label": "Electronics / Instrumentation Engineer", "subtitle": "Engineering roles", "positionIds": ["electronics-engineer", "instrumentation-engineer"]}
+  ],
+  "plumbing": [
+    {"label": "Plumber", "subtitle": "General plumbing", "positionIds": ["plumber"]},
+    {"label": "Sanitary & Bathroom Specialist", "subtitle": "Sanitary work", "positionIds": ["sanitary-plumber"]},
+    {"label": "RO / Water Treatment Technician", "subtitle": "Water purification", "positionIds": ["water-treatment-technician"]},
+    {"label": "Fire Fighting Pipe Fitter", "subtitle": "Fire protection piping", "positionIds": ["fire-fighting-pipe-fitter"]},
+    {"label": "Drainage / Sewer Technician", "subtitle": "Drainage", "positionIds": ["drainage---sewer-technician"]},
+    {"label": "Plumbing Supervisor / Engineer", "subtitle": "Lead roles", "positionIds": ["plumbing-supervisor", "plumbing-engineer"]}
+  ],
+  "cleaning": [
+    {"label": "Cleaner", "subtitle": "Residential and office", "positionIds": ["house-cleaner", "janitor-facility-cleaner"]},
+    {"label": "Housekeeping Staff", "subtitle": "Hotels and facilities", "positionIds": ["housekeeping-staff"]},
+    {"label": "Specialist Cleaner", "subtitle": "Specialist cleaning", "positionIds": ["deep-cleaning-worker", "sofa-and-carpet-cleaner", "kitchen-cleaner", "hospital-cleaning-staff"]},
+    {"label": "Housekeeping Supervisor", "subtitle": "Supervision", "positionIds": ["housekeeping-supervisor"]}
+  ],
+  "painting": [
+    {"label": "Painter", "subtitle": "All painting work", "positionIds": ["painter"]},
+    {"label": "Spray Painter", "subtitle": "Spray application", "positionIds": ["spray-painter"]},
+    {"label": "Painting Supervisor", "subtitle": "Site supervision", "positionIds": ["painting-supervisor"]}
+  ],
+  "construction": [
+    {"label": "Carpenter", "subtitle": "Carpentry trades", "positionIds": ["carpenter"]},
+    {"label": "Furniture Installer / CNC Operator", "subtitle": "Install and CNC", "positionIds": ["furniture-installer", "cnc-woodworker"]},
+    {"label": "Carpenter Supervisor", "subtitle": "Supervision", "positionIds": ["carpenter-supervisor"]},
+    {"label": "Site / Construction Engineer", "subtitle": "Site engineering", "positionIds": ["site-engineer", "construction-engineer"]},
+    {"label": "Civil / Structural Engineer", "subtitle": "Civil engineering", "positionIds": ["civil-engineer", "structural-engineer"]},
+    {"label": "Architect / Interior Designer", "subtitle": "Design professionals", "positionIds": ["architect", "interior-designer"]},
+    {"label": "Quantity Surveyor / Estimation Engineer", "subtitle": "Cost and estimation", "positionIds": ["quantity-surveyor", "estimation-engineer"]},
+    {"label": "Planning / Project Engineer", "subtitle": "Project office", "positionIds": ["planning-engineer", "project-engineer"]},
+    {"label": "Specialist Civil Engineer", "subtitle": "Specialist engineering", "positionIds": ["environmental-engineer", "geotechnical-engineer", "transportation-engineer", "water-resources-engineer"]}
+  ],
+  "hvac": [
+    {"label": "AC Technician", "subtitle": "Air conditioning", "positionIds": ["ac-technician"]},
+    {"label": "HVAC / Refrigeration Technician", "subtitle": "Commercial HVAC", "positionIds": ["hvac-technician", "refrigerator-technician"]},
+    {"label": "Home Appliance Technician", "subtitle": "Home appliances", "positionIds": ["home-appliance-technician"]},
+    {"label": "Commercial Refrigeration Technician", "subtitle": "Commercial cooling", "positionIds": ["commercial-refrigeration-technician"]},
+    {"label": "Mechanical / HVAC Engineer", "subtitle": "Mechanical engineering", "positionIds": ["mechanical-engineer", "hvac-engineer"]},
+    {"label": "Manufacturing / Quality Engineer", "subtitle": "Factory engineering", "positionIds": ["manufacturing-engineer", "production-engineer", "quality-engineer"]}
+  ],
+  "driving": [
+    {"label": "Personal / Company Driver", "subtitle": "Private driving", "positionIds": ["personal-driver", "car-driver"]},
+    {"label": "Taxi / Cab Driver", "subtitle": "Passenger service", "positionIds": ["taxi---cab-driver"]},
+    {"label": "Light Commercial Driver", "subtitle": "Light commercial", "positionIds": ["light-commercial-driver"]},
+    {"label": "Heavy Vehicle Driver", "subtitle": "Heavy transport", "positionIds": ["heavy-vehicle-driver"]},
+    {"label": "Bus Driver", "subtitle": "Bus operations", "positionIds": ["bus-driver"]},
+    {"label": "Ambulance Driver", "subtitle": "Medical transport", "positionIds": ["driving--ambulance-driver"]},
+    {"label": "Driving Instructor / Valet", "subtitle": "Instruction or valet", "positionIds": ["driving-instructor", "valet-driver"]}
+  ],
+  "delivery": [
+    {"label": "Delivery Executive", "subtitle": "Last-mile delivery", "positionIds": ["delivery-executive"]},
+    {"label": "Warehouse Staff", "subtitle": "Warehouse floor", "positionIds": ["warehouse-assistant", "picker-packer"]},
+    {"label": "Inventory / Logistics Assistant", "subtitle": "Back-office logistics", "positionIds": ["inventory-assistant", "logistics-assistant"]},
+    {"label": "Dispatch / Fleet Coordinator", "subtitle": "Control tower", "positionIds": ["dispatch-executive", "fleet-coordinator"]},
+    {"label": "Delivery Supervisor", "subtitle": "Supervision", "positionIds": ["delivery-supervisor"]},
+    {"label": "Logistics Engineer", "subtitle": "Engineering", "positionIds": ["logistics-engineer"]}
+  ],
+  "cooking": [
+    {"label": "Cook", "subtitle": "Kitchen cooking", "positionIds": ["cook"]},
+    {"label": "Chef", "subtitle": "Chef roles", "positionIds": ["chef"]},
+    {"label": "Kitchen Helper / Steward", "subtitle": "Kitchen support", "positionIds": ["kitchen-helper", "kitchen-steward"]},
+    {"label": "Restaurant Service Staff", "subtitle": "Front of house", "positionIds": ["restaurant-steward-waiter"]},
+    {"label": "Kitchen Supervisor", "subtitle": "Kitchen leadership", "positionIds": ["kitchen-supervisor"]}
+  ],
+  "security": [
+    {"label": "Security Guard", "subtitle": "Guarding", "positionIds": ["security-guard"]},
+    {"label": "CCTV / Control Room Operator", "subtitle": "Monitoring", "positionIds": ["cctv-operator", "security-control-room-operator"]},
+    {"label": "Security Supervisor / Manager", "subtitle": "Leadership", "positionIds": ["security-supervisor", "security-manager"]},
+    {"label": "Fire & Security Guard", "subtitle": "Fire and security", "positionIds": ["fire-and-security-guard"]},
+    {"label": "Security Systems Engineer", "subtitle": "Systems", "positionIds": ["security-systems-engineer"]},
+    {"label": "Security Trainer", "subtitle": "Training", "positionIds": ["security-trainer"]}
+  ],
+  "retail": [
+    {"label": "Retail / Showroom Sales", "subtitle": "In-store sales", "positionIds": ["retail-sales-executive", "showroom-executive", "counter-sales-executive"]},
+    {"label": "Field Sales Executive", "subtitle": "Field sales", "positionIds": ["field-sales-executive"]},
+    {"label": "Business Development Executive", "subtitle": "BD", "positionIds": ["business-development-executive"]},
+    {"label": "Cashier / Billing Executive", "subtitle": "Checkout and billing", "positionIds": ["cashier", "billing-executive"]},
+    {"label": "Store Assistant / Manager", "subtitle": "Store operations", "positionIds": ["store-assistant", "store-manager"]},
+    {"label": "Merchandiser", "subtitle": "Merchandising", "positionIds": ["merchandiser"]},
+    {"label": "Customer Service Executive", "subtitle": "Customer service", "positionIds": ["customer-service-executive"]},
+    {"label": "Technical Sales Engineer", "subtitle": "Technical sales", "positionIds": ["sales-engineer"]}
+  ],
+  "office": [
+    {"label": "Reception / Front Office", "subtitle": "Front office", "positionIds": ["receptionist", "front-office-executive"]},
+    {"label": "Back Office / Data Entry", "subtitle": "Back office", "positionIds": ["back-office-executive", "data-entry-operator"]},
+    {"label": "HR / Recruitment", "subtitle": "Human resources", "positionIds": ["hr-assistant", "hr-executive", "recruiter-talent-acquisition-executive"]},
+    {"label": "Accountant / Accounts Assistant", "subtitle": "Finance", "positionIds": ["accountant", "accounts-assistant"]},
+    {"label": "Office Manager / Administrator", "subtitle": "Administration", "positionIds": ["office-manager", "office-administrator"]},
+    {"label": "Customer Support Executive", "subtitle": "Support", "positionIds": ["customer-support-executive"]},
+    {"label": "Medical Receptionist", "subtitle": "Healthcare front desk", "positionIds": ["medical-receptionist"]}
+  ],
+  "tech": [
+    {"label": "Software Developer", "subtitle": "Software development", "positionIds": ["software-developer"]},
+    {"label": "Mobile App Developer", "subtitle": "Mobile apps", "positionIds": ["mobile-app-developer"]},
+    {"label": "UI/UX / Graphic Designer", "subtitle": "Design", "positionIds": ["ui-ux-designer", "graphic-designer"]},
+    {"label": "IT Support / Hardware Technician", "subtitle": "IT support", "positionIds": ["it-support-technician", "hardware-technician", "computer-technician"]},
+    {"label": "Network / Systems Engineer", "subtitle": "Infrastructure", "positionIds": ["network-engineer", "systems-engineer", "system-administrator"]},
+    {"label": "DevOps / Cloud Engineer", "subtitle": "Cloud and DevOps", "positionIds": ["devops-engineer", "cloud-engineer"]},
+    {"label": "Database Administrator", "subtitle": "Databases", "positionIds": ["database-administrator"]},
+    {"label": "QA / Test Engineer", "subtitle": "Quality assurance", "positionIds": ["qa-tester"]},
+    {"label": "Data Analyst / Data Engineer", "subtitle": "Data", "positionIds": ["data-analyst", "data-engineer"]},
+    {"label": "AI / ML Engineer", "subtitle": "AI/ML", "positionIds": ["ai---ml-engineer"]},
+    {"label": "Cybersecurity Specialist", "subtitle": "Security", "positionIds": ["cybersecurity-analyst", "cybersecurity-engineer"]},
+    {"label": "Digital Marketing Specialist", "subtitle": "Marketing", "positionIds": ["digital-marketing-executive", "seo-executive"]}
+  ],
+  "teaching": [
+    {"label": "School Teacher", "subtitle": "Primary to higher secondary", "positionIds": ["school-teacher"]},
+    {"label": "Early Childhood / Montessori Teacher", "subtitle": "Pre-primary, nursery, LKG–UKG", "positionIds": ["early-childhood---montessori-teacher"]},
+    {"label": "College Lecturer", "subtitle": "Degree and PG colleges", "positionIds": ["college-lecturer"]},
+    {"label": "Engineering / Polytechnic Faculty", "subtitle": "Diploma and B.Tech colleges", "positionIds": ["engineering-lecturer"]},
+    {"label": "ITI / Vocational Instructor", "subtitle": "ITI and skill centres", "positionIds": ["iti---vocational-instructor"]},
+    {"label": "Private Tutor", "subtitle": "Home, online or centre", "positionIds": ["tutor", "home-tutor", "online-tutor"]},
+    {"label": "Special Education Teacher", "subtitle": "Special and inclusive education", "positionIds": ["special-education-teacher"]},
+    {"label": "Co-curricular Teacher", "subtitle": "PE, music, dance and art", "positionIds": ["music-teacher", "dance-teacher", "physical-education-teacher"]},
+    {"label": "Teaching Assistant", "subtitle": "School or college support", "positionIds": ["teaching-assistant"]},
+    {"label": "Academic Coordinator", "subtitle": "Academic administration", "positionIds": ["academic-coordinator"]}
+  ],
+  "healthcare": [
+    {"label": "Doctor", "subtitle": "Medical doctors and specialists", "positionIds": ["doctor"]},
+    {"label": "Nurse", "subtitle": "Nursing and patient care", "positionIds": ["nurse"]},
+    {"label": "Pharmacist / Pharmacy Staff", "subtitle": "Pharmacy", "positionIds": ["pharmacist", "pharmacy-technician"]},
+    {"label": "Lab & Imaging Technician", "subtitle": "Diagnostics", "positionIds": ["lab-technician", "x-ray-technician", "radiology-technician", "sonographer", "ecg-cardiac-technician"]},
+    {"label": "Allied Health Professional", "subtitle": "Allied health", "positionIds": ["physiotherapist", "occupational-therapist", "speech-and-language-therapist", "audiologist", "optometrist", "optician", "respiratory-therapist", "dietitian-nutritionist"]},
+    {"label": "Dental Professional", "subtitle": "Dental clinic", "positionIds": ["dentist---dental-surgeon", "dental-hygienist", "dental-assistant"]},
+    {"label": "Care & Clinical Support", "subtitle": "Support care", "positionIds": ["medical-assistant", "patient-care-assistant", "caregiver", "hospital-attendant-ward-assistant", "phlebotomist"]},
+    {"label": "Healthcare Admin / Records", "subtitle": "Administration", "positionIds": ["medical-coder", "medical-transcriptionist", "health-information-medical-records-executive", "hospital-receptionist"]},
+    {"label": "Ambulance Driver", "subtitle": "Transport", "positionIds": ["healthcare--ambulance-driver"]},
+    {"label": "Biomedical Engineer", "subtitle": "Clinical engineering", "positionIds": ["biomedical-engineer"]}
+  ],
+  "events": [
+    {"label": "Event / Wedding Planner", "subtitle": "Planning", "positionIds": ["event-manager", "wedding-planner"]},
+    {"label": "Event / Wedding Coordinator", "subtitle": "Day-of coordination", "positionIds": ["event-coordinator", "wedding-coordinator"]},
+    {"label": "Host / Anchor / Emcee", "subtitle": "Stage presence", "positionIds": ["event-host-anchor", "emcee-presenter"]},
+    {"label": "Photographer / Videographer", "subtitle": "Photo and video", "positionIds": ["photographer", "videographer"]},
+    {"label": "DJ / Sound / Lighting / Stage", "subtitle": "Production crew", "positionIds": ["dj", "sound-technician", "lighting-technician", "stage-technician"]},
+    {"label": "Event Decor / Florist", "subtitle": "Decor", "positionIds": ["event-decorator", "florist-floral-decorator"]},
+    {"label": "Event Catering / Support Staff", "subtitle": "Operations", "positionIds": ["catering-staff", "event-helper"]},
+    {"label": "Bridal / Event Artist", "subtitle": "Artists", "positionIds": ["events--makeup-artist", "events--mehndi-artist"]},
+    {"label": "Event Production Engineer", "subtitle": "Technical production", "positionIds": ["event-production-engineer"]}
+  ],
+  "fitness": [
+    {"label": "Fitness Trainer / Coach", "subtitle": "Training", "positionIds": ["fitness-trainer", "personal-trainer", "gym-trainer", "strength-trainer", "sports-trainer-coach", "fitness-coach"]},
+    {"label": "Group Fitness Instructor", "subtitle": "Group classes", "positionIds": ["yoga-instructor", "zumba-instructor", "aerobics-instructor"]},
+    {"label": "Nutrition / Wellness Coach", "subtitle": "Wellness", "positionIds": ["nutrition-coach", "wellness-coach"]},
+    {"label": "Physique / Bodybuilding Coach", "subtitle": "Advanced coaching", "positionIds": ["physique---bodybuilding-coach"]},
+    {"label": "Gym Manager / Reception", "subtitle": "Gym operations", "positionIds": ["gym-manager", "gym-receptionist"]}
+  ],
+  "beauty": [
+    {"label": "Hair Professional", "subtitle": "Hair salon", "positionIds": ["hair-stylist", "barber", "hairdresser"]},
+    {"label": "Beauty / Skin Therapist", "subtitle": "Beauty services", "positionIds": ["beautician", "beauty-therapist", "skin-therapist"]},
+    {"label": "Nail Technician", "subtitle": "Nails", "positionIds": ["nail-technician", "manicurist", "pedicurist"]},
+    {"label": "Spa / Massage Therapist", "subtitle": "Spa", "positionIds": ["spa-therapist"]},
+    {"label": "Bridal / Event Makeup & Mehndi", "subtitle": "Bridal and events", "positionIds": ["bridal-makeup-artist", "beauty--makeup-artist", "beauty--mehndi-artist"]},
+    {"label": "Lash / Brow Technician", "subtitle": "Lash and brow", "positionIds": ["lash---brow-technician"]},
+    {"label": "Salon Manager / Reception", "subtitle": "Salon front desk", "positionIds": ["salon-manager", "salon-receptionist"]}
+  ]
+}

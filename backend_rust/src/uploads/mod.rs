@@ -13,9 +13,14 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
+const MAX_IMAGE_UPLOAD_BYTES: usize = 5 * 1024 * 1024;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/uploads/image", post(upload_image))
+        .route(
+            "/uploads/image",
+            post(upload_image).layer(DefaultBodyLimit::max(MAX_IMAGE_UPLOAD_BYTES + 65536)),
+        )
         .route("/uploads/resume", post(upload_resume))
         .route("/uploads/{name}", get(public_upload))
         .route(
@@ -261,7 +266,7 @@ async fn upload_image(
                 .map(|e| e.to_ascii_lowercase())
                 .filter(|e| ["jpg", "jpeg", "png", "webp", "pdf"].contains(&e.as_str()))
                 .ok_or_else(|| AppError::BadRequest("JPG, PNG or PDF only".into()))?;
-            if data.len() > 5 * 1024 * 1024 {
+            if data.len() > MAX_IMAGE_UPLOAD_BYTES {
                 return Err(AppError::BadRequest("File must be 5MB or smaller".into()));
             }
             let filename = format!("{}.{}", Uuid::new_v4(), ext);

@@ -373,6 +373,10 @@ class HiringPositionSearch extends ConsumerStatefulWidget {
   final String? selectedLabel;
   final ValueChanged<HiringPositionPick> onPick;
   final int initialVisible;
+  final Widget Function(
+    List<HiringPositionPick> positions,
+    ValueChanged<HiringPositionPick> onPick,
+  )? browseGroups;
   const HiringPositionSearch({
     super.key,
     this.sectorId,
@@ -380,6 +384,7 @@ class HiringPositionSearch extends ConsumerStatefulWidget {
     this.selectedLabel,
     required this.onPick,
     this.initialVisible = 8,
+    this.browseGroups,
   });
 
   @override
@@ -543,6 +548,9 @@ class _HiringPositionSearchState extends ConsumerState<HiringPositionSearch> {
         if (_loading) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
         if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         const SizedBox(height: 8),
+        if (widget.browseGroups case final groups?
+            when _ctrl.text.trim().isEmpty && _sectorPool.isNotEmpty)
+          groups(_sectorPool, _select),
         for (final item in visible)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),

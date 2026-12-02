@@ -383,13 +383,15 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
           (
             SELECT COUNT(*) FROM unnest($17::text[]) AS want
             WHERE btrim(want) <> '' AND (
-              btrim(want) = ANY(string_to_array(COALESCE(p."languageIds", ''), ','))
+              CASE WHEN candidate."jobMatchingDetails" IS NOT NULL THEN
+                (candidate."jobMatchingDetails"->'languageIds') ? btrim(want)
+              ELSE (btrim(want) = ANY(string_to_array(COALESCE(p."languageIds", ''), ','))
               OR btrim(want) = ANY(string_to_array(COALESCE(t."languageIds", ''), ','))
               OR EXISTS (
                 SELECT 1 FROM hiring_languages hl
                 WHERE hl.id = btrim(want) AND hl."isActive"
                   AND POSITION(LOWER(hl.label) IN LOWER(COALESCE(w.languages, ''))) > 0
-              )
+              )) END
             )
           ) AS lang_score,
           CASE COALESCE(
@@ -429,19 +431,24 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
                  ))
         ) ranked ON true
         WHERE p."isActive" = true
+          AND jsonb_typeof(candidate."jobMatchingDetails"->'consentAt') = 'string'
+          AND jsonb_typeof(candidate."jobMatchingDetails"->'integrityAcceptedAt') = 'string'
           AND (NOT p."requiresCareerPlan" OR career.active = true)
           AND COALESCE(p."matchingPaused", false) = false
           AND p."experienceYears" >= $1 AND NOT (p."userId" = ANY($2))
           AND CASE WHEN $20::jsonb->>'internshipPay' = 'UNPAID' THEN
                 p."seekerDetails"->'acceptUnpaidInternships' = 'true'::jsonb
-              ELSE COALESCE(p."expectedSalaryPeriod", 'MONTHLY') = $3
+              ELSE (p."seekerDetails"->>'internshipPay') IS DISTINCT FROM 'UNPAID'
+                AND COALESCE(p."expectedSalaryPeriod", 'MONTHLY') = $3
                 AND p."expectedSalary" <= $4 AND (p."salaryNegotiable" OR p."expectedSalary" >= $5)
               END
           AND ($20::jsonb IS NULL OR (
                 (p."seekerDetails"->>'workSchedule' IS NULL
                   OR p."seekerDetails"->>'workSchedule' = $20::jsonb->>'workSchedule')
-                AND ($20::jsonb->'genders') ? candidate.gender::text
-                AND EXTRACT(YEAR FROM age((now() AT TIME ZONE 'Asia/Kolkata')::date, candidate."dateOfBirth"))
+                AND ($20::jsonb->'genders') ? COALESCE(
+                    NULLIF(candidate.gender::text, ''), candidate."jobMatchingDetails"->>'gender')
+                AND EXTRACT(YEAR FROM age((now() AT TIME ZONE 'Asia/Kolkata')::date,
+                    COALESCE(candidate."dateOfBirth", (candidate."jobMatchingDetails"->>'dateOfBirth')::date)))
                     BETWEEN ($20::jsonb->>'minimumAge')::int AND ($20::jsonb->>'maximumAge')::int
               ))
           AND (NOT p."isPaid" OR p."paidUntil" IS NULL OR p."paidUntil" > NOW())

@@ -2,6 +2,7 @@ import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AdminOpsService, WorkerVerification } from '../../core/services/admin-ops.service';
+import { adminMediaUrl } from '../../core/media/admin-media-url';
 
 /// Worker verification queue: pros register via the Earn Hourly wizard and sit
 /// at PENDING until approved here. Approve also flips the user's verified
@@ -52,11 +53,13 @@ import { AdminOpsService, WorkerVerification } from '../../core/services/admin-o
                 <td>
                   @if (w.certificates.length || w.photoUrl) {
                     <div class="d-flex gap-1 flex-wrap">
-                      @if (w.photoUrl) {
-                        <img class="gx-doc-thumb" [src]="'/api' + w.photoUrl" (click)="preview('/api' + w.photoUrl)" alt="photo">
+                      @if (mediaUrl(w.photoUrl); as url) {
+                        <img class="gx-doc-thumb" [src]="url" (click)="preview(url)" referrerpolicy="no-referrer" alt="photo">
                       }
                       @for (c of w.certificates; track c) {
-                        <img class="gx-doc-thumb" [src]="'/api' + c" (click)="preview('/api' + c)" alt="certificate">
+                        @if (mediaUrl(c); as url) {
+                          <img class="gx-doc-thumb" [src]="url" (click)="preview(url)" referrerpolicy="no-referrer" alt="certificate">
+                        }
                       }
                     </div>
                   } @else {
@@ -101,7 +104,7 @@ import { AdminOpsService, WorkerVerification } from '../../core/services/admin-o
       <div class="modal fade show" style="display:block; background: rgba(15,23,42,.6)" (click)="previewUrl = null">
         <div class="modal-dialog modal-lg modal-dialog-centered">
           <div class="modal-content">
-            <img [src]="previewUrl" style="width:100%; border-radius: 14px" alt="document preview">
+            <img [src]="previewUrl" referrerpolicy="no-referrer" style="width:100%; border-radius: 14px" alt="document preview">
           </div>
         </div>
       </div>
@@ -109,6 +112,7 @@ import { AdminOpsService, WorkerVerification } from '../../core/services/admin-o
   `
 })
 export class VerificationsComponent implements OnInit {
+  readonly mediaUrl = adminMediaUrl;
   private ops = inject(AdminOpsService);
 
   queue: WorkerVerification[] = [];

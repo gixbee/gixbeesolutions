@@ -62,15 +62,67 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MyBusinessesQuery {
+    #[serde(default)]
+    include_pending_actions: bool,
+}
+
+async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(options): Query<MyBusinessesQuery>,
+) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
-        r#"SELECT {BUSINESS_COLS} FROM businesses WHERE "ownerId" = $1 ORDER BY "createdAt" DESC"#
+        r#"SELECT {BUSINESS_COLS},
+           CASE
+             WHEN NOT $2::bool THEN 0
+             WHEN type::text = 'HIRING' THEN (
+               SELECT count(*) FROM hiring_requests hr
+               WHERE hr."businessId" = businesses.id AND hr."employerId" = $1
+                 AND hr.status::text IN ('COLLECTING','DELIVERED')
+                 AND EXISTS (
+                   SELECT 1 FROM hiring_interests hi WHERE hi."requestId" = hr.id
+                     AND hi.response::text = 'INTERESTED' AND hi.decision::text = 'PENDING'
+                 )
+             )
+             WHEN type::text = 'RENTAL' THEN (
+               SELECT count(*) FROM rental_items i
+               JOIN rental_reservations r ON r."itemId" = i.id
+               WHERE i."businessId" = businesses.id
+                 AND r.status IN ('PENDING','PENDING_OWNER_CONFIRMATION')
+                 AND (r."ownerConfirmationDueAt" IS NULL OR r."ownerConfirmationDueAt" > NOW())
+             )
+             WHEN type::text = 'SERVICE' AND "serviceType"::text = 'HALL' THEN (
+               SELECT count(*) FROM hall_enquiries e
+               JOIN event_plans p ON p.id = e."eventPlanId"
+               WHERE e."businessId" = businesses.id AND e.status = 'PENDING_OWNER'
+                 AND p."cancelledAt" IS NULL AND p."startTime" > NOW()
+             )
+             WHEN type::text = 'SERVICE' AND status::text = 'VERIFIED' THEN (
+               SELECT count(*) FROM event_plans p
+               WHERE p."targetBusinessId" = businesses.id AND p."customerId" <> $1
+                 AND p."cancelledAt" IS NULL AND p."startTime" > NOW()
+                 AND NOT EXISTS (
+                   SELECT 1 FROM event_quotes q
+                   WHERE q."planId" = p.id AND q."businessId" = businesses.id
+                 )
+             )
+             ELSE 0
+           END AS "pendingActionCount"
+           FROM businesses WHERE "ownerId" = $1 ORDER BY "createdAt" DESC"#
     ))
     .bind(uid)
+    .bind(options.include_pending_actions)
     .fetch_all(&state.db)
     .await?;
-    let mut items: Vec<Value> = rows.iter().map(business_json).collect();
+    let mut items: Vec<Value> = rows.iter().map(|row| {
+        let mut business = business_json(row);
+        business["pendingActionCount"] = json!(row.get::<i64, _>("pendingActionCount"));
+        business
+    }).collect();
     overlay_offline_days(&state.db, &mut items).await?;
     Ok(Json(items))
 }

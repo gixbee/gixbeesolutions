@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MasterEntriesService, MasterEntry } from '../../core/services/master-entries.service';
 import { CitiesService, City } from '../../core/services/cities.service';
+import { adminMediaUrl } from '../../core/media/admin-media-url';
 
 @Component({
   selector: 'app-master-entries',
@@ -142,10 +143,12 @@ import { CitiesService, City } from '../../core/services/cities.service';
                 @if (currentEntry.type === 'BANNER') {
                   <div class="mb-3">
                     <label class="form-label">Banner Image</label>
-                    <input type="file" class="form-control" (change)="onFileSelected($event)" accept="image/*">
-                    @if (currentEntry.value) {
+                    <input type="file" class="form-control" (change)="onFileSelected($event)"
+                      accept="image/jpeg,image/png,image/webp" [disabled]="uploading">
+                    @if (mediaUrl(currentEntry.value); as url) {
                       <div class="mt-2">
-                        <img [src]="'/api' + currentEntry.value" class="img-thumbnail" style="max-height: 100px">
+                        <img [src]="url" [alt]="currentEntry.label || 'Banner preview'"
+                          referrerpolicy="no-referrer" class="img-thumbnail" style="max-height: 100px">
                       </div>
                     }
                   </div>
@@ -184,7 +187,7 @@ import { CitiesService, City } from '../../core/services/cities.service';
                 </div>
                 <div class="text-end">
                   <button type="button" class="btn btn-secondary me-2" (click)="closeForm()">Cancel</button>
-                  <button type="submit" class="btn btn-primary">Save Entry</button>
+                  <button type="submit" class="btn btn-primary" [disabled]="uploading">Save Entry</button>
                 </div>
               </form>
             </div>
@@ -195,6 +198,7 @@ import { CitiesService, City } from '../../core/services/cities.service';
   `
 })
 export class MasterEntriesComponent implements OnInit {
+  readonly mediaUrl = adminMediaUrl;
   private service = inject(MasterEntriesService);
   private citiesService = inject(CitiesService);
 
@@ -277,6 +281,7 @@ export class MasterEntriesComponent implements OnInit {
   }
 
   saveEntry() {
+    if (this.uploading) return;
     if (this.isEditing && this.currentEntry.id) {
       this.service.update(this.currentEntry.id, this.currentEntry).subscribe(() => {
         this.loadEntries();
@@ -296,21 +301,29 @@ export class MasterEntriesComponent implements OnInit {
     });
   }
 
-  onFileSelected(event: any) {
-    const file: File = event.target.files[0];
-    if (file) {
-      this.uploading = true;
-      this.service.uploadImage(file).subscribe({
-        next: (res) => {
-          this.currentEntry.value = res.url;
-          this.uploading = false;
-        },
-        error: (err) => {
-          console.error('Upload failed', err);
-          this.uploading = false;
+  onFileSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file || this.uploading) return;
+    input.value = '';
+    if (file.size > 5 * 1024 * 1024) {
+      alert('Choose a banner image that is 5 MB or smaller.');
+      return;
+    }
+
+    const entry = this.currentEntry;
+    this.uploading = true;
+    this.service.uploadImage(file).subscribe({
+      next: (res) => {
+        if (this.currentEntry === entry) entry.value = res.url;
+        this.uploading = false;
+      },
+      error: () => {
+        this.uploading = false;
+        if (this.currentEntry === entry) {
           alert('Image upload failed. Please try again.');
         }
-      });
-    }
+      },
+    });
   }
 }

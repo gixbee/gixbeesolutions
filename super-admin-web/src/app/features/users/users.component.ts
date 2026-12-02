@@ -74,7 +74,7 @@ import { UserService, User } from '../../core/services/user.service';
         </div>
         
         <div *ngIf="users.length === 0" class="text-center py-5">
-           <img src="https://cdni.iconscout.com/illustration/premium/thumb/empty-state-2130362-1800926.png" height="120" class="mb-3">
+           <i class="bi bi-people d-block fs-1 text-muted mb-3" aria-hidden="true"></i>
            <p class="text-muted">No users found on the platform.</p>
         </div>
       </div>

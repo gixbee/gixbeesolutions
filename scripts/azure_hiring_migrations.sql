@@ -1,6 +1,8 @@
 -- Hiring catalogue schema (from TypeORM migrations 1755900000000 + 1756000000000)
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS "jobMatchingDetails" jsonb;
+
 CREATE TABLE IF NOT EXISTS hiring_sectors (
   id varchar PRIMARY KEY,
   label varchar NOT NULL,
@@ -59,6 +61,10 @@ CREATE TABLE IF NOT EXISTS hiring_qualifications (
   "sortOrder" int NOT NULL DEFAULT 0,
   "isActive" boolean NOT NULL DEFAULT true
 );
+
+INSERT INTO hiring_qualifications (id, label, rank, "sortOrder")
+VALUES ('below-class-10', 'Below 10th', 0, -1)
+ON CONFLICT (id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS hiring_employment_types (
   code varchar PRIMARY KEY,

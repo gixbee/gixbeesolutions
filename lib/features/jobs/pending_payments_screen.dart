@@ -31,13 +31,44 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
     } catch (e) { if (mounted) setState(() => _error = eventError(e)); }
   }
 
+  String _hiringSummary(Map<dynamic, dynamic> meta) {
+    final terms = meta['hiringTerms'] as Map?;
+    final candidates = meta['candidatePackage'];
+    final min = meta['salaryMin'];
+    final max = meta['salaryMax'] ?? meta['salaryOffered'];
+    final period = switch (meta['salaryPeriod']) {
+      'HOURLY' => '/hour',
+      'DAILY' => '/day',
+      'WEEKLY' => '/week',
+      'MONTHLY' => '/month',
+      'PER_JOB' => '/job',
+      _ => '',
+    };
+    final pay = min != null && num.tryParse('$min') != num.tryParse('$max')
+        ? '${eventMoney(min)}–${eventMoney(max)}'
+        : eventMoney(max);
+    return [
+      [
+        if (meta['vacancies'] != null) "${meta['vacancies']} vacancies",
+        if (meta['location'] != null) meta['location'].toString(),
+      ].join(' · '),
+      if (candidates != null)
+        'Package: Up to $candidates interested candidates',
+      if (terms?['internshipPay'] == 'UNPAID')
+        'Unpaid internship'
+      else if (max != null)
+        '${terms?['internshipPay'] == 'PAID' ? 'Stipend' : 'Pay'}: $pay$period',
+      'Hiring Coins reserved: ${num.tryParse('${meta['creditApplied']}')?.toInt() ?? 0}',
+    ].where((line) => line.isNotEmpty).join('\n');
+  }
+
   Future<void> _resume(Map<String, dynamic> order) async {
     if (_busy) return;
     final meta = order['meta'] as Map? ?? {};
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
       title: const Text('Resume saved payment?'), content: SingleChildScrollView(child: Text(
         '${meta['jobType'] ?? meta['planName'] ?? ''}\nPay ${eventMoney((num.tryParse('${order['amount']}') ?? 0) / 100)}\n\n'
-        '${order['purpose'] == 'HIRING_MATCH_FEE' ? '${meta['vacancies']} vacancies · ${meta['location'] ?? ''}\nMonthly salary: ${eventMoney(meta['salaryMax'])}\nHiring Coins reserved: ${num.tryParse('${meta['creditApplied']}')?.toInt() ?? 0}' : order['purpose'] == 'PLATFORM_PLAN' ? '${meta['days']} days of plan access' : 'Career profile: ${meta['durationDays'] ?? 30} days of matching access'}\n\n'
+        '${order['purpose'] == 'HIRING_MATCH_FEE' ? _hiringSummary(meta) : order['purpose'] == 'PLATFORM_PLAN' ? '${meta['days']} days of plan access' : 'Career profile: ${meta['durationDays'] ?? 30} days of matching access'}\n\n'
         'This uses the saved order and its original details. If you have already paid, check confirmation first.')),
       actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Go back')),
         TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Resume'))],

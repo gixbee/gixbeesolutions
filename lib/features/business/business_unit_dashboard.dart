@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/business_repository.dart';
 import '../../repositories/events_repository.dart';
+import '../../repositories/hall_repository.dart';
+import '../notifications/notifications_screen.dart';
+import '../profile/profile_subscreens.dart';
+import '../hall_owner/hall_calendar_screen.dart';
+import '../hall_owner/hall_manage_screen.dart';
 import '../../shared/models/business.dart';
-import '../../shared/widgets/glass_container.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_calendar.dart';
 import '../../shared/widgets/gx_empty.dart';
-import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -38,162 +41,249 @@ import '../hall_owner/hall_enquiries_inbox_screen.dart';
 /// and after add-operator / mark-offline mutations invalidate it.
 final myBusinessesProvider =
     FutureProvider.autoDispose<List<Business>>((ref) async {
-  return ref.watch(businessRepositoryProvider).getMyBusinesses();
+  return ref.watch(businessRepositoryProvider).getBusinessDashboard();
 });
+
+const _primaryGreen = Color(0xFF08713B);
+
+Color _businessInk(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF91E6AE)
+        : const Color(0xFF075D32);
 
 class BusinessUnitDashboard extends ConsumerWidget {
   const BusinessUnitDashboard({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final businessesAsync = ref.watch(myBusinessesProvider);
-    final showAddFab = businessesAsync.maybeWhen(
-      data: (list) => list.isNotEmpty,
-      orElse: () => false,
-    );
-
+    final businesses = ref.watch(myBusinessesProvider);
+    final unread = ref.watch(hasUnreadNotificationsProvider).value == true;
+    final green = _businessInk(context);
+    Future<void> open(Widget page) =>
+        Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
     return Scaffold(
+      backgroundColor: context.gx.bg,
       appBar: AppBar(
-        title: const Text('List My Business'),
-        centerTitle: true,
+        backgroundColor: context.gx.card,
+        surfaceTintColor: Colors.transparent,
+        titleSpacing: 0,
+        title:
+            const Text('Gixbee', style: TextStyle(fontWeight: FontWeight.w900)),
         actions: [
+          IconButton(
+            tooltip: unread ? 'Unread notifications' : 'Notifications',
+            icon: Badge(
+                isLabelVisible: unread,
+                child: const Icon(Icons.notifications_none)),
+            onPressed: () => open(const NotificationsScreen()),
+          ),
           IconButton(
             tooltip: 'Operator access',
             icon: const Icon(Icons.badge_outlined),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const OperatorAccessScreen()),
-            ),
+            onPressed: () => open(const OperatorAccessScreen()),
+          ),
+          IconButton(
+            tooltip: 'Help and support',
+            icon: const Icon(Icons.help_outline),
+            onPressed: () => open(const HelpSupportScreen()),
           ),
         ],
       ),
-      body: businessesAsync.when(
-        loading: () => ListView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-          itemCount: 4,
-          itemBuilder: (_, __) => const Padding(
-            padding: EdgeInsets.only(bottom: 16),
-            child: GxSkeleton(width: double.infinity, height: 132, radius: 20),
-          ),
-        ),
-        error: (e, _) => RefreshIndicator(
-          onRefresh: () => ref.refresh(myBusinessesProvider.future),
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            children: [
-              SizedBox(height: MediaQuery.of(context).size.height * 0.16),
-              const GxEmptyState(
-                icon: Icons.storefront_outlined,
-                title: 'Couldn\'t load your businesses',
-                message: 'Pull down to refresh, or try again in a moment.',
-                accent: GixbeeTheme.accentBlue,
-              ),
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color.alphaBlend(green.withValues(alpha: 0.13), context.gx.bg),
+              context.gx.bg,
             ],
           ),
         ),
-        data: (businesses) {
-          if (businesses.isEmpty) {
-            return RefreshIndicator(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: RefreshIndicator(
               onRefresh: () => ref.refresh(myBusinessesProvider.future),
-              child: ListView(
+              child: CustomScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                children: [
-                  SizedBox(
-                      height: MediaQuery.of(context).size.height * 0.16),
-                  GxEmptyState(
-                    icon: Icons.storefront_outlined,
-                    title: 'No businesses yet',
-                    message:
-                        'List your shop, hall, or hiring unit to manage it here.',
-                    accent: GixbeeTheme.accentBlue,
-                    actionLabel: 'Add a business',
-                    onAction: () async {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const ListBusinessTypeScreen(),
+                slivers: [
+                  const SliverToBoxAdapter(child: _BusinessHero()),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                    sliver: businesses.when(
+                      loading: () => SliverList.builder(
+                        itemCount: 3,
+                        itemBuilder: (_, __) => const Padding(
+                          padding: EdgeInsets.only(bottom: 12),
+                          child: GxSkeleton(
+                              width: double.infinity, height: 146, radius: 22),
                         ),
-                      );
-                      ref.invalidate(myBusinessesProvider);
-                    },
+                      ),
+                      error: (_, __) => const SliverToBoxAdapter(
+                        child: GxEmptyState(
+                          icon: Icons.storefront_outlined,
+                          title: 'Couldn’t load your businesses',
+                          message: 'Pull down to refresh.',
+                        ),
+                      ),
+                      data: (items) => items.isEmpty
+                          ? const SliverToBoxAdapter(
+                              child: GxEmptyState(
+                                icon: Icons.storefront_outlined,
+                                title: 'No businesses yet',
+                                message: 'Add a business to manage it here.',
+                              ),
+                            )
+                          : SliverList.builder(
+                              itemCount: items.length,
+                              itemBuilder: (_, index) => _BusinessCard(
+                                key: ValueKey(items[index].id),
+                                business: items[index],
+                              ),
+                            ),
+                    ),
                   ),
                 ],
               ),
-            );
-          }
-          return RefreshIndicator(
-            onRefresh: () => ref.refresh(myBusinessesProvider.future),
-            child: ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-              itemCount: businesses.length,
-              itemBuilder: (context, index) =>
-                  _BusinessCard(business: businesses[index]),
             ),
-          );
-        },
+          ),
+        ),
       ),
-      floatingActionButton: showAddFab
-          ? FloatingActionButton.extended(
-              backgroundColor: GixbeeTheme.accentBlue,
-              foregroundColor: context.gx.onAccent,
-              onPressed: () async {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const ListBusinessTypeScreen(),
+      bottomNavigationBar: businesses.hasValue
+          ? SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+                child: Center(
+                  heightFactor: 1,
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      await open(const ListBusinessTypeScreen());
+                      if (context.mounted) ref.invalidate(myBusinessesProvider);
+                    },
+                    icon: const Icon(Icons.add_rounded, size: 24),
+                    label: const Text('Add Business'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _primaryGreen,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(220, 52),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 30, vertical: 12),
+                      textStyle: const TextStyle(
+                          fontSize: 17, fontWeight: FontWeight.w800),
+                    ),
                   ),
-                );
-                ref.invalidate(myBusinessesProvider);
-              },
-              icon: const Icon(Icons.add),
-              label: const Text('Add Business'),
+                ),
+              ),
             )
           : null,
     );
   }
 }
 
-/// A single business unit card — header (icon, name, status chip) + the
-/// type-specific action row.
-/// Hiring → Hire Employee / Requests / board; Service → Calendar / Operators;
-/// Rental → owner items & reservation requests.
-class _BusinessCard extends ConsumerWidget {
-  final Business business;
-  const _BusinessCard({required this.business});
+class _BusinessHero extends StatelessWidget {
+  const _BusinessHero();
 
-  bool get _isHiring => business.type == 'HIRING';
-  bool get _isRental => business.type == 'RENTAL';
-  bool get _isShop => business.type == 'SHOP';
-
-  String get _typeLabel {
-    if (_isHiring) return 'Hiring Unit';
-    if (_isRental) return 'Rental Unit';
-    if (_isShop) return 'Shop · ${business.shopCategory ?? 'Store'}';
-    final st = business.serviceType;
-    if (st != null && st.isNotEmpty) {
-      return 'Service · ${st[0]}${st.substring(1).toLowerCase()}';
-    }
-    return 'Service Unit';
+  @override
+  Widget build(BuildContext context) {
+    final green = _businessInk(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(19, 15, 17, 17),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'List My Business',
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      color: green, fontWeight: FontWeight.w900, height: 1.1),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                    'Manage your businesses, hiring, and bookings in one place.'),
+              ],
+            ),
+          ),
+          if (MediaQuery.sizeOf(context).width >= 330 &&
+              MediaQuery.textScalerOf(context).scale(16) <= 24)
+            ExcludeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: Image.asset(
+                  'assets/images/business_storefront.webp',
+                  width: 105,
+                  height: 94,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) =>
+                      Icon(Icons.storefront_rounded, size: 48, color: green),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
+}
 
-  IconData get _typeIcon {
-    if (_isHiring) return Icons.work_outline;
-    if (_isRental) return Icons.car_rental_rounded;
-    if (_isShop) return Icons.storefront_rounded;
-    return Icons.handyman_outlined;
+typedef _Action = ({IconData icon, String label, VoidCallback run, int count});
+
+class _BusinessCard extends ConsumerWidget {
+  const _BusinessCard({super.key, required this.business});
+
+  final Business business;
+  bool get _verified => business.status == 'VERIFIED';
+  bool get _isHiring => business.type == 'HIRING';
+  bool _offers(String service) =>
+      business.serviceType == service ||
+      business.eventServices.contains(service);
+
+  (IconData, String) get _identity =>
+      switch ((business.type, business.serviceType)) {
+        ('HIRING', _) => (Icons.handshake_outlined, 'For Hire'),
+        ('RENTAL', _) => (Icons.inventory_2_outlined, 'Rental Business'),
+        ('SHOP', _) => (
+            Icons.storefront_outlined,
+            business.shopCategory ?? 'Shop'
+          ),
+        (_, 'HALL') => (Icons.account_balance_outlined, 'Marriage Hall'),
+        (_, 'CATERING') => (Icons.restaurant_outlined, 'Catering Service'),
+        (_, 'PHOTOGRAPHY') => (Icons.camera_alt_outlined, 'Photography Studio'),
+        (_, 'DECORATION') => (Icons.celebration_outlined, 'Decoration Service'),
+        _ => (Icons.event_available_outlined, 'Event Service'),
+      };
+
+  _Action _action(IconData icon, String label, VoidCallback run,
+          {int count = 0}) =>
+      (icon: icon, label: label, run: run, count: count);
+
+  Future<void> _open(BuildContext context, WidgetRef ref, Widget page) async {
+    await Navigator.push<void>(
+        context, MaterialPageRoute(builder: (_) => page));
+    if (context.mounted) ref.invalidate(myBusinessesProvider);
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: GlassContainer(
-        borderRadius: BorderRadius.circular(20),
-        padding: const EdgeInsets.all(18),
+    final (actions, menu) = _actions(context, ref);
+    final (icon, subtitle) = _identity;
+    final green = _businessInk(context);
+    final address = business.address?.trim() ?? '';
+    final note = hiringReviewNote(business.hiringProfile);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      color: context.gx.card,
+      surfaceTintColor: Colors.transparent,
+      elevation: 2,
+      shadowColor: green.withValues(alpha: 0.22),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: green.withValues(alpha: 0.12)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -201,456 +291,346 @@ class _BusinessCard extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 48,
-                  height: 48,
-                  alignment: Alignment.center,
+                  width: 54,
+                  height: 54,
                   decoration: BoxDecoration(
-                    color: GixbeeTheme.accentBlue.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: GixbeeTheme.accentBlue.withValues(alpha: 0.3),
-                    ),
+                    color: green.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(15),
                   ),
-                  child: Icon(
-                    _typeIcon,
-                    color: GixbeeTheme.accentBlue,
-                    size: 24,
-                  ),
+                  child: Icon(icon, size: 28, color: green),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 11),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        business.name,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _typeLabel,
-                        style: TextStyle(
-                          color: colorScheme.onSurfaceVariant,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      Text(business.name,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(
+                                  fontWeight: FontWeight.w900, height: 1.16)),
+                      const SizedBox(height: 3),
+                      Text(subtitle,
+                          style: TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant)),
+                      const SizedBox(height: 7),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 5,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _StatusChip(
+                              status: _isHiring && business.status == 'PENDING'
+                                  ? 'UNDER_REVIEW'
+                                  : business.status),
+                          if (address.isNotEmpty)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.location_on_outlined,
+                                    size: 15),
+                                const SizedBox(width: 3),
+                                Flexible(
+                                    child: Text(address,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall)),
+                              ],
+                            ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                  _StatusChip(
-                    status: !_isHiring
-                        ? business.status
-                        : switch (business.status) {
-                            'PENDING' => 'UNDER_REVIEW',
-                            'NEEDS_CHANGES' => 'NEEDS_CHANGES',
-                            _ => business.status,
-                          },
+                if (menu.isNotEmpty)
+                  PopupMenuButton<int>(
+                    tooltip: 'More actions for ${business.name}',
+                    icon: const Icon(Icons.more_vert),
+                    onSelected: (index) => menu[index].run(),
+                    itemBuilder: (_) => [
+                      for (var i = 0; i < menu.length; i++)
+                        PopupMenuItem(value: i, child: Text(menu[i].label)),
+                    ],
                   ),
               ],
             ),
-            const SizedBox(height: 18),
-            if (business.status == 'VERIFIED') ...[
-              _BizAction(
-                icon: Icons.workspace_premium_outlined,
-                label: 'Plans & billing',
-                primary: false,
-                onTap: () => Navigator.push(context, MaterialPageRoute<void>(
-                  builder: (_) => PlatformPlansScreen(family: business.type),
-                )),
-              ),
+            if (_isHiring && business.status == 'NEEDS_CHANGES') ...[
               const SizedBox(height: 10),
+              Text(note.isEmpty
+                  ? 'Business registration document needs review.'
+                  : note),
             ],
-            if (business.type == 'SERVICE')
-              for (final service in const ['PHOTOGRAPHY', 'CATERING', 'DECORATION'])
-                if (business.serviceType == service || business.eventServices.contains(service)) ...[
-                  _BizAction(
-                    icon: Icons.list_alt_outlined,
-                    label: switch (service) {
-                      'CATERING' => 'Menu & packages',
-                      'DECORATION' => 'Decoration catalogue',
-                      _ => 'Photography catalogue',
-                    },
-                    primary: false,
-                    onTap: () => Navigator.push(context, MaterialPageRoute<void>(
-                      builder: (_) => EventServiceCatalogueScreen(business: business, service: service),
-                    )),
+            const SizedBox(height: 12),
+            LayoutBuilder(builder: (context, constraints) {
+              final stacked = constraints.maxWidth < 260 ||
+                  MediaQuery.textScalerOf(context).scale(13) > 17;
+              final buttons = [
+                for (var i = 0; i < actions.length; i++)
+                  _BusinessActionButton(
+                    action: actions[i],
+                    primary: i == actions.length - 1,
+                    compact: !stacked && constraints.maxWidth < 440,
                   ),
-                  if (service == 'CATERING' || service == 'PHOTOGRAPHY') ...[
-                    const SizedBox(height: 10),
-                    _BizAction(
-                      icon: Icons.map_outlined,
-                      label: service == 'CATERING'
-                          ? 'Catering service areas'
-                          : 'Photography service areas',
-                      primary: false,
-                      onTap: () => Navigator.push(context, MaterialPageRoute<void>(
-                        builder: (_) => ServiceAreasFlowScreen(
-                          business: business,
-                          service: service,
-                        ),
-                      )),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                ],
-            if (_isShop)
-              _BizAction(
-                icon: Icons.local_offer_outlined,
-                label: 'Offers and enquiries',
-                primary: true,
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ShopOffersScreen(business: business),
-                  ),
-                ),
-              ),
-            if (_isShop) ...[
-              const SizedBox(height: 10),
-              _BizAction(
-                icon: Icons.group_outlined,
-                label: 'Operators',
-                primary: false,
-                onTap: () => _manageOperators(context, ref, business),
-              ),
-            ],
-            if (_isHiring) ...[
-              if (business.status == 'NEEDS_CHANGES') ...[
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                        color: const Color(0xFFF59E0B).withValues(alpha: 0.35)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Verification Needs Changes',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        () {
-                          final note =
-                              hiringReviewNote(business.hiringProfile);
-                          return note.isEmpty
-                              ? 'Business registration document is unclear.'
-                              : note;
-                        }(),
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          height: 1.35,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              Row(
-                children: [
-                  Expanded(
-                    child: _BizAction(
-                      icon: Icons.bolt_outlined,
-                      label: business.status == 'VERIFIED'
-                          ? 'Hire Employee'
-                          : business.status == 'NEEDS_CHANGES'
-                              ? 'Update & Resubmit'
-                              : 'View application',
-                      primary: true,
-                      onTap: () {
-                        if (business.status == 'VERIFIED') {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  HireEmployeeScreen(businessId: business.id),
-                            ),
-                          );
-                          return;
-                        }
-                        if (business.status == 'NEEDS_CHANGES') {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  HiringBusinessVerificationScreen(
-                                draft: HiringListingDraft.fromBusiness(
-                                    business),
-                              ),
-                            ),
-                          );
-                          return;
-                        }
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => HiringApplicationStatusScreen(
-                                business: business),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _BizAction(
-                      icon: Icons.inbox_outlined,
-                      label: 'Requests',
-                      primary: false,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              HiringRequestsScreen(businessId: business.id),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: _BizAction(
-                      icon: Icons.add,
-                      label: 'Post on board',
-                      primary: false,
-                      onTap: () {
-                        if (business.status != 'VERIFIED') {
-                          showGxSnack(
-                            context,
-                            'Admin must verify your hiring business before you can post jobs.',
-                            type: GxSnackType.error,
-                          );
-                          return;
-                        }
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => PostJobScreen(businessId: business.id),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _BizAction(
-                      icon: Icons.people_outline,
-                      label: 'Board apps',
-                      primary: false,
-                      onTap: () => _openClassicCandidates(context, ref, business.id),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              _BizAction(
-                icon: Icons.recommend_outlined,
-                label: 'Recommended',
-                primary: false,
-                onTap: () {
-                  if (business.status != 'VERIFIED') {
-                    showGxSnack(
-                      context,
-                      'Admin must verify your hiring business before candidates are recommended.',
-                      type: GxSnackType.error,
-                    );
-                    return;
-                  }
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => RecommendedCandidatesScreen(
-                          businessId: business.id),
-                    ),
-                  );
-                },
-              ),
-            ] else if (_isRental) ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: _BizAction(
-                      icon: Icons.inventory_2_outlined,
-                      label: 'My rentals',
-                      primary: true,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => OwnerRentalsScreen(businessId: business.id),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _BizAction(
-                      icon: Icons.person_add_alt,
-                      label: 'Operators',
-                      primary: false,
-                      onTap: () => _manageOperators(context, ref, business),
-                    ),
-                  ),
-                ],
-              ),
-            ] else if (business.serviceType == 'HALL') ...[
-              _BizAction(
-                icon: Icons.meeting_room_outlined,
-                label: 'Manage halls',
-                primary: true,
-                onTap: () => openHallOwnerFlow(context, ref, business),
-              ),
-              const SizedBox(height: 10),
-              _BizAction(
-                icon: Icons.inbox_outlined,
-                label: 'Hall enquiries',
-                primary: false,
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          HallEnquiriesInboxScreen(business: business),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 10),
-              _BizAction(
-                icon: Icons.celebration_outlined,
-                label: 'Event quotes',
-                primary: false,
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => EventPlansScreen(business: business),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 10),
-              _BizAction(
-                icon: Icons.tune,
-                label: 'Services & contact',
-                primary: false,
-                onTap: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          EventBusinessSettingsScreen(business: business),
-                    ),
-                  );
-                  ref.invalidate(myBusinessesProvider);
-                },
-              ),
-            ] else ...[
-              _BizAction(icon: Icons.celebration_outlined, label: 'Event enquiries & bookings', primary: false,
-                onTap: () {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => EventPlansScreen(business: business)));
-                }),
-              const SizedBox(height: 10),
-              _BizAction(icon: Icons.event_note_outlined, label: 'Booking register', primary: false,
-                onTap: () => Navigator.push(context, MaterialPageRoute<void>(
-                  builder: (_) => EventPlansScreen(business: business, bookingsOnly: true),
-                ))),
-              const SizedBox(height: 10),
-              _BizAction(icon: Icons.tune, label: 'Services & contact', primary: false,
-                onTap: () async {
-                  await Navigator.push(context, MaterialPageRoute(builder: (_) => EventBusinessSettingsScreen(business: business)));
-                  ref.invalidate(myBusinessesProvider);
-                }),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: _BizAction(
-                      icon: Icons.calendar_month,
-                      label: 'Calendar',
-                      primary: true,
-                      onTap: () async {
-                         final services = <String>[
-                           if (business.serviceType == 'PHOTOGRAPHY' ||
-                               business.eventServices.contains('PHOTOGRAPHY'))
-                             'PHOTOGRAPHY',
-                           if (business.serviceType == 'CATERING' ||
-                               business.eventServices.contains('CATERING'))
-                             'CATERING',
-                         ];
-                         if (services.isEmpty) {
-                           await _manageOfflineDays(context, ref, business);
-                           return;
-                         }
-                         var chosen = services.first;
-                         if (services.length > 1) {
-                           final picked = await showGxSheet<String>(
-                             context,
-                             title: 'Calendar',
-                             child: Column(
-                               mainAxisSize: MainAxisSize.min,
-                               children: [
-                                 for (final service in services)
-                                   ListTile(
-                                     title: Text(service == 'CATERING'
-                                         ? 'Catering calendar'
-                                         : 'Photography calendar'),
-                                     onTap: () => Navigator.pop(context, service),
-                                   ),
-                               ],
-                             ),
-                           );
-                           if (picked == null || !context.mounted) return;
-                           chosen = picked;
-                         }
-                         if (!context.mounted) return;
-                         await Navigator.push(context, MaterialPageRoute<void>(
-                           builder: (_) => chosen == 'CATERING'
-                               ? CateringOwnerCalendarScreen(business: business)
-                               : PhotographyOwnerCalendarScreen(business: business),
-                         ));
-                         ref.invalidate(myBusinessesProvider);
-                       },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _BizAction(
-                      icon: Icons.person_add_alt,
-                      label: 'Operators',
-                      primary: false,
-                      onTap: () => _manageOperators(context, ref, business),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+              ];
+              return stacked
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 6,
+                      children: buttons)
+                  : Row(spacing: 6, children: [
+                      for (final button in buttons) Expanded(child: button)
+                    ]);
+            }),
           ],
         ),
       ),
     );
   }
 
+  (List<_Action>, List<_Action>) _actions(BuildContext context, WidgetRef ref) {
+    void open(Widget page) => _open(context, ref, page);
+    final operators = _action(Icons.group_outlined, 'Operators',
+        () => open(BusinessOperatorsScreen(business: business)));
+    final menu = <_Action>[
+      if (_verified)
+        _action(Icons.workspace_premium_outlined, 'Plans & billing',
+            () => open(PlatformPlansScreen(family: business.type))),
+    ];
+    final manage = _action(
+        Icons.settings_outlined, 'Manage', () => _showMenu(context, menu));
+    final pending = business.pendingActionCount;
+
+    switch (business.type) {
+      case 'HIRING':
+        final status = _action(
+            Icons.assignment_outlined,
+            'Hire Employee Status',
+            () => open(HiringRequestsScreen(businessId: business.id)),
+            count: pending);
+        menu.addAll([
+          if (_verified)
+            _action(Icons.post_add_outlined, 'Post on board',
+                () => open(PostJobScreen(businessId: business.id))),
+          _action(Icons.people_outline, 'Board applications',
+              () => _openClassicCandidates(context, ref, business.id)),
+          if (_verified)
+            _action(
+                Icons.recommend_outlined,
+                'Recommended candidates',
+                () =>
+                    open(RecommendedCandidatesScreen(businessId: business.id))),
+        ]);
+        return (
+          [
+            if (_verified) ...[
+              _action(Icons.bolt_outlined, 'Hire Employee',
+                  () => open(HireEmployeeScreen(businessId: business.id))),
+              status,
+              operators,
+            ] else ...[
+              status,
+              if (business.status == 'NEEDS_CHANGES')
+                _action(
+                    Icons.edit_outlined,
+                    'Update & Resubmit',
+                    () => open(
+                          HiringBusinessVerificationScreen(
+                              draft: HiringListingDraft.fromBusiness(business)),
+                        ))
+              else
+                _action(
+                    Icons.fact_check_outlined,
+                    'View application',
+                    () => open(
+                        HiringApplicationStatusScreen(business: business))),
+            ],
+          ],
+          menu
+        );
+      case 'RENTAL':
+        menu.add(operators);
+        return (
+          [
+            _action(Icons.grid_view_outlined, 'Items',
+                () => open(OwnerRentalsScreen(businessId: business.id))),
+            _action(
+                Icons.inbox_outlined,
+                'Requests',
+                () => open(OwnerRentalsScreen(
+                    businessId: business.id, showRequests: true)),
+                count: pending),
+            manage,
+          ],
+          menu
+        );
+      case 'SHOP':
+        return (
+          [
+            operators,
+            _action(Icons.local_offer_outlined, 'Offers & enquiries',
+                () => open(ShopOffersScreen(business: business)))
+          ],
+          menu
+        );
+    }
+
+    menu.add(_action(Icons.tune, 'Services & contact',
+        () => open(EventBusinessSettingsScreen(business: business))));
+    if (business.serviceType == 'HALL') {
+      menu.add(_action(Icons.celebration_outlined, 'Event quotes',
+          () => open(EventPlansScreen(business: business))));
+      return (
+        [
+          _action(Icons.calendar_month_outlined, 'Calendar',
+              () => _openHallCalendar(context, ref)),
+          _action(Icons.inbox_outlined, 'Requests',
+              () => open(HallEnquiriesInboxScreen(business: business)),
+              count: pending),
+          _action(Icons.settings_outlined, 'Manage',
+              () => openHallOwnerFlow(context, ref, business)),
+        ],
+        menu
+      );
+    }
+    menu.addAll([
+      operators,
+      _action(Icons.event_note_outlined, 'Booking register',
+          () => open(EventPlansScreen(business: business, bookingsOnly: true))),
+      for (final service in const ['CATERING', 'PHOTOGRAPHY', 'DECORATION'])
+        if (_offers(service)) ...[
+          _action(
+              Icons.list_alt_outlined,
+              switch (service) {
+                'CATERING' => 'Menu & packages',
+                'DECORATION' => 'Decoration catalogue',
+                _ => 'Photography catalogue',
+              },
+              () => open(EventServiceCatalogueScreen(
+                  business: business, service: service))),
+          if (service != 'DECORATION')
+            _action(
+                Icons.map_outlined,
+                service == 'CATERING'
+                    ? 'Catering service areas'
+                    : 'Photography service areas',
+                () => open(ServiceAreasFlowScreen(
+                    business: business, service: service))),
+        ],
+    ]);
+    return (
+      [
+        _action(Icons.calendar_month_outlined, 'Calendar',
+            () => _openServiceCalendar(context, ref)),
+        _action(Icons.inbox_outlined, 'Requests',
+            () => open(EventPlansScreen(business: business)),
+            count: pending),
+        manage,
+      ],
+      menu
+    );
+  }
+
+  Future<void> _showMenu(BuildContext context, List<_Action> actions) async {
+    final selected = await showGxSheet<_Action>(
+      context,
+      title: 'Manage ${business.name}',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final action in actions)
+            ListTile(
+                leading: Icon(action.icon),
+                title: Text(action.label),
+                onTap: () => Navigator.pop(context, action)),
+        ],
+      ),
+    );
+    if (context.mounted) selected?.run();
+  }
+
+  Future<void> _openHallCalendar(BuildContext context, WidgetRef ref) async {
+    try {
+      final halls =
+          await ref.read(hallRepositoryProvider).listHalls(business.id);
+      if (!context.mounted) return;
+      if (halls.isEmpty) {
+        await openHallOwnerFlow(context, ref, business);
+        return;
+      }
+      final hall = halls.length == 1
+          ? halls.single
+          : await showGxSheet<Map<String, dynamic>>(
+              context,
+              title: 'Choose a hall',
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (final hall in halls)
+                  ListTile(
+                      title: Text(hall['name']?.toString() ?? 'Hall'),
+                      onTap: () => Navigator.pop(context, hall)),
+              ]),
+            );
+      if (!context.mounted || hall == null) return;
+      final id = hall['id'];
+      if (id is! String || id.isEmpty) return;
+      if (hall['packageSaved'] != true) {
+        await _open(
+            context, ref, HallManageScreen(business: business, hallId: id));
+        return;
+      }
+      await _open(
+          context, ref, HallCalendarScreen(business: business, hallId: id));
+    } catch (_) {
+      if (context.mounted) {
+        showGxSnack(context, 'Could not open the hall calendar.',
+            type: GxSnackType.error);
+      }
+    }
+  }
+
+  Future<void> _openServiceCalendar(BuildContext context, WidgetRef ref) async {
+    final services = [
+      if (_offers('CATERING')) 'CATERING',
+      if (_offers('PHOTOGRAPHY')) 'PHOTOGRAPHY',
+    ];
+    if (services.isEmpty) {
+      await _manageOfflineDays(context, ref, business);
+      return;
+    }
+    final service = services.length == 1
+        ? services.single
+        : await showGxSheet<String>(
+            context,
+            title: 'Choose a calendar',
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final entry in services)
+                ListTile(
+                    title: Text(entry == 'CATERING'
+                        ? 'Catering calendar'
+                        : 'Photography calendar'),
+                    onTap: () => Navigator.pop(context, entry)),
+            ]),
+          );
+    if (!context.mounted || service == null) return;
+    await _open(
+        context,
+        ref,
+        service == 'CATERING'
+            ? CateringOwnerCalendarScreen(business: business)
+            : PhotographyOwnerCalendarScreen(business: business));
+  }
+
   /// Classic job-board applications — pick a real job id (never `all`).
   Future<void> _openClassicCandidates(
       BuildContext context, WidgetRef ref, String businessId) async {
     try {
-      final jobs =
-          await ref.read(matchingRepositoryProvider).listMyJobPosts(businessId: businessId);
+      final jobs = await ref
+          .read(matchingRepositoryProvider)
+          .listMyJobPosts(businessId: businessId);
       if (!context.mounted) return;
       if (jobs.isEmpty) {
         showGxSnack(
@@ -682,7 +662,8 @@ class _BusinessCard extends ConsumerWidget {
             for (final j in jobs)
               ListTile(
                 title: Text('${j['title'] ?? 'Job'}'),
-                subtitle: Text('${j['jobType'] ?? ''} · ${j['location'] ?? ''}'),
+                subtitle:
+                    Text('${j['jobType'] ?? ''} · ${j['location'] ?? ''}'),
                 onTap: () => Navigator.pop(context, j),
               ),
           ],
@@ -700,8 +681,7 @@ class _BusinessCard extends ConsumerWidget {
       );
     } catch (e) {
       if (!context.mounted) return;
-      showGxSnack(context, 'Could not load posts: $e',
-          type: GxSnackType.error);
+      showGxSnack(context, 'Could not load posts: $e', type: GxSnackType.error);
     }
   }
 
@@ -819,15 +799,6 @@ class _BusinessCard extends ConsumerWidget {
       }
     }
   }
-
-  Future<void> _manageOperators(
-      BuildContext context, WidgetRef ref, Business biz) async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(builder: (_) => BusinessOperatorsScreen(business: biz)),
-    );
-    if (context.mounted) ref.invalidate(myBusinessesProvider);
-  }
 }
 
 /// Status pill reflecting the real verification state.
@@ -838,7 +809,7 @@ class _StatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (color, icon, label) = switch (status) {
-      'VERIFIED' => (Colors.green, Icons.verified, 'VERIFIED'),
+      'VERIFIED' => (_businessInk(context), Icons.check_circle, 'Verified'),
       'REJECTED' => (Colors.redAccent, Icons.cancel_outlined, 'REJECTED'),
       'UNDER_REVIEW' => (
           const Color(0xFFFBBF24),
@@ -879,60 +850,68 @@ class _StatusChip extends StatelessWidget {
   }
 }
 
-/// v106 business-unit action button — a violet-free, blue accented pill.
-/// `primary` = filled blue gradient; otherwise a soft outlined blue tile.
-class _BizAction extends StatelessWidget {
-  final IconData icon;
-  final String label;
+class _BusinessActionButton extends StatelessWidget {
+  const _BusinessActionButton(
+      {required this.action, required this.primary, required this.compact});
+  final _Action action;
   final bool primary;
-  final VoidCallback onTap;
-
-  const _BizAction({
-    required this.icon,
-    required this.label,
-    required this.primary,
-    required this.onTap,
-  });
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    return GxPressable(
-      onTap: onTap,
-      child: Container(
-        height: 46,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          gradient: primary
-              ? const LinearGradient(
-                  colors: [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
-                )
-              : null,
-          color: primary ? null : GixbeeTheme.accentBlue.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(14),
-          border: primary
-              ? null
-              : Border.all(color: GixbeeTheme.accentBlue.withValues(alpha: 0.5)),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 18,
-              color: primary ? context.gx.onAccent : GixbeeTheme.accentBlue,
+    final green = _businessInk(context);
+    final icon = Icon(action.icon, size: 17);
+    final label = Text(action.label, textAlign: TextAlign.center);
+    final content = compact
+        ? Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 3,
+            children: [icon, label])
+        : Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 6,
+            children: [
+                icon,
+                Flexible(child: label),
+              ]);
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(13));
+    final padding =
+        EdgeInsets.symmetric(horizontal: compact ? 4 : 8, vertical: 6);
+    const textStyle =
+        TextStyle(fontSize: 12, fontWeight: FontWeight.w800, height: 1.15);
+    final size = Size(0, compact ? 64 : 48);
+    final button = primary
+        ? FilledButton(
+            onPressed: action.run,
+            style: FilledButton.styleFrom(
+              backgroundColor: _primaryGreen,
+              foregroundColor: Colors.white,
+              minimumSize: size,
+              padding: padding,
+              shape: shape,
+              textStyle: textStyle,
             ),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(
-                color: primary ? context.gx.onAccent : GixbeeTheme.accentBlue,
-                fontWeight: FontWeight.w700,
-                fontSize: 14,
-              ),
+            child: content,
+          )
+        : OutlinedButton(
+            onPressed: action.run,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: green,
+              side: BorderSide(color: green.withValues(alpha: 0.35)),
+              minimumSize: size,
+              padding: padding,
+              shape: shape,
+              textStyle: textStyle,
             ),
-          ],
-        ),
-      ),
+            child: content,
+          );
+    if (action.count <= 0) return button;
+    return Badge.count(
+      count: action.count,
+      alignment: Alignment.topRight,
+      offset: const Offset(-6, -4),
+      child: SizedBox(width: double.infinity, child: button),
     );
   }
 }

@@ -32,9 +32,11 @@ class OwnerRentalsScreen extends ConsumerStatefulWidget {
     super.key,
     this.businessId,
     this.initialReservationId,
+    this.showRequests = false,
   });
   final String? businessId;
   final String? initialReservationId;
+  final bool showRequests;
 
   @override
   ConsumerState<OwnerRentalsScreen> createState() => _OwnerRentalsScreenState();
@@ -51,6 +53,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.showRequests) _tab = 1;
     _load();
   }
 

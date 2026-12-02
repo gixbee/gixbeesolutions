@@ -27,6 +27,18 @@ class MatchingRepository {
 
   // ── Candidate: Job Type preferences ────────────────────────────────────
 
+  Future<Map<String, dynamic>> jobMatchingDetails() async {
+    final response = await _dio.get('/hiring/match/account-details');
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  Future<Map<String, dynamic>> saveJobMatchingDetails(
+      Map<String, dynamic> details) async {
+    final response =
+        await _dio.put('/hiring/match/account-details', data: details);
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
   Future<List<Map<String, dynamic>>> listPreferences() async {
     final res = await _dio.get('/hiring/match/preferences');
     return (res.data as List)

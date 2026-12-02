@@ -90,6 +90,8 @@ flutter:
     - assets/sounds/booking_alert.wav
     - assets/sounds/job_accepted.wav
     - assets/images/hiring_coin.jpg
+    - assets/images/business_storefront.webp
+    - assets/job-seeker-position-groups.json
 
 flutter_launcher_icons:
   android: true

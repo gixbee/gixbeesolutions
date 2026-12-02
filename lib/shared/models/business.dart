@@ -19,6 +19,7 @@ class Business {
   final String ownerId;
   final String status;
   final DateTime? createdAt;
+  final int pendingActionCount;
 
   /// User ids granted operator access to this unit (backend `operatorIds`,
   /// a TypeORM simple-array). Empty when none.
@@ -48,6 +49,7 @@ class Business {
     required this.ownerId,
     required this.status,
     this.createdAt,
+    this.pendingActionCount = 0,
     this.operatorIds = const [],
     this.offlineDays = const [],
     this.hiringProfile,
@@ -71,6 +73,7 @@ class Business {
       ownerId: json['owner']?['id'] ?? json['ownerId'] ?? '',
       status: json['status'] ?? 'PENDING',
       createdAt: json['createdAt'] != null ? DateTime.parse(json['createdAt']) : null,
+      pendingActionCount: (json['pendingActionCount'] as num?)?.toInt() ?? 0,
       operatorIds: _parseStringList(json['operatorIds']),
       offlineDays: _parseDateList(json['offlineDays']),
       hiringProfile: json['hiringProfile'] is Map

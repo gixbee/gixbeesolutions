@@ -953,6 +953,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     final catalogue = ref.watch(hiringCatalogueSnapshotProvider).value;
     final qualifications = ((catalogue?['qualifications'] as List?) ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
+        .where((qualification) => qualification['id'] != 'below-class-10')
         .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

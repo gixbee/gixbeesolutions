@@ -50,6 +50,8 @@ pub(super) struct Preference {
 #[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SeekerDetails {
+    #[serde(default)]
+    account_matching: bool,
     profile_name: String,
     #[serde(default)]
     bio: String,
@@ -63,6 +65,7 @@ pub(super) struct SeekerDetails {
     work_schedule: Option<String>,
     #[serde(default)]
     accept_unpaid_internships: bool,
+    internship_pay: Option<String>,
 }
 
 #[derive(Clone, Deserialize, serde::Serialize)]
@@ -250,7 +253,52 @@ impl Preference {
             }
             let marks = details.qualification_marks_bps;
             let status = details.qualification_course_status.as_deref();
-            if marks.is_some() || status.is_some() {
+            let internship = input.employment_type.as_deref() == Some("INTERN");
+            let unpaid = details.internship_pay.as_deref() == Some("UNPAID");
+            let qualification = input
+                .qualification_id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty());
+            if details.account_matching {
+                let valid_qualification = match qualification {
+                    Some("below-class-10") => {
+                        marks.is_none()
+                            && if internship {
+                                matches!(status, Some("PURSUING" | "COMPLETED"))
+                            } else {
+                                status.is_none()
+                            }
+                    }
+                    Some(_) => {
+                        marks.is_some_and(super::valid_marks)
+                            && (status == Some("COMPLETED")
+                                || (internship && status == Some("PURSUING")))
+                    }
+                    None => false,
+                };
+                if !valid_qualification {
+                    return Err(AppError::BadRequest(
+                        "Choose a qualification and enter the applicable course status and marks"
+                            .into(),
+                    ));
+                }
+            }
+            if details.internship_pay.is_some() || (details.account_matching && internship) {
+                if !internship
+                    || input.expected_salary_period.as_deref() != Some("MONTHLY")
+                    || match details.internship_pay.as_deref() {
+                        Some("UNPAID") => input.expected_salary != 0.0 || input.salary_negotiable,
+                        Some("PAID") => input.expected_salary < 1.0,
+                        _ => true,
+                    }
+                {
+                    return Err(AppError::BadRequest(
+                        "Choose paid or unpaid and enter a valid monthly stipend".into(),
+                    ));
+                }
+                details.accept_unpaid_internships = unpaid;
+            }
+            if !details.account_matching && (marks.is_some() || status.is_some()) {
                 if input
                     .qualification_id
                     .as_deref()
@@ -267,8 +315,8 @@ impl Preference {
             if input.sector_id.as_deref().unwrap_or("").trim().is_empty()
                 || input.position_id.as_deref().unwrap_or("").trim().is_empty()
                 || input.employment_type.is_none()
-                || input.language_ids.is_empty()
-                || input.expected_salary < 0.01
+                || (!details.account_matching && input.language_ids.is_empty())
+                || (!unpaid && input.expected_salary < 0.01)
             {
                 return Err(AppError::BadRequest(
                     "Choose a sector, position, employment type, language and expected pay".into(),
@@ -284,6 +332,21 @@ impl Preference {
         Decimal::from_f64(self.expected_salary)
             .unwrap_or_default()
             .round_dp(2)
+    }
+
+    pub(super) async fn validate_account(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        uid: Uuid,
+    ) -> AppResult<()> {
+        if self
+            .seeker_details
+            .as_ref()
+            .is_some_and(|details| details.account_matching)
+        {
+            super::account_details::require_ready(conn, uid).await?;
+        }
+        Ok(())
     }
 }
 
@@ -321,6 +384,7 @@ pub(super) async fn create(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("Account not found".into()))?;
+    input.validate_account(&mut tx, uid).await?;
     if let Some(payment_id) = payment_id {
         let fulfilled: bool = sqlx::query_scalar(
             r#"SELECT EXISTS(SELECT 1 FROM career_profile_receipts WHERE "paymentOrderId"=$1)"#,
@@ -510,8 +574,14 @@ pub(super) async fn update(
         .as_object()
         .ok_or_else(|| AppError::BadRequest("Expected profile object".into()))?;
     if fields.len() == 1 && fields.contains_key("matchingPaused") {
-        let paused = fields["matchingPaused"].as_bool().unwrap_or(false);
+        let paused = fields["matchingPaused"]
+            .as_bool()
+            .ok_or_else(|| AppError::BadRequest("Invalid matching switch value".into()))?;
         let uid = Uuid::parse_str(user_id)?;
+        let mut conn = state.db.acquire().await?;
+        if !paused {
+            super::account_details::require_ready(&mut conn, uid).await?;
+        }
         let result = sqlx::query(
             r#"UPDATE job_preferences SET "matchingPaused" = $1, "updatedAt" = NOW()
                WHERE id = $2 AND "userId" = $3 AND "isActive" = true"#,
@@ -519,7 +589,7 @@ pub(super) async fn update(
         .bind(paused)
         .bind(pid)
         .bind(uid)
-        .execute(&state.db)
+        .execute(&mut *conn)
         .await?;
         if result.rows_affected() == 0 {
             return Err(AppError::NotFound(
@@ -530,7 +600,7 @@ pub(super) async fn update(
             "SELECT {JOB_PREFERENCE_COLS} FROM job_preferences WHERE id = $1"
         ))
         .bind(pid)
-        .fetch_one(&state.db)
+        .fetch_one(&mut *conn)
         .await?;
         return Ok(super::pref_json(&row));
     }
@@ -592,6 +662,7 @@ pub(super) async fn update(
     }
     super::validate_merged_catalogue(state, &merged, &preserved).await?;
     let input = Preference::parse(&merged)?;
+    input.validate_account(&mut tx, uid).await?;
     let previous: Option<sqlx::types::Json<SeekerDetails>> = row.try_get("seekerDetails")?;
     validate_locations(&mut tx, &input, previous.as_ref().map(|value| &value.0)).await?;
     validate_resume(&mut tx, uid, &input).await?;

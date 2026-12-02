@@ -1,5 +1,5 @@
 {
-  "version": "hire-employee-final-last",
+  "version": "hire-employee-final-last-seeker-groups",
   "sourceHtml": "hire-employee-skills-finalLast.html",
   "sourcePdf": "GIXBEE_Hire_Employee_Catalog_final.pdf",
   "employmentTypes": [
@@ -47,6 +47,13 @@
     }
   ],
   "qualifications": [
+    {
+      "id": "below-class-10",
+      "label": "Below 10th",
+      "rank": 0,
+      "professional": false,
+      "sortOrder": -1
+    },
     {
       "id": "class-10",
       "label": "10th",
@@ -30238,7 +30245,7 @@
           "tier": "more"
         }
       ],
-      "isActive": false
+      "isActive": true
     },
     {
       "id": "driving-instructor---valet",
@@ -32215,7 +32222,7 @@
           "tier": "more"
         }
       ],
-      "isActive": false
+      "isActive": true
     },
     {
       "id": "engineering---polytechnic-faculty",
@@ -32431,7 +32438,7 @@
           "tier": "more"
         }
       ],
-      "isActive": false
+      "isActive": true
     },
     {
       "id": "private-tutor",

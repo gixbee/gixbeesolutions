@@ -86,6 +86,12 @@ class BusinessRepository {
     return (res.data as List).map((json) => Business.fromJson(json)).toList();
   }
 
+  Future<List<Business>> getBusinessDashboard() async {
+    final response = await _dio.get('/businesses/my',
+        queryParameters: {'includePendingActions': true});
+    return (response.data as List).map((json) => Business.fromJson(json)).toList();
+  }
+
   Future<void> inviteOperator(String businessId, String phone, String role) async {
     await _dio.post('/businesses/$businessId/operators', data: {'phone': phone, 'role': role});
   }

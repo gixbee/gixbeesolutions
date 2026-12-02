@@ -10,11 +10,12 @@ import '../../repositories/matching_repository.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../business/hiring_employment_cards.dart';
-import '../business/hiring_language_picker.dart';
 import '../business/hiring_sector_grid.dart';
 import 'hiring_master_picker.dart';
+import 'job_matching_details_screen.dart';
 import 'pending_payments_screen.dart';
 import 'qualification_marks.dart';
+import 'seeker_position_groups.dart';
 import '../billing/platform_plans_screen.dart';
 
 bool jobProfileNeedsWizard(Map<String, dynamic> profile) {
@@ -93,7 +94,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   String? _sectorId, _positionId, _positionLabel, _employment, _qualification;
   String? _qualificationCourseStatus;
   String? _workSchedule;
-  bool _acceptUnpaidInternships = false;
+  bool _paidInternship = true;
   String? _resumeId, _resumeName, _orderId;
   String _mode = 'ONSITE', _period = 'MONTHLY', _notice = 'IMMEDIATE';
   DateTime? _availableOn;
@@ -102,6 +103,25 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   Razorpay? _razorpay;
 
   bool get _editing => widget.existing != null;
+  bool get _isIntern => _employment == 'INTERN';
+  bool get _unpaidInternship => _isIntern && !_paidInternship;
+  bool get _needsMarks =>
+      _qualification != null && _qualification != 'below-class-10';
+  String? get _savedCourseStatus => _isIntern
+      ? _qualificationCourseStatus
+      : (_needsMarks ? 'COMPLETED' : null);
+
+  Map<String, String> get _courseStatuses => switch (_qualification) {
+        'below-class-10' || 'class-10' || 'class-12' => const {
+            'PURSUING': 'Level in progress',
+            'COMPLETED': 'Level completed',
+          },
+        'iti-diploma' => const {
+            'PURSUING': 'Course in progress',
+            'COMPLETED': 'Course completed',
+          },
+        _ => qualificationCourseStatuses,
+      };
 
   @override
   void initState() {
@@ -117,17 +137,17 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       _employment = _text(saved['employmentType']);
       final schedule = _text(details['workSchedule']);
       if (schedule == 'DAY' || schedule == 'SHIFT') _workSchedule = schedule;
-      _acceptUnpaidInternships =
-          _employment == 'INTERN' && details['acceptUnpaidInternships'] == true;
+      _paidInternship = details['internshipPay'] != 'UNPAID';
       _qualification = _text(saved['qualificationId']);
       final marks = details['qualificationMarksBps'];
       final courseStatus = _text(details['qualificationCourseStatus']);
+      if (qualificationCourseStatuses.containsKey(courseStatus)) {
+        _qualificationCourseStatus = courseStatus;
+      }
       if (_qualification != null &&
           marks is int &&
           marks >= 0 &&
-          marks <= 10000 &&
-          qualificationCourseStatuses.containsKey(courseStatus)) {
-        _qualificationCourseStatus = courseStatus;
+          marks <= 10000) {
         _marks.text = formatQualificationMarks(marks);
       }
       final expected = num.tryParse('${saved['expectedSalary']}');
@@ -181,13 +201,33 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   Future<void> _loadCatalogue() async {
     setState(() => _loadError = null);
     try {
-      final data = await ref.read(matchingRepositoryProvider).hiringCatalogue();
+      final repo = ref.read(matchingRepositoryProvider);
+      final data = await repo.hiringCatalogue();
+      var details = await repo.jobMatchingDetails();
       if (!mounted) return;
+      if (details['ready'] != true) {
+        final saved = await Navigator.push<Map<String, dynamic>>(
+          context,
+          MaterialPageRoute(
+              builder: (_) => JobMatchingDetailsScreen(
+                    details: details,
+                    languages: _rows(data['languages']),
+                  )),
+        );
+        if (!mounted) return;
+        if (saved == null) {
+          Navigator.pop(context);
+          return;
+        }
+        details = saved;
+      }
+      _languages = _strings(details['languageIds']);
       setState(() => _catalogue = data);
       if (_positionId != null) await _loadPosition(_positionId!);
     } catch (_) {
       if (mounted) {
-        setState(() => _loadError = 'Could not load the hiring catalogue.');
+        setState(() => _loadError =
+            'Could not load job matching details or the hiring catalogue.');
       }
     }
   }
@@ -244,8 +284,11 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       return 'Choose a position and wait for its details to load.';
     }
     if (step == 2) {
-      if (_qualificationCourseStatus != null &&
-          parseQualificationMarks(_marks.text) == null) {
+      if (_qualification == null) return 'Choose your qualification.';
+      if (_isIntern && _qualificationCourseStatus == null) {
+        return 'Choose whether you are studying or have completed this qualification.';
+      }
+      if (_needsMarks && parseQualificationMarks(_marks.text) == null) {
         return qualificationMarksHelp;
       }
       final specs = _rows(_position?['specializations'])
@@ -264,11 +307,14 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         return 'Add at least one preferred work location.';
       }
       final salary = num.tryParse(_salary.text.trim());
-      if (salary == null ||
-          !salary.isFinite ||
-          salary < 0.01 ||
-          salary > 99999999) {
-        return 'Enter expected pay between ₹0.01 and ₹99,999,999.';
+      if (!_unpaidInternship &&
+          (salary == null ||
+              !salary.isFinite ||
+              salary < (_isIntern ? 1 : 0.01) ||
+              salary > 99999999)) {
+        return _isIntern
+            ? 'Enter a monthly stipend of at least ₹1.'
+            : 'Enter expected pay between ₹0.01 and ₹99,999,999.';
       }
       if (_notice == 'CUSTOM_DATE' && _availableOn == null) {
         return 'Choose your joining date.';
@@ -319,21 +365,28 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       'specializationIds': _specializations.toList(),
       'skillIds': _skillIds.toList(),
       'skills': names.take(50).toList(),
-      'languageIds': _languages,
+      'languageIds': [
+        for (final id in _languages)
+          if (_catalogueRows('languages')
+              .any((row) => row['id'] == id && row['isActive'] != false))
+            id,
+      ],
       'preferredLocation': _locations.first.label,
       'locationId': _locations.first.id,
       'addressText': _locations.first.label,
-      'expectedSalary': num.parse(_salary.text.trim()),
-      'expectedSalaryPeriod': _period,
-      'salaryNegotiable': _negotiable,
+      'expectedSalary': _unpaidInternship ? 0 : num.parse(_salary.text.trim()),
+      'expectedSalaryPeriod': _isIntern ? 'MONTHLY' : _period,
+      'salaryNegotiable': !_unpaidInternship && _negotiable,
       'noticePeriod': _notice,
       'seekerDetails': {
+        'accountMatching': true,
         'profileName': _profileName,
         'bio': _bio.text.trim(),
         'workMode': _mode,
         'workSchedule': _workSchedule,
-        'acceptUnpaidInternships':
-            _employment == 'INTERN' && _acceptUnpaidInternships,
+        'acceptUnpaidInternships': _unpaidInternship,
+        'internshipPay':
+            _isIntern ? (_paidInternship ? 'PAID' : 'UNPAID') : null,
         'locations': [
           for (final place in _locations) {'id': place.id, 'label': place.label}
         ],
@@ -341,10 +394,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             _notice == 'CUSTOM_DATE' ? _dateOnly(_availableOn!) : null,
         'resumeId': _resumeId,
         'resumeName': _resumeName,
-        'qualificationCourseStatus': _qualificationCourseStatus,
-        'qualificationMarksBps': _qualificationCourseStatus == null
-            ? null
-            : parseQualificationMarks(_marks.text),
+        'qualificationCourseStatus': _savedCourseStatus,
+        'qualificationMarksBps':
+            !_needsMarks ? null : parseQualificationMarks(_marks.text),
       },
     };
   }
@@ -560,7 +612,12 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         HiringEmploymentCards(
           types: _catalogueRows('employmentTypes'),
           selectedCode: _employment,
-          onSelect: (code) => setState(() => _employment = code),
+          onSelect: (code) => setState(() {
+            if (_employment != code) {
+              _employment = code;
+              _qualificationCourseStatus = null;
+            }
+          }),
           showMinimumHours: true,
           includeInactiveSelection: true,
         ),
@@ -583,19 +640,15 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
           sectorId: _sectorId,
           selectedId: _positionId,
           selectedLabel: _positionLabel,
-          onPick: (pick) {
-            if (_positionId == pick.id) return;
-            setState(() {
-              _positionId = pick.id;
-              _positionLabel = pick.label;
-              _position = null;
-              _specializations.clear();
-              _skillIds.clear();
-              _legacySkills = [];
-              _search.clear();
-            });
-            _loadPosition(pick.id);
-          },
+          onPick: _pickPosition,
+          browseGroups: _sectorId == null
+              ? null
+              : (positions, onPick) => SeekerPositionGroups(
+                    sectorId: _sectorId!,
+                    selectedId: _positionId,
+                    positions: positions,
+                    onPick: onPick,
+                  ),
         ),
         if (_positionLoading) const LinearProgressIndicator(),
         if (_positionError != null)
@@ -603,6 +656,20 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
               onPressed: () => _loadPosition(_positionId!),
               child: Text('$_positionError Retry')),
       ];
+
+  void _pickPosition(HiringPositionPick pick) {
+    if (_positionId == pick.id) return;
+    setState(() {
+      _positionId = pick.id;
+      _positionLabel = pick.label;
+      _position = null;
+      _specializations.clear();
+      _skillIds.clear();
+      _legacySkills = [];
+      _search.clear();
+    });
+    _loadPosition(pick.id);
+  }
 
   Widget _catalogueChips(String key, Set<String> selected,
       {bool search = false}) {
@@ -636,9 +703,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         ],
         const SizedBox(height: 12),
         _select(
-            'Qualification (optional)',
+            'Qualification (required)',
             {
-              '': 'None',
+              '': 'Select qualification',
               ..._options('qualifications', 'id', _qualification),
             },
             _qualification ?? '', (value) {
@@ -650,11 +717,11 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             _marks.clear();
           });
         }),
-        if (_qualification != null) ...[
+        if (_qualification != null && _isIntern) ...[
           const SizedBox(height: 12),
           _select(
-            'Course status (optional)',
-            {'': 'Do not add marks', ...qualificationCourseStatuses},
+            'Course status (required)',
+            {'': 'Select course status', ..._courseStatuses},
             _qualificationCourseStatus ?? '',
             (value) {
               final status = _text(value);
@@ -666,7 +733,8 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             },
           ),
         ],
-        if (_qualificationCourseStatus != null) ...[
+        if (_needsMarks &&
+            (!_isIntern || _qualificationCourseStatus != null)) ...[
           const SizedBox(height: 12),
           TextField(
             controller: _marks,
@@ -698,14 +766,6 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             decoration: const InputDecoration(hintText: 'Search skills'),
             onChanged: (_) => setState(() {})),
         _catalogueChips('skills', _skillIds, search: true),
-        _heading('Languages you speak'),
-        HiringLanguageSection(
-          selectedIds: _languages,
-          catalogRows: _catalogueRows('languages'),
-          minSelection: 1,
-          restoredDraft: _editing || _languages.isNotEmpty,
-          onChanged: (ids) => setState(() => _languages = List.of(ids)),
-        ),
         _heading('Short bio (optional)'),
         TextField(
             controller: _bio,
@@ -807,27 +867,39 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
           _workSchedule ?? '',
           (value) => setState(() => _workSchedule = _text(value)),
         ),
-        if (_employment == 'INTERN')
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Open to unpaid internships'),
-            value: _acceptUnpaidInternships,
-            onChanged: (value) =>
-                setState(() => _acceptUnpaidInternships = value),
+        if (_isIntern) ...[
+          _heading('Internship stipend'),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('Paid')),
+              ButtonSegment(value: false, label: Text('Unpaid')),
+            ],
+            selected: {_paidInternship},
+            onSelectionChanged: (value) =>
+                setState(() => _paidInternship = value.single),
           ),
-        const SizedBox(height: 12),
-        TextField(
-            controller: _salary,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Expected pay (₹)')),
-        const SizedBox(height: 12),
-        _select('Pay frequency', _options('salaryPeriods', 'code', _period),
-            _period, (value) => setState(() => _period = value!)),
-        SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Salary negotiable'),
-            value: _negotiable,
-            onChanged: (value) => setState(() => _negotiable = value)),
+        ],
+        if (!_unpaidInternship) ...[
+          const SizedBox(height: 12),
+          TextField(
+              controller: _salary,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                  labelText: _isIntern
+                      ? 'Expected stipend (₹/month)'
+                      : 'Expected pay (₹)')),
+          const SizedBox(height: 12),
+          if (!_isIntern)
+            _select('Pay frequency', _options('salaryPeriods', 'code', _period),
+                _period, (value) => setState(() => _period = value!)),
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title:
+                  Text(_isIntern ? 'Stipend negotiable' : 'Salary negotiable'),
+              value: _negotiable,
+              onChanged: (value) => setState(() => _negotiable = value)),
+        ],
         _select('Available to join', _joinChoices, _notice, _chooseNotice),
         if (_notice == 'CUSTOM_DATE' && _availableOn != null)
           TextButton(
@@ -877,8 +949,8 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
           Text('Qualification: ${_selectedLabels('qualifications', [
                 _qualification!
               ])}'),
-        if (_qualificationCourseStatus case final status?)
-          Text(qualificationCourseStatuses[status]!),
+        if (_isIntern && _qualificationCourseStatus != null)
+          Text(_courseStatuses[_qualificationCourseStatus]!),
         if (parseQualificationMarks(_marks.text) case final marks?)
           Text(
               '${_qualificationCourseStatus == 'PURSUING' ? 'Latest year marks' : 'Qualification marks'}: ${formatQualificationMarks(marks)}%'),
@@ -891,8 +963,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         _heading('Work preferences'),
         for (var i = 0; i < _locations.length; i++)
           Text('${i + 1}. ${_locations[i].label}'),
-        Text(
-            '₹${_salary.text} · ${_options('salaryPeriods', 'code', _period)[_period] ?? _period}${_negotiable ? ' · Negotiable' : ''}'),
+        Text(_unpaidInternship
+            ? 'Unpaid internship'
+            : '₹${_salary.text} · ${_isIntern ? "Monthly stipend" : _options('salaryPeriods', 'code', _period)[_period] ?? _period}${_negotiable ? ' · Negotiable' : ''}'),
         Text('Work mode: $_mode'),
         Text(
             'Available: ${_notice == 'CUSTOM_DATE' && _availableOn != null ? _dateOnly(_availableOn!) : _joinChoices[_notice]}'),
@@ -984,9 +1057,28 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
                       key: ValueKey(_step),
                       padding: const EdgeInsets.all(20),
                       children: [
-                        LinearProgressIndicator(value: (_step + 1) / 5),
+                        Row(
+                          spacing: 6,
+                          children: [
+                            for (var i = 0; i < _steps.length; i++)
+                              Expanded(
+                                child: Container(
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(4),
+                                    color: i <= _step
+                                        ? Theme.of(context).colorScheme.primary
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .surfaceContainerHighest,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                         const SizedBox(height: 12),
-                        Text('${_step + 1}/5 · ${_steps[_step]}',
+                        Text(
+                            '${_step + 1}/5 · ${_step == 3 && _isIntern ? "Location & stipend" : _steps[_step]}',
                             style: Theme.of(context).textTheme.titleLarge),
                         if (_step == 0 && widget.existing?['isPaid'] == true)
                           TextButton(

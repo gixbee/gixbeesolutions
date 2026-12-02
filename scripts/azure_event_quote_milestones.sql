@@ -15,6 +15,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS event_plans_customer_request
 CREATE INDEX IF NOT EXISTS event_plans_photography_discussion
     ON event_plans ("customerId", "targetBusinessId")
     WHERE "cancelledAt" IS NULL AND services ? 'PHOTOGRAPHY';
+CREATE INDEX IF NOT EXISTS event_plans_pending_business
+    ON event_plans ("targetBusinessId", "startTime")
+    WHERE "targetBusinessId" IS NOT NULL AND "cancelledAt" IS NULL;
 
 CREATE TABLE IF NOT EXISTS event_quote_milestones (
     id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),

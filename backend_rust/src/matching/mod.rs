@@ -16,6 +16,7 @@ use crate::state::AppState;
 use rust_decimal::prelude::ToPrimitive;
 
 mod engine;
+mod account_details;
 mod estimate;
 mod flow;
 mod profiles;
@@ -39,6 +40,10 @@ pub fn routes() -> Router<AppState> {
             patch(update_preference).delete(delete_preference),
         )
         .route("/catalog", get(catalog))
+        .route(
+            "/account-details",
+            get(account_details::get).put(account_details::save),
+        )
         .route("/pricing", get(pricing))
         .route("/credit", get(credit))
         .route("/estimate", get(estimate::estimate))
@@ -744,6 +749,7 @@ pub async fn validate_seeker_checkout(state: &AppState, meta: &Value, uid: Uuid)
     let input = profiles::Preference::parse(meta)?;
     if input.seeker_details.is_some() {
         let mut conn = state.db.acquire().await?;
+        input.validate_account(&mut conn, uid).await?;
         profiles::validate_locations(&mut conn, &input, None).await?;
         profiles::validate_resume(&mut conn, uid, &input).await?;
     }
@@ -1318,6 +1324,9 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
         }
     }
     let qualification_id = text_field(meta, "qualificationId");
+    if required && qualification_id == "below-class-10" {
+        return Err(AppError::BadRequest("Choose a qualification with marks".into()));
+    }
     if !qualification_id.is_empty() {
         let ok: bool = sqlx::query_scalar(
             r#"SELECT EXISTS(SELECT 1 FROM hiring_qualifications WHERE id = $1 AND "isActive")"#,

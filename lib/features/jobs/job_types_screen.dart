@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/matching_repository.dart';
 import '../../repositories/talent_repository.dart';
 import 'hiring_catalog.dart';
+import 'job_matching_details_screen.dart';
 import 'seeker_profile_wizard.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_empty.dart';
@@ -28,7 +29,11 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
   List<Map<String, dynamic>> _prefs = [];
   Map<String, dynamic>? _talent;
   bool _loading = true;
+  bool _openingMatchingDetails = false;
+  bool? _matchingDetailsReady;
   final Set<String> _updatingPreferences = {};
+
+  bool get _canMatch => !_loading && _matchingDetailsReady == true;
 
   @override
   void initState() {
@@ -39,7 +44,13 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final list = await ref.read(matchingRepositoryProvider).listPreferences();
+      final repository = ref.read(matchingRepositoryProvider);
+      final list = await repository.listPreferences();
+      bool? detailsReady;
+      try {
+        final details = await repository.jobMatchingDetails();
+        detailsReady = details['ready'] == true;
+      } catch (_) {}
       Map<String, dynamic>? talent;
       try {
         talent = await ref.read(talentRepositoryProvider).getProfile();
@@ -48,6 +59,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
       setState(() {
         _prefs = list;
         _talent = talent;
+        _matchingDetailsReady = detailsReady;
         _loading = false;
       });
     } catch (e) {
@@ -58,8 +70,45 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
     }
   }
 
-  int get _freeProfiles => _prefs.where((profile) =>
-      profile['isPaid'] != true && profile['requiresCareerPlan'] != true).length;
+  int get _freeProfiles => _prefs
+      .where((profile) =>
+          profile['isPaid'] != true && profile['requiresCareerPlan'] != true)
+      .length;
+
+  Future<void> _editMatchingDetails({bool allowEdit = true}) async {
+    if (_openingMatchingDetails) return;
+    setState(() => _openingMatchingDetails = true);
+    try {
+      final repository = ref.read(matchingRepositoryProvider);
+      final details = await repository.jobMatchingDetails();
+      if (!mounted) return;
+      setState(() => _matchingDetailsReady = details['ready'] == true);
+      if (_matchingDetailsReady == true && !allowEdit) return;
+      final catalogue = await repository.hiringCatalogue();
+      if (!mounted) return;
+      final saved = await Navigator.push<Map<String, dynamic>>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => JobMatchingDetailsScreen(
+                  details: details,
+                  languages: (catalogue['languages'] as List? ?? [])
+                      .whereType<Map>()
+                      .map((row) => Map<String, dynamic>.from(row))
+                      .toList(),
+                )),
+      );
+      if (mounted && saved != null) {
+        setState(() => _matchingDetailsReady = saved['ready'] == true);
+      }
+    } catch (_) {
+      if (mounted) {
+        showGxSnack(context, 'Could not load your job matching details.',
+            type: GxSnackType.error);
+      }
+    } finally {
+      if (mounted) setState(() => _openingMatchingDetails = false);
+    }
+  }
 
   Future<void> _openForm({Map<String, dynamic>? existing}) async {
     final wasEmpty = _prefs.isEmpty;
@@ -81,9 +130,10 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
           ),
         ),
       );
-      if (changed != null && mounted) {
+      if (mounted && (changed != null || _matchingDetailsReady != true)) {
         await _load();
-        if (wasEmpty &&
+        if (changed != null &&
+            wasEmpty &&
             _prefs.isNotEmpty &&
             widget.onCreatedHint != null &&
             mounted) {
@@ -120,6 +170,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
   }
 
   Future<void> _setOpenToWork(bool open) async {
+    if (!_canMatch) return;
     try {
       await ref.read(talentRepositoryProvider).updateProfile({
         'profileStatus': open ? 'ACTIVE' : 'PAUSED',
@@ -143,7 +194,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
   Future<void> _setPreferencePaused(
       Map<String, dynamic> pref, bool paused) async {
     final id = pref['id']?.toString();
-    if (id == null || _updatingPreferences.contains(id)) return;
+    if (!_canMatch || id == null || _updatingPreferences.contains(id)) return;
     setState(() => _updatingPreferences.add(id));
     try {
       await ref.read(matchingRepositoryProvider).updatePreference(id, {
@@ -260,9 +311,12 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
                   tooltip: 'Career plans',
                   icon: const Icon(Icons.workspace_premium_outlined),
                   onPressed: () async {
-                    await Navigator.push(context, MaterialPageRoute<void>(
-                      builder: (_) => const PlatformPlansScreen(family: 'CAREER'),
-                    ));
+                    await Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              const PlatformPlansScreen(family: 'CAREER'),
+                        ));
                     if (mounted) await _load();
                   },
                 ),
@@ -291,6 +345,51 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
             ),
           ),
           const SizedBox(height: 12),
+          if (!_loading && _matchingDetailsReady == false)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Card(
+                margin: EdgeInsets.zero,
+                color: Theme.of(context).colorScheme.tertiaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Complete your job matching details to turn on matching and get alerts.',
+                        style: TextStyle(
+                          color:
+                              Theme.of(context).colorScheme.onTertiaryContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton(
+                        onPressed: _openingMatchingDetails
+                            ? null
+                            : () => _editMatchingDetails(allowEdit: false),
+                        child: const Text('Complete now'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else if (!_loading)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.manage_accounts_outlined),
+                title: Text(_matchingDetailsReady == true
+                    ? 'Edit my details'
+                    : 'Check matching details'),
+                subtitle: const Text('Details shared across career profiles'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _openingMatchingDetails ? null : _editMatchingDetails,
+              ),
+            ),
           if (_talent != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -298,17 +397,19 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Open to work'),
                 subtitle: Text(
-                  _talent?['profileStatus'] == 'PAUSED'
-                      ? 'Off — employers cannot match any of your profiles'
-                      : 'On — active profiles can receive matches and invites',
+                  !_canMatch
+                      ? 'Finish matching details to go open to work'
+                      : _talent?['profileStatus'] == 'PAUSED'
+                          ? 'Off — employers cannot match any of your profiles'
+                          : 'On — active profiles can receive matches and invites',
                   style: TextStyle(
                     fontSize: 12,
                     color: context.gx.ink.withValues(alpha: 0.55),
                   ),
                 ),
-                value: _talent?['profileStatus'] != 'PAUSED',
+                value: _canMatch && _talent?['profileStatus'] != 'PAUSED',
                 activeThumbColor: GixbeeTheme.accentGreen,
-                onChanged: _setOpenToWork,
+                onChanged: _canMatch ? _setOpenToWork : null,
               ),
             ),
           const SizedBox(height: 8),
@@ -398,11 +499,13 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
                                                     ),
                                                   ),
                                                 ),
-                                              if (p['requiresCareerPlan'] == true)
-                                            Text(p['careerPlanUntil'] == null
-                                                ? 'Pro expired · renew to resume matching'
-                                                : 'Pro access until ${eventDate(p['careerPlanUntil'])}'),
-                                          if (p['isPaid'] == true)
+                                              if (p['requiresCareerPlan'] ==
+                                                  true)
+                                                Text(p['careerPlanUntil'] ==
+                                                        null
+                                                    ? 'Pro expired · renew to resume matching'
+                                                    : 'Pro access until ${eventDate(p['careerPlanUntil'])}'),
+                                              if (p['isPaid'] == true)
                                                 Container(
                                                   padding: const EdgeInsets
                                                       .symmetric(
@@ -434,26 +537,29 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
                                             key: ValueKey(
                                                 'job-profile-switch-${p['id']}'),
                                             contentPadding: EdgeInsets.zero,
-                                            title: Text(prefPaused
-                                                ? 'Matching off'
-                                                : 'Matching on'),
-                                            subtitle: _talent?[
-                                                            'profileStatus'] ==
+                                            title: Text(!_canMatch
+                                                ? 'Finish matching details'
+                                                : prefPaused
+                                                    ? 'Matching off'
+                                                    : 'Matching on'),
+                                            subtitle: _canMatch &&
+                                                    _talent?['profileStatus'] ==
                                                         'PAUSED' &&
                                                     !prefPaused
                                                 ? const Text(
                                                     'Turn on Open to work to receive matches')
                                                 : null,
-                                            value: !prefPaused,
+                                            value: _canMatch && !prefPaused,
                                             activeThumbColor:
                                                 GixbeeTheme.accentPurple,
-                                            onChanged:
-                                                _updatingPreferences.contains(
-                                                        p['id']?.toString())
-                                                    ? null
-                                                    : (enabled) =>
-                                                        _setPreferencePaused(
-                                                            p, !enabled),
+                                            onChanged: !_canMatch ||
+                                                    _updatingPreferences
+                                                        .contains(
+                                                            p['id']?.toString())
+                                                ? null
+                                                : (enabled) =>
+                                                    _setPreferencePaused(
+                                                        p, !enabled),
                                           ),
                                           const SizedBox(height: 6),
                                           if (p['isPaid'] == true)
