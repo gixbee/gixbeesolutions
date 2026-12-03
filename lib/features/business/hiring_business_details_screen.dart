@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -160,14 +161,14 @@ class _HiringBusinessDetailsScreenState
                 FilteringTextInputFormatter.digitsOnly,
                 LengthLimitingTextInputFormatter(AppConfig.otpLength),
               ],
-              accent: GixbeeTheme.accentBlue,
+              accent: businessAccent(context),
             ),
             const SizedBox(height: 16),
             GxButton(
               label: 'Verify',
               onTap: () => Navigator.pop(context, true),
-              gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
-              accent: GixbeeTheme.accentBlue,
+              gradient: businessActionGradient,
+              accent: businessAccent(context),
               height: 48,
             ),
           ],
@@ -306,7 +307,10 @@ class _HiringBusinessDetailsScreenState
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final kind = widget.employerKind;
 
@@ -341,12 +345,12 @@ class _HiringBusinessDetailsScreenState
                           Container(
                             padding: const EdgeInsets.all(11),
                             decoration: BoxDecoration(
-                              color: GixbeeTheme.accentBlue
+                              color: businessAccent(context)
                                   .withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(13),
                             ),
-                            child: const Icon(Icons.work_outline_rounded,
-                                color: GixbeeTheme.accentBlue, size: 24),
+                            child: Icon(Icons.work_outline_rounded,
+                                color: businessAccent(context), size: 24),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
@@ -392,7 +396,7 @@ class _HiringBusinessDetailsScreenState
                             prefixIcon: Icons.badge_outlined,
                             readOnly: true,
                             enabled: false,
-                            accent: GixbeeTheme.accentBlue,
+                            accent: businessAccent(context),
                             blur: false,
                           ),
                           const SizedBox(height: 14),
@@ -476,7 +480,7 @@ class _HiringBusinessDetailsScreenState
                                       child: CircularProgressIndicator(
                                           strokeWidth: 2.5,
                                           valueColor: AlwaysStoppedAnimation(
-                                              GixbeeTheme.accentBlue)),
+                                              businessActionGreen)),
                                     )
                                   else
                                     Icon(
@@ -485,7 +489,7 @@ class _HiringBusinessDetailsScreenState
                                           : Icons.add_photo_alternate_outlined,
                                       color: _logoUrl != null
                                           ? GixbeeTheme.accentGreen
-                                          : GixbeeTheme.accentBlue,
+                                          : businessActionGreen,
                                     ),
                                   const SizedBox(height: 6),
                                   Text(
@@ -497,7 +501,7 @@ class _HiringBusinessDetailsScreenState
                                       fontSize: 13,
                                       color: _logoUrl != null
                                           ? GixbeeTheme.accentGreen
-                                          : GixbeeTheme.accentBlue,
+                                          : businessActionGreen,
                                     ),
                                   ),
                                 ],
@@ -522,7 +526,7 @@ class _HiringBusinessDetailsScreenState
                                   RegExp(r'[0-9+\s\-()]')),
                               LengthLimitingTextInputFormatter(18),
                             ],
-                            accent: GixbeeTheme.accentBlue,
+                            accent: businessAccent(context),
                             blur: false,
                             suffix: _phoneVerified
                                 ? const Text(
@@ -535,10 +539,10 @@ class _HiringBusinessDetailsScreenState
                                   )
                                 : GxPressable(
                                     onTap: _verifyPhone,
-                                    child: const Text(
+                                    child: Text(
                                       'Verify Number',
                                       style: TextStyle(
-                                        color: GixbeeTheme.accentBlue,
+                                        color: businessAccent(context),
                                         fontWeight: FontWeight.w800,
                                         fontSize: 12,
                                       ),
@@ -576,10 +580,10 @@ class _HiringBusinessDetailsScreenState
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(14),
-                                color: GixbeeTheme.accentBlue
+                                color: businessAccent(context)
                                     .withValues(alpha: 0.06),
                                 border: Border.all(
-                                    color: GixbeeTheme.accentBlue
+                                    color: businessAccent(context)
                                         .withValues(alpha: 0.22)),
                               ),
                               child: Column(
@@ -606,10 +610,10 @@ class _HiringBusinessDetailsScreenState
                                   const SizedBox(height: 10),
                                   GxPressable(
                                     onTap: _pickOnMap,
-                                    child: const Text(
+                                    child: Text(
                                       'Change location',
                                       style: TextStyle(
-                                        color: GixbeeTheme.accentBlue,
+                                        color: businessAccent(context),
                                         fontWeight: FontWeight.w800,
                                         fontSize: 13,
                                       ),
@@ -643,8 +647,8 @@ class _HiringBusinessDetailsScreenState
             label: 'Continue to Verification',
             icon: Icons.arrow_forward_rounded,
             onTap: _continue,
-            gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
-            accent: GixbeeTheme.accentBlue,
+            gradient: businessActionGradient,
+            accent: businessAccent(context),
             height: 56,
             radius: 16,
             fontSize: 16,
@@ -693,14 +697,14 @@ class _HiringBusinessDetailsScreenState
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: GixbeeTheme.accentBlue.withValues(alpha: 0.12),
+              color: businessAccent(context).withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
-                  color: GixbeeTheme.accentBlue.withValues(alpha: 0.3)),
+                  color: businessAccent(context).withValues(alpha: 0.3)),
             ),
-            child: const Text('HIRING',
+            child: Text('HIRING',
                 style: TextStyle(
-                    color: GixbeeTheme.accentBlue,
+                    color: businessAccent(context),
                     fontSize: 9,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.8)),
@@ -807,7 +811,7 @@ class _HiringBusinessDetailsScreenState
       prefixIcon: icon,
       maxLines: maxLines,
       keyboardType: keyboardType,
-      accent: GixbeeTheme.accentBlue,
+      accent: businessAccent(context),
       blur: false,
     );
   }

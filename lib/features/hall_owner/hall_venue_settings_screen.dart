@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -84,7 +85,10 @@ class _HallVenueSettingsScreenState
   }
 
   @override
-  Widget build(BuildContext context)=>Scaffold(
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) =>Scaffold(
     appBar:AppBar(title:const Text('Venue & Parking')),
     body:_loading?const Center(child:CircularProgressIndicator()):
       _error!=null?Center(child:Column(

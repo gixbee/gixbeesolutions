@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -193,7 +194,10 @@ class _PhotographyOwnerCalendarScreenState
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Calendar & Bookings'),
       actions: [
         IconButton(
@@ -203,25 +207,22 @@ class _PhotographyOwnerCalendarScreenState
       ]),
     body: SafeArea(child: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-        child: Row(children: [
+        child: Wrap(spacing: 8, runSpacing: 6, children: [
           for (final (tab, label) in const [
             ('calendar','Calendar'), ('register','Bookings'), ('settings','Settings')
           ])
-            Expanded(child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              child: ChoiceChip(
+            ChoiceChip(
                 label: Text(label, style: TextStyle(fontSize: 12,
                   fontWeight: _tab == tab ? FontWeight.w700 : FontWeight.w500,
-                  color: _tab == tab ? context.gx.accent : context.gx.ink)),
+                  color: _tab == tab ? businessAccent(context) : context.gx.ink)),
                 selected: _tab == tab,
                 showCheckmark: false,
                 selectedColor: context.gx.accent.withValues(alpha: 0.12),
                 backgroundColor: context.gx.card,
                 side: BorderSide(color: _tab == tab
-                  ? context.gx.accent : context.gx.border),
+                  ? businessAccent(context) : context.gx.border),
                 onSelected: (_) => setState(() => _tab = tab),
-              ),
-            )),
+            ),
         ]),
       ),
       if (_tab == 'settings')

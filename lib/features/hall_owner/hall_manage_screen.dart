@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/hall_repository.dart';
@@ -143,22 +144,32 @@ class _HallManageScreenState extends ConsumerState<HallManageScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final name = (_hall?['name'] as String?) ?? 'Hall';
     return Scaffold(
       appBar: AppBar(title: Text(name)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
               children: [
-                ListTile(
-                  leading: const Icon(Icons.business_outlined),
-                  title: Text(widget.business.name),
-                  subtitle: Text('Hall: $name · Owner-only hall name'),
-                  trailing: const Icon(Icons.edit_outlined),
-                  onTap: _rename,
+                BusinessSectionHeading(
+                  icon: Icons.account_balance_outlined,
+                  title: widget.business.name,
+                  subtitle: name,
                 ),
-                const Divider(height: 12),
+                const SizedBox(height: 10),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: _rename,
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Rename hall'),
+                  ),
+                ),
                 _tile(
                   Icons.currency_rupee,
                   'Price & packages',
@@ -238,12 +249,16 @@ class _HallManageScreenState extends ConsumerState<HallManageScreen> {
     VoidCallback onTap, {
     bool danger = false,
   }) {
-    return ListTile(
-      leading: Icon(icon, color: danger ? Colors.red : null),
-      title: Text(title, style: TextStyle(color: danger ? Colors.red : null)),
-      subtitle: Text(sub),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: onTap,
+    return Card(
+      margin: const EdgeInsets.only(bottom: 9),
+      clipBehavior: Clip.antiAlias,
+      child: Builder(builder: (context) => ListTile(
+        leading: Icon(icon, color: danger ? Theme.of(context).colorScheme.error : businessAccent(context)),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text(sub),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
+      )),
     );
   }
 }

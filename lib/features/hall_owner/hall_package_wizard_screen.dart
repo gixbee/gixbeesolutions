@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -573,7 +574,10 @@ class _HallPackageWizardScreenState
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final busy = _saving || _advancing;
     return Scaffold(
       appBar: AppBar(
@@ -598,15 +602,16 @@ class _HallPackageWizardScreenState
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    Text(
-                      'Step $_step of 5 · ${const [
+                    BusinessSectionHeading(
+                      icon: Icons.payments_outlined,
+                      title: const [
                         'Event categories',
                         'Venue details',
                         'Pricing & time slots',
                         'Payment & policies',
                         'Review package'
-                      ][_step - 1]}',
-                      style: Theme.of(context).textTheme.titleSmall,
+                      ][_step - 1],
+                      subtitle: '${widget.business.name} · Step $_step of 5',
                     ),
                     const SizedBox(height: 10),
                     LinearProgressIndicator(

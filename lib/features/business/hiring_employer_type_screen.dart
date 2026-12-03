@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import '../../shared/widgets/dribbble_background.dart';
 import '../../shared/widgets/gx_button.dart';
@@ -30,7 +31,10 @@ class _HiringEmployerTypeScreenState extends State<HiringEmployerTypeScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -106,8 +110,8 @@ class _HiringEmployerTypeScreenState extends State<HiringEmployerTypeScreen> {
             label: 'Continue',
             icon: Icons.arrow_forward_rounded,
             onTap: _kind != null ? _proceed : null,
-            gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
-            accent: GixbeeTheme.accentBlue,
+            gradient: businessActionGradient,
+            accent: businessAccent(context),
             height: 56,
             radius: 16,
             fontSize: 16,
@@ -156,14 +160,14 @@ class _HiringEmployerTypeScreenState extends State<HiringEmployerTypeScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: GixbeeTheme.accentBlue.withValues(alpha: 0.12),
+              color: businessAccent(context).withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
-                  color: GixbeeTheme.accentBlue.withValues(alpha: 0.3)),
+                  color: businessAccent(context).withValues(alpha: 0.3)),
             ),
-            child: const Text('HIRING',
+            child: Text('HIRING',
                 style: TextStyle(
-                    color: GixbeeTheme.accentBlue,
+                    color: businessAccent(context),
                     fontSize: 9,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.8)),
@@ -201,11 +205,11 @@ class _KindCard extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
             color: isSelected
-                ? GixbeeTheme.accentBlue.withValues(alpha: 0.08)
+                ? businessActionGreen.withValues(alpha: 0.08)
                 : cs.surfaceContainerHighest.withValues(alpha: 0.3),
             border: Border.all(
               color: isSelected
-                  ? GixbeeTheme.accentBlue
+                  ? businessActionGreen
                   : cs.outlineVariant.withValues(alpha: 0.2),
               width: isSelected ? 1.6 : 1,
             ),
@@ -217,7 +221,7 @@ class _KindCard extends StatelessWidget {
                 padding: const EdgeInsets.all(13),
                 decoration: BoxDecoration(
                   color: isSelected
-                      ? GixbeeTheme.accentBlue.withValues(alpha: 0.16)
+                      ? businessActionGreen.withValues(alpha: 0.16)
                       : cs.surfaceContainerHighest.withValues(alpha: 0.5),
                   borderRadius: BorderRadius.circular(15),
                 ),
@@ -225,7 +229,7 @@ class _KindCard extends StatelessWidget {
                   icon,
                   size: 26,
                   color: isSelected
-                      ? GixbeeTheme.accentBlue
+                      ? businessActionGreen
                       : cs.onSurfaceVariant,
                 ),
               ),
@@ -240,7 +244,7 @@ class _KindCard extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                         fontSize: 15.5,
                         color: isSelected
-                            ? GixbeeTheme.accentBlue
+                            ? businessActionGreen
                             : cs.onSurface,
                       ),
                     ),
@@ -263,11 +267,11 @@ class _KindCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: isSelected
-                      ? GixbeeTheme.accentBlue
+                      ? businessActionGreen
                       : Colors.transparent,
                   border: Border.all(
                     color: isSelected
-                        ? GixbeeTheme.accentBlue
+                        ? businessActionGreen
                         : cs.outlineVariant.withValues(alpha: 0.5),
                     width: 2,
                   ),

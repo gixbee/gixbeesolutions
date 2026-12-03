@@ -39,6 +39,7 @@ class GxColors extends ThemeExtension<GxColors> {
 
   /// Default filled-button / FAB gradient for shell chrome.
   final List<Color> accentGradient;
+  final Color? actionInk;
 
   const GxColors({
     required this.bg,
@@ -50,6 +51,7 @@ class GxColors extends ThemeExtension<GxColors> {
     required this.accent,
     required this.accentSoft,
     required this.accentGradient,
+    this.actionInk,
   });
 
   /// Gixbee Dark (default) — deep-void surfaces + violet shell accent.
@@ -89,6 +91,7 @@ class GxColors extends ThemeExtension<GxColors> {
     Color? accent,
     Color? accentSoft,
     List<Color>? accentGradient,
+    Color? actionInk,
   }) =>
       GxColors(
         bg: bg ?? this.bg,
@@ -100,6 +103,7 @@ class GxColors extends ThemeExtension<GxColors> {
         accent: accent ?? this.accent,
         accentSoft: accentSoft ?? this.accentSoft,
         accentGradient: accentGradient ?? this.accentGradient,
+        actionInk: actionInk ?? this.actionInk,
       );
 
   @override
@@ -114,6 +118,7 @@ class GxColors extends ThemeExtension<GxColors> {
       onAccent: Color.lerp(onAccent, other.onAccent, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
+      actionInk: Color.lerp(actionInk, other.actionInk, t),
       accentGradient: [
         Color.lerp(accentGradient[0], other.accentGradient[0], t)!,
         Color.lerp(
@@ -140,7 +145,7 @@ extension GxColorsX on BuildContext {
   Color get gxMutedInk =>
       gxIsLight ? const Color(0xFF4B5550) : const Color(0xFFAEB5C4);
   Color get gxAccentInk =>
-      gxIsLight ? GixbeeTheme.greenAction : GixbeeTheme.violetInk;
+      gx.actionInk ?? (gxIsLight ? GixbeeTheme.greenAction : GixbeeTheme.violetInk);
   Color get gxSuccessInk =>
       gxIsLight ? GixbeeTheme.greenAction : const Color(0xFF65DBA9);
   Color get gxInfoInk =>
@@ -149,7 +154,9 @@ extension GxColorsX on BuildContext {
       gxIsLight ? const Color(0xFF8F4600) : const Color(0xFFFFBF78);
   Color get gxSuccessSurface =>
       Color.alphaBlend(gxSuccessInk.withValues(alpha: 0.10), gx.card);
-  List<Color> get gxActionGradient => gxIsLight
+  List<Color> get gxActionGradient => gx.actionInk != null
+      ? gx.accentGradient
+      : gxIsLight
       ? GixbeeTheme.greenActionGradient
       : const [GixbeeTheme.accentPurple, Color(0xFF7444CD)];
 }

@@ -1,3 +1,5 @@
+import '../../shared/widgets/business_workspace.dart';
+import '../../theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/events_repository.dart';
@@ -152,27 +154,25 @@ class _HallEnquiriesInboxScreenState
         _ => status.replaceAll('_', ' ').toLowerCase(),
       };
 
-  Color _statusColor(String status) => switch (status) {
-        'PENDING_OWNER' => const Color(0xFF92400E),
-        'OWNER_APPROVED' => const Color(0xFF1D4ED8),
-        'ASSIGNED' || 'QUOTE_OFFERED' => const Color(0xFF047857),
-        'OWNER_DECLINED' => Colors.red.shade700,
-        _ => const Color(0xFF64748B),
+  Color _statusColor(BuildContext context, String status) => switch (status) {
+        'PENDING_OWNER' => context.gxWarningInk,
+        'OWNER_APPROVED' || 'ASSIGNED' || 'QUOTE_OFFERED' => businessAccent(context),
+        'OWNER_DECLINED' => Theme.of(context).colorScheme.error,
+        _ => context.gxMutedInk,
       };
 
   Widget _detailRow(IconData icon, String text) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, size: 16, color: const Color(0xFF64748B)),
+          Icon(icon, size: 16, color: context.gxMutedInk),
           const SizedBox(width: 8),
           Expanded(
               child: Text(text,
-                  style:
-                      const TextStyle(color: Color(0xFF475569), fontSize: 13))),
+                  style: TextStyle(color: context.gxMutedInk, fontSize: 13))),
         ]),
       );
 
-  Widget _requestCard(Map<String, dynamic> e, bool hallScoped) {
+  Widget _requestCard(BuildContext context, Map<String, dynamic> e, bool hallScoped) {
     final status = e['status']?.toString() ?? '';
     final readOnly = e['readOnly'] == true;
     final unassigned = e['assignedHallId'] == null;
@@ -182,23 +182,15 @@ class _HallEnquiriesInboxScreenState
         !unassigned &&
         const ['ASSIGNED', 'QUOTE_OFFERED'].contains(status);
     final tz = e['venueTimezone']?.toString() ?? 'Asia/Kolkata';
-    final color = _statusColor(status);
+    final color = _statusColor(context, status);
     return Card(
       margin: const EdgeInsets.only(bottom: 13),
-      shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: Color(0xFFE2E8F0))),
-      color: Colors.white,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(
-                child: Text(e['eventType']?.toString() ?? 'Event booking',
-                    style: const TextStyle(
-                        fontSize: 17,
-                        color: Color(0xFF1B2559),
-                        fontWeight: FontWeight.w900))),
+          Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text(e['eventType']?.toString() ?? 'Event booking',
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
               decoration: BoxDecoration(
@@ -220,12 +212,10 @@ class _HallEnquiriesInboxScreenState
             _detailRow(
                 Icons.meeting_room_outlined, 'Assigned hall: ${e['hallName']}'),
           if (unassigned && !hallScoped)
-            const Padding(
-                padding: EdgeInsets.only(bottom: 12),
+            Padding(
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Text('This enquiry has not been assigned to a hall.',
-                    style: TextStyle(
-                        color: Color(0xFFB45309),
-                        fontWeight: FontWeight.w700))),
+                    style: TextStyle(color: context.gxWarningInk, fontWeight: FontWeight.w700))),
           if (readOnly)
             const Text(
                 'View-only access · Package and approval changes require owner access.',
@@ -278,10 +268,12 @@ class _HallEnquiriesInboxScreenState
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final hallScoped = widget.hallId != null;
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: Text(hallScoped ? 'Hall booking requests' : 'Hall enquiries'),
         actions: [
@@ -300,16 +292,11 @@ class _HallEnquiriesInboxScreenState
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                 children: [
-                  Text('${_items.length} requests',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 16,
-                          color: Color(0xFF1B2559))),
-                  const SizedBox(height: 6),
-                  const Text(
-                      'Review requests, assign a suitable hall, then send a quote. '
-                      'Payment is arranged directly between customer and venue.',
-                      style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
+                  BusinessSectionHeading(
+                    icon: Icons.inbox_outlined,
+                    title: widget.business.name,
+                    subtitle: '${_items.length} requests',
+                  ),
                   const SizedBox(height: 16),
                   if (_items.isEmpty)
                     const Padding(
@@ -318,7 +305,7 @@ class _HallEnquiriesInboxScreenState
                           child:
                               Text('No enquiries yet. Pull down to refresh.')),
                     ),
-                  for (final item in _items) _requestCard(item, hallScoped),
+                  for (final item in _items) _requestCard(context, item, hallScoped),
                 ],
               ),
             ),

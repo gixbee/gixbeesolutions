@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/app_config.dart';
@@ -15,7 +16,10 @@ class CandidateProfileScreen extends StatelessWidget {
   const CandidateProfileScreen({super.key, required this.application});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final gx = context.gx;
     return Scaffold(
       appBar: AppBar(

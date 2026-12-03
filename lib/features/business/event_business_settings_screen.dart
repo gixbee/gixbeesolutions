@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/business_repository.dart';
@@ -46,10 +47,17 @@ class _EventBusinessSettingsScreenState extends ConsumerState<EventBusinessSetti
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Event services & contact')),
     body: ListView(padding: const EdgeInsets.all(20), children: [
-      Text(widget.business.name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+      BusinessSectionHeading(
+        icon: Icons.tune_outlined,
+        title: widget.business.name,
+        subtitle: 'Manage event services and contact details',
+      ),
       const SizedBox(height: 12),
       const Text('Choose every service this business offers. A confirmed event reserves the business for its schedule, including all selected services at that event.'),
       const SizedBox(height: 16),

@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/events_repository.dart';
@@ -101,7 +102,10 @@ class _EventVendorCalendarScreenState
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Calendar bookings')),
         body: FutureBuilder<List<Map<String, dynamic>>>(
           future: _entries,
@@ -206,7 +210,10 @@ class _NewCalendarBookingState extends State<_NewCalendarBooking> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(widget.existing == null
           ? 'Add outside booking' : 'Edit outside booking')),
         body: ListView(padding: const EdgeInsets.all(16), children: [

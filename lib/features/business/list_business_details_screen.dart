@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -21,12 +22,7 @@ import '../profile/addresses/address_line.dart';
 import 'list_business_type_screen.dart';
 import 'shop_offers_screen.dart';
 
-/// Step 2 of the Business Listing flow.
-/// Adapts its form fields based on the selected business type.
-/// Gixbee 2026 / v106 reskin: neutral header, form grouped into glass
-/// sections, success confirmation via glass bottom sheet, surgical accent —
-/// the "Gixbee for Business" colour is blue (accentBlue); the single gradient
-/// on this screen is the Submit CTA.
+/// Collects the listing details required for the selected business type.
 class ListBusinessDetailsScreen extends ConsumerStatefulWidget {
   final BusinessType type;
   final String? shopCategory;
@@ -342,8 +338,8 @@ class _ListBusinessDetailsScreenState
             // Pops the sheet; then we drop the type/details routes so the
             // owner lands on the dashboard (or home if they never opened it).
             onTap: () => Navigator.of(context).pop(),
-            gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
-            accent: GixbeeTheme.accentBlue,
+            gradient: businessActionGradient,
+            accent: businessAccent(context),
             height: 52,
           ),
         ],
@@ -366,7 +362,10 @@ class _ListBusinessDetailsScreenState
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -398,11 +397,11 @@ class _ListBusinessDetailsScreenState
                           Container(
                             padding: const EdgeInsets.all(11),
                             decoration: BoxDecoration(
-                              color: GixbeeTheme.accentBlue.withValues(alpha: 0.12),
+                              color: businessAccent(context).withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(13),
                             ),
                             child:
-                                Icon(_heroIcon, color: GixbeeTheme.accentBlue, size: 24),
+                                Icon(_heroIcon, color: businessAccent(context), size: 24),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
@@ -538,7 +537,7 @@ class _ListBusinessDetailsScreenState
                                     child: CircularProgressIndicator(
                                         strokeWidth: 2.5,
                                         valueColor: AlwaysStoppedAnimation(
-                                            GixbeeTheme.accentBlue)),
+                                            businessActionGreen)),
                                   )
                                 else
                                   Icon(
@@ -548,7 +547,7 @@ class _ListBusinessDetailsScreenState
                                       size: 30,
                                       color: _docUrl != null
                                           ? GixbeeTheme.accentGreen
-                                          : GixbeeTheme.accentBlue),
+                                          : businessActionGreen),
                                 const SizedBox(height: 8),
                                 Text(
                                   _uploadingDoc
@@ -559,7 +558,7 @@ class _ListBusinessDetailsScreenState
                                   style: TextStyle(
                                       color: _docUrl != null
                                           ? GixbeeTheme.accentGreen
-                                          : GixbeeTheme.accentBlue,
+                                          : businessActionGreen,
                                       fontWeight: FontWeight.w600,
                                       fontSize: 13),
                                 ),
@@ -600,8 +599,8 @@ class _ListBusinessDetailsScreenState
             label: 'Submit Application',
             onTap: _isSubmitting ? null : _submit,
             loading: _isSubmitting,
-            gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
-            accent: GixbeeTheme.accentBlue,
+            gradient: businessActionGradient,
+            accent: businessAccent(context),
             height: 56,
             radius: 16,
             fontSize: 16,
@@ -651,13 +650,13 @@ class _ListBusinessDetailsScreenState
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: GixbeeTheme.accentBlue.withValues(alpha: 0.12),
+              color: businessAccent(context).withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: GixbeeTheme.accentBlue.withValues(alpha: 0.3)),
+              border: Border.all(color: businessAccent(context).withValues(alpha: 0.3)),
             ),
             child: Text(_typePill,
                 style: TextStyle(
-                    color: GixbeeTheme.accentBlue,
+                    color: businessAccent(context),
                     fontSize: 9,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.8)),
@@ -802,7 +801,7 @@ class _ListBusinessDetailsScreenState
       maxLines: maxLines,
       keyboardType: keyboardType,
       inputFormatters: inputFormatters,
-      accent: GixbeeTheme.accentBlue,
+      accent: businessAccent(context),
     );
   }
 }

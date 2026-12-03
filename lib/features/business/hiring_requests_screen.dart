@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -59,25 +60,32 @@ class _HiringRequestsScreenState extends ConsumerState<HiringRequestsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     return Scaffold(
       backgroundColor: context.gx.bg,
       appBar: AppBar(title: const Text('Hiring requests'), actions: [IconButton(tooltip: 'Pending payments', icon: const Icon(Icons.receipt_long),
-        onPressed: () async { await Navigator.push(context, MaterialPageRoute(builder: (_) => const PendingPaymentsScreen())); if (mounted) _load(); })]),
+        onPressed: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => BusinessWorkspace(
+              builder: (_) => const PendingPaymentsScreen(),
+            )),
+          );
+          if (mounted) _load();
+        })]),
       body: DribbbleBackground(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Text(
-                'Candidates come from Find a Job → Job Types. '
-                'Matching recommends people both ways. Invite to chat, or wait for Interested — phone stays locked until they share.',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 1.35,
-                  color: context.gxMutedInk,
-                ),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: const BusinessSectionHeading(
+                icon: Icons.assignment_outlined,
+                title: 'Track your hiring',
+                subtitle: 'Review requests, candidate responses, and hiring updates.',
               ),
             ),
             Expanded(
@@ -263,7 +271,10 @@ class _HiringRequestDetailScreenState
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final d = _detail;
     final status = d?['status']?.toString() ?? '';
     final candidates = (d?['candidates'] as List?) ?? [];

@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -139,7 +140,10 @@ class _BusinessOperatorsScreenState
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final provider = _operatorsProvider(widget.business.id);
     final operators = ref.watch(provider);
     final number = _invitedNumber;
@@ -151,9 +155,12 @@ class _BusinessOperatorsScreenState
           padding: const EdgeInsets.all(16),
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            Text(widget.business.name,
-                style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
+            BusinessSectionHeading(
+              icon: Icons.group_outlined,
+              title: widget.business.name,
+              subtitle: 'Invite staff and manage their access.',
+            ),
+            const SizedBox(height: 16),
             TextField(
               controller: _phone,
               keyboardType: TextInputType.phone,
@@ -302,7 +309,10 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final provider = _operatorsProvider(null);
     return Scaffold(
       appBar: AppBar(title: const Text('Operator access')),

@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/events_repository.dart';
@@ -90,8 +91,11 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
     final result = await Navigator.push<Map<String, dynamic>>(
         context,
         MaterialPageRoute(
-            builder: (_) => _QuoteForm(
-                service: service, request: _plan?['serviceRequest'] as Map?)));
+            builder: (_) => BusinessWorkspace(
+                  builder: (_) => _QuoteForm(
+                    service: service, request: _plan?['serviceRequest'] as Map?,
+                  ),
+                )));
     if (result == null || !mounted) return;
     await _mutate(
         () => ref.read(eventsRepositoryProvider).offer(widget.planId, {
@@ -109,8 +113,12 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
     final result = await Navigator.push<Map<String, dynamic>>(
         context,
         MaterialPageRoute(
-            builder: (_) => _CancellationForm(
-                total: num.tryParse('${quote['amount']}') ?? 0)));
+            builder: (_) => BusinessWorkspace(
+                  enabled: widget.business != null,
+                  builder: (_) => _CancellationForm(
+                    total: num.tryParse('${quote['amount']}') ?? 0,
+                  ),
+                )));
     if (result == null || !mounted) return;
     await _mutate(() => ref.read(eventsRepositoryProvider).action(
         quote['id'] as String,
@@ -286,7 +294,10 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(enabled: widget.business != null, builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final plan = _plan;
     final customer = plan?['isCustomer'] == true;
     final quotes = (plan?['quotes'] as List? ?? [])

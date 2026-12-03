@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -652,7 +653,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final catalog =
         ref.watch(hiringCatalogProvider).value ?? HiringCatalog.fallback;
     final creditApplied = (_fee != null) ? (_creditBalance.clamp(0, _fee!)) : 0;
@@ -668,8 +672,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         body: SafeArea(
           child: Column(
             children: [
-              _header(),
-              _progress(),
+              _header(context),
+              _progress(context),
               Expanded(
                 child: SingleChildScrollView(
                   padding: EdgeInsets.fromLTRB(
@@ -689,7 +693,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   },
                 ),
               ),
-              _footer(due),
+              _footer(context, due),
             ],
           ),
         ),
@@ -697,7 +701,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     );
   }
 
-  Widget _header() {
+  Widget _header(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 6, 12, 4),
       child: Row(
@@ -743,7 +747,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     );
   }
 
-  Widget _progress() {
+  Widget _progress(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
       child: Column(
@@ -2426,7 +2430,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     );
   }
 
-  Widget _footer(int? due) {
+  Widget _footer(BuildContext context, int? due) {
     final isLast = _step >= 5;
     String label;
     if (isLast) {

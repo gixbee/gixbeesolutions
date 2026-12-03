@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -290,7 +291,10 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final kolkata = _isKolkata(_tz);
     final tzLabel = kolkata
         ? ((_data?['timezoneLabel'] as String?) ??
@@ -337,6 +341,12 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                BusinessSectionHeading(
+                  icon: Icons.calendar_month_outlined,
+                  title: widget.business.name,
+                  subtitle: 'Availability and bookings',
+                ),
+                const SizedBox(height: 10),
                 Row(children: [
                   IconButton(
                     tooltip: 'Previous month',

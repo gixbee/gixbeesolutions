@@ -95,11 +95,11 @@ void main() {
     expect(draft.reviewNote, 'Business registration document is unclear.');
   });
 
-  testWidgets('List My Business shows Hiring Business, not Hiring Agency',
+  testWidgets('Add Business carries the workspace style into hiring setup',
       (tester) async {
     await tester.pumpWidget(_host(const ListBusinessTypeScreen()));
     await tester.pump();
-    expect(find.text('List My Business'), findsWidgets);
+    expect(find.text('Add Business'), findsOneWidget);
     expect(find.text('Hiring Business'), findsOneWidget);
     expect(find.text('Employers, Recruiters, Staffing Agencies'),
         findsOneWidget);
@@ -107,6 +107,15 @@ void main() {
     expect(find.text('Service Business'), findsOneWidget);
     expect(find.text('Rental Business'), findsOneWidget);
     expect(find.text('Continue'), findsOneWidget);
+    final selectType = tester.element(find.text('Add Business'));
+    final workspacePrimary = Theme.of(selectType).colorScheme.primary;
+    await tester.tap(find.text('Hiring Business'));
+    await tester.pump();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HiringEmployerTypeScreen), findsOneWidget);
+    final nextStep = tester.element(find.text('Direct Employer'));
+    expect(Theme.of(nextStep).colorScheme.primary, workspacePrimary);
   });
 
   testWidgets('employer type requires a selection before Continue',

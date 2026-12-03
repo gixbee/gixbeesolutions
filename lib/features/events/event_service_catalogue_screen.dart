@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -721,7 +722,10 @@ class _EventServiceCatalogueScreenState
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) => Scaffold(
         appBar: AppBar(
             title:
                 Text(_catering ? 'Menu & packages' : _decoration ? 'Decoration catalogue' : 'Photography catalogue'),
@@ -947,7 +951,10 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) => Scaffold(
         appBar: AppBar(
             title: Text(widget.item == null
                 ? 'Add to catalogue'

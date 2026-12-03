@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -606,12 +607,12 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
             const SizedBox(height: 6),
             Row(children: [
               Expanded(child: _dateTap(ctx, availableFrom == null ? 'Available from' : ymd(availableFrom)!, () async {
-                final picked = await showGxCalendar(ctx, title: 'Available from', initialDate: availableFrom, firstDate: DateTime.now().subtract(const Duration(days: 1)), lastDate: DateTime.now().add(const Duration(days: 366)), accent: GixbeeTheme.accentTeal);
+                final picked = await showGxCalendar(ctx, title: 'Available from', initialDate: availableFrom, firstDate: DateTime.now().subtract(const Duration(days: 1)), lastDate: DateTime.now().add(const Duration(days: 366)), accent: businessActionGreen);
                 if (picked != null) setSheet(() => availableFrom = picked);
               })),
               const SizedBox(width: 8),
               Expanded(child: _dateTap(ctx, availableUntil == null ? 'Available until' : ymd(availableUntil)!, () async {
-                final picked = await showGxCalendar(ctx, title: 'Available until', initialDate: availableUntil ?? availableFrom, firstDate: availableFrom ?? DateTime.now().subtract(const Duration(days: 1)), lastDate: DateTime.now().add(const Duration(days: 366)), accent: GixbeeTheme.accentTeal);
+                final picked = await showGxCalendar(ctx, title: 'Available until', initialDate: availableUntil ?? availableFrom, firstDate: availableFrom ?? DateTime.now().subtract(const Duration(days: 1)), lastDate: DateTime.now().add(const Duration(days: 366)), accent: businessActionGreen);
                 if (picked != null) setSheet(() => availableUntil = picked);
               })),
             ]),
@@ -641,12 +642,12 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
             const SizedBox(height: 8),
             Row(children: [
               Expanded(child: _dateTap(ctx, slotStart == null ? 'Hours from' : rentalMinutesLabel(slotStart), () async {
-                final t = await showGxTimePicker(ctx, title: 'Available from', initialTime: slotStart == null ? const TimeOfDay(hour: 9, minute: 0) : TimeOfDay(hour: slotStart! ~/ 60, minute: slotStart! % 60), accent: GixbeeTheme.accentTeal);
+                final t = await showGxTimePicker(ctx, title: 'Available from', initialTime: slotStart == null ? const TimeOfDay(hour: 9, minute: 0) : TimeOfDay(hour: slotStart! ~/ 60, minute: slotStart! % 60), accent: businessActionGreen);
                 if (t != null) setSheet(() => slotStart = minutesFromHourMinute(t.hour, t.minute));
               })),
               const SizedBox(width: 8),
               Expanded(child: _dateTap(ctx, slotEnd == null ? 'Hours until' : rentalMinutesLabel(slotEnd), () async {
-                final t = await showGxTimePicker(ctx, title: 'Available until', initialTime: slotEnd == null ? const TimeOfDay(hour: 18, minute: 0) : TimeOfDay(hour: slotEnd! ~/ 60, minute: slotEnd! % 60), accent: GixbeeTheme.accentTeal);
+                final t = await showGxTimePicker(ctx, title: 'Available until', initialTime: slotEnd == null ? const TimeOfDay(hour: 18, minute: 0) : TimeOfDay(hour: slotEnd! ~/ 60, minute: slotEnd! % 60), accent: businessActionGreen);
                 if (t != null) setSheet(() => slotEnd = minutesFromHourMinute(t.hour, t.minute));
               })),
             ]),
@@ -854,42 +855,25 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
   // ── UI ─────────────────────────────────────────────────────────────────────
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     return Scaffold(
       backgroundColor: context.gx.bg,
+      appBar: AppBar(title: const Text('Rental business')),
       body: DribbbleBackground(
         child: SafeArea(
+          top: false,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 16, 4),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: Icon(Icons.arrow_back, color: context.gx.ink),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                    Expanded(
-                      child: Text('Rent out my items',
-                          style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w900,
-                              color: context.gx.ink)),
-                    ),
-                  ],
-                ),
-              ),
-              // Tab pills
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
-                child: Row(
-                  children: [
-                    _tabPill('My items (${_items.length})', 0),
-                    const SizedBox(width: 8),
-                    _tabPill('Requests (${_pendingCount()})', 1),
-                  ],
-                ),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                child: Wrap(spacing: 8, runSpacing: 6, children: [
+                  _tabPill(context, 'Items (${_items.length})', 0),
+                  _tabPill(context, 'Requests (${_pendingCount()})', 1),
+                ]),
               ),
               Expanded(
                 child: _loading
@@ -942,27 +926,17 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
     );
   }
 
-  Widget _tabPill(String label, int index) {
+  Widget _tabPill(BuildContext context, String label, int index) {
     final selected = _tab == index;
-    return GxPressable(
-      onTap: () => setState(() => _tab = index),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? GixbeeTheme.accentTeal : context.gx.card2,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-              color:
-                  selected ? GixbeeTheme.accentTeal : context.gx.border),
-        ),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: selected
-                    ? context.gx.onAccent
-                    : context.gx.ink.withValues(alpha: 0.7))),
-      ),
+    return ChoiceChip(
+      selected: selected,
+      label: Text(label, style: TextStyle(
+        color: selected ? businessAccent(context) : context.gx.ink,
+        fontWeight: FontWeight.w700,
+      )),
+      selectedColor: context.gx.card2,
+      backgroundColor: context.gx.card,
+      onSelected: (_) => setState(() => _tab = index),
     );
   }
 
@@ -1009,7 +983,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
                         ' · ₹${num.tryParse('${item['hourlyRate']}')?.round()}/hr'
                         '${item['dailyRate'] != null ? ' · ₹${num.tryParse('${item['dailyRate']}')?.round()}/day' : ''}',
                         style: const TextStyle(
-                            fontSize: 12.5, color: GixbeeTheme.accentTeal)),
+                            fontSize: 12.5, color: businessActionGreen)),
                   ],
                 ),
               ),
@@ -1021,7 +995,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
               ),
               Switch(
                 value: available,
-                activeThumbColor: GixbeeTheme.accentTeal,
+                activeThumbColor: businessActionGreen,
                 onChanged: (v) async {
                   await ref
                       .read(rentalsRepositoryProvider)

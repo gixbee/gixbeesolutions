@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/gx_button.dart';
@@ -11,7 +12,10 @@ class HiringApplicationSubmittedScreen extends StatelessWidget {
   const HiringApplicationSubmittedScreen({super.key, this.business});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -112,8 +116,8 @@ class HiringApplicationSubmittedScreen extends StatelessWidget {
                 label: 'Go to Home',
                 onTap: () =>
                     Navigator.of(context).popUntil((r) => r.isFirst),
-                gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
-                accent: GixbeeTheme.accentBlue,
+                gradient: businessActionGradient,
+                accent: businessActionGreen,
                 height: 56,
                 radius: 16,
                 fontSize: 16,
@@ -130,7 +134,7 @@ class HiringApplicationSubmittedScreen extends StatelessWidget {
                           HiringApplicationStatusScreen(business: business!),
                     ),
                   ),
-                  accent: GixbeeTheme.accentBlue,
+                  accent: businessActionGreen,
                   height: 52,
                   radius: 16,
                   fontSize: 15,

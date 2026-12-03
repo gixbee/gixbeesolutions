@@ -1,3 +1,4 @@
+import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -141,7 +142,10 @@ class _EventPlansScreenState extends ConsumerState<EventPlansScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      BusinessWorkspace(enabled: widget.business != null, builder: _buildWorkspace);
+
+  Widget _buildWorkspace(BuildContext context) => Scaffold(
         appBar: AppBar(
           title: Text(widget.bookingsOnly
               ? 'Booking register'
@@ -193,6 +197,15 @@ class _EventPlansScreenState extends ConsumerState<EventPlansScreen> {
                     .toList();
 
             return Column(children: [
+              if (widget.business case final business?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: BusinessSectionHeading(
+                    icon: widget.bookingsOnly ? Icons.event_available_outlined : Icons.inbox_outlined,
+                    title: business.name,
+                    subtitle: widget.bookingsOnly ? 'Confirmed bookings and updates' : 'Customer requests and quotes',
+                  ),
+                ),
               if (widget.interestService != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),

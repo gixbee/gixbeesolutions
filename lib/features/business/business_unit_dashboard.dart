@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/business_repository.dart';
+import '../../shared/widgets/business_workspace.dart';
 import '../../repositories/events_repository.dart';
 import '../../repositories/hall_repository.dart';
 import '../notifications/notifications_screen.dart';
@@ -44,13 +45,6 @@ final myBusinessesProvider =
   return ref.watch(businessRepositoryProvider).getBusinessDashboard();
 });
 
-const _primaryGreen = Color(0xFF08713B);
-
-Color _businessInk(BuildContext context) =>
-    Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFF91E6AE)
-        : const Color(0xFF075D32);
-
 class BusinessUnitDashboard extends ConsumerWidget {
   const BusinessUnitDashboard({super.key});
 
@@ -58,7 +52,7 @@ class BusinessUnitDashboard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final businesses = ref.watch(myBusinessesProvider);
     final unread = ref.watch(hasUnreadNotificationsProvider).value == true;
-    final green = _businessInk(context);
+    final green = businessAccent(context);
     Future<void> open(Widget page) =>
         Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
     return Scaffold(
@@ -165,7 +159,7 @@ class BusinessUnitDashboard extends ConsumerWidget {
                     icon: const Icon(Icons.add_rounded, size: 24),
                     label: const Text('Add Business'),
                     style: FilledButton.styleFrom(
-                      backgroundColor: _primaryGreen,
+                      backgroundColor: businessActionGreen,
                       foregroundColor: Colors.white,
                       minimumSize: const Size(220, 52),
                       padding: const EdgeInsets.symmetric(
@@ -187,7 +181,7 @@ class _BusinessHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final green = _businessInk(context);
+    final green = businessAccent(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(19, 15, 17, 17),
       child: Row(
@@ -261,7 +255,9 @@ class _BusinessCard extends ConsumerWidget {
 
   Future<void> _open(BuildContext context, WidgetRef ref, Widget page) async {
     await Navigator.push<void>(
-        context, MaterialPageRoute(builder: (_) => page));
+      context,
+      MaterialPageRoute(builder: (_) => BusinessWorkspace(builder: (_) => page)),
+    );
     if (context.mounted) ref.invalidate(myBusinessesProvider);
   }
 
@@ -269,7 +265,7 @@ class _BusinessCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final (actions, menu) = _actions(context, ref);
     final (icon, subtitle) = _identity;
-    final green = _businessInk(context);
+    final green = businessAccent(context);
     final address = business.address?.trim() ?? '';
     final note = hiringReviewNote(business.hiringProfile);
     return Card(
@@ -539,15 +535,18 @@ class _BusinessCard extends ConsumerWidget {
     final selected = await showGxSheet<_Action>(
       context,
       title: 'Manage ${business.name}',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final action in actions)
-            ListTile(
-                leading: Icon(action.icon),
+      child: BusinessWorkspace(
+        builder: (sheetContext) => ListView(
+          shrinkWrap: true,
+          children: [
+            for (final action in actions)
+              ListTile(
+                leading: Icon(action.icon, color: businessAccent(sheetContext)),
                 title: Text(action.label),
-                onTap: () => Navigator.pop(context, action)),
-        ],
+                onTap: () => Navigator.pop(sheetContext, action),
+              ),
+          ],
+        ),
       ),
     );
     if (context.mounted) selected?.run();
@@ -707,8 +706,8 @@ class _BusinessCard extends ConsumerWidget {
           const SizedBox(height: 14),
           GxButton(
             label: 'Mark a day offline',
-            accent: GixbeeTheme.accentBlue,
-            gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
+            accent: businessAccent(context),
+            gradient: businessActionGradient,
             onTap: () => Navigator.pop(context, 'add'),
           ),
           if (biz.offlineDays.isNotEmpty) ...[
@@ -716,7 +715,7 @@ class _BusinessCard extends ConsumerWidget {
             GxButton(
               label: 'Remove an offline day',
               filled: false,
-              accent: GixbeeTheme.accentBlue,
+              accent: businessAccent(context),
               onTap: () => Navigator.pop(context, 'remove'),
             ),
           ],
@@ -737,8 +736,8 @@ class _BusinessCard extends ConsumerWidget {
       context,
       title: 'Mark a day offline',
       blockedDays: biz.offlineDays.toSet(),
-      accent: GixbeeTheme.accentBlue,
-      accentGradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
+      accent: businessAccent(context),
+      accentGradient: businessActionGradient,
     );
     if (picked == null) return;
     try {
@@ -809,7 +808,7 @@ class _StatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (color, icon, label) = switch (status) {
-      'VERIFIED' => (_businessInk(context), Icons.check_circle, 'Verified'),
+      'VERIFIED' => (businessAccent(context), Icons.check_circle, 'Verified'),
       'REJECTED' => (Colors.redAccent, Icons.cancel_outlined, 'REJECTED'),
       'UNDER_REVIEW' => (
           const Color(0xFFFBBF24),
@@ -859,7 +858,7 @@ class _BusinessActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final green = _businessInk(context);
+    final green = businessAccent(context);
     final icon = Icon(action.icon, size: 17);
     final label = Text(action.label, textAlign: TextAlign.center);
     final content = compact
@@ -885,7 +884,7 @@ class _BusinessActionButton extends StatelessWidget {
         ? FilledButton(
             onPressed: action.run,
             style: FilledButton.styleFrom(
-              backgroundColor: _primaryGreen,
+              backgroundColor: businessActionGreen,
               foregroundColor: Colors.white,
               minimumSize: size,
               padding: padding,
