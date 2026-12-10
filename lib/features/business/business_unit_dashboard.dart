@@ -230,6 +230,8 @@ class _BusinessCard extends ConsumerWidget {
   final Business business;
   bool get _verified => business.status == 'VERIFIED';
   bool get _isHiring => business.type == 'HIRING';
+  bool get _cateringLocked =>
+      business.type == 'SERVICE' && _offers('CATERING') && !_verified;
   bool _offers(String service) =>
       business.serviceType == service ||
       business.eventServices.contains(service);
@@ -361,27 +363,37 @@ class _BusinessCard extends ConsumerWidget {
                   ? 'Business registration document needs review.'
                   : note),
             ],
-            const SizedBox(height: 12),
-            LayoutBuilder(builder: (context, constraints) {
-              final stacked = constraints.maxWidth < 260 ||
-                  MediaQuery.textScalerOf(context).scale(13) > 17;
-              final buttons = [
-                for (var i = 0; i < actions.length; i++)
-                  _BusinessActionButton(
-                    action: actions[i],
-                    primary: i == actions.length - 1,
-                    compact: !stacked && constraints.maxWidth < 440,
-                  ),
-              ];
-              return stacked
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: 6,
-                      children: buttons)
-                  : Row(spacing: 6, children: [
-                      for (final button in buttons) Expanded(child: button)
-                    ]);
-            }),
+            if (_cateringLocked) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Packages, calendar and requests are available after your '
+                'business is verified.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            if (actions.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              LayoutBuilder(builder: (context, constraints) {
+                final stacked = constraints.maxWidth < 260 ||
+                    MediaQuery.textScalerOf(context).scale(13) > 17;
+                final buttons = [
+                  for (var i = 0; i < actions.length; i++)
+                    _BusinessActionButton(
+                      action: actions[i],
+                      primary: i == actions.length - 1,
+                      compact: !stacked && constraints.maxWidth < 440,
+                    ),
+                ];
+                return stacked
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 6,
+                        children: buttons)
+                    : Row(spacing: 6, children: [
+                        for (final button in buttons) Expanded(child: button)
+                      ]);
+              }),
+            ],
           ],
         ),
       ),
@@ -389,6 +401,7 @@ class _BusinessCard extends ConsumerWidget {
   }
 
   (List<_Action>, List<_Action>) _actions(BuildContext context, WidgetRef ref) {
+    if (_cateringLocked) return (const [], const []);
     void open(Widget page) => _open(context, ref, page);
     final operators = _action(Icons.group_outlined, 'Operators',
         () => open(BusinessOperatorsScreen(business: business)));

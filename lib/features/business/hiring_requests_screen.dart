@@ -171,6 +171,10 @@ class _HiringRequestsScreenState extends ConsumerState<HiringRequestsScreen> {
                                       const SizedBox(height: 6),
                                       Text(
                                         [
+                                          if (workScheduleLabels[
+                                                  (r['hiringTerms'] as Map?)?['workSchedule']]
+                                              case final String schedule)
+                                            schedule,
                                           '$interested interested',
                                           if (returned > 0)
                                             '${NumberFormat('0.##').format(returned)} Hiring Coins returned',
@@ -299,6 +303,9 @@ class _HiringRequestDetailScreenState
                         '${d['interestedCount'] ?? 0} interested',
                         '${d['notifiedCount'] ?? 0} recommended',
                         if (formatOfferSalary(d).isNotEmpty) formatOfferSalary(d),
+                        if (workScheduleLabels[(d['hiringTerms'] as Map?)?['workSchedule']]
+                            case final String schedule)
+                          schedule,
                       ].join(' · '),
                       style: TextStyle(
                         fontSize: 13,

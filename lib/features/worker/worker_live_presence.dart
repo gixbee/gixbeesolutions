@@ -22,26 +22,28 @@ class WorkerLivePresence {
   final SocketService _socket;
   Timer? _locationHeartbeat;
   bool _started = false;
+  bool _disposed = false;
+  int _generation = 0;
 
   bool get isStarted => _started;
 
   Future<void> start() async {
-    if (_started) return;
+    if (_started || _disposed) return;
+    final generation = _generation;
     final user = await _ref.read(currentUserProvider.future);
-    if (user == null) return;
+    // Going offline or disposing while the profile loads invalidates this start.
+    if (generation != _generation || _started || user == null) return;
     _started = true;
 
-    final socket = _ref.read(socketServiceProvider);
-    socket.joinUserRoom(user.id);
-    socket.startLivePresenceStream(user.id);
+    _socket.joinUserRoom(user.id);
+    _socket.startLivePresenceStream(user.id);
 
-    _locationHeartbeat?.cancel();
     Future<void> pushLoc() async {
+      if (generation != _generation) return;
       try {
-        final pos = await _ref
-            .read(locationServiceProvider)
-            .getCurrentPosition();
-        if (pos == null) return;
+        final pos =
+            await _ref.read(locationServiceProvider).getCurrentPosition();
+        if (generation != _generation || pos == null) return;
         await _ref.read(workerRepositoryProvider).updateMyLocation(
               lat: pos.latitude,
               lng: pos.longitude,
@@ -57,6 +59,7 @@ class WorkerLivePresence {
   }
 
   void stop() {
+    _generation++;
     _started = false;
     _locationHeartbeat?.cancel();
     _locationHeartbeat = null;
@@ -64,6 +67,7 @@ class WorkerLivePresence {
   }
 
   void dispose() {
+    _disposed = true;
     stop();
   }
 }

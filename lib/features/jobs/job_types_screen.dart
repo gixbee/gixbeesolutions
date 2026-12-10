@@ -13,6 +13,7 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_empty.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
+import '../business/hiring_location_pay.dart' show workScheduleLabels;
 
 /// Candidate career profiles (FRD: first 2 free Job Types, +₹50/mo after).
 /// These prefs power Hire Employee matching — without them, employers cannot
@@ -597,6 +598,10 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
                                                 '${p['preferredLocation']}',
                                               if (p['expectedSalary'] != null)
                                                 '₹${p['expectedSalary']} ${p['expectedSalaryPeriod'] ?? 'MONTHLY'}${p['salaryNegotiable'] == true ? ' negotiable' : ''}',
+                                              if (workScheduleLabels[
+                                                  details['workSchedule']]
+                                                  case final String schedule)
+                                                schedule,
                                               if (p['noticePeriod'] ==
                                                       'CUSTOM_DATE' &&
                                                   details['availableOn'] !=

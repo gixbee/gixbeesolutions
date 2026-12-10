@@ -157,12 +157,36 @@ CityEntry? nearestCity(
 const cityAliases = <String, String>{
   'trivandrum': 'thiruvananthapuram',
   'tvm': 'thiruvananthapuram',
+  'tiruvalla': 'thiruvalla',
   'cochin': 'kochi',
   'calicut': 'kozhikode',
   'bengaluru': 'bangalore',
   'bombay': 'mumbai',
   'madras': 'chennai',
 };
+
+/// Resolve a confirmed or entered city without accepting a partial match.
+CityEntry? matchExactCity(List<CityEntry> cities, String label) {
+  final parts = label.split(',');
+  final name = canonicalizeCityQuery(parts.first);
+  if (name.isEmpty || parts.length > 2) return null;
+  final state = parts.length == 2 ? _canonicalCityState(parts.last) : '';
+  CityEntry? matched;
+  for (final city in cities) {
+    if (canonicalizeCityQuery(city.name) != name ||
+        (state.isNotEmpty && _canonicalCityState(city.state) != state)) {
+      continue;
+    }
+    if (matched != null) return null;
+    matched = city;
+  }
+  return matched;
+}
+
+String _canonicalCityState(String raw) {
+  final state = raw.trim().toLowerCase();
+  return state == 'keralam' ? 'kerala' : state;
+}
 
 String canonicalizeCityQuery(String raw) {
   final q = raw.trim().toLowerCase();

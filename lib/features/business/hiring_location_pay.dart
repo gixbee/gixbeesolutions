@@ -46,6 +46,12 @@ const _periodIcons = {
   'PER_JOB': Icons.work_outline,
 };
 
+const workScheduleLabels = {
+  'DAY': 'Day-Time Job',
+  'SHIFT': 'Shift-Based Job',
+  'NIGHT': 'Night-Time Job',
+};
+
 String hiringWorkModeLabel(String code) {
   switch (code) {
     case 'ONSITE':

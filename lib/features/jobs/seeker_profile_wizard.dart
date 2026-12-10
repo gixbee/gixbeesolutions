@@ -10,6 +10,7 @@ import '../../repositories/matching_repository.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../business/hiring_employment_cards.dart';
+import '../business/hiring_location_pay.dart';
 import '../business/hiring_sector_grid.dart';
 import 'hiring_master_picker.dart';
 import 'job_matching_details_screen.dart';
@@ -136,7 +137,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       _sectorId = _text(saved['sectorId']);
       _employment = _text(saved['employmentType']);
       final schedule = _text(details['workSchedule']);
-      if (schedule == 'DAY' || schedule == 'SHIFT') _workSchedule = schedule;
+      if (workScheduleLabels.containsKey(schedule)) _workSchedule = schedule;
       _paidInternship = details['internshipPay'] != 'UNPAID';
       _qualification = _text(saved['qualificationId']);
       final marks = details['qualificationMarksBps'];
@@ -852,18 +853,14 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             },
           ),
         const SizedBox(height: 12),
-        _select(
-            'Work mode',
-            const {'ONSITE': 'On-site', 'HYBRID': 'Hybrid', 'REMOTE': 'Remote'},
-            _mode,
-            (value) => setState(() => _mode = value!)),
+        HiringWorkModeCards(
+          selected: _mode,
+          onSelect: (mode) => setState(() => _mode = mode),
+        ),
+        const SizedBox(height: 12),
         _select(
           'Work schedule',
-          const {
-            '': 'Any schedule',
-            'DAY': 'Day-time job',
-            'SHIFT': 'Shift job'
-          },
+          const {'': 'Any schedule', ...workScheduleLabels},
           _workSchedule ?? '',
           (value) => setState(() => _workSchedule = _text(value)),
         ),
@@ -966,7 +963,8 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         Text(_unpaidInternship
             ? 'Unpaid internship'
             : '₹${_salary.text} · ${_isIntern ? "Monthly stipend" : _options('salaryPeriods', 'code', _period)[_period] ?? _period}${_negotiable ? ' · Negotiable' : ''}'),
-        Text('Work mode: $_mode'),
+        Text('Work mode: ${hiringWorkModeLabel(_mode)}'),
+        Text('Work schedule: ${workScheduleLabels[_workSchedule] ?? 'Any schedule'}'),
         Text(
             'Available: ${_notice == 'CUSTOM_DATE' && _availableOn != null ? _dateOnly(_availableOn!) : _joinChoices[_notice]}'),
         if (_resumeName != null) Text('Resume: $_resumeName'),

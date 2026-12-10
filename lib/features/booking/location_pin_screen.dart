@@ -15,14 +15,23 @@ class PinnedLocation {
   final double lng;
   final String address;
   final String? locality;
+  final String? region;
   final String? postalCode;
   const PinnedLocation({
     required this.lat,
     required this.lng,
     required this.address,
     this.locality,
+    this.region,
     this.postalCode,
   });
+
+  String get cityLabel {
+    final city = locality?.trim() ?? '';
+    final state = region?.trim() ?? '';
+    if (city.isEmpty || state.isEmpty) return city;
+    return '$city, $state';
+  }
 }
 
 /// Uber/Grab-style "move the map, drop the pin" screen.
@@ -72,18 +81,15 @@ class _LocationPinScreenState extends State<LocationPinScreen>
   late final Key _mapKey = UniqueKey();
 
   /// Current map-centre coordinate (updated on camera idle).
-  late LatLng _center = LatLng(widget.initialLat, widget.initialLng);
-
-  String _address = '';
-  String? _locality;
-  String? _postalCode;
+  late LatLng _center = _initialTarget;
+  LatLng get _initialTarget => LatLng(widget.initialLat, widget.initialLng);
+  PinnedLocation? _resolvedLocation;
   bool _geocoding = false;
   int _geocodeSeq = 0; // guards against out-of-order reverse-geocode results
 
   @override
   void initState() {
     super.initState();
-    _address = widget.initialAddress?.trim() ?? '';
     WidgetsBinding.instance.addObserver(this);
     unawaited(_loadStyle());
   }
@@ -126,9 +132,7 @@ class _LocationPinScreenState extends State<LocationPinScreen>
   }
 
   /// Reverse-geocode the current centre into a readable label. Sequence-
-  /// guarded so a slow earlier lookup can't overwrite a newer one. Silently
-  /// leaves the last good label on failure (e.g. web, where the platform
-  /// geocoder is unavailable) — the coordinate is still valid regardless.
+  /// guarded so a slow earlier lookup can't overwrite a newer one.
   Future<void> _reverseGeocode(LatLng target) async {
     final seq = ++_geocodeSeq;
     setState(() => _geocoding = true);
@@ -153,15 +157,18 @@ class _LocationPinScreenState extends State<LocationPinScreen>
             .where((s) => s.isNotEmpty && seen.add(s.toLowerCase()))
             .join(', ');
         setState(() {
-          if (label.isNotEmpty) _address = label;
-          final loc = p.locality?.trim();
-          if (loc != null && loc.isNotEmpty) _locality = loc;
-          final pin = p.postalCode?.trim();
-          if (pin != null && pin.isNotEmpty) _postalCode = pin;
+          _resolvedLocation = PinnedLocation(
+            lat: target.latitude,
+            lng: target.longitude,
+            address: label,
+            locality: p.locality?.trim(),
+            region: p.administrativeArea?.trim(),
+            postalCode: p.postalCode?.trim(),
+          );
         });
       }
     } catch (_) {
-      // keep last good label; coordinate is what matters
+      // The selected coordinates are still usable without an address lookup.
     } finally {
       if (mounted && seq == _geocodeSeq) setState(() => _geocoding = false);
     }
@@ -176,19 +183,25 @@ class _LocationPinScreenState extends State<LocationPinScreen>
     unawaited(_reverseGeocode(target));
   }
 
-  void _confirm() {
-    Navigator.pop(
-      context,
-      PinnedLocation(
-        lat: _center.latitude,
-        lng: _center.longitude,
-        address: _address.trim().isNotEmpty
-            ? _address.trim()
-            : (widget.initialAddress?.trim() ?? ''),
-        locality: _locality,
-        postalCode: _postalCode,
-      ),
+  PinnedLocation _locationAt(LatLng target) {
+    final resolved = _resolvedLocation;
+    if (resolved != null &&
+        resolved.lat == target.latitude &&
+        resolved.lng == target.longitude) {
+      return resolved;
+    }
+    return PinnedLocation(
+      lat: target.latitude,
+      lng: target.longitude,
+      address: target == _initialTarget
+          ? (widget.initialAddress?.trim() ?? '')
+          : '',
     );
+  }
+
+  void _confirm() {
+    final target = _controller?.cameraPosition?.target ?? _center;
+    Navigator.pop(context, _locationAt(target));
   }
 
   @override
@@ -387,6 +400,7 @@ class _LocationPinScreenState extends State<LocationPinScreen>
   }
 
   Widget _buildBottomPanel(BuildContext context) {
+    final address = _locationAt(_center).address;
     return Container(
       decoration: BoxDecoration(
         color: context.gx.card,
@@ -420,9 +434,7 @@ class _LocationPinScreenState extends State<LocationPinScreen>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _address.isNotEmpty
-                          ? _address
-                          : 'Pin location selected',
+                      address.isNotEmpty ? address : 'Pin location selected',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -442,7 +454,7 @@ class _LocationPinScreenState extends State<LocationPinScreen>
               GxButton(
                 label: 'Confirm this location',
                 icon: Icons.check_rounded,
-                onTap: _confirm,
+                onTap: _geocoding ? null : _confirm,
               ),
             ],
           ),

@@ -35,6 +35,31 @@ void main() {
     expect(cityMatchesQuery(cities.first, 'trivandrum'), isTrue);
   });
 
+  test('a map pin in Thiruvalla does not resolve to a nearby city', () {
+    const kochi = CityEntry(
+      id: 'kochi',
+      name: 'Kochi',
+      state: 'Kerala',
+      lat: 9.9312,
+      lng: 76.2673,
+    );
+    const thiruvalla = CityEntry(
+      id: 'thiruvalla',
+      name: 'Thiruvalla',
+      state: 'Kerala',
+      lat: 9.3835,
+      lng: 76.5742,
+    );
+
+    expect(matchExactCity([kochi], 'Thiruvalla, Keralam'), isNull);
+    expect(
+      matchExactCity([kochi, thiruvalla], 'Tiruvalla, Keralam'),
+      thiruvalla,
+    );
+    expect(matchExactCity([kochi, thiruvalla], 'Thiru'), isNull);
+    expect(matchExactCity([kochi, thiruvalla], 'Thiruvalla, Karnataka'), isNull);
+  });
+
   test('parses a city even when lat/lng are missing', () {
     final city = CityEntry.fromJson({
       'id': 'tvm',

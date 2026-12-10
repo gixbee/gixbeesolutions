@@ -131,6 +131,31 @@ void main() {
       expect(find.text('Sharma Plumbing'), findsNothing);
     });
 
+    for (final status in ['PENDING', 'REJECTED', 'NEEDS_CHANGES', 'VERIFIED']) {
+      testWidgets('catering management actions for $status', (tester) async {
+        await tester.pumpWidget(_host(() => [
+              Business(
+                id: 'caterer',
+                name: 'Test Caterer',
+                ownerId: 'owner_1',
+                type: 'SERVICE',
+                serviceType:
+                    status == 'NEEDS_CHANGES' ? 'PHOTOGRAPHY' : 'CATERING',
+                eventServices: const ['CATERING'],
+                status: status,
+              ),
+            ]));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Test Caterer'), findsOneWidget);
+        final actions = status == 'VERIFIED' ? findsOneWidget : findsNothing;
+        expect(find.text('Calendar'), actions);
+        expect(find.text('Requests'), actions);
+        expect(find.text('Manage'), actions);
+        expect(find.byTooltip('More actions for Test Caterer'), actions);
+      });
+    }
+
     testWidgets('error → shows the "Couldn\'t load" empty state',
         (tester) async {
       await tester.pumpWidget(

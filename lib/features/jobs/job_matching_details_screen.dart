@@ -139,7 +139,7 @@ class _JobMatchingDetailsScreenState
     }
   }
 
-  Widget _select(String label, Map<String, String> options, String? value,
+  Widget _select(String? label, Map<String, String> options, String? value,
           ValueChanged<String?>? onChanged) =>
       DropdownButtonFormField<String>(
         initialValue: value,
@@ -150,6 +150,15 @@ class _JobMatchingDetailsScreenState
             DropdownMenuItem(value: entry.key, child: Text(entry.value)),
         ],
         onChanged: onChanged,
+      );
+
+  Widget _labeledField(String label, Widget field) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExcludeSemantics(child: Text(label)),
+          const SizedBox(height: 8),
+          Semantics(label: label, child: field),
+        ],
       );
 
   @override
@@ -197,34 +206,45 @@ class _JobMatchingDetailsScreenState
               const SizedBox(height: 20),
               Text('Diversity & inclusion',
                   style: Theme.of(context).textTheme.titleMedium),
-              _select(
-                  'Do you have a disability? (optional)',
+              const SizedBox(height: 12),
+              _labeledField(
+                'Do you have a disability? (optional)',
+                _select(
+                  null,
                   _disabilityStatuses,
                   _disability,
                   (value) => setState(() {
-                        _disability = value ?? '';
-                        if (_disability != 'yes') {
-                          _category = null;
-                          _percentage.clear();
-                        }
-                      })),
+                    _disability = value ?? '';
+                    if (_disability != 'yes') {
+                      _category = null;
+                      _percentage.clear();
+                    }
+                  }),
+                ),
+              ),
               if (_disability == 'yes') ...[
                 const SizedBox(height: 12),
-                _select('Disability category', _categories, _category,
-                    (value) => setState(() => _category = value)),
+                _labeledField(
+                  'Disability category',
+                  _select(null, _categories, _category,
+                      (value) => setState(() => _category = value)),
+                ),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: _percentage,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(3)
-                  ],
-                  decoration: const InputDecoration(
-                    labelText: 'Disability percentage',
-                    helperText:
-                        'Enter the percentage on your certificate (1–100).',
-                    suffixText: '%',
+                _labeledField(
+                  'Disability percentage',
+                  TextField(
+                    controller: _percentage,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(3)
+                    ],
+                    decoration: const InputDecoration(
+                      helperText:
+                          'Enter the percentage on your certificate (1–100).',
+                      helperMaxLines: 3,
+                      suffixText: '%',
+                    ),
                   ),
                 ),
               ],

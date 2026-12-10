@@ -1,4 +1,5 @@
 use crate::{
+    businesses::{require_catering_verification, OFFERS_CATERING},
     error::{AppError, AppResult},
     middleware::auth::AuthUser,
     state::AppState,
@@ -355,16 +356,19 @@ async fn vendor_inbox(
     Query(q): Query<VendorQuery>,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let business = sqlx::query(
-        r#"SELECT "serviceType"::text AS service,"eventServices","cityId",status::text AS status
-        FROM businesses WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'"#,
-    )
+    let business = sqlx::query(&format!(
+        r#"SELECT "serviceType"::text AS service,"eventServices","cityId",status::text AS status,
+               {OFFERS_CATERING} AS catering
+        FROM businesses b WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'"#,
+    ))
     .bind(q.business_id)
     .bind(uid)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Service business not found on your account".into()))?;
-    let verified = business.get::<String, _>("status") == "VERIFIED";
+    let status = business.get::<String, _>("status");
+    require_catering_verification(&status, business.get("catering"))?;
+    let verified = status == "VERIFIED";
     let mut services = business
         .get::<Value, _>("eventServices")
         .as_array()

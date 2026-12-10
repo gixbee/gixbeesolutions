@@ -80,7 +80,12 @@ class HiringAddButton extends StatelessWidget {
         children: [
           const Icon(Icons.add, size: 18),
           const SizedBox(width: 6),
-          Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+          Flexible(
+            child: Text(
+              label,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
         ],
       ),
     );

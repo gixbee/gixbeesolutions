@@ -6,6 +6,7 @@ import '../../repositories/matching_repository.dart';
 import '../../repositories/events_repository.dart' show eventMoney, eventError, eventDate;
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../business/hiring_location_pay.dart' show workScheduleLabels;
 
 class PendingPaymentsScreen extends ConsumerStatefulWidget {
   const PendingPaymentsScreen({super.key});
@@ -54,6 +55,8 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
       ].join(' · '),
       if (candidates != null)
         'Package: Up to $candidates interested candidates',
+      if (workScheduleLabels[terms?['workSchedule']] case final String schedule)
+        schedule,
       if (terms?['internshipPay'] == 'UNPAID')
         'Unpaid internship'
       else if (max != null)

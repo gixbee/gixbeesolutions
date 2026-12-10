@@ -16,7 +16,7 @@ pub(super) struct HiringTerms {
 }
 
 pub(super) fn valid_schedule(schedule: &str) -> bool {
-    matches!(schedule, "DAY" | "SHIFT")
+    matches!(schedule, "DAY" | "SHIFT" | "NIGHT")
 }
 
 impl HiringTerms {

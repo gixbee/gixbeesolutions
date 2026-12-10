@@ -18,7 +18,6 @@ import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../booking/location_pin_screen.dart';
-import '../profile/addresses/address_line.dart';
 import 'list_business_type_screen.dart';
 import 'shop_offers_screen.dart';
 
@@ -60,7 +59,6 @@ class _ListBusinessDetailsScreenState
     ('INVITATIONS', 'Invitations'),
   ];
   String? _serviceType;
-  String? _cityId;
   bool _citySeeded = false;
   double? _pinLat;
   double? _pinLng;
@@ -201,23 +199,9 @@ class _ListBusinessDetailsScreenState
         if (!hiring) ref.invalidate(citiesProvider);
         cities = await ref.read(citiesProvider.future);
       } catch (_) {}
-      final loc = ref.read(selectedLocationProvider);
-      CityEntry? city = matchTypedCity(cities, typedCity);
+      if (!mounted) return;
+      final city = matchExactCity(cities, typedCity);
       if (!hiring) {
-        if (city == null && _cityId != null) {
-          for (final c in cities) {
-            if (c.id == _cityId) {
-              city = c;
-              break;
-            }
-          }
-        }
-        city ??= resolveLiveCity(
-          cities,
-          ref.read(currentCityProvider),
-          lat: loc?.lat,
-          lng: loc?.lng,
-        );
         if (cities.isEmpty) {
           if (mounted) {
             setState(() => _isSubmitting = false);
@@ -234,17 +218,17 @@ class _ListBusinessDetailsScreenState
             setState(() => _isSubmitting = false);
             showGxSnack(
               context,
-              'Pick the city from the list — type Thiruvananthapuram and tap the suggestion',
+              'Choose the business city from the list. If it is missing, contact Gixbee support.',
               type: GxSnackType.error,
             );
           }
           return;
         }
       }
-      _cityId = city?.id;
       var address = _addressCtrl.text.trim();
       final cityLabel = city?.displayName ?? typedCity;
-      if (!address.toLowerCase().contains(typedCity.toLowerCase()) &&
+      final typedName = typedCity.split(',').first.trim().toLowerCase();
+      if (!address.toLowerCase().contains(typedName) &&
           (city == null ||
               !address.toLowerCase().contains(city.name.toLowerCase()))) {
         address = '$address, $cityLabel';
@@ -686,15 +670,10 @@ class _ListBusinessDetailsScreenState
     if (_isSubmitting) return;
     final loc = ref.read(selectedLocationProvider);
     final current = ref.read(currentCityProvider);
-    CityEntry? selected;
-    if (_cityId != null) {
-      for (final c in ref.read(citiesProvider).value ?? const <CityEntry>[]) {
-        if (c.id == _cityId) {
-          selected = c;
-          break;
-        }
-      }
-    }
+    final selected = matchExactCity(
+      ref.read(citiesProvider).value ?? const <CityEntry>[],
+      _cityCtrl.text,
+    );
     final result = await Navigator.push<PinnedLocation>(
       context,
       MaterialPageRoute(
@@ -709,24 +688,12 @@ class _ListBusinessDetailsScreenState
     );
     if (result == null || !mounted) return;
     final live = ref.read(citiesProvider).value ?? const <CityEntry>[];
-    final matched = matchTypedCity(live, result.locality ?? '') ??
-        nearestCity(live, result.lat, result.lng);
+    final matched = matchExactCity(live, result.cityLabel);
     setState(() {
       _pinLat = result.lat;
       _pinLng = result.lng;
-      _cityId = matched?.id;
-      if (matched != null) {
-        _cityCtrl.text = matched.displayName;
-      } else if ((result.locality ?? '').trim().isNotEmpty) {
-        _cityCtrl.text = result.locality!.trim();
-      }
-      final line = result.address.trim().isNotEmpty
-          ? result.address.trim()
-          : _addressCtrl.text.trim();
-      _addressCtrl.text = ensureCityInAddress(
-        line,
-        matched?.displayName ?? result.locality ?? _cityCtrl.text,
-      );
+      _cityCtrl.text = matched?.displayName ?? result.cityLabel;
+      _addressCtrl.text = result.address.trim();
     });
   }
 
@@ -742,15 +709,11 @@ class _ListBusinessDetailsScreenState
         lat: loc?.lat,
         lng: loc?.lng,
       );
-      if (city != null && city.id != _cityId) {
+      if (city != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          setState(() {
-            _cityId = city.id;
-            if (_cityCtrl.text.trim().isEmpty) {
-              _cityCtrl.text = city.displayName;
-            }
-          });
+          if (mounted && _pinLat == null && _cityCtrl.text.trim().isEmpty) {
+            _cityCtrl.text = city.displayName;
+          }
         });
       }
     }
@@ -767,7 +730,6 @@ class _ListBusinessDetailsScreenState
               : 'Search a listed city — e.g. Thiruvananthapuram',
           enabled: !_isSubmitting,
           loading: widget.type != BusinessType.hiring && citiesAsync.isLoading,
-          onSelected: (c) => setState(() => _cityId = c?.id),
         ),
         const SizedBox(height: 10),
         OutlinedButton.icon(

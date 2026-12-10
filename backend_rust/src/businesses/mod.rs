@@ -19,6 +19,19 @@ mod service_schedule;
 mod shop_claims;
 pub(crate) use service_schedule::require_schedule_access;
 
+pub(crate) const OFFERS_CATERING: &str = r#"(b.type='SERVICE'
+    AND (COALESCE(b."serviceType"::text='CATERING',false)
+    OR COALESCE(b."eventServices" ? 'CATERING',false)))"#;
+
+pub(crate) fn require_catering_verification(status: &str, offers_catering: bool) -> AppResult<()> {
+    if offers_catering && status != "VERIFIED" {
+        return Err(AppError::Forbidden(
+            "Catering management is available after business verification".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", post(create))
@@ -283,9 +296,15 @@ async fn update(
     let bid = Uuid::parse_str(&id)?;
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    let owned = sqlx::query(r#"SELECT name, type::text AS type, status::text AS status FROM businesses WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#)
+    let owned = sqlx::query(&format!(r#"SELECT name, type::text AS type, status::text AS status,
+        {OFFERS_CATERING} AS catering FROM businesses b WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#))
         .bind(bid).bind(uid).fetch_optional(&mut *tx).await?
         .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
+    let current_status = owned.get::<String, _>("status");
+    let biz_type = owned.get::<String, _>("type");
+    if biz_type == "SERVICE" && body.get("eventServices").is_some() {
+        require_catering_verification(&current_status, owned.get("catering"))?;
+    }
     if let Some(name) = body.get("name").and_then(|v| v.as_str()) {
         let name = name.trim();
         if name.is_empty() || name.len() > 200 {
@@ -353,8 +372,6 @@ async fn update(
             .execute(&mut *tx)
             .await?;
     }
-    let current_status = owned.get::<String, _>("status");
-    let biz_type = owned.get::<String, _>("type");
     let mut resubmit = false;
     if body.get("documentUrl").is_some() {
         let document_url = body

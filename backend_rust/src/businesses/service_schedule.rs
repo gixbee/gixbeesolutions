@@ -1,5 +1,6 @@
 use super::{
-    overlay_offline_days, AppError, AppResult, AppState, AuthUser, Json, Path, Row, State, Uuid,
+    overlay_offline_days, require_catering_verification, AppError, AppResult, AppState, AuthUser,
+    Json, Path, Row, State, Uuid, OFFERS_CATERING,
 };
 use serde_json::{json, Value};
 use sqlx::PgConnection;
@@ -18,11 +19,11 @@ pub(crate) async fn require_schedule_access(
     // Operator removal also locks the business. For writes, take this lock
     // before reading membership so revocation and calendar changes are ordered.
     let query = format!(
-        r#"SELECT "ownerId",status::text AS status,
+        r#"SELECT "ownerId",status::text AS status,{OFFERS_CATERING} AS catering,
                   COALESCE("serviceType"::text='HALL',false) AS hall,
                   (COALESCE("serviceType"::text IN ('PHOTOGRAPHY','CATERING'),false)
                     OR COALESCE("eventServices" ?| ARRAY['PHOTOGRAPHY','CATERING'],false)) AS outside
-           FROM businesses WHERE id=$1 AND type='SERVICE' {}"#,
+           FROM businesses b WHERE id=$1 AND type='SERVICE' {}"#,
         if lock { "FOR UPDATE" } else { "" },
     );
     let row = sqlx::query(&query)
@@ -31,6 +32,7 @@ pub(crate) async fn require_schedule_access(
         .await?;
     let unavailable = || AppError::NotFound("Service schedule not found on your account".into());
     let row = row.ok_or_else(unavailable)?;
+    let status = row.get::<String, _>("status");
     if row.get::<Uuid, _>("ownerId") != actor {
         let active: bool = sqlx::query_scalar(
             r#"SELECT EXISTS(SELECT 1 FROM business_operators
@@ -41,10 +43,11 @@ pub(crate) async fn require_schedule_access(
         .bind(actor)
         .fetch_one(&mut *conn)
         .await?;
-        if !active || row.get::<String, _>("status") != "VERIFIED" {
+        if !active || status != "VERIFIED" {
             return Err(unavailable());
         }
     }
+    require_catering_verification(&status, row.get("catering"))?;
     Ok(ScheduleAccess {
         is_hall: row.get("hall"),
         outside_bookings: row.get("outside"),

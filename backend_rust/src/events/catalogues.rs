@@ -1,4 +1,5 @@
 use super::*;
+use crate::businesses::{require_catering_verification, OFFERS_CATERING};
 use sqlx::PgConnection;
 
 pub(super) fn routes() -> Router<AppState> {
@@ -84,20 +85,22 @@ async fn get_catalogue(
     Path((business, service)): Path<(Uuid, String)>,
 ) -> AppResult<Json<Value>> {
     validate_service(&service)?;
-    let value = sqlx::query_scalar(
-        r#"SELECT jsonb_build_object('revision', COALESCE(c.revision,0),
-                 'catalogue', COALESCE(c.catalogue, '{"items":[],"photos":[]}'::jsonb))
+    let (status, catering, value): (String, bool, Value) = sqlx::query_as(&format!(
+        r#"SELECT b.status::text, {OFFERS_CATERING},
+               jsonb_build_object('revision', COALESCE(c.revision,0),
+                 'catalogue', COALESCE(c.catalogue, '{{"items":[],"photos":[]}}'::jsonb))
            FROM businesses b LEFT JOIN event_service_catalogues c
              ON c."businessId"=b.id AND c."serviceType"=$3
            WHERE b.id=$1 AND b."ownerId"=$2 AND b.type='SERVICE'
              AND (b."serviceType"::text=$3 OR b."eventServices" ? $3)"#,
-    )
+    ))
     .bind(business)
     .bind(Uuid::parse_str(&user.user_id)?)
     .bind(service)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
+    require_catering_verification(&status, catering)?;
     Ok(Json(value))
 }
 
@@ -113,18 +116,18 @@ async fn save_catalogue(
         populate_menus(&mut input.catalogue)?;
     }
     let mut tx = state.db.begin().await?;
-    let owned: Option<Uuid> = sqlx::query_scalar(
-        r#"SELECT id FROM businesses WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'
+    let (status, catering): (String, bool) = sqlx::query_as(&format!(
+        r#"SELECT status::text, {OFFERS_CATERING}
+           FROM businesses b WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'
            AND ("serviceType"::text=$3 OR "eventServices" ? $3) FOR UPDATE"#,
-    )
+    ))
     .bind(business)
     .bind(Uuid::parse_str(&user.user_id)?)
     .bind(&service)
     .fetch_optional(&mut *tx)
-    .await?;
-    if owned.is_none() {
-        return Err(AppError::NotFound("Business service not found".into()));
-    }
+    .await?
+    .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
+    require_catering_verification(&status, catering)?;
     let revision: i32 = sqlx::query_scalar(
         r#"SELECT revision FROM event_service_catalogues WHERE "businessId"=$1 AND "serviceType"=$2"#,
     )

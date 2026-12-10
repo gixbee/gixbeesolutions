@@ -1637,16 +1637,21 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               },
             ),
             _fieldCaption('Work schedule'),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'DAY', label: Text('Day-time job')),
-                ButtonSegment(value: 'SHIFT', label: Text('Shift job')),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final schedule in workScheduleLabels.entries)
+                  ChoiceChip(
+                    label: Text(schedule.value),
+                    selected: _workSchedule == schedule.key,
+                    onSelected: (selected) {
+                      if (!selected) return;
+                      setState(() => _workSchedule = schedule.key);
+                      _scheduleEstimate();
+                    },
+                  ),
               ],
-              selected: {_workSchedule},
-              onSelectionChanged: (selection) {
-                setState(() => _workSchedule = selection.single);
-                _scheduleEstimate();
-              },
             ),
             const SizedBox(height: 16),
             HiringMatchEstimateCard(
@@ -1882,8 +1887,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               if (location.isNotEmpty) _summaryRow('Location', location),
               _summaryRow(_isIntern ? 'Stipend' : 'Salary',
                   '$salaryLabel${!_unpaidInternship && _salaryNegotiable ? ' (negotiable)' : ''}'),
-              _summaryRow('Work schedule',
-                  _workSchedule == 'DAY' ? 'Day-time job' : 'Shift job'),
+              _summaryRow('Work schedule', workScheduleLabels[_workSchedule]!),
               _summaryRow(
                   'Preferred gender',
                   _preferredGenders
@@ -2008,6 +2012,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                     if (exp.isNotEmpty && exp != '0')
                       _previewTag('$exp+ yrs exp'),
                     _previewTag(hiringWorkModeLabel(_workMode)),
+                    _previewTag(workScheduleLabels[_workSchedule]!),
                     _previewTag(
                         '$_vacancies vacancy${_vacancies > 1 ? 'ies' : ''}'),
                     for (final s in _skills) _previewTag(s),

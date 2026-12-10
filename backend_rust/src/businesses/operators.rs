@@ -1,4 +1,7 @@
-use super::{AppError, AppResult, AppState, AuthUser, Json, Path, Row, State, Uuid};
+use super::{
+    require_catering_verification, AppError, AppResult, AppState, AuthUser, Json, Path, Row, State,
+    Uuid, OFFERS_CATERING,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Transaction};
@@ -51,7 +54,16 @@ pub(super) async fn invite(
         return Err(AppError::BadRequest("Choose a valid operator role".into()));
     }
     let mut tx = state.db.begin().await?;
-    lock_owned(&mut tx, business, owner).await?;
+    let (status, catering): (String, bool) = sqlx::query_as(&format!(
+        r#"SELECT status::text, {OFFERS_CATERING}
+           FROM businesses b WHERE id=$1 AND "ownerId"=$2 FOR UPDATE"#,
+    ))
+    .bind(business)
+    .bind(owner)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
+    require_catering_verification(&status, catering)?;
     let user_id = match (body.user_id, body.phone.as_deref()) {
         (Some(id), None) => sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE id=$1")
             .bind(id)
@@ -136,18 +148,16 @@ pub(super) async fn list(
     Path(business): Path<Uuid>,
 ) -> AppResult<Json<Vec<Value>>> {
     let owner = Uuid::parse_str(&user.user_id)?;
-    let exists: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM businesses WHERE id=$1 AND "ownerId"=$2)"#,
-    )
+    let (status, catering): (String, bool) = sqlx::query_as(&format!(
+        r#"SELECT status::text, {OFFERS_CATERING}
+           FROM businesses b WHERE id=$1 AND "ownerId"=$2"#,
+    ))
     .bind(business)
     .bind(owner)
-    .fetch_one(&state.db)
-    .await?;
-    if !exists {
-        return Err(AppError::NotFound(
-            "Business not found on your account".into(),
-        ));
-    }
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
+    require_catering_verification(&status, catering)?;
     let rows = sqlx::query(
         r#"SELECT o."userId",o.role,o.status,u.name
            FROM business_operators o JOIN users u ON u.id=o."userId"

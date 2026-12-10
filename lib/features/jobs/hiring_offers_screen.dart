@@ -13,6 +13,7 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_empty.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
+import '../business/hiring_location_pay.dart' show workScheduleLabels;
 import '../messages/chat_thread_screen.dart';
 
 /// Smart Hiring alerts — Interested / Not Interested + employer decisions.
@@ -334,8 +335,8 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                               '${o['businessName']}',
                                             if (empLabel.isNotEmpty) empLabel,
                                             if (salaryLine.isNotEmpty) salaryLine,
-                                            if (terms?['workSchedule'] == 'DAY') 'Day-time job',
-                                            if (terms?['workSchedule'] == 'SHIFT') 'Shift job',
+                                            if (workScheduleLabels[terms?['workSchedule']]
+                                                case final String schedule) schedule,
                                             if (terms?['accommodation'] == true) 'Accommodation provided',
                                             if (terms?['food'] == true) 'Food provided',
                                             if ((o['location'] ?? '')

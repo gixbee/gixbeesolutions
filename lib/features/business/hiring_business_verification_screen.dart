@@ -228,15 +228,15 @@ class _HiringBusinessVerificationScreenState
       } else {
         var address = draft.address;
         final cityLabel = draft.city;
+        final cityName = cityLabel.split(',').first.trim().toLowerCase();
         if (cityLabel.isNotEmpty &&
-            !address.toLowerCase().contains(cityLabel.toLowerCase())) {
+            !address.toLowerCase().contains(cityName)) {
           address = ensureCityInAddress(address, cityLabel);
         }
         String? cityId = draft.cityId;
         try {
           final cities = await ref.read(citiesProvider.future);
-          final matched = matchTypedCity(cities, cityLabel);
-          cityId = matched?.id ?? cityId;
+          cityId = matchExactCity(cities, cityLabel)?.id;
         } catch (_) {}
 
         saved = await ref.read(businessRepositoryProvider).registerBusiness(

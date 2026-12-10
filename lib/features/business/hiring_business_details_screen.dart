@@ -16,7 +16,6 @@ import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../booking/location_pin_screen.dart';
-import '../profile/addresses/address_line.dart';
 import 'hiring_business_verification_screen.dart';
 import 'hiring_listing.dart';
 
@@ -45,7 +44,6 @@ class _HiringBusinessDetailsScreenState
 
   final Set<String> _industries = {};
   String? _companySize;
-  String? _cityId;
   bool _citySeeded = false;
   double? _pinLat;
   double? _pinLng;
@@ -233,7 +231,10 @@ class _HiringBusinessDetailsScreenState
       email: email,
       address: _addressCtrl.text.trim(),
       city: _cityCtrl.text.trim(),
-      cityId: _cityId,
+      cityId: matchExactCity(
+        ref.read(citiesProvider).value ?? const <CityEntry>[],
+        _cityCtrl.text,
+      )?.id,
       lat: _pinLat,
       lng: _pinLng,
       pinLabel: _pinLabel,
@@ -251,15 +252,10 @@ class _HiringBusinessDetailsScreenState
   Future<void> _pickOnMap() async {
     final loc = ref.read(selectedLocationProvider);
     final current = ref.read(currentCityProvider);
-    CityEntry? selected;
-    if (_cityId != null) {
-      for (final c in ref.read(citiesProvider).value ?? const <CityEntry>[]) {
-        if (c.id == _cityId) {
-          selected = c;
-          break;
-        }
-      }
-    }
+    final selected = matchExactCity(
+      ref.read(citiesProvider).value ?? const <CityEntry>[],
+      _cityCtrl.text,
+    );
     final result = await Navigator.push<PinnedLocation>(
       context,
       MaterialPageRoute(
@@ -276,8 +272,7 @@ class _HiringBusinessDetailsScreenState
     );
     if (result == null || !mounted) return;
     final live = ref.read(citiesProvider).value ?? const <CityEntry>[];
-    final matched = matchTypedCity(live, result.locality ?? '') ??
-        nearestCity(live, result.lat, result.lng);
+    final matched = matchExactCity(live, result.cityLabel);
     final parts = result.address
         .split(',')
         .map((s) => s.trim())
@@ -286,23 +281,12 @@ class _HiringBusinessDetailsScreenState
     setState(() {
       _pinLat = result.lat;
       _pinLng = result.lng;
-      _cityId = matched?.id;
-      if (matched != null) {
-        _cityCtrl.text = matched.displayName;
-      } else if ((result.locality ?? '').trim().isNotEmpty) {
-        _cityCtrl.text = result.locality!.trim();
-      }
+      _cityCtrl.text = matched?.displayName ?? result.cityLabel;
       _pinLabel = parts.isNotEmpty ? parts.first : (result.locality ?? 'Pinned location');
       _pinSub = parts.length > 1
           ? parts.skip(1).join(', ')
-          : (matched?.displayName ?? result.locality ?? _cityCtrl.text);
-      final line = result.address.trim().isNotEmpty
-          ? result.address.trim()
-          : _addressCtrl.text.trim();
-      _addressCtrl.text = ensureCityInAddress(
-        line,
-        matched?.displayName ?? result.locality ?? _cityCtrl.text,
-      );
+          : _cityCtrl.text;
+      _addressCtrl.text = result.address.trim();
     });
   }
 
@@ -756,15 +740,11 @@ class _HiringBusinessDetailsScreenState
         lat: loc?.lat,
         lng: loc?.lng,
       );
-      if (city != null && city.id != _cityId) {
+      if (city != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          setState(() {
-            _cityId = city.id;
-            if (_cityCtrl.text.trim().isEmpty) {
-              _cityCtrl.text = city.displayName;
-            }
-          });
+          if (mounted && _pinLat == null && _cityCtrl.text.trim().isEmpty) {
+            _cityCtrl.text = city.displayName;
+          }
         });
       }
     }
@@ -777,7 +757,6 @@ class _HiringBusinessDetailsScreenState
           focusNode: _cityFocus,
           label: 'City *',
           hint: 'Search any city — Trivandrum or Thiruvananthapuram',
-          onSelected: (c) => setState(() => _cityId = c?.id),
         ),
         const SizedBox(height: 10),
         OutlinedButton.icon(
