@@ -60,6 +60,46 @@ void main() {
     expect(matchExactCity([kochi, thiruvalla], 'Thiruvalla, Karnataka'), isNull);
   });
 
+  test('an unlisted map locality resolves to an exact city in its address', () {
+    const thiruvalla = CityEntry(
+      id: 'thiruvalla',
+      name: 'Thiruvalla',
+      state: 'Kerala',
+      lat: 9.3835,
+      lng: 76.5742,
+    );
+    const maramon = CityEntry(
+      id: 'maramon',
+      name: 'Maramon',
+      state: 'Kerala',
+      lat: 9.335,
+      lng: 76.69,
+    );
+
+    CityEntry? match(List<CityEntry> listed, {String? state = 'Keralam'}) =>
+        matchPinnedCity(
+          listed,
+          localityLabel: 'Maramon, Keralam',
+          address: '689549, India, Tiruvalla, Maramon, Keralam',
+          region: state,
+        );
+
+    expect(match([...cities, thiruvalla]), thiruvalla);
+    expect(match([...cities, thiruvalla, maramon]), maramon);
+    expect(match(cities), isNull);
+    expect(match([thiruvalla], state: 'Karnataka'), isNull);
+    expect(match([thiruvalla], state: null), isNull);
+    expect(
+      matchPinnedCity(
+        [thiruvalla, cities.first],
+        localityLabel: 'Maramon, Keralam',
+        address: 'Tiruvalla, Thiruvananthapuram, Keralam',
+        region: 'Keralam',
+      ),
+      isNull,
+    );
+  });
+
   test('parses a city even when lat/lng are missing', () {
     final city = CityEntry.fromJson({
       'id': 'tvm',

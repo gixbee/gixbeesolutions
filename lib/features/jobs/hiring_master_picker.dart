@@ -51,6 +51,9 @@ class HiringLocationSearch extends ConsumerStatefulWidget {
   final bool enableGps;
   final bool embedded;
 
+  /// Hide states and districts; only towns and villages with coordinates.
+  final bool placesOnly;
+
   const HiringLocationSearch({
     super.key,
     this.selectedLabel,
@@ -59,6 +62,7 @@ class HiringLocationSearch extends ConsumerStatefulWidget {
     this.onSelectionCleared,
     this.enableGps = false,
     this.embedded = false,
+    this.placesOnly = false,
   });
 
   @override
@@ -69,6 +73,7 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
   final _ctrl = TextEditingController();
   Timer? _debounce;
   List<HiringLocationPick> _items = [];
+  int _rawLoaded = 0;
   bool _loading = false;
   bool _loadingMore = false;
   bool _hasMore = false;
@@ -87,8 +92,9 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
   @override
   void didUpdateWidget(covariant HiringLocationSearch oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.selectedLabel != oldWidget.selectedLabel) {
-      final next = widget.selectedLabel ?? '';
+    final next = widget.selectedLabel;
+    // A cleared selection keeps what the user is typing.
+    if (next != null && next != oldWidget.selectedLabel) {
       if (_ctrl.text.trim() != next.trim()) {
         _ctrl.text = next;
       }
@@ -103,7 +109,10 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
   }
 
   List<HiringLocationPick> _parse(List<Map<String, dynamic>> page) {
-    return page.map((row) => HiringLocationPick(
+    final rows = widget.placesOnly
+        ? page.where((row) => row['kind'] == 'PLACE' && row['lat'] != null)
+        : page;
+    return rows.map((row) => HiringLocationPick(
           id: '${row['id']}',
           name: '${row['name'] ?? ''}',
           districtName: '${row['districtName'] ?? ''}',
@@ -253,7 +262,7 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
     }
     final seq = ++_loadSeq;
     final requestQuery = value;
-    final offset = reset ? 0 : _items.length;
+    final offset = reset ? 0 : _rawLoaded;
     setState(() {
       if (reset) {
         _loading = true;
@@ -274,7 +283,8 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
       final parsed = _parse(page);
       setState(() {
         _items = reset ? parsed : [..._items, ...parsed];
-        _hasMore = parsed.length == 20;
+        _rawLoaded = offset + page.length;
+        _hasMore = page.length == 20;
         _loading = false;
         _loadingMore = false;
         if (reset) _showNoMatches = parsed.isEmpty;

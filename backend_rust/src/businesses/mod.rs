@@ -15,6 +15,7 @@ use crate::state::AppState;
 
 mod operators;
 mod hiring_admin;
+mod place_city;
 mod service_schedule;
 mod shop_claims;
 pub(crate) use service_schedule::require_schedule_access;
@@ -177,7 +178,7 @@ async fn create(
     {
         return Err(AppError::BadRequest("Unsupported service type".into()));
     }
-    let city_id = resolve_city_id(
+    let mut city_id = resolve_city_id(
         &state.db,
         body.get("cityId")
             .and_then(Value::as_str)
@@ -189,6 +190,11 @@ async fn create(
     let phone = phone(body.get("phone"))?;
     let hiring_profile = hiring_profile(body.get("hiringProfile"), biz_type)?;
     let mut tx = state.db.begin().await?;
+    if city_id.is_none() {
+        if let Some(place) = body.get("locationId").and_then(Value::as_str) {
+            city_id = Some(place_city::city_for_place(&mut tx, place, &user.user_id).await?);
+        }
+    }
     let document_url = body
         .get("documentUrl")
         .and_then(Value::as_str)
@@ -366,6 +372,13 @@ async fn update(
                 "Select an active serviceable city".into(),
             ));
         }
+        sqlx::query(r#"UPDATE businesses SET "cityId"=$1 WHERE id=$2"#)
+            .bind(city)
+            .bind(bid)
+            .execute(&mut *tx)
+            .await?;
+    } else if let Some(place) = body.get("locationId").and_then(Value::as_str) {
+        let city = place_city::city_for_place(&mut tx, place, &user.user_id).await?;
         sqlx::query(r#"UPDATE businesses SET "cityId"=$1 WHERE id=$2"#)
             .bind(city)
             .bind(bid)

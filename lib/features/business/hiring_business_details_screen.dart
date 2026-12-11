@@ -272,7 +272,12 @@ class _HiringBusinessDetailsScreenState
     );
     if (result == null || !mounted) return;
     final live = ref.read(citiesProvider).value ?? const <CityEntry>[];
-    final matched = matchExactCity(live, result.cityLabel);
+    final matched = matchPinnedCity(
+      live,
+      localityLabel: result.cityLabel,
+      address: result.address,
+      region: result.region,
+    );
     final parts = result.address
         .split(',')
         .map((s) => s.trim())

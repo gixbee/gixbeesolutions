@@ -73,25 +73,30 @@ def main() -> None:
                 ),
             )
         names: dict[str, list[str]] = {}
-        with (folder / "IN.txt").open(encoding="utf-8") as handle:
-            for row in csv.reader(handle, delimiter="\t"):
-                if len(row) < 11 or row[6] == "A":
+        cur.execute(
+            "CREATE TEMP TABLE geonames_places (LIKE hiring_locations INCLUDING DEFAULTS) ON COMMIT DROP"
+        )
+        cur.execute(
+            """CREATE TEMP TABLE geonames_aliases ("locationId" varchar, alias varchar)
+               ON COMMIT DROP"""
+        )
+        with (folder / "IN.txt").open(encoding="utf-8") as handle, cur.copy(
+            """COPY geonames_places
+               (id, kind, name, "parentId", "stateId", "districtId", "stateName", "districtName", lat, lng, source, "sourceKey")
+               FROM STDIN"""
+        ) as copy:
+            # Alternate names are streamed separately to avoid buffering the dump.
+            for row in csv.reader(handle, delimiter="\t", quoting=csv.QUOTE_NONE):
+                if len(row) < 12 or row[6] != "P" or row[7] in {"PPLH", "PPLQ", "PPLW"}:
                     continue
                 geoname_id, name, lat, lng = row[0], row[1], row[4], row[5]
-                feature = row[7]
-                if feature not in {"PPL", "PPLA", "PPLA2", "PPLA3", "PPLA4", "PPLC", "PPLG", "PPLX"}:
-                    continue
-                admin1_code = f"IN.{row[10]}" if row[10] else ""
-                admin2_code = f"IN.{row[10]}.{row[11]}" if len(row) > 11 and row[10] and row[11] else ""
+                admin1_code = f"IN.{row[10]}"
+                admin2_code = f"{admin1_code}.{row[11]}"
                 place_id = f"geonames-{geoname_id}"
-                cur.execute(
-                    """INSERT INTO hiring_locations
-                       (id, kind, name, "parentId", "stateId", "districtId", "stateName", "districtName", lat, lng, source, "sourceKey")
-                       VALUES (%s,'PLACE',%s,%s,%s,%s,%s,%s,%s,%s,'geonames',%s)
-                       ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, lat=EXCLUDED.lat, lng=EXCLUDED.lng,
-                         "stateName"=EXCLUDED."stateName", "districtName"=EXCLUDED."districtName", "updatedAt"=NOW()""",
+                copy.write_row(
                     (
                         place_id,
+                        "PLACE",
                         name,
                         f"district-{admin2_code}" if admin2_code in admin2 else None,
                         f"state-{admin1_code}" if admin1_code in admin1 else None,
@@ -100,10 +105,37 @@ def main() -> None:
                         admin2.get(admin2_code, ""),
                         lat or None,
                         lng or None,
+                        "geonames",
                         f"geonames:{geoname_id}",
                     ),
                 )
-                names.setdefault(name.lower(), []).append(place_id)
+                if name.casefold() in RENAMES:
+                    names.setdefault(name.casefold(), []).append(place_id)
+        cur.execute(
+            """INSERT INTO hiring_locations
+               (id, kind, name, "parentId", "stateId", "districtId", "stateName", "districtName", lat, lng, source, "sourceKey")
+               SELECT id, kind, name, "parentId", "stateId", "districtId", "stateName", "districtName", lat, lng, source, "sourceKey"
+               FROM geonames_places
+               ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, lat=EXCLUDED.lat, lng=EXCLUDED.lng,
+                 "parentId"=EXCLUDED."parentId", "stateId"=EXCLUDED."stateId", "districtId"=EXCLUDED."districtId",
+                 "stateName"=EXCLUDED."stateName", "districtName"=EXCLUDED."districtName", "updatedAt"=NOW()"""
+        )
+        with (folder / "IN.txt").open(encoding="utf-8") as handle, cur.copy(
+            'COPY geonames_aliases ("locationId", alias) FROM STDIN'
+        ) as copy:
+            for row in csv.reader(handle, delimiter="\t", quoting=csv.QUOTE_NONE):
+                if len(row) < 4:
+                    continue
+                place_id = f"geonames-{row[0]}"
+                for alias in {name.strip() for name in row[3].split(",")}:
+                    if alias and alias.casefold() != row[1].casefold():
+                        copy.write_row((place_id, alias))
+        cur.execute(
+            """INSERT INTO hiring_location_aliases ("locationId", alias)
+               SELECT aliases."locationId", aliases.alias FROM geonames_aliases aliases
+               JOIN geonames_places places ON places.id = aliases."locationId"
+               ON CONFLICT DO NOTHING"""
+        )
         for canonical, aliases in RENAMES.items():
             ids = names.get(canonical, [])
             if len(ids) != 1:

@@ -183,6 +183,34 @@ CityEntry? matchExactCity(List<CityEntry> cities, String label) {
   return matched;
 }
 
+/// A map locality may be a village. If it isn't listed, use an exact,
+/// unambiguous same-state city name from the address.
+CityEntry? matchPinnedCity(
+  List<CityEntry> cities, {
+  required String localityLabel,
+  required String address,
+  required String? region,
+}) {
+  final locality = matchExactCity(cities, localityLabel);
+  if (locality != null) return locality;
+  final state = _canonicalCityState(region ?? '');
+  if (state.isEmpty) return null;
+
+  final names = address.split(',').map(canonicalizeCityQuery).toSet();
+  CityEntry? matched;
+  for (final city in cities) {
+    final name = canonicalizeCityQuery(city.name);
+    if (name.isEmpty ||
+        _canonicalCityState(city.state) != state ||
+        !names.contains(name)) {
+      continue;
+    }
+    if (matched != null) return null;
+    matched = city;
+  }
+  return matched;
+}
+
 String _canonicalCityState(String raw) {
   final state = raw.trim().toLowerCase();
   return state == 'keralam' ? 'kerala' : state;

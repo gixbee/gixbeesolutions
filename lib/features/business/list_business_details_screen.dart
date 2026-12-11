@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../repositories/auth_repository.dart';
 import '../../repositories/business_repository.dart';
 import '../../repositories/cities_repository.dart';
+import '../../repositories/matching_repository.dart';
 import '../../repositories/worker_repository.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/gx_button.dart';
@@ -18,6 +19,7 @@ import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../booking/location_pin_screen.dart';
+import '../jobs/hiring_master_picker.dart';
 import 'list_business_type_screen.dart';
 import 'shop_offers_screen.dart';
 
@@ -60,8 +62,10 @@ class _ListBusinessDetailsScreenState
   ];
   String? _serviceType;
   bool _citySeeded = false;
-  double? _pinLat;
-  double? _pinLng;
+  PinnedLocation? _pin;
+
+  /// Town picked from the all-India location master (non-hiring businesses).
+  HiringLocationPick? _place;
   final _cityCtrl = TextEditingController();
   final _cityFocus = FocusNode();
 
@@ -193,42 +197,48 @@ class _ListBusinessDetailsScreenState
 
     try {
       final hiring = widget.type == BusinessType.hiring;
+      final place = hiring ? null : _place;
+      if (!hiring && place == null) {
+        setState(() => _isSubmitting = false);
+        showGxSnack(
+          context,
+          'Choose the business city or town from the list',
+          type: GxSnackType.error,
+        );
+        return;
+      }
       final typedCity = _cityCtrl.text.trim();
       List<CityEntry> cities = const [];
-      try {
-        if (!hiring) ref.invalidate(citiesProvider);
-        cities = await ref.read(citiesProvider.future);
-      } catch (_) {}
-      if (!mounted) return;
-      final city = matchExactCity(cities, typedCity);
-      if (!hiring) {
-        if (cities.isEmpty) {
-          if (mounted) {
-            setState(() => _isSubmitting = false);
-            showGxSnack(
-              context,
-              'Could not load cities. Check your connection and try again.',
-              type: GxSnackType.error,
-            );
-          }
-          return;
-        }
-        if (city == null) {
-          if (mounted) {
-            setState(() => _isSubmitting = false);
-            showGxSnack(
-              context,
-              'Choose the business city from the list. If it is missing, contact Gixbee support.',
-              type: GxSnackType.error,
-            );
-          }
-          return;
-        }
+      if (hiring) {
+        try {
+          cities = await ref.read(citiesProvider.future);
+        } catch (_) {}
       }
+      if (!mounted) return;
+      final pin = _pin;
+      final city = !hiring
+          ? null
+          : matchExactCity(cities, typedCity) ??
+              (pin != null && typedCity == pin.cityLabel
+                  ? matchPinnedCity(
+                      cities,
+                      localityLabel: pin.cityLabel,
+                      address: pin.address,
+                      region: pin.region,
+                    )
+                  : null);
       var address = _addressCtrl.text.trim();
       final cityLabel = city?.displayName ?? typedCity;
+      if (city != null && typedCity == pin?.cityLabel) {
+        _cityCtrl.text = cityLabel;
+      }
       final typedName = typedCity.split(',').first.trim().toLowerCase();
+      final cityInAddress = city != null &&
+          address.split(',').map(canonicalizeCityQuery).contains(
+                canonicalizeCityQuery(city.name),
+              );
       if (!address.toLowerCase().contains(typedName) &&
+          !cityInAddress &&
           (city == null ||
               !address.toLowerCase().contains(city.name.toLowerCase()))) {
         address = '$address, $cityLabel';
@@ -249,6 +259,7 @@ class _ListBusinessDetailsScreenState
             widget.type == BusinessType.service && ['HALL', 'CATERING', 'DECORATION', 'PHOTOGRAPHY'].contains(_serviceType) ? _serviceType : null,
         eventServices: widget.type == BusinessType.service && _serviceType != null ? [_serviceType!] : const [],
         cityId: city?.id,
+        locationId: place?.id,
         ownerId: '', // Backend extracts this from JWT
         status: 'PENDING',
         hiringProfile: widget.type == BusinessType.shop
@@ -678,8 +689,8 @@ class _ListBusinessDetailsScreenState
       context,
       MaterialPageRoute(
         builder: (_) => LocationPinScreen(
-          initialLat: _pinLat ?? loc?.lat ?? selected?.lat ?? current?.lat ?? 8.5241,
-          initialLng: _pinLng ?? loc?.lng ?? selected?.lng ?? current?.lng ?? 76.9366,
+          initialLat: _pin?.lat ?? _place?.lat ?? loc?.lat ?? selected?.lat ?? current?.lat ?? 8.5241,
+          initialLng: _pin?.lng ?? _place?.lng ?? loc?.lng ?? selected?.lng ?? current?.lng ?? 76.9366,
           initialAddress: _addressCtrl.text.trim().isEmpty
               ? null
               : _addressCtrl.text.trim(),
@@ -687,17 +698,83 @@ class _ListBusinessDetailsScreenState
       ),
     );
     if (result == null || !mounted) return;
+    if (widget.type != BusinessType.hiring) {
+      setState(() {
+        _pin = result;
+        _addressCtrl.text = result.address.trim();
+      });
+      final place = await _findPlace(result.cityLabel, result.region);
+      if (!mounted) return;
+      if (place != null) {
+        _setPlace(place);
+      } else {
+        setState(() {
+          _place = null;
+          _cityCtrl.clear();
+        });
+        showGxSnack(context, 'Search and pick the business city or town from the list');
+      }
+      return;
+    }
     final live = ref.read(citiesProvider).value ?? const <CityEntry>[];
-    final matched = matchExactCity(live, result.cityLabel);
+    final matched = matchPinnedCity(
+      live,
+      localityLabel: result.cityLabel,
+      address: result.address,
+      region: result.region,
+    );
     setState(() {
-      _pinLat = result.lat;
-      _pinLng = result.lng;
+      _pin = result;
       _cityCtrl.text = matched?.displayName ?? result.cityLabel;
       _addressCtrl.text = result.address.trim();
     });
   }
 
+  void _setPlace(HiringLocationPick? place) {
+    setState(() {
+      _place = place;
+      _cityCtrl.text = place == null ? '' : '${place.name}, ${place.stateName}';
+    });
+  }
+
+  /// The one town in [state] whose name or alias is exactly [name], if any.
+  Future<HiringLocationPick?> _findPlace(String name, String? state) async {
+    final query = name.trim();
+    if (query.length < 2) return null;
+    String norm(Object? s) {
+      final v = (s ?? '').toString().trim().toLowerCase();
+      return v == 'keralam' ? 'kerala' : v;
+    }
+
+    try {
+      final rows =
+          await ref.read(matchingRepositoryProvider).searchHiringLocations(query);
+      final wantState = norm(state);
+      final hits = rows
+          .where((r) =>
+              r['kind'] == 'PLACE' &&
+              r['lat'] != null &&
+              (r['matchKind'] == 'EXACT' || r['matchKind'] == 'ALIAS') &&
+              (wantState.isEmpty || norm(r['stateName']) == wantState))
+          .toList();
+      if (hits.length != 1) return null;
+      final r = hits.single;
+      return HiringLocationPick(
+        id: '${r['id']}',
+        name: '${r['name'] ?? ''}',
+        districtName: '${r['districtName'] ?? ''}',
+        stateName: '${r['stateName'] ?? ''}',
+        lat: (r['lat'] as num?)?.toDouble(),
+        lng: (r['lng'] as num?)?.toDouble(),
+        needsConfirmation: false,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   Widget _cityField(BuildContext context) {
+    final hiring = widget.type == BusinessType.hiring;
     final citiesAsync = ref.watch(citiesProvider);
     final cities = citiesAsync.value ?? const <CityEntry>[];
     if (!_citySeeded && cities.isNotEmpty) {
@@ -709,10 +786,16 @@ class _ListBusinessDetailsScreenState
         lat: loc?.lat,
         lng: loc?.lng,
       );
-      if (city != null) {
+      if (city != null && hiring) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _pinLat == null && _cityCtrl.text.trim().isEmpty) {
+          if (mounted && _pin == null && _cityCtrl.text.trim().isEmpty) {
             _cityCtrl.text = city.displayName;
+          }
+        });
+      } else if (city != null) {
+        _findPlace(city.name, city.state).then((place) {
+          if (mounted && place != null && _pin == null && _place == null) {
+            _setPlace(place);
           }
         });
       }
@@ -720,28 +803,46 @@ class _ListBusinessDetailsScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        GxCityField(
-          cities: cities,
-          controller: _cityCtrl,
-          focusNode: _cityFocus,
-          label: 'City *',
-          hint: widget.type == BusinessType.hiring
-              ? 'Search any city — Trivandrum or Thiruvananthapuram'
-              : 'Search a listed city — e.g. Thiruvananthapuram',
-          enabled: !_isSubmitting,
-          loading: widget.type != BusinessType.hiring && citiesAsync.isLoading,
-        ),
+        if (hiring)
+          GxCityField(
+            cities: cities,
+            controller: _cityCtrl,
+            focusNode: _cityFocus,
+            label: 'City *',
+            hint: 'Search any city — Trivandrum or Thiruvananthapuram',
+            enabled: !_isSubmitting,
+            loading: false,
+          )
+        else ...[
+          Text(
+            'City or town *',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+              color: context.gx.ink,
+            ),
+          ),
+          const SizedBox(height: 6),
+          HiringLocationSearch(
+            embedded: true,
+            placesOnly: true,
+            selectedId: _place?.id,
+            selectedLabel: _place?.label,
+            onPick: _setPlace,
+            onSelectionCleared: () => _setPlace(null),
+          ),
+        ],
         const SizedBox(height: 10),
         OutlinedButton.icon(
           onPressed: _isSubmitting ? null : _pickOnMap,
           icon: Icon(
-            _pinLat == null
+            _pin == null
                 ? Icons.add_location_alt_outlined
                 : Icons.edit_location_alt_outlined,
             size: 18,
           ),
           label: Text(
-            _pinLat == null ? 'Pick city on map' : 'Location pinned · tap to change',
+            _pin == null ? 'Pick city on map' : 'Location pinned · tap to change',
           ),
         ),
       ],

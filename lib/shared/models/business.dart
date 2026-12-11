@@ -16,6 +16,10 @@ class Business {
   /// (backend `cityId`, nullable). Set from the home's selected city when
   /// listing; `address` stays the free-text display string.
   final String? cityId;
+
+  /// Hiring location master place id, sent on create when the owner picked a
+  /// town that isn't a serviceable city yet. The backend maps it onto `cityId`.
+  final String? locationId;
   final String ownerId;
   final String status;
   final DateTime? createdAt;
@@ -46,6 +50,7 @@ class Business {
     this.serviceType,
     this.eventServices = const [],
     this.cityId,
+    this.locationId,
     required this.ownerId,
     required this.status,
     this.createdAt,
@@ -95,6 +100,7 @@ class Business {
       'eventServices': eventServices,
       // Only send when set — the backend DTO validates cityId as a UUID.
       if (cityId != null) 'cityId': cityId,
+      if (locationId != null) 'locationId': locationId,
       if (hiringProfile != null && hiringProfile!.isNotEmpty)
         'hiringProfile': hiringProfile,
     };
