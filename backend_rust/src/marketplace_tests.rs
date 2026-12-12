@@ -123,6 +123,51 @@ async fn api(app: &Router, token: &str, method: &str, path: &str, body: Value) -
 }
 
 #[tokio::test]
+#[ignore = "Requires the isolated board, matching and hiring PostgreSQL schema"]
+async fn board_schedules_round_trip_and_filter_before_paging() {
+    let (state, app) = fixture().await;
+    let (owner_id, owner) = user(&state).await;
+    let (_, seeker) = user(&state).await;
+    sqlx::query(r#"INSERT INTO businesses ("ownerId",name,location,type,status)
+        VALUES ($1,'Board','Kochi','HIRING','VERIFIED')"#)
+        .bind(owner_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let base = json!({"title":"Board role","description":"Test listing","jobType":"Full Time",
+        "workMode":"REMOTE","requiredSkills":["Wiring"]});
+    for code in [None, Some("NIGHT"), Some("DAY"), Some("SHIFT")] {
+        let mut post = base.clone();
+        if let Some(schedule) = code {
+            post["workSchedule"] = json!(schedule);
+        }
+        let (status, created) = api(&app, &owner, "POST", "/hiring/jobs", post).await;
+        assert_eq!(status, 200, "{created}");
+        assert_eq!(created["workSchedule"], json!(code));
+        let path = format!("/hiring/jobs/{}", created["id"].as_str().unwrap());
+        let (status, detail) = api(&app, &seeker, "GET", &path, Value::Null).await;
+        assert_eq!(status, 200, "{detail}");
+        assert_eq!(detail["workSchedule"], json!(code));
+    }
+    let (status, mine) = api(&app, &owner, "GET", "/hiring/my-jobs", Value::Null).await;
+    assert_eq!(status, 200, "{mine}");
+    assert_eq!(mine.as_array().unwrap().len(), 4);
+    let path = "/hiring/jobs/matched?workSchedule=NIGHT&limit=1&page=1";
+    let (status, page) = api(&app, &seeker, "GET", path, Value::Null).await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["items"][0]["workSchedule"], "NIGHT", "{page}");
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    let (status, all) = api(&app, &seeker, "GET", "/hiring/jobs/matched", Value::Null).await;
+    assert_eq!(status, 200, "{all}");
+    assert!(all["total"].as_i64().unwrap() >= page["total"].as_i64().unwrap() + 3);
+    let mut invalid = base;
+    invalid["workSchedule"] = json!("INVALID");
+    assert_eq!(api(&app, &owner, "POST", "/hiring/jobs", invalid).await.0, 400);
+    let path = "/hiring/jobs/matched?workSchedule=INVALID";
+    assert_eq!(api(&app, &seeker, "GET", path, Value::Null).await.0, 400);
+}
+
+#[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
 async fn business_ownership_and_calendar_persist() {
     let (state, app) = fixture().await;

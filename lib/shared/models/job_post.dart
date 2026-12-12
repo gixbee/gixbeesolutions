@@ -20,6 +20,7 @@ class JobPost {
   final bool businessVerified;
   final String? businessName;
   final String workMode;
+  final String? workSchedule;
   final String salaryPeriod;
   final double? lat;
   final double? lng;
@@ -51,6 +52,7 @@ class JobPost {
     this.businessVerified = false,
     this.businessName,
     this.workMode = 'ONSITE',
+    this.workSchedule,
     this.salaryPeriod = 'MONTHLY',
     this.lat,
     this.lng,
@@ -89,6 +91,7 @@ class JobPost {
       businessVerified: json['businessVerified'] == true,
       businessName: json['businessName'] as String?,
       workMode: json['workMode']?.toString() ?? 'ONSITE',
+      workSchedule: json['workSchedule'] as String?,
       salaryPeriod: json['salaryPeriod']?.toString() ?? 'MONTHLY',
       lat: (json['lat'] as num?)?.toDouble(),
       lng: (json['lng'] as num?)?.toDouble(),
@@ -122,6 +125,7 @@ class JobPost {
       'experience': experience,
       'location': location,
       'workMode': workMode,
+      if (workSchedule != null) 'workSchedule': workSchedule,
       'salaryPeriod': salaryPeriod,
       if (lat != null) 'lat': lat,
       if (lng != null) 'lng': lng,

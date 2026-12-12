@@ -8,6 +8,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../jobs/match_explanation.dart';
 import '../messages/chat_thread_screen.dart';
+import 'hiring_location_pay.dart' show workScheduleLabels;
 
 class RecommendedCandidatesScreen extends ConsumerStatefulWidget {
   final String? businessId;
@@ -90,7 +91,17 @@ class _RecommendedCandidatesScreenState
                     value: _jobId,
                     items: [
                       for (final job in _jobs)
-                        DropdownMenuItem(value: job.id, child: Text(job.title)),
+                        DropdownMenuItem(
+                          value: job.id,
+                          child: Text(
+                            [
+                              job.title,
+                              if (workScheduleLabels[job.workSchedule] case final String schedule)
+                                schedule,
+                            ].join(' · '),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                     ],
                     onChanged: (id) {
                       if (id == null) return;

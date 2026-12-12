@@ -15,7 +15,7 @@ pub(super) struct HiringTerms {
     pub food: bool,
 }
 
-pub(super) fn valid_schedule(schedule: &str) -> bool {
+pub(crate) fn valid_schedule(schedule: &str) -> bool {
     matches!(schedule, "DAY" | "SHIFT" | "NIGHT")
 }
 

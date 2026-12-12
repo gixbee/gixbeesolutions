@@ -40,14 +40,27 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-async fn list_jobs(State(state): State<AppState>) -> AppResult<Json<Vec<Value>>> {
+fn checked_schedule(value: Option<&str>) -> AppResult<Option<&str>> {
+    if value.is_some_and(|code| !crate::matching::valid_schedule(code)) {
+        return Err(AppError::BadRequest("Invalid work schedule".into()));
+    }
+    Ok(value)
+}
+
+async fn list_jobs(
+    State(state): State<AppState>,
+    Query(q): Query<MatchPage>,
+) -> AppResult<Json<Vec<Value>>> {
+    let schedule = checked_schedule(q.work_schedule.as_deref())?;
     let rows = sqlx::query(&format!(
         r#"SELECT {JOB_POST_COLS} FROM job_posts WHERE "isActive" = true
+        AND ($1::text IS NULL OR "workSchedule" = $1)
         AND (job_posts."businessId" IS NULL OR EXISTS(
             SELECT 1 FROM businesses b
             WHERE b.id = job_posts."businessId" AND b.status::text = 'VERIFIED'))
         ORDER BY "createdAt" DESC LIMIT 100"#
     ))
+    .bind(schedule)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(rows.iter().map(post_json).collect()))
@@ -65,15 +78,18 @@ async fn matched_jobs(
         Uuid::parse_str(&user.user_id)?,
         page,
         limit,
+        checked_schedule(q.work_schedule.as_deref())?,
     )
     .await?;
     Ok(Json(body))
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct MatchPage {
     page: Option<i64>,
     limit: Option<i64>,
+    work_schedule: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +133,11 @@ async fn create_job(
     let uid = Uuid::parse_str(&user.user_id)?;
     let id = Uuid::new_v4();
     let business = crate::matching::resolve_business(&state, &user.user_id, &body).await?;
+    let schedule = match body.get("workSchedule") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(code)) => checked_schedule(Some(code))?,
+        _ => return Err(AppError::BadRequest("Invalid work schedule".into())),
+    };
     let title = body
         .get("title")
         .and_then(Value::as_str)
@@ -158,9 +179,9 @@ async fn create_job(
         .unwrap_or_default();
     sqlx::query(
         r#"INSERT INTO job_posts (id, "employerId", title, description, "requiredSkills", "jobType", experience, location, "salaryMin", "salaryMax", "isActive","businessId","workMode","salaryPeriod",lat,lng,"experienceMin",status,openings,
-              "sectorId","positionId","specializationIds","skillIds","qualificationId","qualificationRequired","locationId","addressText","locationMatchStatus")
+              "sectorId","positionId","specializationIds","skillIds","qualificationId","qualificationRequired","locationId","addressText","locationMatchStatus","workSchedule")
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true,$11,$12,$13,$14,$15,$16,'PUBLISHED',1,
-              $17,$18,$19,$20,$21,$22,$23,$24,CASE WHEN $23 IS NULL THEN 'UNRESOLVED' ELSE 'MAPPED' END)"#,
+              $17,$18,$19,$20,$21,$22,$23,$24,CASE WHEN $23 IS NULL THEN 'UNRESOLVED' ELSE 'MAPPED' END,$25)"#,
     )
     .bind(id)
     .bind(uid)
@@ -190,6 +211,7 @@ async fn create_job(
     .bind(body.get("qualificationRequired").and_then(|v| v.as_bool()).unwrap_or(false))
     .bind(body.get("locationId").and_then(|v| v.as_str()))
     .bind(body.get("addressText").and_then(|v| v.as_str()))
+    .bind(schedule)
     .execute(&state.db)
     .await?;
     crate::match_engine::persist::sync_job_skills(&state, id, &skills).await;
@@ -518,6 +540,7 @@ fn post_json(row: &sqlx::postgres::PgRow) -> Value {
         "salaryMax": row.try_get::<Option<rust_decimal::Decimal>, _>("salaryMax").ok().flatten(),
         "isActive": row.get::<bool, _>("isActive"),
         "workMode": row.try_get::<String, _>("workMode").unwrap_or_else(|_| "ONSITE".into()),
+        "workSchedule": row.get::<Option<String>, _>("workSchedule"),
         "salaryPeriod": row.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
         "experienceMin": row.try_get::<Option<f64>, _>("experienceMin").ok().flatten(),
         "experienceMax": row.try_get::<Option<f64>, _>("experienceMax").ok().flatten(),

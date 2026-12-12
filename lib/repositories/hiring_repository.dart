@@ -37,10 +37,15 @@ class HiringRepository {
     return JobPost.fromJson(Map<String, dynamic>.from(res.data as Map));
   }
 
-  Future<MatchedJobsPage> getMatchedJobsPage({int page = 1, int limit = 20}) async {
+  Future<MatchedJobsPage> getMatchedJobsPage({
+    int page = 1,
+    int limit = 20,
+    String? workSchedule,
+  }) async {
     final res = await _dio.get('/hiring/jobs/matched', queryParameters: {
       'page': page,
       'limit': limit,
+      if (workSchedule != null) 'workSchedule': workSchedule,
     });
     final data = res.data;
     final total = data is Map ? (data['total'] as num?)?.toInt() ?? 0 : 0;

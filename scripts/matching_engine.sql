@@ -25,6 +25,8 @@ ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS availability varchar NOT NU
 ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "lastActiveAt" timestamptz;
 ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "profileStatus" varchar NOT NULL DEFAULT 'ACTIVE';
 ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "preferredWorkMode" varchar;
+ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "employmentTypes" text;
+ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "expectedSalaryPeriod" varchar NOT NULL DEFAULT 'MONTHLY';
 
 CREATE INDEX IF NOT EXISTS "IDX_talent_profiles_status" ON talent_profiles ("profileStatus");
 CREATE INDEX IF NOT EXISTS "IDX_talent_profiles_lat_lng" ON talent_profiles (lat, lng) WHERE lat IS NOT NULL AND lng IS NOT NULL;

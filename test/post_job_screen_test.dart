@@ -346,6 +346,8 @@ void main() {
       await _tap(tester, find.widgetWithText(FilterChip, 'Plumbing'));
       await tester.pump();
 
+      await _tap(tester, find.text('Hybrid'));
+      await _tap(tester, find.widgetWithText(ChoiceChip, 'Night-Time Job'));
       await _tap(tester, find.widgetWithText(GxButton, 'Post Job'));
       await tester.pump(); // isLoading=true
       await tester.pump(); // await getMyBusinesses
@@ -358,6 +360,10 @@ void main() {
       expect(hiring.postedBusinessId, 'emp-9');
       expect(hiring.posted!.requiredSkills, contains('Plumbing'));
       expect(hiring.posted!.jobType, 'Full Time');
+      expect(hiring.posted!.workMode, 'HYBRID');
+      final payload = hiring.posted!.toJson();
+      expect(payload['workSchedule'], 'NIGHT');
+      expect(JobPost.fromJson(payload).workSchedule, 'NIGHT');
       expect(hiring.posted!.experience, 'Fresher');
       expect(hiring.posted!.locationId, 'place-1');
       expect(hiring.posted!.location, 'Kochi, Kerala');

@@ -10,6 +10,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_empty.dart';
 import '../../theme.dart';
+import '../business/hiring_location_pay.dart' show workScheduleLabels;
 import '../messages/chat_thread_screen.dart';
 
 /// Tracks the user's job applications across statuses (mockup "job" tab 2).
@@ -586,6 +587,8 @@ class _ApplicationCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
 
+            if (workScheduleLabels[app.jobPost.workSchedule] case final String schedule)
+              Text(schedule),
             // Meta
             Row(
               children: [

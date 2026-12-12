@@ -48,7 +48,7 @@ pub const MASTER_ENTRY_COLS: &str = r#"id, type::text AS type, label, value, ico
 
 pub const JOB_POST_COLS: &str = r#"
     id, "employerId", "businessId", title, description, "requiredSkills", "jobType", experience, location,
-    "salaryMin", "salaryMax", "isActive", "workMode", "salaryPeriod", "experienceMin", "experienceMax",
+    "salaryMin", "salaryMax", "isActive", "workMode", "workSchedule", "salaryPeriod", "experienceMin", "experienceMax",
     lat, lng, openings, "joiningType", status, "createdAt", "updatedAt",
     "sectorId", "positionId", "specializationIds", "skillIds", "qualificationId", "qualificationRequired",
     "locationId", "addressText", "locationMatchStatus"

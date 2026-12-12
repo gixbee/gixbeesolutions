@@ -39,12 +39,18 @@ class _FakeHiringRepo extends HiringRepository {
   _FakeHiringRepo(this._getMatchingJobs) : super(Dio());
 
   final Future<List<JobPost>> Function() _getMatchingJobs;
+  final requests = <(int, String?)>[];
 
   @override
   Future<List<JobPost>> getMatchingJobs() => _getMatchingJobs();
 
   @override
-  Future<MatchedJobsPage> getMatchedJobsPage({int page = 1, int limit = 20}) async {
+  Future<MatchedJobsPage> getMatchedJobsPage({
+    int page = 1,
+    int limit = 20,
+    String? workSchedule,
+  }) async {
+    requests.add((page, workSchedule));
     final items = await _getMatchingJobs();
     return MatchedJobsPage(items: items, total: items.length, page: page);
   }
@@ -59,6 +65,7 @@ JobPost _job(
   String id,
   String title, {
   String jobType = 'Electrician',
+  String? workSchedule,
   String description = 'A short job description for the listing.',
   double? salaryMin = 200,
   double? salaryMax = 500,
@@ -69,6 +76,7 @@ JobPost _job(
     JobPost(
       id: id,
       title: title,
+      workSchedule: workSchedule,
       description: description,
       requiredSkills: const [],
       salaryMin: salaryMin,
@@ -88,10 +96,12 @@ JobPost _job(
 /// its back button needs a `Navigator`. A plain dark [ThemeData] is used (not
 /// `GixbeeTheme`) so `Theme.of(context)` resolves without google_fonts' runtime
 /// font fetch.
-Widget _host(Future<List<JobPost>> Function() getMatchingJobs) => ProviderScope(
+Widget _host(Future<List<JobPost>> Function() getMatchingJobs,
+        {HiringRepository? repository}) =>
+    ProviderScope(
       overrides: [
         hiringRepositoryProvider
-            .overrideWithValue(_FakeHiringRepo(getMatchingJobs)),
+            .overrideWithValue(repository ?? _FakeHiringRepo(getMatchingJobs)),
       ],
       child: MaterialApp(
         theme: ThemeData(brightness: Brightness.dark),
@@ -101,6 +111,103 @@ Widget _host(Future<List<JobPost>> Function() getMatchingJobs) => ProviderScope(
 
 void main() {
   group('JobAlertsScreen', () {
+    testWidgets('schedule filters exclude other and legacy jobs until reset',
+        (tester) async {
+      final repository = _FakeHiringRepo(() async => [
+            _job('1', 'Old listing'),
+            _job('2', 'Night role', workSchedule: 'NIGHT'),
+            _job('3', 'Day role', workSchedule: 'DAY'),
+          ]);
+      await tester.pumpWidget(_host(repository.getMatchingJobs, repository: repository));
+      await tester.pumpAndSettle();
+      expect(find.text('Old listing'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.tune_rounded));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ChoiceChip, 'Shift-Based Job'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Night-Time Job'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Apply'));
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(repository.requests.last, (1, 'NIGHT'));
+      expect(find.text('Work schedule: Night-Time Job'), findsOneWidget);
+      expect(find.text('Night role'), findsOneWidget);
+      expect(find.text('Night-Time Job'), findsOneWidget);
+      expect(find.text('Old listing'), findsNothing);
+      expect(find.text('Day role'), findsNothing);
+      await tester.tap(find.byIcon(Icons.tune_rounded));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Reset'));
+      await tester.tap(find.text('Reset'));
+      await tester.pumpAndSettle();
+      expect(repository.requests.last, (1, null));
+      expect(find.text('Old listing'), findsOneWidget);
+    });
+
+    testWidgets('selected schedule is sent on every page of board results',
+        (tester) async {
+      final requests = <Map<String, dynamic>>[];
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        requests.add(options.queryParameters);
+        final page = options.queryParameters['page'];
+        handler.resolve(Response(
+          requestOptions: options,
+          data: {
+            'total': 2,
+            'items': [
+              {'id': '$page', 'title': 'Role $page', 'workSchedule': 'DAY'},
+            ],
+          },
+        ));
+      }));
+      final repository = HiringRepository(dio);
+      await tester.pumpWidget(
+          _host(repository.getMatchingJobs, repository: repository));
+      await tester.pumpAndSettle();
+      expect(requests.single.containsKey('workSchedule'), isFalse);
+      await tester.tap(find.byIcon(Icons.tune_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Day-Time Job'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Apply'));
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(requests.last['workSchedule'], 'DAY');
+      expect(requests.last['page'], 1);
+      await tester.ensureVisible(find.text('Load more'));
+      await tester.tap(find.text('Load more'));
+      await tester.pumpAndSettle();
+      expect(requests.last['workSchedule'], 'DAY');
+      expect(requests.last['page'], 2);
+      expect(find.text('Role 2'), findsOneWidget);
+    });
+
+    testWidgets('a late response cannot replace the selected schedule',
+        (tester) async {
+      final pending = Completer<List<JobPost>>();
+      var first = true;
+      await tester.pumpWidget(_host(() async {
+        if (first) {
+          first = false;
+          return pending.future;
+        }
+        return [_job('1', 'Rotating role', workSchedule: 'SHIFT')];
+      }));
+      await tester.tap(find.byIcon(Icons.tune_rounded));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Shift-Based Job'));
+      await tester.pump();
+      await tester.ensureVisible(find.text('Apply'));
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      pending.complete([_job('2', 'Stale role', workSchedule: 'DAY')]);
+      await tester.pumpAndSettle();
+      expect(find.text('Rotating role'), findsOneWidget);
+      expect(find.text('Stale role'), findsNothing);
+    });
+
     testWidgets('loading → renders skeleton placeholders, not cards or empty',
         (tester) async {
       // A future that never completes keeps `_isLoading` true.

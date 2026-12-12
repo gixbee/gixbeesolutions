@@ -11,6 +11,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_empty.dart';
 import '../../theme.dart';
+import '../business/hiring_location_pay.dart';
 import 'match_explanation.dart';
 import 'matched_job_detail_screen.dart';
 import 'seeker_profile_wizard.dart';
@@ -71,12 +72,16 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
   final Set<String> _savedJobIds = {};
   final Set<String> _skippedJobIds = {};
 
-  // Filter-sheet state (wired: pay range + experience actually filter).
+  // Invalidate in-flight pages when a filter changes or the board refreshes.
+  int _requestGeneration = 0;
+  String? _workSchedule;
   RangeValues _payRange = const RangeValues(0, 2000);
   String? _selectedExp;
 
   bool get _filtersActive =>
-      _payRange != const RangeValues(0, 2000) || _selectedExp != null;
+      _workSchedule != null ||
+      _payRange != const RangeValues(0, 2000) ||
+      _selectedExp != null;
 
   @override
   void initState() {
@@ -107,11 +112,15 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || _jobs.length >= _total) return;
+    if (_isLoading || _loadingMore || _jobs.length >= _total) return;
+    final generation = _requestGeneration;
     setState(() => _loadingMore = true);
     try {
-      final page = await ref.read(hiringRepositoryProvider).getMatchedJobsPage(page: _page + 1);
-      if (!mounted) return;
+      final page = await ref.read(hiringRepositoryProvider).getMatchedJobsPage(
+            page: _page + 1,
+            workSchedule: _workSchedule,
+          );
+      if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _jobs = [..._jobs, ...page.items];
         _page = page.page;
@@ -119,7 +128,9 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
         _loadingMore = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && generation == _requestGeneration) {
+        setState(() => _loadingMore = false);
+      }
     }
   }
 
@@ -204,14 +215,18 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
   }
 
   Future<void> _fetchJobs() async {
+    final generation = ++_requestGeneration;
     setState(() {
       _isLoading = true;
+      _loadingMore = false;
       _loadFailed = false;
     });
     var ready = _profileReady;
     try {
-      final page = await ref.read(hiringRepositoryProvider).getMatchedJobsPage(page: 1);
-      if (!mounted) return;
+      final page = await ref.read(hiringRepositoryProvider).getMatchedJobsPage(
+            workSchedule: _workSchedule,
+          );
+      if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _jobs = page.items;
         _page = 1;
@@ -227,7 +242,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
         );
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && generation == _requestGeneration) {
         setState(() {
           _isLoading = false;
           _loadFailed = true;
@@ -239,7 +254,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
       final profile = await ref.read(talentRepositoryProvider).getProfile();
       ready = !jobProfileNeedsWizard(profile);
       final open = profile['profileStatus']?.toString() != 'PAUSED';
-      if (mounted) {
+      if (mounted && generation == _requestGeneration) {
         setState(() {
           _profileReady = ready;
           _openToWork = open;
@@ -254,6 +269,9 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
       out = _savedJobs;
     } else {
       out = out.where((j) => !_skippedJobIds.contains(j.id));
+    }
+    if (_workSchedule != null) {
+      out = out.where((job) => job.workSchedule == _workSchedule);
     }
     if (_category != null) {
       out = out.where((j) =>
@@ -285,18 +303,48 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
     return list;
   }
 
-  /// Optional-note + optional-résumé glass sheet, then POST the application.
   void _showFilterSheet() {
     var range = _payRange;
     var exp = _selectedExp;
+    var schedule = _workSchedule ?? '';
+
+    void apply(BuildContext ctx, {bool reset = false}) {
+      final next = reset || schedule.isEmpty ? null : schedule;
+      final reload = next != _workSchedule;
+      Navigator.pop(ctx);
+      if (!mounted) return;
+      setState(() {
+        _payRange = reset ? const RangeValues(0, 2000) : range;
+        _selectedExp = reset ? null : exp;
+        _workSchedule = next;
+      });
+      if (reload) _fetchJobs();
+    }
+
     showGxSheet<void>(
       context,
       title: 'Filters',
       child: StatefulBuilder(
-        builder: (ctx, setSheet) => Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+        builder: (ctx, setSheet) => ListView(
+          shrinkWrap: true,
+          padding: EdgeInsets.zero,
           children: [
+            Text(
+              'WORK SCHEDULE',
+              style: TextStyle(
+                color: context.gx.ink.withValues(alpha: 0.45),
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 1.2,
+              ),
+            ),
+            const SizedBox(height: 10),
+            WorkScheduleChoices(
+              selected: schedule,
+              includeAny: true,
+              onSelect: (code) => setSheet(() => schedule = code),
+            ),
+            const SizedBox(height: 12),
             Text(
               'PAY RANGE',
               style: TextStyle(
@@ -350,13 +398,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
                 Expanded(
                   child: GxButton(
                     label: 'Reset',
-                    onTap: () {
-                      setState(() {
-                        _payRange = const RangeValues(0, 2000);
-                        _selectedExp = null;
-                      });
-                      Navigator.pop(ctx);
-                    },
+                    onTap: () => apply(ctx, reset: true),
                     filled: false,
                     accent: GixbeeTheme.accentGreen,
                   ),
@@ -365,13 +407,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
                 Expanded(
                   child: GxButton(
                     label: 'Apply',
-                    onTap: () {
-                      setState(() {
-                        _payRange = range;
-                        _selectedExp = exp;
-                      });
-                      Navigator.pop(ctx);
-                    },
+                    onTap: () => apply(ctx),
                     gradient: const [
                       GixbeeTheme.accentGreen,
                       GixbeeTheme.accentGreen
@@ -390,6 +426,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final schedule = workScheduleLabels[_workSchedule];
 
     return SafeArea(
       child: Column(
@@ -419,9 +456,11 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
                         ),
                       ),
                       Text(
-                        _jobs.isEmpty
-                            ? 'Recommended jobs for you'
-                            : 'Jobs matched to your profile',
+                        schedule != null
+                            ? 'Work schedule: $schedule'
+                            : _jobs.isEmpty
+                                ? 'Recommended jobs for you'
+                                : 'Jobs matched to your profile',
                         style: TextStyle(
                           color: context.gx.ink.withValues(alpha: 0.55),
                           fontSize: 12,
@@ -563,11 +602,13 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
                           GxEmptyState(
                             icon: Icons.search_off,
                             title: 'No jobs match yet',
-                            message: _openToWork
-                                ? 'We’ll show jobs here when they match your profile, skills and preferred location.'
-                                : 'Open to work is off, so your profile is not being matched.',
-                            actionLabel: 'Refresh Matches',
-                            onAction: _fetchJobs,
+                            message: !_openToWork
+                                ? 'Open to work is off, so your profile is not being matched.'
+                                : schedule != null
+                                    ? 'Try another work schedule or choose Any schedule.'
+                                    : 'We’ll show jobs here when they match your profile, skills and preferred location.',
+                            actionLabel: schedule == null ? 'Refresh Matches' : 'Change filters',
+                            onAction: schedule == null ? _fetchJobs : _showFilterSheet,
                           ),
                           TextButton(
                             onPressed: widget.onEditProfile,
@@ -780,6 +821,10 @@ class _JobBentoCard extends StatelessWidget {
             ),
             const SizedBox(height: 10),
 
+            if (workScheduleLabels[job.workSchedule] case final String schedule) ...[
+              Text(schedule, style: Theme.of(context).textTheme.labelMedium),
+              const SizedBox(height: 6),
+            ],
             // Description
             Text(
               job.description,

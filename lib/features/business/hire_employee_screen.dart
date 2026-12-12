@@ -1639,21 +1639,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               },
             ),
             _fieldCaption('Work schedule'),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final schedule in workScheduleLabels.entries)
-                  ChoiceChip(
-                    label: Text(schedule.value),
-                    selected: _workSchedule == schedule.key,
-                    onSelected: (selected) {
-                      if (!selected) return;
-                      setState(() => _workSchedule = schedule.key);
-                      _scheduleEstimate();
-                    },
-                  ),
-              ],
+            WorkScheduleChoices(
+              selected: _workSchedule,
+              onSelect: (schedule) {
+                setState(() => _workSchedule = schedule);
+                _scheduleEstimate();
+              },
             ),
             const SizedBox(height: 16),
             HiringMatchEstimateCard(

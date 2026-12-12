@@ -51,6 +51,7 @@ struct JobView {
     salary_max: f32,
     salary_period: String,
     work_mode: String,
+    work_schedule: Option<String>,
     lat: Option<f64>,
     lng: Option<f64>,
     business_name: Option<String>,
@@ -66,6 +67,7 @@ pub async fn jobs_for_seeker(
     user_id: Uuid,
     page: i64,
     limit: i64,
+    work_schedule: Option<&str>,
 ) -> AppResult<Value> {
     let started = Instant::now();
     let seeker = load_seeker(state, user_id).await?;
@@ -74,33 +76,35 @@ pub async fn jobs_for_seeker(
     }
     let weights = load_weights(state).await;
     let related = load_related(state).await;
-    let radius_m = seeker.radius * 1000.0;
-    let rows = sqlx::query(
+    let mut search = sqlx::QueryBuilder::<sqlx::Postgres>::new(
         r#"SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
                   j.location, j."salaryMin", j."salaryMax", j."isActive", j."employerId", j."businessId",
-                  j."workMode", j."salaryPeriod", j."experienceMin", j.lat, j.lng, j.openings, j.status,
+                  j."workMode", j."workSchedule", j."salaryPeriod", j."experienceMin", j.lat, j.lng, j.openings, j.status,
                   j."createdAt", j."positionId",
                   b.name AS "businessName",
                   (j."businessId" IS NOT NULL AND b.status::text = 'VERIFIED') AS business_ok
            FROM job_posts j
            LEFT JOIN businesses b ON b.id = j."businessId"
-           WHERE j."employerId" <> $1 AND j."isActive" = true
-             AND COALESCE(j.status, 'PUBLISHED') = 'PUBLISHED'
-             AND (
-               j."workMode" = 'REMOTE'
-               OR $2::float8 IS NULL
-               OR j.geo IS NULL
-               OR ST_DWithin(j.geo, ST_SetSRID(ST_MakePoint($3, $2), 4326)::geography, $4)
-             )
-           ORDER BY j."createdAt" DESC
-           LIMIT 300"#,
-    )
-    .bind(user_id)
-    .bind(seeker.lat)
-    .bind(seeker.lng)
-    .bind(radius_m)
-    .fetch_all(&state.db)
-    .await?;
+           WHERE j."isActive" = true AND COALESCE(j.status, 'PUBLISHED') = 'PUBLISHED'
+             AND j."employerId" <> "#,
+    );
+    search.push_bind(user_id);
+    // Narrow the candidate pool before the ranking cap and page calculation.
+    if let Some(schedule) = work_schedule {
+        search.push(r#" AND j."workSchedule" = "#).push_bind(schedule);
+    }
+    if let (Some(lat), Some(lng)) = (seeker.lat, seeker.lng) {
+        search
+            .push(r#" AND (j."workMode" = 'REMOTE' OR j.geo IS NULL OR ST_DWithin(j.geo, ST_SetSRID(ST_MakePoint("#)
+            .push_bind(lng)
+            .push(", ")
+            .push_bind(lat)
+            .push("), 4326)::geography, ")
+            .push_bind(seeker.radius * 1000.0)
+            .push("))");
+    }
+    search.push(r#" ORDER BY j."createdAt" DESC, j.id LIMIT 300"#);
+    let rows = search.build().fetch_all(&state.db).await?;
     let before = rows.len();
     let job_ids: Vec<Uuid> = rows.iter().map(|row| row.get("id")).collect();
     let sims = job_similarities(state, &job_ids, &seeker).await;
@@ -170,7 +174,7 @@ pub async fn candidates_for_job(
     let job_row = sqlx::query(
         r#"SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
                   j.location, j."salaryMin", j."salaryMax", j."isActive", j."employerId", j."businessId",
-                  j."workMode", j."salaryPeriod", j."experienceMin", j.lat, j.lng, j.openings, j.status,
+                  j."workMode", j."workSchedule", j."salaryPeriod", j."experienceMin", j.lat, j.lng, j.openings, j.status,
                   j."createdAt", j."positionId",
                   b.name AS "businessName",
                   (j."businessId" IS NOT NULL AND b.status::text = 'VERIFIED') AS business_ok
@@ -259,7 +263,7 @@ pub async fn annotate_job(
     let row = sqlx::query(
         r#"SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
                   j.location, j."salaryMin", j."salaryMax", j."isActive", j."employerId", j."businessId",
-                  j."workMode", j."salaryPeriod", j."experienceMin", j.lat, j.lng, j.openings, j.status,
+                  j."workMode", j."workSchedule", j."salaryPeriod", j."experienceMin", j.lat, j.lng, j.openings, j.status,
                   j."createdAt", j."positionId",
                   b.name AS "businessName",
                   (j."businessId" IS NOT NULL AND b.status::text = 'VERIFIED') AS business_ok
@@ -416,6 +420,7 @@ fn job_card(job: &JobView, card: &Card) -> Value {
         "salaryMax": job.salary_max,
         "salaryPeriod": job.salary_period,
         "workMode": job.work_mode,
+        "workSchedule": job.work_schedule,
         "openings": job.openings,
         "isActive": job.published,
         "createdAt": job.created_at.map(|value| value.to_rfc3339()),
@@ -621,6 +626,7 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
             .flatten()
             .unwrap_or_else(|| skills::parse_years(&experience_label) as f64) as f32;
     JobView {
+        work_schedule: row.get("workSchedule"),
         id: row.get("id"),
         employer_id: row.get("employerId"),
         business_id: row.try_get::<Option<Uuid>, _>("businessId").ok().flatten(),

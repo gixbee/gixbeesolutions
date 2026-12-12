@@ -6,6 +6,7 @@ import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
+import '../business/hiring_location_pay.dart' show workScheduleLabels;
 import 'match_explanation.dart';
 
 class MatchedJobDetailScreen extends ConsumerWidget {
@@ -40,6 +41,8 @@ class MatchedJobDetailScreen extends ConsumerWidget {
           Text(_pay(job), style: const TextStyle(fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
           Text('${_mode(job.workMode)} · ${job.jobType}'),
+          if (workScheduleLabels[job.workSchedule] case final String schedule)
+            Text(schedule),
           if (job.distanceExact && job.distanceKm != null)
             Text('${job.distanceKm!.toStringAsFixed(1)} km away'),
           const SizedBox(height: 16),

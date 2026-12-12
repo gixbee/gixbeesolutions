@@ -9,6 +9,7 @@ import '../../repositories/business_repository.dart';
 import '../../repositories/matching_repository.dart';
 import '../../shared/models/job_post.dart';
 import '../booking/location_pin_screen.dart';
+import '../business/hiring_location_pay.dart';
 import '../profile/addresses/address_place_picker.dart';
 import 'hiring_master_picker.dart';
 
@@ -44,6 +45,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   String _selectedJobType = 'Full Time';
   final List<String> _jobTypeOptions = ['Full Time', 'Part Time', 'Contract'];
   String _workMode = 'ONSITE';
+  String _workSchedule = 'DAY';
   String _salaryPeriod = 'MONTHLY';
   PinnedLocation? _pin;
 
@@ -177,6 +179,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         isActive: true,
         employerId: '',
         workMode: _workMode,
+        workSchedule: _workSchedule,
         salaryPeriod: _salaryPeriod,
         lat: _workMode == 'REMOTE' ? null : _pin?.lat,
         lng: _workMode == 'REMOTE' ? null : _pin?.lng,
@@ -356,22 +359,16 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                 },
               ),
               const SizedBox(height: 16),
-              Text('Work mode', style: theme.textTheme.titleSmall),
+              HiringWorkModeCards(
+                selected: _workMode,
+                onSelect: (mode) => setState(() => _workMode = mode),
+              ),
+              const SizedBox(height: 16),
+              Text('Work schedule', style: theme.textTheme.titleSmall),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final mode in const ['ONSITE', 'HYBRID', 'REMOTE'])
-                    ChoiceChip(
-                      label: Text(mode == 'ONSITE'
-                          ? 'On-site'
-                          : mode == 'HYBRID'
-                              ? 'Hybrid'
-                              : 'Remote'),
-                      selected: _workMode == mode,
-                      onSelected: (_) => setState(() => _workMode = mode),
-                    ),
-                ],
+              WorkScheduleChoices(
+                selected: _workSchedule,
+                onSelect: (schedule) => setState(() => _workSchedule = schedule),
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(

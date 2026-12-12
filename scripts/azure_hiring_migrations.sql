@@ -147,6 +147,9 @@ ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "addressText" text;
 ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "locationMatchStatus" varchar NOT NULL DEFAULT 'UNRESOLVED';
 
 ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "sectorId" varchar;
+-- Older listings have no declared schedule. Keep them in unfiltered searches.
+ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "workSchedule" varchar
+  CHECK ("workSchedule" IN ('DAY', 'SHIFT', 'NIGHT'));
 ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "positionId" varchar;
 ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "specializationIds" text NOT NULL DEFAULT '';
 ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "skillIds" text NOT NULL DEFAULT '';

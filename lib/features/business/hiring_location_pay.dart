@@ -52,6 +52,41 @@ const workScheduleLabels = {
   'NIGHT': 'Night-Time Job',
 };
 
+class WorkScheduleChoices extends StatelessWidget {
+  const WorkScheduleChoices({
+    super.key,
+    required this.selected,
+    required this.onSelect,
+    this.includeAny = false,
+  });
+
+  final String selected;
+  final ValueChanged<String> onSelect;
+  final bool includeAny;
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = {
+      if (includeAny) '': 'Any schedule',
+      ...workScheduleLabels,
+    };
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final schedule in labels.entries)
+          ChoiceChip(
+            label: Text(schedule.value),
+            selected: selected == schedule.key,
+            onSelected: (value) {
+              if (value) onSelect(schedule.key);
+            },
+          ),
+      ],
+    );
+  }
+}
+
 String hiringWorkModeLabel(String code) {
   switch (code) {
     case 'ONSITE':

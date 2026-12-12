@@ -23,6 +23,7 @@ mod profiles;
 mod progress;
 pub(crate) mod saved_offers;
 mod terms;
+pub(crate) use terms::valid_schedule;
 pub use engine::run_scheduler;
 #[cfg(test)]
 pub async fn poll_for_tests(state: &AppState) -> AppResult<()> {
