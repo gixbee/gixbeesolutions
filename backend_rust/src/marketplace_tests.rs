@@ -116,6 +116,11 @@ async fn api(app: &Router, token: &str, method: &str, path: &str, body: Value) -
         .await
         .unwrap();
     let status = response.status().as_u16();
+    if status >= 500 {
+        if let Some(error) = response.extensions().get::<crate::error::ApiFailureLog>() {
+            eprintln!("{method} {path}: {error:?}");
+        }
+    }
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     let value =
         serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes)));
@@ -128,12 +133,14 @@ async fn board_schedules_round_trip_and_filter_before_paging() {
     let (state, app) = fixture().await;
     let (owner_id, owner) = user(&state).await;
     let (_, seeker) = user(&state).await;
-    sqlx::query(r#"INSERT INTO businesses ("ownerId",name,location,type,status)
-        VALUES ($1,'Board','Kochi','HIRING','VERIFIED')"#)
-        .bind(owner_id)
-        .execute(&state.db)
-        .await
-        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO businesses ("ownerId",name,location,type,status)
+        VALUES ($1,'Board','Kochi','HIRING','VERIFIED')"#,
+    )
+    .bind(owner_id)
+    .execute(&state.db)
+    .await
+    .unwrap();
     let base = json!({"title":"Board role","description":"Test listing","jobType":"Full Time",
         "workMode":"REMOTE","requiredSkills":["Wiring"]});
     for code in [None, Some("NIGHT"), Some("DAY"), Some("SHIFT")] {
@@ -162,7 +169,10 @@ async fn board_schedules_round_trip_and_filter_before_paging() {
     assert!(all["total"].as_i64().unwrap() >= page["total"].as_i64().unwrap() + 3);
     let mut invalid = base;
     invalid["workSchedule"] = json!("INVALID");
-    assert_eq!(api(&app, &owner, "POST", "/hiring/jobs", invalid).await.0, 400);
+    assert_eq!(
+        api(&app, &owner, "POST", "/hiring/jobs", invalid).await.0,
+        400
+    );
     let path = "/hiring/jobs/matched?workSchedule=INVALID";
     assert_eq!(api(&app, &seeker, "GET", path, Value::Null).await.0, 400);
 }
@@ -201,15 +211,22 @@ async fn business_ownership_and_calendar_persist() {
         .0,
         404
     );
-    let (status, _) = api(
+    let day = (chrono::Utc::now() + chrono::Duration::days(5)).date_naive();
+    let date = json!({"date":day.to_string()});
+    // Only service businesses have a service calendar.
+    let (status, error) = api(
         &app,
         &owner,
         "POST",
         &format!("{path}/calendar/offline"),
-        json!({"date":"2027-01-10"}),
+        date.clone(),
     )
     .await;
-    assert_eq!(status, 400);
+    assert_eq!(status, 404, "{error}");
+    assert_eq!(
+        error["message"],
+        "Service schedule not found on your account"
+    );
     let (status, catering) = api(
         &app,
         &owner,
@@ -219,59 +236,31 @@ async fn business_ownership_and_calendar_persist() {
     )
     .await;
     assert_eq!(status, 200, "{catering}");
-    let calendar = format!(
-        "/businesses/{}/calendar/offline",
-        catering["id"].as_str().unwrap()
-    );
-    assert_eq!(
-        api(
-            &app,
-            &stranger,
-            "POST",
-            &calendar,
-            json!({"date":"2027-01-10"})
-        )
-        .await
-        .0,
-        404
-    );
-    let (status, result) = api(
-        &app,
-        &owner,
-        "POST",
-        &calendar,
-        json!({"date":"2027-01-10"}),
+    assert_eq!(catering["status"], "PENDING");
+    let id = Uuid::parse_str(catering["id"].as_str().unwrap()).unwrap();
+    let catering_path = format!("/businesses/{id}");
+    let calendar = format!("{catering_path}/calendar/offline");
+    let schedule = format!("{catering_path}/operator-schedule");
+    let catalogue = format!("/events/catalogues/{id}/CATERING");
+    // Staff authorization reloads permissions from PostgreSQL on each request.
+    let staff = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO admin_staff (id, username, "passwordHash", "allowedPages")
+        VALUES ($1,$2,'unused','businesses')"#,
     )
-    .await;
-    assert_eq!(status, 200, "{result}");
-    assert_eq!(result["offlineDays"].as_array().unwrap().len(), 1);
-    let catering_path = format!("/businesses/{}", catering["id"].as_str().unwrap());
-    let (_, read) = api(&app, &owner, "GET", &catering_path, Value::Null).await;
-    assert_eq!(read["offlineDays"], result["offlineDays"]);
-    let (status, result) = api(
-        &app,
-        &owner,
-        "DELETE",
-        &format!("{calendar}?date=2027-01-10"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, 200, "{result}");
-    assert_eq!(result["offlineDays"], json!([]));
-    assert_eq!(
-        api(&app, &owner, "GET", "/businesses/admin/all", Value::Null)
-            .await
-            .0,
-        403
-    );
+    .bind(staff)
+    .bind(format!("staff-{staff}"))
+    .execute(&state.db)
+    .await
+    .unwrap();
     let admin = sign_access(
         &state,
         &JwtClaims {
-            sub: Uuid::new_v4().to_string(),
+            sub: staff.to_string(),
             phoneNumber: None,
             role: Some("ADMIN".into()),
-            staffRole: Some("STAFF".into()),
-            pages: vec!["businesses".into()],
+            staffRole: None,
+            pages: vec![],
             username: None,
             displayName: None,
             r#type: None,
@@ -280,6 +269,72 @@ async fn business_ownership_and_calendar_persist() {
         },
     )
     .unwrap();
+    for verification in ["PENDING", "REJECTED", "VERIFIED"] {
+        if verification != "PENDING" {
+            let (status, reviewed) = api(
+                &app,
+                &admin,
+                "PATCH",
+                &format!("/businesses/admin/{id}/status"),
+                json!({"status":verification}),
+            )
+            .await;
+            assert_eq!(status, 200, "{reviewed}");
+            assert_eq!(reviewed["status"], verification);
+        }
+        let allowed = verification == "VERIFIED";
+        let expected = if allowed { 200 } else { 403 };
+        for resource in [&schedule, &catalogue] {
+            let (status, body) = api(&app, &owner, "GET", resource, Value::Null).await;
+            assert_eq!(status, expected, "{verification} {resource}: {body}");
+        }
+        let (status, body) = api(
+            &app,
+            &owner,
+            "PUT",
+            &catalogue,
+            json!({"revision":0,"catalogue":{"items":[],"photos":[]}}),
+        )
+        .await;
+        assert_eq!(status, expected, "{verification}: {body}");
+        assert_eq!(
+            api(&app, &stranger, "POST", &calendar, date.clone())
+                .await
+                .0,
+            404
+        );
+        let (status, result) = api(&app, &owner, "POST", &calendar, date.clone()).await;
+        assert_eq!(status, expected, "{verification}: {result}");
+        let (status, read) = api(&app, &owner, "GET", &catering_path, Value::Null).await;
+        assert_eq!(status, 200, "{read}");
+        if allowed {
+            assert_eq!(
+                result["offlineDays"],
+                json!([format!("{day}T00:00:00.000")])
+            );
+            assert_eq!(read["offlineDays"], result["offlineDays"]);
+        } else {
+            assert_eq!(read["offlineDays"], json!([]));
+        }
+        let (status, result) = api(
+            &app,
+            &owner,
+            "DELETE",
+            &format!("{calendar}?date={day}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, expected, "{verification}: {result}");
+        if allowed {
+            assert_eq!(result["offlineDays"], json!([]));
+        }
+    }
+    assert_eq!(
+        api(&app, &owner, "GET", "/businesses/admin/all", Value::Null)
+            .await
+            .0,
+        403
+    );
     let moderation = format!(
         "/businesses/admin/{}/status",
         business["id"].as_str().unwrap()
@@ -310,95 +365,112 @@ async fn business_ownership_and_calendar_persist() {
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
-async fn rental_price_and_competing_confirmations() {
+async fn rental_price_and_competing_reservations() {
     let (state, app) = fixture().await;
-    let (_, owner) = user(&state).await;
+    let (owner_id, owner) = user(&state).await;
     let (_, renter) = user(&state).await;
     let (_, renter2) = user(&state).await;
-    let (status, item) = api(
-        &app,
-        &owner,
-        "POST",
-        "/rentals",
-        json!({"name":"Test Camera","hourlyRate":100,"dailyRate":1000,"minHoursToRent":2}),
+    let business: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO businesses ("ownerId",name,location,type,status)
+        VALUES ($1,'Camera Rentals','Test City','RENTAL','PENDING') RETURNING id"#,
     )
-    .await;
+    .bind(owner_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    let mut listing = json!({"name":"Test Camera","hourlyRate":100,"dailyRate":1000,"minHoursToRent":2,
+        "quantity":1,"pickupAddress":"Test City","pickupLat":9.99,"pickupLng":76.28});
+    assert_eq!(
+        api(&app, &owner, "POST", "/rentals", listing.clone())
+            .await
+            .0,
+        400
+    );
+    listing["businessId"] = json!(business);
+    assert_eq!(
+        api(&app, &owner, "POST", "/rentals", listing.clone())
+            .await
+            .0,
+        403
+    );
+    sqlx::query("UPDATE businesses SET status='VERIFIED' WHERE id=$1")
+        .bind(business)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let (status, item) = api(&app, &owner, "POST", "/rentals", listing).await;
     assert_eq!(status, 200, "{item}");
     let start = chrono::Utc::now() + chrono::Duration::days(2);
     let reserve = format!("/rentals/{}/reserve", item["id"].as_str().unwrap());
     let dates = json!({"startTime":start.to_rfc3339(),"endTime":(start+chrono::Duration::hours(49)).to_rfc3339()});
-    let (status, first) = api(&app, &renter, "POST", &reserve, dates.clone()).await;
-    assert_eq!(status, 200, "{first}");
+    // A pending reservation already holds the last unit, before owner approval.
+    let (a, b) = tokio::join!(
+        api(&app, &renter, "POST", &reserve, dates.clone()),
+        api(&app, &renter2, "POST", &reserve, dates)
+    );
+    let mut statuses = [a.0, b.0];
+    statuses.sort();
+    assert_eq!(statuses, [200, 409], "{a:?} {b:?}");
+    let (booking, winner) = if a.0 == 200 {
+        (a.1, &renter)
+    } else {
+        (b.1, &renter2)
+    };
     assert_eq!(
-        first["totalPrice"]
+        booking["totalPrice"]
             .as_str()
             .unwrap()
             .parse::<f64>()
             .unwrap(),
         3000.0
     );
-    let (status, second) = api(&app, &renter2, "POST", &reserve, dates).await;
-    assert_eq!(status, 200, "{second}");
-    let first_path = format!("/rentals/reservations/{}", first["id"].as_str().unwrap());
-    let second_path = format!("/rentals/reservations/{}", second["id"].as_str().unwrap());
-    assert_eq!(
-        api(
+    let id = Uuid::parse_str(booking["id"].as_str().unwrap()).unwrap();
+    let path = format!("/rentals/reservations/{id}");
+    for (actor, action, expected) in [
+        (winner, "confirm", 403),
+        (&owner, "confirm", 200),
+        (&owner, "complete", 409),
+        (&owner, "start", 409),
+    ] {
+        let (status, body) = api(
             &app,
-            &renter,
+            actor,
             "PATCH",
-            &format!("{first_path}/confirm"),
-            Value::Null
+            &format!("{path}/{action}"),
+            Value::Null,
         )
-        .await
-        .0,
-        403
-    );
-    let a = format!("{first_path}/confirm");
-    let b = format!("{second_path}/confirm");
-    let (a, b) = tokio::join!(
-        api(&app, &owner, "PATCH", &a, Value::Null),
-        api(&app, &owner, "PATCH", &b, Value::Null)
-    );
-    let mut statuses = vec![a.0, b.0];
-    statuses.sort();
-    assert_eq!(statuses, vec![200, 409], "{a:?} {b:?}");
-    let confirmed = if a.0 == 200 { first_path } else { second_path };
-    assert_eq!(
-        api(
+        .await;
+        assert_eq!(status, expected, "{action}: {body}");
+    }
+
+    // Advance the fixture into its reserved interval without waiting two days.
+    sqlx::query(
+        r#"UPDATE rental_reservations SET "startTime"=(NOW() AT TIME ZONE 'UTC')-INTERVAL '1 hour',
+        "endTime"=(NOW() AT TIME ZONE 'UTC')+INTERVAL '48 hours' WHERE id=$1"#,
+    )
+    .bind(id)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    for (actor, action, expected) in [
+        (&owner, "start", "CONFIRMED"),
+        (winner, "start", "ACTIVE"),
+        (&owner, "complete", "ACTIVE"),
+        (winner, "complete", "RETURN_PENDING"),
+        (winner, "ack/payment", "RETURN_PENDING"),
+        (&owner, "ack/payment", "COMPLETED"),
+    ] {
+        let (status, body) = api(
             &app,
-            &owner,
+            actor,
             "PATCH",
-            &format!("{confirmed}/complete"),
-            Value::Null
+            &format!("{path}/{action}"),
+            Value::Null,
         )
-        .await
-        .0,
-        409
-    );
-    assert_eq!(
-        api(
-            &app,
-            &owner,
-            "PATCH",
-            &format!("{confirmed}/start"),
-            Value::Null
-        )
-        .await
-        .0,
-        200
-    );
-    assert_eq!(
-        api(
-            &app,
-            &owner,
-            "PATCH",
-            &format!("{confirmed}/complete"),
-            Value::Null
-        )
-        .await
-        .0,
-        200
-    );
+        .await;
+        assert_eq!(status, 200, "{action}: {body}");
+        assert_eq!(body["status"], expected, "{action}: {body}");
+    }
 }
 
 #[tokio::test]
@@ -449,6 +521,81 @@ async fn hiring_deadline_returns_full_fee_once_when_nobody_is_interested() {
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn profile_role_changes_require_a_matching_position_and_reset_old_skills() {
+    let (state, app) = fixture().await;
+    let (_, owner) = user(&state).await;
+    let driver = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO hiring_positions (id,label) VALUES ($1,'Driver')")
+        .bind(&driver)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let (status, profile) = api(
+        &app,
+        &owner,
+        "POST",
+        "/hiring/match/preferences",
+        json!({"jobType":"Electrician","skills":["Wiring"],"expectedSalary":20000}),
+    )
+    .await;
+    assert_eq!(status, 200, "{profile}");
+    let path = format!(
+        "/hiring/match/preferences/{}",
+        profile["id"].as_str().unwrap()
+    );
+    for invalid in [
+        json!({"jobType":"Driver"}),
+        json!({"positionId":driver,"jobType":"Plumber"}),
+        json!({"positionId":driver}),
+    ] {
+        let (status, error) = api(&app, &owner, "PATCH", &path, invalid).await;
+        assert_eq!(status, 400, "{error}");
+    }
+    let (status, saved) = api(
+        &app,
+        &owner,
+        "PATCH",
+        &path,
+        json!({"expectedSalary":22000}),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["jobType"], "Electrician");
+    assert_eq!(saved["skills"], json!(["Wiring"]));
+    let (status, saved) = api(
+        &app,
+        &owner,
+        "PATCH",
+        &path,
+        json!({"positionId":driver,"jobType":"Driver"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["jobType"], "Driver");
+    assert_eq!(saved["positionId"], driver);
+    assert_eq!(saved["skills"], json!([]));
+    assert_eq!(saved["skillIds"], json!([]));
+    assert_eq!(saved["specializationIds"], json!([]));
+    let (status, _) = api(&app, &owner, "PATCH", &path, json!({"jobType":"Cook"})).await;
+    assert_eq!(status, 400);
+    let (status, saved) = api(&app, &owner, "PATCH", &path, json!({"skills":["Driving"]})).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["jobType"], "Driver");
+    assert_eq!(saved["skills"], json!(["Driving"]));
+}
+
+fn candidate_by_id(detail: &Value, id: Uuid) -> &Value {
+    let id = id.to_string();
+    detail["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|candidate| candidate["candidateId"] == id)
+        .expect("expected the responding candidate in the employer's shortlist")
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
 async fn profiles_and_hiring_require_ownership_and_funding() {
     let (state, app) = fixture().await;
     let (owner_id, owner) = user(&state).await;
@@ -479,7 +626,33 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
     assert_eq!(api(&app, &owner, "DELETE", &path, Value::Null).await.0, 400);
     sqlx::query(r#"INSERT INTO businesses ("ownerId",name,location,type,status) VALUES ($1,'Test Hiring','Test City','HIRING','VERIFIED')"#)
         .bind(owner_id).execute(&state.db).await.unwrap();
-    let criteria = json!({"jobType":"Electrician","salaryMin":10000,"salaryMax":25000,"skills":["Wiring"],"vacancies":1});
+    let qualification = Uuid::new_v4().to_string();
+    let sector = Uuid::new_v4().to_string();
+    let position = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO hiring_sectors (id,label) VALUES ($1,'Electrical')")
+        .bind(&sector)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO hiring_positions (id,label) VALUES ($1,'Electrician')")
+        .bind(&position)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query(r#"INSERT INTO hiring_sector_positions ("sectorId","positionId") VALUES ($1,$2)"#)
+        .bind(&sector)
+        .bind(&position)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO hiring_qualifications (id,label) VALUES ($1,'Test Diploma')")
+        .bind(&qualification)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let criteria = json!({"jobType":"Electrician","salaryMin":10000,"salaryMax":25000,"skills":["Wiring"],"vacancies":1,
+        "sectorId":sector,"positionId":position,"workMode":"REMOTE",
+        "qualificationId":qualification,"minimumMarksBps":5000});
     let (status, quote) = api(
         &app,
         &owner,
@@ -530,11 +703,10 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
         .bind(interest_id).bind(request_id).bind(candidate_id).bind(Uuid::parse_str(candidate["id"].as_str().unwrap()).unwrap())
         .execute(&state.db).await.unwrap();
     let (_, detail) = api(&app, &owner, "GET", &path, Value::Null).await;
-    assert!(detail["candidates"][0]["phone"].is_null(), "{detail}");
-    let interest_path = format!(
-        "/hiring/match/interests/{}/decision",
-        detail["candidates"][0]["interestId"].as_str().unwrap()
-    );
+    let responding = candidate_by_id(&detail, candidate_id);
+    assert!(responding["phone"].is_null(), "{detail}");
+    let interest = responding["interestId"].as_str().unwrap();
+    let interest_path = format!("/hiring/match/interests/{interest}/decision");
     assert_eq!(
         api(
             &app,
@@ -557,7 +729,7 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
         )
         .await
         .0,
-        400
+        409
     );
     assert_eq!(
         api(
@@ -572,14 +744,17 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
         200
     );
     let (_, detail) = api(&app, &owner, "GET", &path, Value::Null).await;
-    assert!(detail["candidates"][0]["phone"].is_null(), "{detail}");
-    let share = format!(
-        "/hiring/match/interests/{}/progress/share-contact",
-        detail["candidates"][0]["interestId"].as_str().unwrap()
+    assert!(
+        candidate_by_id(&detail, candidate_id)["phone"].is_null(),
+        "{detail}"
     );
+    let share = format!("/hiring/match/interests/{interest}/progress/share-contact");
     assert_eq!(api(&app, &stranger, "POST", &share, json!({})).await.0, 200);
     let (_, detail) = api(&app, &owner, "GET", &path, Value::Null).await;
-    assert!(detail["candidates"][0]["phone"].is_string(), "{detail}");
+    assert!(
+        candidate_by_id(&detail, candidate_id)["phone"].is_string(),
+        "{detail}"
+    );
 }
 
 #[tokio::test]

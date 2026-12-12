@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../core/utils/location_label.dart';
 import '../repositories/cities_repository.dart';
 import '../repositories/worker_repository.dart'; // selectedLocationProvider
 import 'location_service.dart';
@@ -21,9 +22,10 @@ Future<void> applyLocation(
   required double lng,
   CityEntry? city,
 }) async {
-  ref.read(currentAddressProvider.notifier).state = address;
+  final label = locationLabel([address]);
+  ref.read(currentAddressProvider.notifier).state = label;
   ref.read(selectedLocationProvider.notifier).state =
-      (lat: lat, lng: lng, address: address);
+      (lat: lat, lng: lng, address: label);
   ref.read(currentCityProvider.notifier).state = city;
 
   try {
@@ -31,7 +33,7 @@ Future<void> applyLocation(
       key: _kLocationKey,
       value: jsonEncode({
         'version': 2,
-        'address': address,
+        'address': label,
         'lat': lat,
         'lng': lng,
         if (city != null)
@@ -67,7 +69,7 @@ Future<void> ensureLocationInitialized(WidgetRef ref) async {
       final city = cityData == null ? null : CityEntry.fromJson(cityData);
       final lat = (data['lat'] as num).toDouble();
       final lng = (data['lng'] as num).toDouble();
-      final address = data['address'] as String;
+      final address = locationLabel([data['address'] as String]);
       ref.read(currentAddressProvider.notifier).state = address;
       ref.read(selectedLocationProvider.notifier).state =
           (lat: lat, lng: lng, address: address);

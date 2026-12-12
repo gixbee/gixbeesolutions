@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import '../../core/config/app_config.dart';
+import '../../core/utils/location_label.dart';
 import '../../theme.dart';
 import '../../services/ola_maps_style_service.dart';
 import '../../shared/widgets/gx_button.dart';
@@ -172,12 +173,7 @@ class _LocationPinScreenState extends State<LocationPinScreen>
               : p.administrativeArea,
           p.postalCode,
         ];
-        final seen = <String>{};
-        final label = parts
-            .whereType<String>()
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty && seen.add(s.toLowerCase()))
-            .join(', ');
+        final label = locationLabel(parts);
         setState(() {
           _resolvedLocation = PinnedLocation(
             lat: target.latitude,

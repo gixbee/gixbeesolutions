@@ -631,19 +631,33 @@ pub(super) async fn update(
     for (key, value) in fields {
         merged[key] = value.clone();
     }
-    for key in [
-        "sectorId",
-        "positionId",
-        "specializationIds",
-        "skillIds",
-        "qualificationId",
-        "locationId",
-        "addressText",
-        "languageIds",
-    ] {
-        if !fields.contains_key(key) {
-            if let Some(value) = preserved.get(key) {
-                merged[key] = value.clone();
+    // The wizard changes roles through the shared position catalogue. A
+    // title-only patch must not turn an existing profile into another role.
+    let position = super::text_field(&merged, "positionId");
+    let position_changed = position != super::text_field(&preserved, "positionId");
+    let title = super::text_field(&merged, "jobType");
+    if fields.contains_key("positionId") && !position.is_empty() {
+        merged["positionId"] = json!(position);
+    }
+    if position_changed || !title.eq_ignore_ascii_case(&super::text_field(&preserved, "jobType")) {
+        let mismatch = || AppError::BadRequest("Select a matching job position".into());
+        if position.is_empty() {
+            return Err(mismatch());
+        }
+        let label = sqlx::query_scalar::<_, String>(
+            r#"SELECT label FROM hiring_positions WHERE id=$1 AND "isActive""#,
+        )
+        .bind(&position)
+        .fetch_optional(&mut *tx)
+        .await?
+        .filter(|label| label.trim().eq_ignore_ascii_case(&title))
+        .ok_or_else(mismatch)?;
+        merged["jobType"] = json!(label);
+    }
+    if position_changed {
+        for key in ["skills", "skillIds", "specializationIds"] {
+            if !fields.contains_key(key) {
+                merged[key] = json!([]);
             }
         }
     }

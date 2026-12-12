@@ -1,10 +1,16 @@
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
 import { AppComponent } from './app.component';
+
+@Component({ standalone: true, template: '<h1>Businesses</h1>' })
+class TestPage {}
 
 describe('AppComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [AppComponent],
+      providers: [provideRouter([{ path: 'businesses', component: TestPage }])],
     }).compileComponents();
   });
 
@@ -20,10 +26,12 @@ describe('AppComponent', () => {
     expect(app.title).toEqual('super-admin-web');
   });
 
-  it('should render title', () => {
+  it('renders the selected page in the admin router outlet', async () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
+    await TestBed.inject(Router).navigateByUrl('/businesses');
+    fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('Hello, super-admin-web');
+    expect(compiled.querySelector('h1')?.textContent).toBe('Businesses');
   });
 });

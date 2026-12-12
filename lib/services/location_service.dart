@@ -4,6 +4,8 @@ import 'package:geocoding/geocoding.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
+import '../core/utils/location_label.dart';
+
 final locationServiceProvider = Provider((ref) => LocationService());
 
 final currentAddressProvider =
@@ -126,8 +128,7 @@ class LocationService {
         Placemark place = placemarks[0];
         final city = place.locality?.trim() ?? '';
         final state = place.administrativeArea?.trim() ?? '';
-        final address = [place.subLocality?.trim() ?? '', city, state]
-            .where((s) => s.isNotEmpty).toSet().join(', ');
+        final address = locationLabel([place.subLocality, city, state]);
         return (address: address.isEmpty ? 'Current location' : address,
           cityLabel: city.isEmpty || state.isEmpty ? null : '$city, $state');
       }
