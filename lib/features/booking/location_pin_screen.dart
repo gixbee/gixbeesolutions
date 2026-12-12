@@ -30,7 +30,8 @@ class PinnedLocation {
     final city = locality?.trim() ?? '';
     final state = region?.trim() ?? '';
     if (city.isEmpty || state.isEmpty) return city;
-    return '$city, $state';
+    final displayState = state.toLowerCase() == 'keralam' ? 'Kerala' : state;
+    return '$city, $displayState';
   }
 }
 
@@ -48,6 +49,10 @@ class PinnedLocation {
 /// centre for the address label. This is the standard, cheap approach: no
 /// per-frame annotation churn.
 class LocationPinScreen extends StatefulWidget {
+  // Camera origin only. The country overview must never become an address.
+  static const overviewLat = 20.5937;
+  static const overviewLng = 78.9629;
+
   /// Where to open the map. Best available guess — a forward-geocode of the
   /// typed address, the user's home pick, or the city centre. NEVER used as
   /// the booking coordinate; only as the initial camera target the user then
@@ -83,8 +88,14 @@ class _LocationPinScreenState extends State<LocationPinScreen>
   /// Current map-centre coordinate (updated on camera idle).
   late LatLng _center = _initialTarget;
   LatLng get _initialTarget => LatLng(widget.initialLat, widget.initialLng);
+  bool get _isOverview =>
+      (_center.latitude - LocationPinScreen.overviewLat).abs() < 0.0001 &&
+      (_center.longitude - LocationPinScreen.overviewLng).abs() < 0.0001;
   PinnedLocation? _resolvedLocation;
   bool _geocoding = false;
+  bool _mapReady = false;
+  bool _zoomedIn = false;
+  bool _moving = false;
   int _geocodeSeq = 0; // guards against out-of-order reverse-geocode results
 
   @override
@@ -99,6 +110,7 @@ class _LocationPinScreenState extends State<LocationPinScreen>
     WidgetsBinding.instance.removeObserver(this);
     // Do NOT dispose the controller (disposing + recreating the platform view
     // yields a blank map on the next open, per the tracking screen's note).
+    _controller?.removeListener(_trackMovement);
     _controller = null;
     super.dispose();
   }
@@ -135,6 +147,13 @@ class _LocationPinScreenState extends State<LocationPinScreen>
   /// guarded so a slow earlier lookup can't overwrite a newer one.
   Future<void> _reverseGeocode(LatLng target) async {
     final seq = ++_geocodeSeq;
+    if (_isOverview || !_zoomedIn) {
+      setState(() {
+        _resolvedLocation = null;
+        _geocoding = false;
+      });
+      return;
+    }
     setState(() => _geocoding = true);
     try {
       final placemarks = await Geocoding()
@@ -147,7 +166,10 @@ class _LocationPinScreenState extends State<LocationPinScreen>
           p.street,
           p.subLocality,
           p.locality,
-          p.administrativeArea,
+          p.subAdministrativeArea,
+          p.administrativeArea?.trim().toLowerCase() == 'keralam'
+              ? 'Kerala'
+              : p.administrativeArea,
           p.postalCode,
         ];
         final seen = <String>{};
@@ -174,12 +196,19 @@ class _LocationPinScreenState extends State<LocationPinScreen>
     }
   }
 
+  void _trackMovement() {
+    final moving = _controller?.isCameraMoving ?? false;
+    if (mounted && _moving != moving) setState(() => _moving = moving);
+  }
+
   void _onCameraIdle() {
     final c = _controller;
     if (c == null) return;
     final target = c.cameraPosition?.target;
     if (target == null) return;
     _center = target;
+    _zoomedIn = (c.cameraPosition?.zoom ?? 0) >= 13;
+    _moving = false;
     unawaited(_reverseGeocode(target));
   }
 
@@ -193,13 +222,15 @@ class _LocationPinScreenState extends State<LocationPinScreen>
     return PinnedLocation(
       lat: target.latitude,
       lng: target.longitude,
-      address: target == _initialTarget
-          ? (widget.initialAddress?.trim() ?? '')
-          : '',
+      address:
+          target == _initialTarget ? (widget.initialAddress?.trim() ?? '') : '',
     );
   }
 
   void _confirm() {
+    if (_moving || _geocoding || !_mapReady || !_zoomedIn || _isOverview) {
+      return;
+    }
     final target = _controller?.cameraPosition?.target ?? _center;
     Navigator.pop(context, _locationAt(target));
   }
@@ -306,7 +337,8 @@ class _LocationPinScreenState extends State<LocationPinScreen>
                   child: Row(
                     children: [
                       Icon(Icons.search,
-                          size: 20, color: context.gx.ink.withValues(alpha: 0.5)),
+                          size: 20,
+                          color: context.gx.ink.withValues(alpha: 0.5)),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text('Search an area or address...',
@@ -383,15 +415,23 @@ class _LocationPinScreenState extends State<LocationPinScreen>
       key: _mapKey,
       styleString: _styleJson!,
       initialCameraPosition:
-          CameraPosition(target: _center, zoom: 16.5),
+          CameraPosition(target: _center, zoom: _isOverview ? 4 : 16.5),
       trackCameraPosition: true,
       myLocationEnabled: false,
       compassEnabled: false,
       rotateGesturesEnabled: false,
       tiltGesturesEnabled: false,
-      onMapCreated: (c) => _controller = c,
+      onMapCreated: (c) {
+        _controller?.removeListener(_trackMovement);
+        _controller = c;
+        c.addListener(_trackMovement);
+      },
       onStyleLoadedCallback: () {
         if (!mounted) return;
+        _mapReady = true;
+        _zoomedIn =
+            (_controller?.cameraPosition?.zoom ?? (_isOverview ? 4 : 16.5)) >=
+                13;
         // Seed the initial address label from the starting coordinate.
         unawaited(_reverseGeocode(_center));
       },
@@ -434,7 +474,11 @@ class _LocationPinScreenState extends State<LocationPinScreen>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      address.isNotEmpty ? address : 'Pin location selected',
+                      _isOverview || !_zoomedIn
+                          ? 'Search or zoom in to your address'
+                          : address.isNotEmpty
+                              ? address
+                              : 'Pin location selected',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -454,7 +498,13 @@ class _LocationPinScreenState extends State<LocationPinScreen>
               GxButton(
                 label: 'Confirm this location',
                 icon: Icons.check_rounded,
-                onTap: _geocoding ? null : _confirm,
+                onTap: !_mapReady ||
+                        _moving ||
+                        _geocoding ||
+                        !_zoomedIn ||
+                        _isOverview
+                    ? null
+                    : _confirm,
               ),
             ],
           ),

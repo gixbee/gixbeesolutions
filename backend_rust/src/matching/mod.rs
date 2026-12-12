@@ -1253,7 +1253,8 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
     let sector_id = text_field(meta, "sectorId");
     let position_id = text_field(meta, "positionId");
     let location_id = text_field(meta, "locationId");
-    if required && (position_id.is_empty() || sector_id.is_empty() || location_id.is_empty()) {
+    let needs_place = required && text_field(meta, "workMode") != "REMOTE";
+    if required && (position_id.is_empty() || sector_id.is_empty() || (needs_place && location_id.is_empty())) {
         return Err(AppError::BadRequest(
             "Choose a sector, position and work location from the catalogue".into(),
         ));
@@ -1370,7 +1371,7 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
                 "That work location is not active".into(),
             ));
         }
-    } else if required {
+    } else if needs_place {
         return Err(AppError::BadRequest(
             "Choose a work location from the catalogue".into(),
         ));

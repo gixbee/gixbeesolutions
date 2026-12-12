@@ -21,9 +21,7 @@ import 'rental_fulfillment_card.dart';
 import 'rental_listing_options.dart';
 import 'rental_specifications.dart';
 import '../../shared/widgets/gx_calendar.dart';
-import '../../shared/widgets/gx_city_field.dart';
 import '../../shared/widgets/gx_time_picker.dart';
-import '../profile/addresses/address_line.dart';
 
 /// Owner side of rentals: manage listed items (add/edit/toggle availability,
 /// photo upload) and act on incoming reservation requests
@@ -207,18 +205,9 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
     final pickupCtrl = TextEditingController(text: existing?['pickupAddress'] ??
       businesses.where((b) => b.id == businessId).firstOrNull?.address ?? '');
     final loc = ref.read(selectedLocationProvider);
-    var pickupLat = (existing?['pickupLat'] as num?)?.toDouble() ?? loc?.lat;
-    var pickupLng = (existing?['pickupLng'] as num?)?.toDouble() ?? loc?.lng;
-    final cities = ref.read(citiesProvider).value ?? const <CityEntry>[];
-    var pickupCity = resolveLiveCity(
-      cities,
-      ref.read(currentCityProvider),
-      lat: pickupLat,
-      lng: pickupLng,
-    );
-    pickupCity ??= matchTypedCity(cities, pickupCtrl.text);
-    final cityCtrl = TextEditingController(text: pickupCity?.displayName ?? '');
-    final cityFocus = FocusNode();
+    var pickupEdited = false;
+    var pickupLat = (existing?['pickupLat'] as num?)?.toDouble();
+    var pickupLng = (existing?['pickupLng'] as num?)?.toDouble();
     final deliveryCtrl = TextEditingController(text: '${existing?['deliveryFee'] ?? 0}');
     final depositCtrl = TextEditingController(text: '${existing?['depositPerUnit'] ?? 0}');
     final advanceCtrl = TextEditingController(text: '${existing?['advanceAmount'] ?? 0}');
@@ -350,7 +339,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
             return;
           }
           if (name.isEmpty || hourly == null || !hourly.isFinite || hourly <= 0 ||
-              businessId == null || pickupCtrl.text.trim().isEmpty || cityCtrl.text.trim().isEmpty || quantity == null || quantity < 1 || quantity > 100000 ||
+              businessId == null || pickupCtrl.text.trim().isEmpty || quantity == null || quantity < 1 || quantity > 100000 ||
               minimum == null || minimum < 1 || minimum > 8784 || delivery == null || !delivery.isFinite || delivery < 0 ||
               deposit == null || !deposit.isFinite || deposit < 0 ||
               advance == null || !advance.isFinite || advance < 0 ||
@@ -363,27 +352,15 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
           }
           setSheet(() => saving = true);
           final daily = double.tryParse(dailyCtrl.text.trim());
-          final liveCities = ref.read(citiesProvider).value ?? const <CityEntry>[];
-          pickupCity = matchTypedCity(liveCities, cityCtrl.text) ?? pickupCity;
-          final cityLabel = pickupCity?.displayName ?? cityCtrl.text.trim();
-          final pickupAddress = ensureCityInAddress(pickupCtrl.text, cityLabel);
+          final pickupAddress = pickupCtrl.text.trim();
           try {
-            if (pickupCity != null && businessId != null) {
-              try {
-                await ref
-                    .read(businessRepositoryProvider)
-                    .updateBusiness(businessId!, {'cityId': pickupCity!.id});
-              } catch (_) {}
+            if (pickupLat == null || pickupLng == null) {
+              setSheet(() => saving = false);
+              showGxSnack(ctx, 'Pin the exact pickup location on the map', type: GxSnackType.error);
+              return;
             }
-            if (!ctx.mounted) return;
             final repo = ref.read(rentalsRepositoryProvider);
             if (existing == null) {
-              if (pickupLat == null || pickupLng == null) {
-                setSheet(() => saving = false);
-                showGxSnack(ctx, 'Turn on location so nearby customers can find this item',
-                    type: GxSnackType.error);
-                return;
-              }
               await repo.createItem(
                 name: name,
                 hourlyRate: hourly,
@@ -472,7 +449,12 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
             if (existing?['businessId'] == null) ...[
               DropdownButtonFormField<String>(initialValue: businesses.any((b) => b.id == businessId) ? businessId : null,
                 decoration: dec('Rental business'), items: businesses.map((b) => DropdownMenuItem(value: b.id, child: Text(b.name))).toList(),
-                onChanged: saving ? null : (value) => setSheet(() => businessId = value)),
+                onChanged: saving ? null : (value) => setSheet(() {
+                  businessId = value;
+                  pickupEdited = false;
+                  pickupLat = pickupLng = null;
+                  pickupCtrl.text = businesses.where((b) => b.id == value).firstOrNull?.address ?? '';
+                })),
               const SizedBox(height: 8),
             ],
             TextField(
@@ -659,21 +641,9 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            TextField(controller: pickupCtrl, maxLines: 2, scrollPadding: fieldPad, decoration: dec('Pickup address')),
-            const SizedBox(height: 8),
-            GxCityField(
-              key: const ValueKey('pickup-city'),
-              cities: ref.watch(citiesProvider).value ?? const <CityEntry>[],
-              controller: cityCtrl,
-              focusNode: cityFocus,
-              label: 'City *',
-              hint: 'Type city — e.g. Thiruvananthapuram',
-              enabled: !saving,
-              loading: ref.watch(citiesProvider).isLoading,
-              scrollPadding: fieldPad,
-              decoration: dec('City *'),
-              onSelected: (c) => setSheet(() => pickupCity = c),
-            ),
+            TextField(controller: pickupCtrl, enabled: !saving, maxLines: 2,
+              onChanged: (_) => setSheet(() {pickupEdited = true; pickupLat = null; pickupLng = null;}),
+              scrollPadding: fieldPad, decoration: dec('Pickup address')),
             const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: saving
@@ -684,30 +654,22 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
                         ctx,
                         MaterialPageRoute(
                           builder: (_) => LocationPinScreen(
-                            initialLat: pickupLat ?? loc?.lat ?? city?.lat ?? 8.5241,
-                            initialLng: pickupLng ?? loc?.lng ?? city?.lng ?? 76.9366,
+                            initialLat: pickupLat ?? loc?.lat ?? city?.lat ?? LocationPinScreen.overviewLat,
+                            initialLng: pickupLng ?? loc?.lng ?? city?.lng ?? LocationPinScreen.overviewLng,
                             initialAddress: pickupCtrl.text.trim().isEmpty
                                 ? null
                                 : pickupCtrl.text.trim(),
                           ),
                         ),
                       );
-                      if (result == null) return;
+                      if (result == null || !ctx.mounted) return;
                       setSheet(() {
                         pickupLat = result.lat;
                         pickupLng = result.lng;
-                        final live = ref.read(citiesProvider).value ?? const <CityEntry>[];
-                        pickupCity = matchTypedCity(live, result.locality ?? '') ??
-                            nearestCity(live, result.lat, result.lng);
-                        if (pickupCity != null) {
-                          cityCtrl.text = pickupCity!.displayName;
+                        if ((!pickupEdited || pickupCtrl.text.trim().isEmpty) && result.address.trim().isNotEmpty) {
+                          pickupCtrl.text = result.address.trim();
+                          pickupEdited = false;
                         }
-                        var line = result.address.trim();
-                        if (line.isEmpty) line = pickupCtrl.text.trim();
-                        pickupCtrl.text = ensureCityInAddress(
-                          line,
-                          pickupCity?.displayName ?? result.locality ?? '',
-                        );
                       });
                     },
               icon: Icon(
@@ -717,7 +679,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
                 size: 18,
               ),
               label: Text(pickupLat == null
-                  ? 'Pin pickup on map (city + GPS)'
+                  ? 'Pin exact pickup location'
                   : 'Pickup pinned · tap to change'),
             ),
             const SizedBox(height: 8),
@@ -835,7 +797,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
     hourlyCtrl.dispose();
     dailyCtrl.dispose();
     descCtrl.dispose();
-    quantityCtrl.dispose(); pickupCtrl.dispose(); cityCtrl.dispose(); cityFocus.dispose(); deliveryCtrl.dispose(); depositCtrl.dispose();
+    quantityCtrl.dispose(); pickupCtrl.dispose(); deliveryCtrl.dispose(); depositCtrl.dispose();
     advanceCtrl.dispose(); minimumCtrl.dispose(); instructionsCtrl.dispose(); lateCtrl.dispose();
   }
 

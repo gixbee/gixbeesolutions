@@ -88,9 +88,9 @@ class _PhotographyCustomerSearchScreenState
 
   void _search() {
     FocusManager.instance.primaryFocus?.unfocus();
-    final typed = matchTypedCity(
+    final typed = matchExactCity(
         ref.read(citiesProvider).asData?.value ?? const [], _cityCtrl.text);
-    if (typed != null) _city = typed.id;
+    _city = typed?.id;
     if (_city == null || _area.text.trim().isEmpty ||
         _day.isBefore(DateUtils.dateOnly(DateTime.now())) ||
         _budgetMin > _budgetMax) {

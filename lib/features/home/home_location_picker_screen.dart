@@ -16,7 +16,7 @@ class HomePickedLocation {
   final double lng;
 
   /// The serviceable city (from the admin cities master) this pick maps to —
-  /// direct pick from the list, or nearest-city match for a GPS detect.
+  /// direct pick from the list, or exact match for a GPS detect.
   /// Null when the location is outside every serviceable city.
   final CityEntry? city;
 
@@ -41,19 +41,6 @@ class _HomeLocationPickerScreenState
   final _searchController = TextEditingController();
   bool _isDetecting = false;
 
-  // Offline fallback only — the real list comes from the cities master via
-  // citiesProvider (GET /cities?isActive=true, managed in the admin portal).
-  // Shown only when that fetch fails/returns empty, so the picker never
-  // renders blank.
-  static const List<HomePickedLocation> _fallbackCities = [
-    HomePickedLocation(address: 'Kochi, Kerala', lat: 9.9312, lng: 76.2673),
-    HomePickedLocation(address: 'Thiruvananthapuram, Kerala', lat: 8.5241, lng: 76.9366),
-    HomePickedLocation(address: 'Kozhikode, Kerala', lat: 11.2588, lng: 75.7804),
-    HomePickedLocation(address: 'Bangalore, Karnataka', lat: 12.9716, lng: 77.5946),
-    HomePickedLocation(address: 'Chennai, Tamil Nadu', lat: 13.0827, lng: 80.2707),
-    HomePickedLocation(address: 'Mumbai, Maharashtra', lat: 19.0760, lng: 72.8777),
-  ];
-
   @override
   void dispose() {
     _searchController.dispose();
@@ -71,24 +58,24 @@ class _HomeLocationPickerScreenState
       if (!mounted) return;
 
       if (pos != null) {
-        final address = await ref
+        final fix = await ref
             .read(locationServiceProvider)
-            .getAddressFromLatLng(pos)
+            .describePosition(pos)
             .timeout(const Duration(seconds: 8));
         
         if (!mounted) return;
 
-        // Map the GPS fix onto the nearest serviceable city (if any) so
+        // Match the GPS locality to an active service city (if any) so
         // city-scoped content follows a "use current location" pick too.
         final cities = ref.read(citiesProvider).value ?? const <CityEntry>[];
 
         Navigator.pop(
           context,
           HomePickedLocation(
-            address: address,
+            address: fix.address,
             lat: pos.latitude,
             lng: pos.longitude,
-            city: nearestCity(cities, pos.latitude, pos.longitude),
+            city: matchExactCity(cities, fix.cityLabel ?? ''),
           ),
         );
       } else {
@@ -121,8 +108,8 @@ class _HomeLocationPickerScreenState
   Future<void> _addNewAddress() async {
     final applied = ref.read(selectedLocationProvider);
     final cities = ref.read(citiesProvider).value ?? const <CityEntry>[];
-    final startLat = applied?.lat ?? 8.5241; // Trivandrum fallback
-    final startLng = applied?.lng ?? 76.9366;
+    final startLat = applied?.lat ?? LocationPinScreen.overviewLat;
+    final startLng = applied?.lng ?? LocationPinScreen.overviewLng;
 
     final result = await Navigator.push(
       context,
@@ -150,7 +137,7 @@ class _HomeLocationPickerScreenState
         address: saved.line,
         lat: saved.lat!,
         lng: saved.lng!,
-        city: nearestCity(cities, saved.lat!, saved.lng!),
+        city: activeCityById(cities, saved.cityId),
       ),
     );
   }
@@ -174,7 +161,7 @@ class _HomeLocationPickerScreenState
                 address: a.line,
                 lat: a.lat!,
                 lng: a.lng!,
-                city: nearestCity(cities, a.lat!, a.lng!),
+                city: activeCityById(cities, a.cityId),
               ),
             ),
             child: Padding(
@@ -268,7 +255,7 @@ class _HomeLocationPickerScreenState
                           controller: _searchController,
                           style: TextStyle(color: context.gx.ink, fontSize: 14),
                           decoration: InputDecoration(
-                            hintText: 'Search city, area or neighbourhood',
+                            hintText: 'Search available cities',
                             hintStyle: TextStyle(color: context.gx.ink.withValues(alpha: 0.55), fontSize: 14),
                             prefixIcon: Icon(Icons.search, color: context.gx.ink.withValues(alpha: 0.55), size: 20),
                             border: InputBorder.none,
@@ -358,23 +345,17 @@ class _HomeLocationPickerScreenState
                 child: Builder(builder: (context) {
                   final citiesAsync = ref.watch(citiesProvider);
                   final fetched = citiesAsync.value ?? const <CityEntry>[];
-                  // API cities carry their CityEntry (for content scoping);
-                  // the hardcoded fallback has none.
-                  var items = fetched.isNotEmpty
-                      ? fetched
-                          .map((c) => HomePickedLocation(
-                                address: c.displayName,
-                                lat: c.lat,
-                                lng: c.lng,
-                                city: c,
-                              ))
-                          .toList()
-                      : _fallbackCities;
-
+                  var items = fetched.map((c) => HomePickedLocation(
+                    address: c.displayName,lat:c.lat,lng:c.lng,city:c,
+                  )).toList();
+                  if (citiesAsync.hasError) {
+                    return Center(child: TextButton(onPressed: () => ref.invalidate(citiesProvider),
+                      child: const Text('Reload service cities')));
+                  }
                   final query = _searchController.text.trim().toLowerCase();
                   if (query.isNotEmpty) {
                     items = items
-                        .where((c) => c.address.toLowerCase().contains(query))
+                        .where((c) => cityMatchesQuery(c.city!, query))
                         .toList();
                   }
 

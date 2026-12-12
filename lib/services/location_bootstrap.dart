@@ -8,16 +8,8 @@ import '../repositories/cities_repository.dart';
 import '../repositories/worker_repository.dart'; // selectedLocationProvider
 import 'location_service.dart';
 
-/// Completes the location chain (v126 "Choose location" logic):
-///
-///   app start → restore last saved location → else GPS auto-detect →
-///   reverse-geocode address → snap to nearest serviceable city →
-///   feeds scope to that city. Every explicit pick (home picker) is
-///   persisted so the app never asks twice.
-///
-/// State lives in the existing providers (currentAddressProvider,
-/// selectedLocationProvider, currentCityProvider); this file only
-/// orchestrates + persists them.
+/// Restore the last address, but only reuse a service city checked against
+/// the current master. Older builds assigned cities by proximity.
 const _kLocationKey = 'gx_saved_location';
 const _storage = FlutterSecureStorage();
 
@@ -38,6 +30,7 @@ Future<void> applyLocation(
     await _storage.write(
       key: _kLocationKey,
       value: jsonEncode({
+        'version': 2,
         'address': address,
         'lat': lat,
         'lng': lng,
@@ -66,68 +59,60 @@ Future<void> ensureLocationInitialized(WidgetRef ref) async {
   // 1. Restore last saved pick.
   try {
     final raw = await _storage.read(key: _kLocationKey);
+    if (ref.read(selectedLocationProvider) != null) return;
     if (raw != null) {
       final data = jsonDecode(raw) as Map<String, dynamic>;
-      final cityData = data['city'] as Map<String, dynamic>?;
-      final city = cityData == null
-          ? null
-          : CityEntry(
-              id: cityData['id'] as String,
-              name: cityData['name'] as String,
-              state: cityData['state'] as String,
-              lat: (cityData['lat'] as num).toDouble(),
-              lng: (cityData['lng'] as num).toDouble(),
-            );
+      final cityData =
+          data['version'] == 2 ? data['city'] as Map<String, dynamic>? : null;
+      final city = cityData == null ? null : CityEntry.fromJson(cityData);
       final lat = (data['lat'] as num).toDouble();
       final lng = (data['lng'] as num).toDouble();
       final address = data['address'] as String;
       ref.read(currentAddressProvider.notifier).state = address;
       ref.read(selectedLocationProvider.notifier).state =
           (lat: lat, lng: lng, address: address);
-      ref.read(currentCityProvider.notifier).state = city;
+      ref.read(currentCityProvider.notifier).state = null;
+      if (city == null) return;
+      final restored = ref.read(selectedLocationProvider);
       List<CityEntry> cities = const [];
       try {
         cities = await ref.read(citiesProvider.future);
       } catch (e) {
         debugPrint('Cities load for saved location rematch failed: $e');
+        return;
       }
-      final resolved = resolveLiveCity(cities, city, lat: lat, lng: lng);
-      if (resolved?.id != city?.id) {
-        await applyLocation(
-          ref,
-          address: address,
-          lat: lat,
-          lng: lng,
-          city: resolved,
-        );
-      }
+      if (ref.read(selectedLocationProvider) != restored) return;
+      ref.read(currentCityProvider.notifier).state =
+          activeCityById(cities, city.id);
       return;
     }
   } catch (e) {
     debugPrint('Location restore failed: $e');
   }
 
+  if (ref.read(selectedLocationProvider) != null) return;
   // 2. First run — GPS auto-detect.
   try {
     final pos = await ref.read(locationServiceProvider).getCurrentPosition();
     if (pos == null) return; // denied/off — user picks manually later
-    final address = await ref
+    final fix = await ref
         .read(locationServiceProvider)
-        .getAddressFromLatLng(pos)
+        .describePosition(pos)
         .timeout(const Duration(seconds: 8));
 
-    // Snap to the nearest serviceable city so feeds scope correctly.
+    // Match the structured locality and state so feeds scope correctly.
     List<CityEntry> cities = const [];
     try {
       cities = await ref.read(citiesProvider.future);
     } catch (e) {
       debugPrint('Cities load for location bootstrap failed: $e');
     }
-    final city = nearestCity(cities, pos.latitude, pos.longitude);
+    if (ref.read(selectedLocationProvider) != null) return;
+    final city = matchExactCity(cities, fix.cityLabel ?? '');
 
     await applyLocation(
       ref,
-      address: address,
+      address: fix.address,
       lat: pos.latitude,
       lng: pos.longitude,
       city: city,
@@ -139,26 +124,27 @@ Future<void> ensureLocationInitialized(WidgetRef ref) async {
 
 /// Refresh the live GPS pin after the user turns location back on.
 Future<void> refreshLiveLocationFromGps(WidgetRef ref) async {
+  final before = ref.read(selectedLocationProvider);
   try {
     final pos = await ref
         .read(locationServiceProvider)
         .getCurrentPosition(fallbackToLastKnown: true);
     if (pos == null) return;
-    final address = await ref
+    final fix = await ref
         .read(locationServiceProvider)
-        .getAddressFromLatLng(pos)
+        .describePosition(pos)
         .timeout(const Duration(seconds: 8));
     List<CityEntry> cities = const [];
     try {
       cities = await ref.read(citiesProvider.future);
     } catch (_) {}
+    if (ref.read(selectedLocationProvider) != before) return;
     await applyLocation(
       ref,
-      address: address,
+      address: fix.address,
       lat: pos.latitude,
       lng: pos.longitude,
-      city: nearestCity(cities, pos.latitude, pos.longitude) ??
-          ref.read(currentCityProvider),
+      city: matchExactCity(cities, fix.cityLabel ?? ''),
     );
   } catch (e) {
     debugPrint('Live location refresh failed: $e');

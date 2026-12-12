@@ -47,22 +47,26 @@ class HiringLocationSearch extends ConsumerStatefulWidget {
   final String? selectedLabel;
   final String? selectedId;
   final ValueChanged<HiringLocationPick> onPick;
+  final VoidCallback? onQueryChanged;
   final VoidCallback? onSelectionCleared;
   final bool enableGps;
   final bool embedded;
 
   /// Hide states and districts; only towns and villages with coordinates.
   final bool placesOnly;
+  final bool Function(HiringLocationPick)? isFarFromPin;
 
   const HiringLocationSearch({
     super.key,
     this.selectedLabel,
     this.selectedId,
+    this.onQueryChanged,
     required this.onPick,
     this.onSelectionCleared,
     this.enableGps = false,
     this.embedded = false,
     this.placesOnly = false,
+    this.isFarFromPin,
   });
 
   @override
@@ -95,6 +99,7 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
     final next = widget.selectedLabel;
     // A cleared selection keeps what the user is typing.
     if (next != null && next != oldWidget.selectedLabel) {
+      _invalidatePendingLoads(query: next);
       if (_ctrl.text.trim() != next.trim()) {
         _ctrl.text = next;
       }
@@ -109,9 +114,17 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
   }
 
   List<HiringLocationPick> _parse(List<Map<String, dynamic>> page) {
-    final rows = widget.placesOnly
-        ? page.where((row) => row['kind'] == 'PLACE' && row['lat'] != null)
-        : page;
+    final rows = page.where((row) {
+      if (row['id'] is! String || (row['id'] as String).trim().isEmpty ||
+          row['name'] is! String || (row['name'] as String).trim().isEmpty ||
+          row['isActive'] == false) {
+        return false;
+      }
+      if (!widget.placesOnly) return true;
+      final lat = row['lat'], lng = row['lng'];
+      return row['kind'] == 'PLACE' && lat is num && lng is num &&
+          lat.abs() <= 90 && lng.abs() <= 180 && (lat != 0 || lng != 0);
+    });
     return rows.map((row) => HiringLocationPick(
           id: '${row['id']}',
           name: '${row['name'] ?? ''}',
@@ -141,7 +154,8 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
 
   void _search(String value) {
     final trimmed = value.trim();
-    if (widget.selectedId != null) {
+    widget.onQueryChanged?.call();
+    if (widget.selectedLabel != null || widget.selectedId != null) {
       final confirmed = (widget.selectedLabel ?? '').trim();
       if (trimmed != confirmed) {
         widget.onSelectionCleared?.call();
@@ -158,6 +172,8 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
 
   Future<void> _useGps() async {
     if (_gpsLoading) return;
+    _invalidatePendingLoads();
+    final revision = _loadSeq;
     setState(() => _gpsLoading = true);
     try {
       final loc = ref.read(locationServiceProvider);
@@ -198,11 +214,11 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
               .timeout(const Duration(seconds: 6));
           if (marks.isNotEmpty) {
             final p = marks.first;
-            query = [
-              p.locality,
-              p.subAdministrativeArea,
-              p.administrativeArea,
-            ].where((s) => s != null && s.trim().isNotEmpty).map((s) => s!.trim()).join(' ');
+            query = [p.locality, p.subAdministrativeArea]
+                .whereType<String>()
+                .map((s) => s.trim())
+                .where((s) => s.length >= 2)
+                .firstOrNull ?? '';
           }
         } catch (_) {}
       }
@@ -219,6 +235,7 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
         return;
       }
       if (!mounted) return;
+      if (revision != _loadSeq) return;
       _ctrl.text = query;
       widget.onSelectionCleared?.call();
       await _load(query, reset: true);
@@ -233,14 +250,16 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
   }
 
   Future<void> _confirmPick(HiringLocationPick item) async {
-    if (item.needsConfirmation) {
+    final revision = _loadSeq;
+    final far = widget.isFarFromPin?.call(item) ?? false;
+    if (item.needsConfirmation || far) {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Confirm location'),
           content: Text(
-            'Use “${item.label}” as the job location?\n\n'
-            'This is a suggested match — confirm only if it is correct.',
+            'Use “${item.label}” as the selected location?\n\n'
+            '${far ? "This town is over 15 km from your pin. Check the town and district before confirming." : "This is a suggested match. Confirm only if it is correct."}',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -248,7 +267,7 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
           ],
         ),
       );
-      if (ok != true) return;
+      if (!mounted || ok != true || revision != _loadSeq) return;
     }
     _invalidatePendingLoads(query: item.label);
     widget.onPick(item);
@@ -287,7 +306,7 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
         _hasMore = page.length == 20;
         _loading = false;
         _loadingMore = false;
-        if (reset) _showNoMatches = parsed.isEmpty;
+        _showNoMatches = _items.isEmpty && !_hasMore;
       });
     } catch (_) {
       if (!mounted || seq != _loadSeq) return;

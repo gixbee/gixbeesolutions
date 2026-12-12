@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/booking/instant_request_screen.dart';
+import 'package:gixbee/features/booking/location_pin_screen.dart';
 import 'package:gixbee/repositories/addresses_repository.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/booking_repository.dart';
@@ -28,8 +29,8 @@ void main() {
         overrides: [
           currentUserProvider.overrideWith((ref) async => null),
           myAddressesProvider.overrideWith((ref) async => []),
-          selectedLocationProvider.overrideWith((ref) =>
-              (lat: 12.97, lng: 77.59, address: 'Home, confirmed pin')),
+          selectedLocationProvider.overrideWith(
+              (ref) => (lat: 12.97, lng: 77.59, address: 'Browsing city')),
           bookingRepositoryProvider.overrideWithValue(BookingRepository(dio)),
           workerRepositoryProvider.overrideWithValue(WorkerRepository(dio)),
         ],
@@ -45,7 +46,16 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap('Continue'); // Confirmed location.
+    await tap('Continue');
+    expect(find.byType(LocationPinScreen), findsOneWidget);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+    nav.pop();
+    await tester.pumpAndSettle();
+    expect(sent, isEmpty);
+    await tap('Continue');
+    nav.pop(const PinnedLocation(
+        lat: 12.98, lng: 77.6, address: 'Home, confirmed pin'));
+    await tester.pumpAndSettle();
     await tap('Continue'); // Customer is present.
     await tap('Switch repair');
     await tap('Continue');
@@ -58,6 +68,8 @@ void main() {
     expect(sent, isEmpty);
     await tap('Confirm and find a professional');
     expect(sent, hasLength(1));
+    expect(sent.single, containsPair('serviceLat', 12.98));
+    expect(sent.single, containsPair('serviceLng', 77.6));
     expect(sent.single, containsPair('amount', 250.0));
     expect(sent.single, containsPair('description', 'Switch repair'));
     expect(sent.single, containsPair('preferredLanguages', ['English']));

@@ -567,3 +567,87 @@ async fn hiring_deadline_delivers_shortlist_idempotently() {
     assert_eq!(events, 1);
     let _ = app;
 }
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema with address_locations.sql"]
+async fn address_pin_and_service_coverage() {
+    let (state, app) = fixture().await;
+    let (_, owner) = user(&state).await;
+    let (_, other) = user(&state).await;
+    let place = Uuid::new_v4().to_string();
+    let name = format!("Town-{place}");
+    let city = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO hiring_locations (id,kind,name,"stateName",lat,lng)
+        VALUES ($1,'PLACE',$2,'Kerala',9.38,76.57)"#,
+    )
+    .bind(&place)
+    .bind(&name)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let pin = json!({"locality":name,"state":"Keralam","lat":9.38,"lng":76.57});
+    let (status, found) = api(&app, &owner, "POST", "/cities/resolve-place", pin).await;
+    assert_eq!(status, 200, "{found}");
+    assert_eq!(found["id"], place);
+    let (status, business) = api(
+        &app,
+        &owner,
+        "POST",
+        "/businesses",
+        json!({"type":"RENTAL","name":"Rental","address":name,"locationId":place,
+            "pinLat":9.38,"pinLng":76.57}),
+    )
+    .await;
+    assert_eq!(status, 200, "{business}");
+    assert_eq!(business["locationId"], place);
+    assert_eq!(business["pinLat"], 9.38);
+    assert!(business["cityId"].is_null());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM cities WHERE name=$1")
+        .bind(&name)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    sqlx::query(
+        r#"INSERT INTO cities (id,name,state,lat,lng,"isActive")
+        VALUES ($1,$2,'Kerala',9.38,76.57,true)"#,
+    )
+    .bind(city)
+    .bind(&name)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    for invalid in [
+        json!({"line":"Invalid","lat":9.38}),
+        json!({"line":"Invalid","lat":0,"lng":0}),
+        json!({"line":"Invalid","locationId":place,"cityId":Uuid::new_v4()}),
+    ] {
+        assert_eq!(
+            api(&app, &owner, "POST", "/addresses", invalid).await.0,
+            400
+        );
+    }
+    let (status, saved) = api(
+        &app,
+        &owner,
+        "POST",
+        "/addresses",
+        json!({"line":"House 1","locationId":place,"lat":9.38,"lng":76.57}),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["cityId"], city.to_string());
+    assert_eq!(saved["lat"], 9.38);
+    let path = format!("/addresses/{}/coords", saved["id"].as_str().unwrap());
+    let moved = json!({"lat":9.33,"lng":76.69});
+    assert_eq!(
+        api(&app, &other, "PATCH", &path, moved.clone()).await.0,
+        404
+    );
+    let (status, updated) = api(&app, &owner, "PATCH", &path, moved).await;
+    assert_eq!(status, 200, "{updated}");
+    assert!(updated["locationId"].is_null() && updated["cityId"].is_null());
+    assert_eq!(updated["lng"], 76.69);
+}

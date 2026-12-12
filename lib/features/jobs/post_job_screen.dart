@@ -9,6 +9,7 @@ import '../../repositories/business_repository.dart';
 import '../../repositories/matching_repository.dart';
 import '../../shared/models/job_post.dart';
 import '../booking/location_pin_screen.dart';
+import '../profile/addresses/address_place_picker.dart';
 import 'hiring_master_picker.dart';
 
 class PostJobScreen extends ConsumerStatefulWidget {
@@ -44,8 +45,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   final List<String> _jobTypeOptions = ['Full Time', 'Part Time', 'Contract'];
   String _workMode = 'ONSITE';
   String _salaryPeriod = 'MONTHLY';
-  double? _lat;
-  double? _lng;
+  PinnedLocation? _pin;
 
   bool _isLoading = false;
   bool _loadingSkills = false;
@@ -116,6 +116,10 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
 
   void _submitJob() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_workMode != 'REMOTE' && _locationController.text.trim().isEmpty) {
+      showGxSnack(context, 'Choose a workplace or confirm a map pin');
+      return;
+    }
     if (!_hasAnySkill) {
       showGxSnack(
         context,
@@ -160,7 +164,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         throw 'A verified hiring business is required before you can post a job.';
       }
 
-      final locationText = _locationController.text.trim();
+      final locationText = _workMode == 'REMOTE' ? 'Remote' : _locationController.text.trim();
       final jobPost = JobPost(
         id: '',
         title: _titleController.text,
@@ -174,12 +178,12 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         employerId: '',
         workMode: _workMode,
         salaryPeriod: _salaryPeriod,
-        lat: _lat,
-        lng: _lng,
+        lat: _workMode == 'REMOTE' ? null : _pin?.lat,
+        lng: _workMode == 'REMOTE' ? null : _pin?.lng,
         sectorId: _sectorId,
         positionId: _positionId,
         skillIds: _skillIds.toList(),
-        locationId: _locationId,
+        locationId: _workMode == 'REMOTE' ? null : _locationId,
         addressText: locationText,
       );
 
@@ -397,50 +401,20 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                 validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
               ),
               const SizedBox(height: 16),
-              Text('City / town', style: theme.textTheme.titleSmall),
-              const SizedBox(height: 8),
-              HiringLocationSearch(
-                selectedLabel: _locationId == null ? null : _locationController.text,
-                onPick: (pick) {
-                  setState(() {
-                    _locationId = pick.id;
-                    _locationController.text = pick.label;
-                    if (pick.lat != null && pick.lng != null) {
-                      _lat = pick.lat;
-                      _lng = pick.lng;
-                    }
-                  });
-                },
-              ),
-              const SizedBox(height: 12),
-              GxButton(
-                label: _lat == null ? 'Pin exact location (optional)' : 'Location pinned',
-                filled: false,
-                accent: GixbeeTheme.accentBlue,
-                height: 46,
-                onTap: () async {
-                  final result = await Navigator.push<PinnedLocation>(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => LocationPinScreen(
-                        initialLat: _lat ?? 8.5241,
-                        initialLng: _lng ?? 76.9366,
-                        initialAddress: _locationController.text.trim().isEmpty
-                            ? null
-                            : _locationController.text.trim(),
-                      ),
-                    ),
-                  );
-                  if (result == null || !mounted) return;
-                  setState(() {
-                    _lat = result.lat;
-                    _lng = result.lng;
-                    if (result.address.trim().isNotEmpty) {
-                      _locationController.text = result.address.trim();
-                    }
-                  });
-                },
-              ),
+              if (_workMode != 'REMOTE')
+                AddressPlacePicker(
+                  pin: _pin,
+                  onPin: (pin) => setState(() {
+                    _pin = pin;
+                    _locationId = null;
+                    _locationController.clear();
+                  }),
+                  onChanged: (place) => setState(() {
+                    _locationId = place?.id;
+                    _locationController.text = place == null ? '' :
+                        (_pin?.address.trim().isNotEmpty == true ? _pin!.address : place.label);
+                  }),
+                ),
               const SizedBox(height: 16),
               GxTextField(
                 controller: _descriptionController,

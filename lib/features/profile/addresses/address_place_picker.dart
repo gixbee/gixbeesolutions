@@ -1,0 +1,160 @@
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../repositories/cities_repository.dart';
+import '../../../repositories/worker_repository.dart';
+import '../../booking/location_pin_screen.dart';
+import '../../jobs/hiring_master_picker.dart';
+
+/// A confirmed pin can have a locality absent from the national gazetteer.
+/// Such a locality has no catalogue ID and never grants service coverage.
+typedef AddressPlace = ({String? id, String label});
+
+class AddressPlacePicker extends ConsumerStatefulWidget {
+  final PinnedLocation? pin;
+  final ValueChanged<AddressPlace?> onChanged;
+  final ValueChanged<PinnedLocation>? onPin;
+
+  const AddressPlacePicker({
+    super.key,
+    required this.pin,
+    required this.onChanged,
+    this.onPin,
+  });
+
+  @override
+  ConsumerState<AddressPlacePicker> createState() => _AddressPlacePickerState();
+}
+
+class _AddressPlacePickerState extends ConsumerState<AddressPlacePicker> {
+  AddressPlace? _place;
+  HiringLocationPick? _suggested;
+  int _revision = 0;
+  bool _looking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(AddressPlacePicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pin != oldWidget.pin) _resolve();
+  }
+
+  void _resolve() async {
+    final pin = widget.pin;
+    final version = ++_revision;
+    _place = null;
+    _suggested = null;
+    _looking = false;
+    final locality = pin?.locality?.trim() ?? '';
+    final state = pin?.region?.trim() ?? '';
+    if (pin == null || locality.isEmpty || state.isEmpty) return;
+    _looking = true;
+    Map<String, dynamic>? row;
+    try {
+      row = await ref.read(citiesRepositoryProvider).resolvePlace(
+            locality: locality,
+            state: state,
+            lat: pin.lat,
+            lng: pin.lng,
+          );
+    } catch (_) {
+      // Search and explicit confirmation of the pin remain available offline.
+    }
+    if (!mounted || version != _revision) return;
+    setState(() => _looking = false);
+    if (row != null && row['id'] is String && row['name'] is String) {
+      _choose((
+        id: row['id'] as String,
+        label: [row['name'], row['districtName'], row['stateName']]
+            .whereType<String>()
+            .where((s) => s.isNotEmpty)
+            .join(', ')
+      ));
+    }
+  }
+
+  void _choose(AddressPlace? place, {HiringLocationPick? suggestion}) {
+    setState(() {
+      _revision++;
+      _looking = false;
+      _place = place;
+      _suggested = suggestion;
+    });
+    widget.onChanged(place);
+  }
+
+  Future<void> _openMap() async {
+    final current = ref.read(selectedLocationProvider);
+    final pin = widget.pin;
+    final result = await Navigator.of(context).push<PinnedLocation>(
+      MaterialPageRoute(
+          builder: (_) => LocationPinScreen(
+                initialLat: pin?.lat ??
+                    _suggested?.lat ??
+                    current?.lat ??
+                    LocationPinScreen.overviewLat,
+                initialLng: pin?.lng ??
+                    _suggested?.lng ??
+                    current?.lng ??
+                    LocationPinScreen.overviewLng,
+                initialAddress: pin?.address,
+              )),
+    );
+    if (!mounted || result == null) return;
+    _choose(null);
+    widget.onPin!(result);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pin = widget.pin;
+    final label = pin?.cityLabel ?? '';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (widget.onPin != null) ...[
+        OutlinedButton.icon(
+          icon: const Icon(Icons.pin_drop_outlined),
+          onPressed: _openMap,
+          label: Text(
+              pin == null ? 'Pin exact location on map' : 'Adjust map pin'),
+        ),
+        const SizedBox(height: 12),
+      ],
+      Text('City, town or village',
+          style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 6),
+      if (_looking) const LinearProgressIndicator(),
+      HiringLocationSearch(
+        key: ObjectKey(pin),
+        embedded: true,
+        placesOnly: true,
+        isFarFromPin: (p) =>
+            pin != null &&
+            p.lat != null &&
+            p.lng != null &&
+            Geolocator.distanceBetween(pin.lat, pin.lng, p.lat!, p.lng!) >
+                15000,
+        selectedId: _place?.id,
+        selectedLabel: _place?.label,
+        onQueryChanged: () {
+          if (_looking) _choose(null);
+        },
+        onSelectionCleared: () => _choose(null),
+        onPick: (p) => _choose((id: p.id, label: p.label), suggestion: p),
+      ),
+      if (pin != null && !_looking && _place == null)
+        TextButton.icon(
+          icon: const Icon(Icons.location_on_outlined),
+          label: Text(label.isEmpty
+              ? 'Use pinned address without a listed town'
+              : 'Use map locality · $label'),
+          onPressed: () => _choose(
+              (id: null, label: label.isEmpty ? 'Pinned address' : label)),
+        ),
+    ]);
+  }
+}

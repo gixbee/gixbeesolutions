@@ -24,9 +24,12 @@ void main() {
     expect(matchTypedCity(cities, 'Thiruvananthapuram, Kerala')?.id, 'tvm');
   });
 
-  test('matches a typed prefix', () {
-    expect(matchTypedCity(cities, 'Thiru')?.id, 'tvm');
-    expect(matchTypedCity(cities, 'bang')?.id, 'blr');
+  test('partial queries suggest cities without committing one', () {
+    expect(cityMatchesQuery(cities.first, 'Thiru'), isTrue);
+    expect(cityMatchesQuery(cities.last, 'bang'), isTrue);
+    expect(matchTypedCity(cities, 'Thiru'), isNull);
+    expect(matchTypedCity(cities, 'bang'), isNull);
+    expect(matchTypedCity([...cities, cities.first], 'Trivandrum'), isNull);
   });
 
   test('aliases map Trivandrum and TVM to Thiruvananthapuram', () {
@@ -57,7 +60,8 @@ void main() {
       thiruvalla,
     );
     expect(matchExactCity([kochi, thiruvalla], 'Thiru'), isNull);
-    expect(matchExactCity([kochi, thiruvalla], 'Thiruvalla, Karnataka'), isNull);
+    expect(
+        matchExactCity([kochi, thiruvalla], 'Thiruvalla, Karnataka'), isNull);
   });
 
   test('an unlisted map locality resolves to an exact city in its address', () {

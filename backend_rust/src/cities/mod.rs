@@ -17,6 +17,7 @@ use crate::state::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(find_all).post(create))
+        .route("/resolve-place", post(resolve_place))
         .route("/{id}", get(find_one).patch(update).delete(remove))
 }
 
@@ -95,6 +96,45 @@ async fn find_one(State(state): State<AppState>, Path(id): Path<String>) -> AppR
     Ok(Json(row_to_json(&row)))
 }
 
+#[derive(Deserialize)]
+struct PlaceQuery {
+    locality: String,
+    state: String,
+    lat: f64,
+    lng: f64,
+}
+
+/// Avoid guessing from a truncated autocomplete page or a different district.
+/// A nearby unique exact name or alias can prefill the form. Never pick the
+/// closest unrelated place. No full street address is sent to this endpoint.
+async fn resolve_place(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Json(q): Json<PlaceQuery>,
+) -> AppResult<Json<Value>> {
+    crate::geography::validate_pin(Some(q.lat), Some(q.lng))?;
+    let name = q.locality.trim();
+    let region = match q.state.trim() {
+        s if s.eq_ignore_ascii_case("keralam") => "Kerala",
+        s => s,
+    };
+    if name.is_empty() || region.is_empty() || name.len() > 300 || region.len() > 200 {
+        return Ok(Json(Value::Null));
+    }
+    let rows = sqlx::query_scalar::<_, Value>(include_str!("../resolve_place.sql"))
+        .bind(name)
+        .bind(region)
+        .bind(q.lat)
+        .bind(q.lng)
+        .fetch_all(&state.db)
+        .await?;
+    Ok(Json(if rows.len() == 1 {
+        rows[0].clone()
+    } else {
+        Value::Null
+    }))
+}
+
 async fn create(
     State(state): State<AppState>,
     user: AuthUser,
@@ -108,12 +148,20 @@ async fn create(
         .get("isActive")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
+    let lat = crate::geography::coordinate(&body, "lat")?;
+    let lng = crate::geography::coordinate(&body, "lng")?;
+    crate::geography::validate_pin(lat, lng)?;
+    if lat.is_none() || name.trim().is_empty() || state_name.trim().is_empty() {
+        return Err(AppError::BadRequest(
+            "Enter city, state and coordinates".into(),
+        ));
+    }
     let mut tx = state.db.begin().await?;
-    sqlx::query(r#"INSERT INTO cities (id, name, state, "isActive") VALUES ($1, $2, $3, $4)"#)
+    sqlx::query(r#"INSERT INTO cities (id, name, state, "isActive", lat, lng) VALUES ($1, $2, $3, $4, $5, $6)"#)
         .bind(id)
         .bind(name)
         .bind(state_name)
-        .bind(is_active)
+        .bind(is_active).bind(lat).bind(lng)
         .execute(&mut *tx)
         .await?;
     crate::master_audit::commit_with_audit(
@@ -125,7 +173,7 @@ async fn create(
             action: "create",
             actor_user_id: user.user_id.clone(),
             before: None,
-            after: Some(json!({"name": name, "state": state_name, "isActive": is_active})),
+            after: Some(json!({"name": name, "state": state_name, "isActive": is_active, "lat": lat, "lng": lng})),
         },
         crate::cache::versions::Domain::ServiceMaster,
     )
@@ -142,6 +190,20 @@ async fn update(
     require_admin_page(&user, "cities")?;
     let uid = Uuid::parse_str(&id).map_err(|_| AppError::NotFound("City not found".into()))?;
     let mut tx = state.db.begin().await?;
+    if body.get("lat").is_some() || body.get("lng").is_some() {
+        let lat = crate::geography::coordinate(&body, "lat")?;
+        let lng = crate::geography::coordinate(&body, "lng")?;
+        crate::geography::validate_pin(lat, lng)?;
+        if lat.is_none() {
+            return Err(AppError::BadRequest("Enter city coordinates".into()));
+        }
+        sqlx::query("UPDATE cities SET lat=$1, lng=$2 WHERE id=$3")
+            .bind(lat)
+            .bind(lng)
+            .bind(uid)
+            .execute(&mut *tx)
+            .await?;
+    }
     if let Some(name) = body.get("name").and_then(|v| v.as_str()) {
         sqlx::query(r#"UPDATE cities SET name = $1 WHERE id = $2"#)
             .bind(name)

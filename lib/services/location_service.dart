@@ -65,8 +65,7 @@ class LocationService {
         try {
           final last = await Geolocator.getLastKnownPosition();
           if (last != null) {
-            debugPrint(
-                'Using last-known position (${last.latitude}, ${last.longitude})');
+            debugPrint('Using last-known position');
             return last;
           }
         } catch (lastErr) {
@@ -106,10 +105,13 @@ class LocationService {
     return Geolocator.getServiceStatusStream();
   }
 
-  Future<String> getAddressFromLatLng(Position position) async {
+  Future<String> getAddressFromLatLng(Position position) async =>
+      (await describePosition(position)).address;
+
+  Future<({String address, String? cityLabel})> describePosition(Position position) async {
     // The 'geocoding' package does not support Flutter Web
     if (kIsWeb) {
-      return "Web Location (${position.latitude.toStringAsFixed(2)}, ${position.longitude.toStringAsFixed(2)})";
+      return (address: 'Current location', cityLabel: null);
     }
 
     try {
@@ -122,11 +124,16 @@ class LocationService {
 
       if (placemarks.isNotEmpty) {
         Placemark place = placemarks[0];
-        return "${place.subLocality ?? place.locality}, ${place.locality ?? place.administrativeArea}";
+        final city = place.locality?.trim() ?? '';
+        final state = place.administrativeArea?.trim() ?? '';
+        final address = [place.subLocality?.trim() ?? '', city, state]
+            .where((s) => s.isNotEmpty).toSet().join(', ');
+        return (address: address.isEmpty ? 'Current location' : address,
+          cityLabel: city.isEmpty || state.isEmpty ? null : '$city, $state');
       }
     } catch (e) {
       debugPrint('Error getting address: $e');
     }
-    return "Unknown Location";
+    return (address: 'Current location', cityLabel: null);
   }
 }

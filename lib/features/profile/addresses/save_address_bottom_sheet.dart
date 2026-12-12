@@ -4,9 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../theme.dart';
 import '../../../repositories/addresses_repository.dart';
-import '../../../repositories/cities_repository.dart';
 import '../../../shared/widgets/gx_button.dart';
-import '../../../shared/widgets/gx_city_field.dart';
+import 'address_place_picker.dart';
 import '../../../shared/widgets/gx_snackbar.dart';
 import '../../booking/location_pin_screen.dart';
 import 'address_line.dart';
@@ -26,13 +25,9 @@ class _SaveAddressBottomSheetState extends ConsumerState<SaveAddressBottomSheet>
   final _landmarkCtrl = TextEditingController();
   late final TextEditingController _areaCtrl;
   late final TextEditingController _pincodeCtrl;
-  final _cityCtrl = TextEditingController();
-  final _cityFocus = FocusNode();
+  AddressPlace? _place;
   String _selectedLabel = 'Home';
-  String? _cityId;
   String? _houseError;
-  String? _cityError;
-  bool _citySeeded = false;
   bool _isSaving = false;
 
   @override
@@ -49,79 +44,30 @@ class _SaveAddressBottomSheetState extends ConsumerState<SaveAddressBottomSheet>
     _landmarkCtrl.dispose();
     _areaCtrl.dispose();
     _pincodeCtrl.dispose();
-    _cityCtrl.dispose();
-    _cityFocus.dispose();
     super.dispose();
-  }
-
-  void _seedCity(List<CityEntry> cities) {
-    if (_citySeeded || cities.isEmpty) return;
-    _citySeeded = true;
-    String? id;
-    final locality = widget.pinnedLocation.locality?.trim().toLowerCase();
-    if (locality != null && locality.isNotEmpty) {
-      for (final c in cities) {
-        if (c.name.trim().toLowerCase() == locality) {
-          id = c.id;
-          break;
-        }
-      }
-    }
-    id ??= nearestCity(
-      cities,
-      widget.pinnedLocation.lat,
-      widget.pinnedLocation.lng,
-    )?.id;
-    if (id == null || id == _cityId) return;
-    CityEntry? city;
-    for (final c in cities) {
-      if (c.id == id) {
-        city = c;
-        break;
-      }
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      setState(() {
-        _cityId = id;
-        if (city != null && _cityCtrl.text.trim().isEmpty) {
-          _cityCtrl.text = city.displayName;
-        }
-      });
-    });
   }
 
   Future<void> _saveAddress() async {
     final doorNo = _doorNoCtrl.text.trim();
-    final cityText = _cityCtrl.text.trim();
-    final houseError =
-        doorNo.isEmpty ? 'Please enter Flat / House No.' : null;
-    final cityError =
-        cityText.isEmpty ? 'Type the city for this address' : null;
-    if (houseError != null || cityError != null) {
-      setState(() {
-        _houseError = houseError;
-        _cityError = cityError;
-      });
-      showGxSnack(context, houseError ?? cityError!, type: GxSnackType.error);
+    final place = _place;
+    final postal = _pincodeCtrl.text.trim();
+    if (doorNo.isEmpty || place == null || (place.id == null && _areaCtrl.text.trim().isEmpty) ||
+        (postal.isNotEmpty && !RegExp(r'^[1-9][0-9]{5}$').hasMatch(postal))) {
+      final message = doorNo.isEmpty ? 'Enter the house or building number'
+          : place == null ? 'Choose a town or confirm the map locality'
+          : place.id == null && _areaCtrl.text.trim().isEmpty ? 'Enter a street or locality'
+          : 'Enter a valid six-digit PIN code';
+      setState(() => _houseError = doorNo.isEmpty ? message : null);
+      showGxSnack(context, message, type: GxSnackType.error);
       return;
     }
-    setState(() {
-      _houseError = null;
-      _cityError = null;
-    });
-    final cities = ref.read(citiesProvider).value ?? const <CityEntry>[];
-    final matched = matchTypedCity(cities, cityText);
-    final cityLabel = matched?.displayName ?? cityText;
-    _cityId = matched?.id;
-
     setState(() => _isSaving = true);
     try {
       final fullLine = composeAddressLine(
         house: doorNo,
         landmark: _landmarkCtrl.text,
         area: _areaCtrl.text,
-        city: cityLabel,
+        city: place.id == null ? '' : place.label,
         pincode: _pincodeCtrl.text,
       );
 
@@ -129,6 +75,7 @@ class _SaveAddressBottomSheetState extends ConsumerState<SaveAddressBottomSheet>
       final saved = await repo.add(
         fullLine,
         label: _selectedLabel,
+        locationId: place.id,
         lat: widget.pinnedLocation.lat,
         lng: widget.pinnedLocation.lng,
       );
@@ -162,8 +109,6 @@ class _SaveAddressBottomSheetState extends ConsumerState<SaveAddressBottomSheet>
 
   @override
   Widget build(BuildContext context) {
-    final cities = ref.watch(citiesProvider).value ?? const <CityEntry>[];
-    _seedCity(cities);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Container(
@@ -256,18 +201,9 @@ class _SaveAddressBottomSheetState extends ConsumerState<SaveAddressBottomSheet>
               decoration: _dec('Area / street / locality'),
             ),
             const SizedBox(height: 16),
-            GxCityField(
-              cities: cities,
-              controller: _cityCtrl,
-              focusNode: _cityFocus,
-              label: 'City *',
-              enabled: !_isSaving,
-              loading: ref.watch(citiesProvider).isLoading,
-              decoration: _dec('City', required: true, error: _cityError),
-              onSelected: (c) => setState(() {
-                _cityId = c?.id;
-                _cityError = null;
-              }),
+            AddressPlacePicker(
+              pin: widget.pinnedLocation,
+              onChanged: (value) => setState(() => _place = value),
             ),
             const SizedBox(height: 16),
             TextField(

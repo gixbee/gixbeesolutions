@@ -82,7 +82,7 @@ class HiringWorkModeCards extends StatelessWidget {
         title: const Text('Work mode'),
         content: const Text(
           'Onsite and hybrid roles use your chosen job location for geography matching. '
-          'Remote still uses a reference location for regional filters where applicable. '
+          'Remote jobs do not require a workplace address. '
           'Pick the location from search results so matching uses the correct master record.',
         ),
         actions: [

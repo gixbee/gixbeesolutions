@@ -78,8 +78,8 @@ class _HallCustomerSearchScreenState
   void _search() {
     FocusManager.instance.primaryFocus?.unfocus();
     final cities=ref.read(citiesProvider).asData?.value ?? const [];
-    final typed=matchTypedCity(cities,_cityCtrl.text);
-    if (typed!=null) _cityId=typed.id;
+    final typed=matchExactCity(cities,_cityCtrl.text);
+    _cityId=typed?.id;
     final n=int.tryParse(_guests.text.trim());
     if (_cityId==null||n==null||n<1||n>100000||
         _day.isBefore(DateUtils.dateOnly(DateTime.now()))) {

@@ -18,8 +18,8 @@ class OlaPlace {
     final geom = json['geometry']?['location'] ?? {};
     return OlaPlace(
       description: json['description']?.toString() ?? 'Unknown Location',
-      lat: double.tryParse('${geom['lat'] ?? 0.0}') ?? 0.0,
-      lng: double.tryParse('${geom['lng'] ?? 0.0}') ?? 0.0,
+      lat: double.tryParse('${geom['lat']}') ?? double.nan,
+      lng: double.tryParse('${geom['lng']}') ?? double.nan,
     );
   }
 }
@@ -139,7 +139,11 @@ class LocationSearchDelegate extends SearchDelegate<OlaPlace?> {
 
       return predictions
           .whereType<Map<String, dynamic>>()
+          .where((p) => p['geometry']?['location']?['lat'] != null &&
+              p['geometry']?['location']?['lng'] != null)
           .map((e) => OlaPlace.fromJson(e))
+          .where((p) => p.lat.abs() <= 90 && p.lng.abs() <= 180 &&
+              (p.lat != 0 || p.lng != 0))
           .toList();
     } catch (e) {
       debugPrint('Ola places search error: $e');

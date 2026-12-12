@@ -27,7 +27,7 @@ bool jobProfileNeedsWizard(Map<String, dynamic> profile) {
   return profile['profileStatus'] == 'INCOMPLETE' ||
       _strings(profile['preferredRoles']).isEmpty ||
       _strings(profile['employmentTypes']).isEmpty ||
-      (location == null && !hasPin);
+      (profile['preferredWorkMode'] != 'REMOTE' && location == null && !hasPin);
 }
 
 String? _text(Object? value) {
@@ -97,6 +97,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   String? _workSchedule;
   bool _paidInternship = true;
   String? _resumeId, _resumeName, _orderId;
+  int? _radius;
   String _mode = 'ONSITE', _period = 'MONTHLY', _notice = 'IMMEDIATE';
   DateTime? _availableOn;
   bool _saving = false, _uploading = false, _positionLoading = false;
@@ -158,6 +159,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             : expected.toString();
       }
       _experience.text = '${saved['experienceYears'] ?? 0}';
+      _radius = (details['travelRadiusKm'] as num?)?.toInt();
       _mode = _text(details['workMode']) ?? 'ONSITE';
       _period = _text(saved['expectedSalaryPeriod']) ?? 'MONTHLY';
       _notice = _text(saved['noticePeriod']) ?? 'IMMEDIATE';
@@ -304,7 +306,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       if (_languages.isEmpty) return 'Choose at least one language.';
     }
     if (step == 3) {
-      if (_locations.isEmpty) {
+      if (_mode != 'REMOTE' && _locations.isEmpty) {
         return 'Add at least one preferred work location.';
       }
       final salary = num.tryParse(_salary.text.trim());
@@ -372,9 +374,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
               .any((row) => row['id'] == id && row['isActive'] != false))
             id,
       ],
-      'preferredLocation': _locations.first.label,
-      'locationId': _locations.first.id,
-      'addressText': _locations.first.label,
+      'preferredLocation': _mode == 'REMOTE' ? 'Remote' : _locations.first.label,
+      'locationId': _mode == 'REMOTE' ? null : _locations.first.id,
+      'addressText': _mode == 'REMOTE' ? null : _locations.first.label,
       'expectedSalary': _unpaidInternship ? 0 : num.parse(_salary.text.trim()),
       'expectedSalaryPeriod': _isIntern ? 'MONTHLY' : _period,
       'salaryNegotiable': !_unpaidInternship && _negotiable,
@@ -388,7 +390,8 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         'acceptUnpaidInternships': _unpaidInternship,
         'internshipPay':
             _isIntern ? (_paidInternship ? 'PAID' : 'UNPAID') : null,
-        'locations': [
+        if (_mode != 'REMOTE' && _radius != null) 'travelRadiusKm': _radius,
+        'locations': _mode == 'REMOTE' ? [] : [
           for (final place in _locations) {'id': place.id, 'label': place.label}
         ],
         'availableOn':
@@ -812,6 +815,12 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   }
 
   List<Widget> _locationAndPay() => [
+        HiringWorkModeCards(
+          selected: _mode,
+          onSelect: (mode) => setState(() => _mode = mode),
+        ),
+        const SizedBox(height: 12),
+        if (_mode != 'REMOTE') ...[
         _heading('Preferred work locations (${_locations.length}/5)'),
         const Text(
             'Order your locations by preference. Priority 1 is matched first.'),
@@ -853,11 +862,19 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             },
           ),
         const SizedBox(height: 12),
-        HiringWorkModeCards(
-          selected: _mode,
-          onSelect: (mode) => setState(() => _mode = mode),
+        DropdownButtonFormField<int>(
+          initialValue: _radius ?? 0,
+          decoration: const InputDecoration(labelText: 'Travel distance from each preferred location'),
+          isExpanded: true,
+          items: [
+            const DropdownMenuItem(value: 0, child: Text('Default matching area')),
+            for (final km in <int>{5,10,15,25,50,100, if (_radius != null) _radius!})
+              DropdownMenuItem(value: km, child: Text('Within $km km')),
+          ],
+          onChanged: (v) => setState(() => _radius = v == 0 ? null : v),
         ),
         const SizedBox(height: 12),
+        ],
         _select(
           'Work schedule',
           const {'': 'Any schedule', ...workScheduleLabels},
@@ -958,7 +975,8 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         Text('Languages: ${_selectedLabels('languages', _languages)}'),
         if (_bio.text.trim().isNotEmpty) Text(_bio.text.trim()),
         _heading('Work preferences'),
-        for (var i = 0; i < _locations.length; i++)
+        if (_mode != 'REMOTE' && _radius != null) Text('Travel distance: $_radius km'),
+        for (var i = 0; _mode != 'REMOTE' && i < _locations.length; i++)
           Text('${i + 1}. ${_locations[i].label}'),
         Text(_unpaidInternship
             ? 'Unpaid internship'

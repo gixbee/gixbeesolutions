@@ -25,6 +25,8 @@ class SavedAddress {
   final String? label;
   final double? lat;
   final double? lng;
+  final String? cityId;
+  final String? locationId;
 
   const SavedAddress({
     required this.id,
@@ -32,15 +34,19 @@ class SavedAddress {
     this.label,
     this.lat,
     this.lng,
+    this.cityId,
+    this.locationId,
   });
 
   /// True when this address carries a confirmed pin and can skip the map.
-  bool get hasPin => lat != null && lng != null;
+  bool get hasPin => lat != null && lng != null && lat!.abs() <= 90 && lng!.abs() <= 180 && (lat != 0 || lng != 0);
 
   factory SavedAddress.fromJson(Map<String, dynamic> json) => SavedAddress(
         id: json['id']?.toString() ?? '',
         line: json['line']?.toString() ?? '',
         label: json['label']?.toString(),
+        cityId: json['cityId']?.toString(),
+        locationId: json['locationId']?.toString(),
         lat: double.tryParse('${json['lat'] ?? ''}'),
         lng: double.tryParse('${json['lng'] ?? ''}'),
       );
@@ -68,9 +74,11 @@ class AddressesRepository {
     String? label,
     double? lat,
     double? lng,
+    String? locationId,
   }) async {
     final response = await _dio.post('/addresses', data: {
       'line': line,
+      if (locationId != null) 'locationId': locationId,
       if (label != null && label.isNotEmpty) 'label': label,
       if (lat != null) 'lat': lat,
       if (lng != null) 'lng': lng,

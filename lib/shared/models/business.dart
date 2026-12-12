@@ -12,14 +12,13 @@ class Business {
   final String? serviceType;
   final List<String> eventServices;
 
-  /// Structured city scope — City.id from the serviceable-cities master
-  /// (backend `cityId`, nullable). Set from the home's selected city when
-  /// listing; `address` stays the free-text display string.
+  /// Optional service coverage, independent of the owner's browsing location.
   final String? cityId;
 
-  /// Hiring location master place id, sent on create when the owner picked a
-  /// town that isn't a serviceable city yet. The backend maps it onto `cityId`.
+  /// A selected town can exist outside the active service cities.
   final String? locationId;
+  final double? pinLat;
+  final double? pinLng;
   final String ownerId;
   final String status;
   final DateTime? createdAt;
@@ -51,6 +50,8 @@ class Business {
     this.eventServices = const [],
     this.cityId,
     this.locationId,
+    this.pinLat,
+    this.pinLng,
     required this.ownerId,
     required this.status,
     this.createdAt,
@@ -75,6 +76,9 @@ class Business {
       serviceType: json['serviceType'] as String?,
       eventServices: _parseStringList(json['eventServices']),
       cityId: json['cityId'],
+      locationId: json['locationId'],
+      pinLat: (json['pinLat'] as num?)?.toDouble(),
+      pinLng: (json['pinLng'] as num?)?.toDouble(),
       ownerId: json['owner']?['id'] ?? json['ownerId'] ?? '',
       status: json['status'] ?? 'PENDING',
       createdAt: json['createdAt'] != null ? DateTime.parse(json['createdAt']) : null,
@@ -100,6 +104,8 @@ class Business {
       'eventServices': eventServices,
       // Only send when set — the backend DTO validates cityId as a UUID.
       if (cityId != null) 'cityId': cityId,
+      if (pinLat != null) 'pinLat': pinLat,
+      if (pinLng != null) 'pinLng': pinLng,
       if (locationId != null) 'locationId': locationId,
       if (hiringProfile != null && hiringProfile!.isNotEmpty)
         'hiringProfile': hiringProfile,

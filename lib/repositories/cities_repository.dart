@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -57,6 +55,23 @@ class CitiesRepository {
 
   CitiesRepository(this._dio);
 
+  Future<Map<String, dynamic>?> resolvePlace({
+    required String locality,
+    required String state,
+    required double lat,
+    required double lng,
+  }) async {
+    final result = await _dio.post('/cities/resolve-place', data: {
+      'locality': locality.trim(),
+      'state': state.trim(),
+      'lat': lat,
+      'lng': lng,
+    });
+    return result.data is Map
+        ? Map<String, dynamic>.from(result.data as Map)
+        : null;
+  }
+
   Future<List<CityEntry>> getActive() async {
     final res =
         await _dio.get('/cities', queryParameters: {'isActive': 'true'});
@@ -67,90 +82,24 @@ class CitiesRepository {
   }
 }
 
-/// Active serviceable cities. List is small; Redis caches `GET /cities` on the API.
-/// Empty/error responses are not keep-alived so the hall/catering pickers can
-/// retry instead of showing a dead dropdown for six hours.
+/// Keep one bounded snapshot for startup reads and open pickers.
 final citiesProvider = FutureProvider<List<CityEntry>>((ref) async {
-  try {
-    final cities = await ref.watch(citiesRepositoryProvider).getActive();
-    if (cities.isNotEmpty) {
-      final link = ref.keepAlive();
-      final timer = Timer(const Duration(hours: 6), link.close);
-      ref.onDispose(timer.cancel);
-    }
-    return cities;
-  } catch (e) {
-    debugPrint('Error fetching cities: $e');
-    rethrow;
-  }
+  final timer = Timer(const Duration(minutes: 10), ref.invalidateSelf);
+  ref.onDispose(timer.cancel);
+  return ref.watch(citiesRepositoryProvider).getActive();
 });
 
-/// The serviceable city the user is currently browsing in — set when a city
-/// is picked in the home location picker, or resolved from GPS via
-/// [nearestCity]. Null = unknown/global (feeds show only global content).
-/// City-scoped feeds (banners, deals) watch this and refetch on change.
+/// Only a live service-area identity can scope content.
 final currentCityProvider = StateProvider<CityEntry?>((ref) => null);
 
-/// Map a cached/saved city onto the live GET /cities master.
-///
-/// The phone persists the city UUID. After a DB re-seed those ids 404 on
-/// `businesses.cityId` (FK). Prefer the same id, then name+state, then
-/// nearest pin, otherwise null (do not send a dead UUID).
-CityEntry? resolveLiveCity(
-  List<CityEntry> cities,
-  CityEntry? saved, {
-  double? lat,
-  double? lng,
-}) {
-  if (saved != null) {
-    for (final c in cities) {
-      if (c.id == saved.id) return c;
-    }
-    final name = saved.name.trim().toLowerCase();
-    final state = saved.state.trim().toLowerCase();
-    for (final c in cities) {
-      if (c.name.trim().toLowerCase() == name &&
-          c.state.trim().toLowerCase() == state) {
-        return c;
-      }
-    }
-    for (final c in cities) {
-      if (c.name.trim().toLowerCase() == name) return c;
-    }
-  }
-  if (lat != null && lng != null) {
-    return nearestCity(cities, lat, lng);
-  }
-  return null;
+CityEntry? activeCityById(List<CityEntry> cities, String? id) {
+  if (id == null || id.isEmpty) return null;
+  return cities.where((city) => city.id == id).firstOrNull;
 }
 
-/// Nearest city to (lat, lng) within [maxKm] — used to map a GPS fix onto a
-/// serviceable city. Returns null when nothing is close enough (user is
-/// outside every launch city). Haversine, good enough at city scale.
-CityEntry? nearestCity(
-  List<CityEntry> cities,
-  double lat,
-  double lng, {
-  double maxKm = 100,
-}) {
-  CityEntry? best;
-  var bestKm = maxKm;
-  for (final c in cities) {
-    const r = 6371.0; // Earth radius, km
-    final dLat = (c.lat - lat) * math.pi / 180;
-    final dLng = (c.lng - lng) * math.pi / 180;
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-        math.cos(lat * math.pi / 180) *
-            math.cos(c.lat * math.pi / 180) *
-            math.sin(dLng / 2) *
-            math.sin(dLng / 2);
-    final km = 2 * r * math.asin(math.min(1, math.sqrt(a)));
-    if (km <= bestKm) {
-      bestKm = km;
-      best = c;
-    }
-  }
-  return best;
+CityEntry? resolveLiveCity(List<CityEntry> cities, CityEntry? saved) {
+  if (saved == null) return null;
+  return activeCityById(cities, saved.id);
 }
 
 /// Common Indian aliases → catalog official names (lowercase).
@@ -246,27 +195,6 @@ bool cityMatchesQuery(CityEntry c, String raw) {
   return false;
 }
 
-/// Match a typed city name onto the live master. Exact display/name first,
-/// then aliases (Trivandrum → Thiruvananthapuram), then prefix, then contains.
-CityEntry? matchTypedCity(List<CityEntry> cities, String raw) {
-  final q = raw.trim().toLowerCase();
-  if (q.isEmpty) return null;
-  final expanded = canonicalizeCityQuery(q);
-  for (final c in cities) {
-    final name = c.name.toLowerCase();
-    if (c.displayName.toLowerCase() == q || name == q || name == expanded) {
-      return c;
-    }
-  }
-  for (final c in cities) {
-    if (c.name.toLowerCase().startsWith(q) ||
-        c.displayName.toLowerCase().startsWith(q) ||
-        c.name.toLowerCase().startsWith(expanded)) {
-      return c;
-    }
-  }
-  for (final c in cities) {
-    if (cityMatchesQuery(c, raw)) return c;
-  }
-  return null;
-}
+/// Partial matches belong only in the suggestion list.
+CityEntry? matchTypedCity(List<CityEntry> cities, String raw) =>
+    matchExactCity(cities, raw);

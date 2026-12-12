@@ -82,9 +82,9 @@ class _CateringCustomerSearchScreenState
 
   void _search() {
     FocusManager.instance.primaryFocus?.unfocus();
-    final typed = matchTypedCity(
+    final typed = matchExactCity(
         ref.read(citiesProvider).asData?.value ?? const [], _cityCtrl.text);
-    if (typed != null) _cityId = typed.id;
+    _cityId = typed?.id;
     final guests = int.tryParse(_guestInput.text.trim());
     if (_cityId == null || _area.text.trim().isEmpty ||
         guests == null || guests < 1 || guests > 100000 ||

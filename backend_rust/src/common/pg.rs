@@ -66,7 +66,7 @@ pub const BOOKING_COLS: &str = r#"
 "#;
 
 pub const BUSINESS_COLS: &str = r#"
-    id, "ownerId", name, type::text AS type, "serviceType"::text AS "serviceType", location, "cityId",
+    id, "ownerId", name, type::text AS type, "serviceType"::text AS "serviceType", location, "cityId", "locationId", "pinLat", "pinLng",
     description, phone, "eventServices", "documentUrl", status::text AS status, "operatorIds", "offlineDays",
     "hiringProfile", "createdAt", "updatedAt"
 "#;

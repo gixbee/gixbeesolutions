@@ -100,6 +100,7 @@ class HiringListingDraft {
   String address;
   String city;
   String? cityId;
+  String? locationId;
   double? lat;
   double? lng;
   String? pinLabel;
@@ -128,6 +129,7 @@ class HiringListingDraft {
     this.address = '',
     this.city = '',
     this.cityId,
+    this.locationId,
     this.lat,
     this.lng,
     this.pinLabel,
@@ -203,6 +205,7 @@ class HiringListingDraft {
       email: (p['email'] ?? '').toString(),
       address: b.address ?? '',
       cityId: b.cityId,
+      locationId: b.locationId,
       lat: (p['lat'] as num?)?.toDouble(),
       lng: (p['lng'] as num?)?.toDouble(),
       pinLabel: p['pinLabel']?.toString(),

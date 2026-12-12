@@ -155,7 +155,11 @@ class _EventServiceBrowserState extends ConsumerState<EventServiceBrowser> {
               cityId: _city,
               label: 'Event city',
               onSelected: (city) {
-                if (city != null) setState(() => _load(city.id));
+                if (city == null) {
+                  setState(() => _city = null);
+                } else {
+                  setState(() => _load(city.id));
+                }
               },
             ),
             TextField(

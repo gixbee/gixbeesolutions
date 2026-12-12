@@ -164,9 +164,9 @@ class _AddressPickerBottomSheetState
       if (!mounted) return;
 
       if (pos != null) {
-        final address = await ref
+        final fix = await ref
             .read(locationServiceProvider)
-            .getAddressFromLatLng(pos)
+            .describePosition(pos)
             .timeout(const Duration(seconds: 8));
         
         if (!mounted) return;
@@ -174,10 +174,10 @@ class _AddressPickerBottomSheetState
         final cities = ref.read(citiesProvider).value ?? const <CityEntry>[];
         await applyLocation(
           ref,
-          address: address,
+          address: fix.address,
           lat: pos.latitude,
           lng: pos.longitude,
-          city: nearestCity(cities, pos.latitude, pos.longitude),
+          city: matchExactCity(cities, fix.cityLabel ?? ''),
         );
         if (mounted) Navigator.pop(context);
       } else {
@@ -199,8 +199,8 @@ class _AddressPickerBottomSheetState
     // this previously always opened in Kochi, 200km from a Trivandrum user.)
     final applied = ref.read(selectedLocationProvider);
     final city = ref.read(currentCityProvider);
-    final startLat = applied?.lat ?? city?.lat ?? 8.5241; // Trivandrum
-    final startLng = applied?.lng ?? city?.lng ?? 76.9366;
+    final startLat = applied?.lat ?? city?.lat ?? LocationPinScreen.overviewLat;
+    final startLng = applied?.lng ?? city?.lng ?? LocationPinScreen.overviewLng;
 
     final result = await Navigator.push(
       context,
@@ -228,14 +228,14 @@ class _AddressPickerBottomSheetState
       );
 
       if (!mounted) return;
-      if (savedAddress != null) {
+      if (savedAddress != null && savedAddress.hasPin) {
         final cities = ref.read(citiesProvider).value ?? const <CityEntry>[];
         await applyLocation(
           ref,
           address: savedAddress.line,
           lat: savedAddress.lat!,
           lng: savedAddress.lng!,
-          city: nearestCity(cities, savedAddress.lat!, savedAddress.lng!),
+          city: activeCityById(cities, savedAddress.cityId),
         );
         if (mounted) Navigator.pop(context);
       }
@@ -247,10 +247,11 @@ class _AddressPickerBottomSheetState
           address: result.line,
           lat: result.lat!,
           lng: result.lng!,
-          city: nearestCity(cities, result.lat!, result.lng!),
+          city: activeCityById(cities, result.cityId),
         );
       } else {
-        ref.read(currentAddressProvider.notifier).state = result.line;
+        showGxSnack(context, 'Pin this address on the map before using it');
+          return;
       }
       if (mounted) Navigator.pop(context);
     }
@@ -258,6 +259,7 @@ class _AddressPickerBottomSheetState
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(citiesProvider);
     final addressesAsync = ref.watch(myAddressesProvider);
 
     return Container(
@@ -378,10 +380,11 @@ class _AddressPickerBottomSheetState
                             address: addr.line,
                             lat: addr.lat!,
                             lng: addr.lng!,
-                            city: nearestCity(cities, addr.lat!, addr.lng!),
+                            city: activeCityById(cities, addr.cityId),
                           );
                         } else {
-                          ref.read(currentAddressProvider.notifier).state = addr.line;
+                          showGxSnack(context, 'Pin this address on the map before using it');
+                          return;
                         }
                         if (context.mounted) Navigator.pop(context);
                       },

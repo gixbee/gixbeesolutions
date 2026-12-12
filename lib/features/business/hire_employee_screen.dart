@@ -224,7 +224,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     final gen = ++_estimateGen;
     if (jobType.isEmpty ||
         pay == null ||
-        _locationId == null ||
+        (_workMode != 'REMOTE' && _locationId == null) ||
         !_hasQualificationRequirement) {
       setState(() {
         _estimated = null;
@@ -245,7 +245,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         salaryMax: pay.max,
         salaryNegotiable: !_unpaidInternship && _salaryNegotiable,
         employmentType: _employmentType,
-        location: _locationCtrl.text.trim(),
+        location: _workMode == 'REMOTE' ? '' : _locationCtrl.text.trim(),
         experienceMin: int.tryParse(_expCtrl.text.trim()) ?? 0,
         skills: _skills.toList(),
         positionId: _positionId,
@@ -257,7 +257,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         qualificationCourseStatus: _qualificationCourseStatus,
         salaryPeriod: _isIntern ? 'MONTHLY' : _salaryPeriod,
         hiringTerms: _hiringTerms,
-        locationId: _locationId,
+        locationId: _workMode == 'REMOTE' ? null : _locationId,
         workMode: _workMode,
         languageIds: _languageIds,
       );
@@ -306,7 +306,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       'jobType': _resolvedJobType,
       if (widget.businessId != null) 'businessId': widget.businessId,
       'skills': _skills.toList(),
-      'location': [
+      'location': _workMode == 'REMOTE' ? 'Remote' : [
         if (_locationLabel != null && _locationLabel!.isNotEmpty)
           _locationLabel!,
         if (_locationCtrl.text.trim().isNotEmpty) _locationCtrl.text.trim(),
@@ -333,8 +333,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       'qualificationRequired': true,
       'minimumMarksBps': _minimumMarks,
       if (_isIntern) 'qualificationCourseStatus': _qualificationCourseStatus,
-      if (_locationId != null) 'locationId': _locationId,
-      if (_locationCtrl.text.trim().isNotEmpty)
+      if (_workMode != 'REMOTE' && _locationId != null) 'locationId': _locationId,
+      if (_workMode != 'REMOTE' && _locationCtrl.text.trim().isNotEmpty)
         'addressText': _locationCtrl.text.trim(),
       if (_descriptionCtrl.text.trim().isNotEmpty)
         'description': _descriptionCtrl.text.trim(),
@@ -616,7 +616,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         if (_languageIds.isEmpty || !_hasQualificationRequirement) return false;
         return true;
       case 3:
-        if (_locationId == null ||
+        if ((_workMode != 'REMOTE' && _locationId == null) ||
             _salaryIssue() != null ||
             _preferredGenders.isEmpty) {
           return false;
@@ -1417,6 +1417,15 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               'Where do you need help?',
               'Set the work location and salary to help us find matching candidates.',
             ),
+            HiringWorkModeCards(
+              selected: _workMode,
+              onSelect: (mode) {
+                setState(() => _workMode = mode);
+                _scheduleEstimate();
+              },
+            ),
+            const SizedBox(height: 24),
+            if (_workMode != 'REMOTE') ...[
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(16),
@@ -1485,14 +1494,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               ),
             ),
             const SizedBox(height: 24),
-            HiringWorkModeCards(
-              selected: _workMode,
-              onSelect: (mode) {
-                setState(() => _workMode = mode);
-                _scheduleEstimate();
-              },
-            ),
-            const SizedBox(height: 24),
+            ],
             if (_isIntern)
               SegmentedButton<bool>(
                 segments: const [
@@ -1790,7 +1792,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   // ── hj4: candidate-facing preview card ──────────────────────────────────
   Widget _hj4Preview(int? due, int creditApplied, HiringCatalog catalog) {
     final pay = _salaryRange;
-    final location = [
+    final location = _workMode == 'REMOTE' ? 'Remote' : [
       if (_locationLabel != null && _locationLabel!.isNotEmpty) _locationLabel!,
       if (_locationCtrl.text.trim().isNotEmpty) _locationCtrl.text.trim(),
     ].join(' · ');
@@ -2463,7 +2465,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
-                  _locationId == null
+                  _workMode != 'REMOTE' && _locationId == null
                       ? 'Pick a job location from search results to continue.'
                       : 'Enter a valid salary to continue.',
                   textAlign: TextAlign.center,

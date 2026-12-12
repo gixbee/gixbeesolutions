@@ -56,6 +56,8 @@ pub(super) struct SeekerDetails {
     #[serde(default)]
     bio: String,
     locations: Vec<RankedLocation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    travel_radius_km: Option<u16>,
     work_mode: String,
     available_on: Option<chrono::NaiveDate>,
     resume_id: Option<Uuid>,
@@ -81,7 +83,8 @@ impl SeekerDetails {
         if self.profile_name.is_empty()
             || self.profile_name.chars().count() > 100
             || self.bio.chars().count() > 1000
-            || !(1..=5).contains(&self.locations.len())
+            || self.locations.len()>5
+            || (self.work_mode != "REMOTE" && self.locations.is_empty())
             || self.locations.iter().any(|location| {
                 location.id.is_empty()
                     || location.id.len() > 120
@@ -93,6 +96,9 @@ impl SeekerDetails {
             return Err(AppError::BadRequest(
                 "Provide a profile name and 1–5 distinct work locations".into(),
             ));
+        }
+        if self.travel_radius_km.is_some_and(|v| !(1..=100).contains(&v)) {
+            return Err(AppError::BadRequest("Travel distance must be 1 to 100 km".into()));
         }
         if !["ONSITE", "HYBRID", "REMOTE"].contains(&self.work_mode.as_str()) {
             return Err(AppError::BadRequest("Unsupported work preference".into()));
@@ -322,8 +328,8 @@ impl Preference {
                     "Choose a sector, position, employment type, language and expected pay".into(),
                 ));
             }
-            input.location_id = Some(details.locations[0].id.clone());
-            input.preferred_location = Some(details.locations[0].label.clone());
+            input.location_id = details.locations.first().map(|p|p.id.clone());
+            input.preferred_location = Some(details.locations.first().map(|p|p.label.clone()).unwrap_or_else(||"Remote".into()));
         }
         Ok(input)
     }
@@ -774,5 +780,27 @@ mod tests {
             &json!({"jobType":"Cook", "skills":["Kerala cuisine"], "expectedSalary":18000})
         )
         .is_ok());
+    }
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::*;
+
+    #[test]
+    fn remote_and_travel_boundaries() {
+        let mut details: SeekerDetails = serde_json::from_value(json!({
+            "profileName": "Driver", "workMode": "REMOTE", "locations": []
+        })).unwrap();
+        assert!(details.validate("IMMEDIATE").is_ok());
+        for mode in ["HYBRID", "ONSITE"] {
+            details.work_mode = mode.to_owned();
+            assert!(details.validate("IMMEDIATE").is_err());
+        }
+        details.locations.push(RankedLocation {id: "1".into(), label: "Kochi".into()});
+        for km in [0, 1, 100, 101] {
+            details.travel_radius_km = Some(km);
+            assert_eq!(details.validate("IMMEDIATE").is_ok(), (1..=100).contains(&km));
+        }
     }
 }

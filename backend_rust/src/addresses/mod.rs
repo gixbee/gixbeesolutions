@@ -38,6 +38,10 @@ struct CreateAddress {
     label: Option<String>,
     lat: Option<f64>,
     lng: Option<f64>,
+    #[serde(rename = "locationId")]
+    location_id: Option<String>,
+    #[serde(rename = "cityId")]
+    city_id: Option<Uuid>,
 }
 
 async fn add(
@@ -47,17 +51,26 @@ async fn add(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let id = Uuid::new_v4();
+    crate::geography::validate_pin(body.lat, body.lng)?;
+    if body.line.trim().is_empty() {
+        return Err(AppError::BadRequest("Enter an address".into()));
+    }
+    let mut tx = state.db.begin().await?;
+    let requested = body.city_id.map(|id| json!(id));
+    let city = crate::geography::coverage(&mut tx, body.location_id.as_deref(), requested.as_ref())
+        .await?;
     sqlx::query(
-        r#"INSERT INTO addresses (id, "userId", line, label, lat, lng) VALUES ($1, $2, $3, $4, $5, $6)"#,
+        r#"INSERT INTO addresses (id, "userId", line, label, lat, lng, "locationId", "cityId") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
     )
     .bind(id)
     .bind(uid)
     .bind(&body.line)
     .bind(body.label.as_deref().unwrap_or("Home"))
     .bind(body.lat)
-    .bind(body.lng)
-    .execute(&state.db)
+    .bind(body.lng).bind(body.location_id).bind(city)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     let row = sqlx::query(r#"SELECT * FROM addresses WHERE id = $1"#)
         .bind(id)
         .fetch_one(&state.db)
@@ -79,8 +92,9 @@ async fn update_coords(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let aid = Uuid::parse_str(&id)?;
+    crate::geography::validate_pin(Some(body.lat), Some(body.lng))?;
     let result =
-        sqlx::query(r#"UPDATE addresses SET lat = $1, lng = $2 WHERE id = $3 AND "userId" = $4"#)
+        sqlx::query(r#"UPDATE addresses SET lat = $1, lng = $2, "locationId"=NULL, "cityId"=NULL WHERE id = $3 AND "userId" = $4"#)
             .bind(body.lat)
             .bind(body.lng)
             .bind(aid)
@@ -116,6 +130,9 @@ async fn remove(
 }
 
 fn numeric_f64(row: &sqlx::postgres::PgRow, col: &str) -> Option<f64> {
+    if let Ok(value) = row.try_get::<Option<f64>, _>(col) {
+        return value;
+    }
     row.try_get::<Option<rust_decimal::Decimal>, _>(col)
         .ok()
         .flatten()
@@ -126,6 +143,8 @@ fn address_json(row: &sqlx::postgres::PgRow) -> Value {
     json!({
         "id": row.get::<Uuid, _>("id").to_string(),
         "userId": row.get::<Uuid, _>("userId").to_string(),
+        "locationId": row.get::<Option<String>, _>("locationId"),
+        "cityId": row.get::<Option<Uuid>, _>("cityId"),
         "line": row.get::<String, _>("line"),
         "label": row.get::<Option<String>, _>("label"),
         "lat": numeric_f64(row, "lat"),

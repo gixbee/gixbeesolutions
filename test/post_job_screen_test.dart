@@ -49,6 +49,20 @@ class _FakeMatchingRepo extends MatchingRepository {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> searchHiringLocations(String query,
+          {int offset = 0}) async =>
+      [
+        {
+          'id': 'place-1',
+          'name': 'Kochi',
+          'stateName': 'Kerala',
+          'kind': 'PLACE',
+          'lat': 9.93,
+          'lng': 76.26
+        }
+      ];
+
+  @override
   Future<Map<String, dynamic>> hiringPosition(String id) async {
     if (failSkills) throw 'boom';
     return {
@@ -162,6 +176,12 @@ Future<void> _fillForm(WidgetTester tester) async {
   await tester.ensureVisible(descField);
   await tester.pumpAndSettle();
   await tester.enterText(descField, 'Fabrication work');
+  final town = find.widgetWithText(TextField, 'Search city or town');
+  await tester.ensureVisible(town);
+  await tester.enterText(town, 'Koch');
+  await tester.pump(const Duration(milliseconds: 350));
+  await tester.pump();
+  await _tap(tester, find.text('Kochi'));
   await tester.pumpAndSettle();
 }
 
@@ -221,7 +241,8 @@ void main() {
       // When catalogue skill fetch fails, no catalogue chips are shown and the
       // user is guided to add custom skills.
       expect(
-        find.text('No catalogue skills for this role — add custom skills below.'),
+        find.text(
+            'No catalogue skills for this role — add custom skills below.'),
         findsOneWidget,
       );
       expect(find.widgetWithText(FilterChip, 'Plumbing'), findsNothing);
@@ -337,6 +358,9 @@ void main() {
       expect(hiring.posted!.requiredSkills, contains('Plumbing'));
       expect(hiring.posted!.jobType, 'Full Time');
       expect(hiring.posted!.experience, 'Fresher');
+      expect(hiring.posted!.locationId, 'place-1');
+      expect(hiring.posted!.location, 'Kochi, Kerala');
+      expect(hiring.posted!.lat, isNull);
       // Popped back: the launcher button is visible again.
       expect(find.text('open'), findsOneWidget);
       expect(find.text('Post a Job'), findsNothing);

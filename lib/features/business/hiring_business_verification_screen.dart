@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../repositories/business_repository.dart';
-import '../../repositories/cities_repository.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_pressable.dart';
@@ -229,16 +228,10 @@ class _HiringBusinessVerificationScreenState
         var address = draft.address;
         final cityLabel = draft.city;
         final cityName = cityLabel.split(',').first.trim().toLowerCase();
-        if (cityLabel.isNotEmpty &&
+        if (draft.locationId != null && cityLabel.isNotEmpty &&
             !address.toLowerCase().contains(cityName)) {
           address = ensureCityInAddress(address, cityLabel);
         }
-        String? cityId = draft.cityId;
-        try {
-          final cities = await ref.read(citiesProvider.future);
-          cityId = matchExactCity(cities, cityLabel)?.id;
-        } catch (_) {}
-
         saved = await ref.read(businessRepositoryProvider).registerBusiness(
               Business(
                 id: '',
@@ -249,7 +242,9 @@ class _HiringBusinessVerificationScreenState
                 phone: draft.phone,
                 address: address,
                 documentUrl: draft.documentUrl,
-                cityId: cityId,
+                locationId: draft.locationId,
+                pinLat: draft.lat,
+                pinLng: draft.lng,
                 ownerId: '',
                 status: 'PENDING',
                 hiringProfile: draft.toProfileJson(),

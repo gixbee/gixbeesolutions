@@ -178,20 +178,19 @@ async fn load_list_items_uncached(state: &AppState, q: &CatalogQuery) -> AppResu
     let cols = aliased_rental_cols();
     let rows = sqlx::query(&format!(
         r#"SELECT {cols},
-            COALESCE(i."pickupLat", c.lat::float8) AS pin_lat,
-            COALESCE(i."pickupLng", c.lng::float8) AS pin_lng,
+            i."pickupLat"::float8 AS pin_lat,
+            i."pickupLng"::float8 AS pin_lng,
             b."cityId" AS "businessCityId"
            FROM rental_items i
            LEFT JOIN businesses b ON b.id = i."businessId"
-           LEFT JOIN cities c ON c.id = b."cityId"
            WHERE i."isAvailable" = true
            AND (i."businessId" IS NULL OR b.status::text = 'VERIFIED')
            AND (
              ($1::uuid IS NOT NULL AND b."cityId" = $1)
              OR (
                $2::float8 IS NOT NULL
-               AND COALESCE(i."pickupLat", c.lat::float8) BETWEEN $3 AND $4
-               AND COALESCE(i."pickupLng", c.lng::float8) BETWEEN $5 AND $6
+               AND i."pickupLat"::float8 BETWEEN $3 AND $4
+               AND i."pickupLng"::float8 BETWEEN $5 AND $6
              )
            )
            ORDER BY i."createdAt" DESC
@@ -312,16 +311,15 @@ async fn list_stores(
     };
     let rows = sqlx::query(
         r#"SELECT b.id, b.name, b.location, b."cityId", b.phone, b.status::text AS status,
-            COALESCE(c.lat::float8, p.lat) AS pin_lat,
-            COALESCE(c.lng::float8, p.lng) AS pin_lng,
+            p.lat::float8 AS pin_lat,
+            p.lng::float8 AS pin_lng,
             (SELECT COUNT(*)::int FROM rental_items i
               WHERE i."businessId" = b.id AND i."isAvailable" = true) AS "itemCount"
            FROM businesses b
-           LEFT JOIN cities c ON c.id = b."cityId"
            LEFT JOIN LATERAL (
              SELECT i."pickupLat" AS lat, i."pickupLng" AS lng
              FROM rental_items i
-             WHERE i."businessId" = b.id
+             WHERE i."businessId" = b.id AND i."isAvailable"
                AND i."pickupLat" IS NOT NULL
                AND i."pickupLng" IS NOT NULL
              ORDER BY i."createdAt" DESC
@@ -332,8 +330,8 @@ async fn list_stores(
              ($1::uuid IS NOT NULL AND b."cityId" = $1)
              OR (
                $2::float8 IS NOT NULL
-               AND COALESCE(c.lat::float8, p.lat) BETWEEN $3 AND $4
-               AND COALESCE(c.lng::float8, p.lng) BETWEEN $5 AND $6
+               AND p.lat::float8 BETWEEN $3 AND $4
+               AND p.lng::float8 BETWEEN $5 AND $6
              )
            )
            ORDER BY b."createdAt" DESC
@@ -511,7 +509,7 @@ async fn create_item(
         return Err(AppError::BadRequest("Provide the pickup address".into()));
     }
     let pin = listing::parse_pin(input.pickup_lat, input.pickup_lng)?;
-    let (pickup_lat, pickup_lng) = resolve_pickup_pin(&mut tx, input.business_id, pin).await?;
+    let (pickup_lat, pickup_lng) = required_pickup_pin(pin)?;
     sqlx::query(
         r#"INSERT INTO rental_items (id, "ownerId", name, description, "imageUrl", "imageUrls", "hourlyRate", "dailyRate", "minHoursToRent", "isAvailable",
           "businessId",quantity,"pickupAddress","deliveryAvailable","deliveryFee","depositPerUnit","pickupLat","pickupLng","advanceAmount",
@@ -538,7 +536,6 @@ async fn create_item(
     .bind(json!(input.specifications))
     .execute(&mut *tx)
     .await?;
-    fill_business_city_from_pin(&mut tx, input.business_id, pickup_lat, pickup_lng).await?;
     crate::cache::versions::bump_in_tx(&mut tx, crate::cache::versions::Domain::PublicListings)
         .await?;
     tx.commit().await?;
@@ -584,17 +581,10 @@ async fn update_item(
     }
     let input = listing::Listing::parse(&merged)?;
     let pin = listing::parse_pin(input.pickup_lat, input.pickup_lng)?;
-    let (pickup_lat, pickup_lng) = if let Some(pin) = pin {
-        pin
-    } else {
-        match (
-            row.try_get::<Option<f64>, _>("pickupLat").ok().flatten(),
-            row.try_get::<Option<f64>, _>("pickupLng").ok().flatten(),
-        ) {
-            (Some(a), Some(b)) => (a, b),
-            _ => resolve_pickup_pin(&mut tx, input.business_id, None).await?,
-        }
-    };
+    let (pickup_lat, pickup_lng) = required_pickup_pin(pin)?;
+    if input.pickup_address.trim().is_empty() {
+        return Err(AppError::BadRequest("Provide the pickup address".into()));
+    }
     if input.business_id != row.get::<Option<Uuid>, _>("businessId") {
         if row.get::<Option<Uuid>, _>("businessId").is_some() || input.business_id.is_none() {
             return Err(AppError::BadRequest(
@@ -640,7 +630,6 @@ async fn update_item(
     .bind(json!(input.specifications))
     .execute(&mut *tx)
     .await?;
-    fill_business_city_from_pin(&mut tx, input.business_id, pickup_lat, pickup_lng).await?;
     crate::cache::versions::bump_in_tx(&mut tx, crate::cache::versions::Domain::PublicListings)
         .await?;
     tx.commit().await?;
@@ -1286,72 +1275,9 @@ pub(super) fn reservation_json_view(
     value
 }
 
-/// When a rental store was saved without a city (stale UUID dropped, or omitted),
-/// pin it to the nearest live city so city-or-25km catalog matching can find it.
-async fn fill_business_city_from_pin(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    business_id: Option<Uuid>,
-    lat: f64,
-    lng: f64,
-) -> AppResult<()> {
-    let Some(bid) = business_id else {
-        return Ok(());
-    };
-    let rows = sqlx::query(
-        r#"SELECT id, lat::float8 AS lat, lng::float8 AS lng FROM cities WHERE "isActive" = true"#,
-    )
-    .fetch_all(&mut **tx)
-    .await?;
-    let mut best: Option<(Uuid, f64)> = None;
-    for row in &rows {
-        let id = row.get::<Uuid, _>("id");
-        let clat = row.get::<f64, _>("lat");
-        let clng = row.get::<f64, _>("lng");
-        if !clat.is_finite() || !clng.is_finite() {
-            continue;
-        }
-        let d = listing::haversine_km(lat, lng, clat, clng);
-        if d <= listing::MAX_RENTAL_RADIUS_KM && best.map(|(_, bd)| d < bd).unwrap_or(true) {
-            best = Some((id, d));
-        }
-    }
-    let Some((city, _)) = best else {
-        return Ok(());
-    };
-    sqlx::query(r#"UPDATE businesses SET "cityId" = $1 WHERE id = $2 AND "cityId" IS NULL"#)
-        .bind(city)
-        .bind(bid)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
-
-async fn resolve_pickup_pin(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    business_id: Option<Uuid>,
-    pin: Option<(f64, f64)>,
-) -> AppResult<(f64, f64)> {
-    if let Some(pin) = pin {
-        return Ok(pin);
-    }
-    if let Some(bid) = business_id {
-        if let Some(row) = sqlx::query(
-            r#"SELECT c.lat::float8 AS lat, c.lng::float8 AS lng FROM businesses b JOIN cities c ON c.id = b."cityId" WHERE b.id = $1"#,
-        )
-        .bind(bid)
-        .fetch_optional(&mut **tx)
-        .await?
-        {
-            if let (Ok(lat), Ok(lng)) = (row.try_get::<f64, _>("lat"), row.try_get::<f64, _>("lng")) {
-                if lat.is_finite() && lng.is_finite() {
-                    return Ok((lat, lng));
-                }
-            }
-        }
-    }
-    Err(AppError::BadRequest(
-        "Set your business city so nearby customers can find this item".into(),
-    ))
+/// A service city is never a pickup pin.
+fn required_pickup_pin(pin: Option<(f64,f64)>) -> AppResult<(f64,f64)> {
+    pin.filter(|p| *p != (0.0,0.0)).ok_or_else(||AppError::BadRequest("Pin the exact pickup location".into()))
 }
 
 async fn validate_business(

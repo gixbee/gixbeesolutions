@@ -63,14 +63,8 @@ class _GxCityFieldState extends State<GxCityField> {
   }
 
   void _commitTypedCity() {
-    final q = widget.controller.text.trim().toLowerCase();
-    if (q.isEmpty) return;
-    CityEntry? picked = matchTypedCity(widget.cities, widget.controller.text);
-    if (picked == null) {
-      final opts = _optionsFor(widget.controller.text).toList();
-      if (opts.length == 1) picked = opts.first;
-    }
-    if (picked != null) widget.onSelected?.call(picked);
+    final city = matchExactCity(widget.cities, widget.controller.text);
+    if (city != null) widget.onSelected?.call(city);
   }
 
   Iterable<CityEntry> _optionsFor(String text) {
@@ -119,9 +113,9 @@ class _GxCityFieldState extends State<GxCityField> {
           textInputAction: TextInputAction.next,
           scrollPadding: widget.scrollPadding ?? const EdgeInsets.all(20),
           decoration: dec,
+          onChanged: (_) => widget.onSelected?.call(null),
           onSubmitted: (_) {
             _commitTypedCity();
-            onFieldSubmitted();
           },
         );
       },
@@ -225,7 +219,7 @@ class _GxCitySelectFieldState extends ConsumerState<GxCitySelectField> {
           );
         }
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _fill(items);
+          if (mounted && widget.cityId != null && _controller.text.isEmpty) _fill(items);
         });
         return GxCityField(
           cities: items,

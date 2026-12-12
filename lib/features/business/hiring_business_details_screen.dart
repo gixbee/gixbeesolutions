@@ -1,3 +1,4 @@
+import '../profile/addresses/address_place_picker.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,10 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/config/app_config.dart';
 import '../../repositories/auth_repository.dart';
 import '../../repositories/business_repository.dart';
-import '../../repositories/cities_repository.dart';
-import '../../repositories/worker_repository.dart';
 import '../../shared/widgets/gx_button.dart';
-import '../../shared/widgets/gx_city_field.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_text_field.dart';
 import '../../shared/widgets/gx_sheet.dart';
@@ -37,18 +35,13 @@ class _HiringBusinessDetailsScreenState
   final _phoneCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
-  final _cityCtrl = TextEditingController();
   late final _employerTypeCtrl =
       TextEditingController(text: widget.employerKind.label);
-  final _cityFocus = FocusNode();
 
   final Set<String> _industries = {};
   String? _companySize;
-  bool _citySeeded = false;
-  double? _pinLat;
-  double? _pinLng;
-  String? _pinLabel;
-  String? _pinSub;
+  PinnedLocation? _pin;
+  AddressPlace? _place;
   String? _logoUrl;
   bool _uploadingLogo = false;
   bool _phoneVerified = false;
@@ -82,10 +75,8 @@ class _HiringBusinessDetailsScreenState
     _phoneCtrl.dispose();
     _emailCtrl.dispose();
     _addressCtrl.dispose();
-    _cityCtrl.dispose();
-    _employerTypeCtrl.dispose();
-    _cityFocus.dispose();
-    super.dispose();
+      _employerTypeCtrl.dispose();
+      super.dispose();
   }
 
   Future<void> _pickLogo() async {
@@ -190,10 +181,13 @@ class _HiringBusinessDetailsScreenState
   }
 
   void _continue() {
+    if (_place == null) {
+      showGxSnack(context, 'Choose a town or confirm the map locality');
+      return;
+    }
     final phoneDigits = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
     if (_nameCtrl.text.trim().isEmpty ||
-        _addressCtrl.text.trim().isEmpty ||
-        _cityCtrl.text.trim().isEmpty) {
+        _addressCtrl.text.trim().isEmpty) {
       showGxSnack(context, 'Please fill all required fields');
       return;
     }
@@ -209,7 +203,7 @@ class _HiringBusinessDetailsScreenState
       showGxSnack(context, 'Verify your business phone number');
       return;
     }
-    if (_pinLat == null || _pinLng == null) {
+    if (_pin == null) {
       showGxSnack(context, 'Pin the exact business location on the map');
       return;
     }
@@ -230,15 +224,12 @@ class _HiringBusinessDetailsScreenState
       phoneVerified: _phoneVerified,
       email: email,
       address: _addressCtrl.text.trim(),
-      city: _cityCtrl.text.trim(),
-      cityId: matchExactCity(
-        ref.read(citiesProvider).value ?? const <CityEntry>[],
-        _cityCtrl.text,
-      )?.id,
-      lat: _pinLat,
-      lng: _pinLng,
-      pinLabel: _pinLabel,
-      pinSub: _pinSub,
+      city: _place!.label,
+      locationId: _place!.id,
+      lat: _pin!.lat,
+      lng: _pin!.lng,
+      pinLabel: _pin!.locality,
+      pinSub: _pin!.address,
     );
 
     Navigator.push(
@@ -247,52 +238,6 @@ class _HiringBusinessDetailsScreenState
         builder: (_) => HiringBusinessVerificationScreen(draft: draft),
       ),
     );
-  }
-
-  Future<void> _pickOnMap() async {
-    final loc = ref.read(selectedLocationProvider);
-    final current = ref.read(currentCityProvider);
-    final selected = matchExactCity(
-      ref.read(citiesProvider).value ?? const <CityEntry>[],
-      _cityCtrl.text,
-    );
-    final result = await Navigator.push<PinnedLocation>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => LocationPinScreen(
-          initialLat:
-              _pinLat ?? loc?.lat ?? selected?.lat ?? current?.lat ?? 8.5241,
-          initialLng:
-              _pinLng ?? loc?.lng ?? selected?.lng ?? current?.lng ?? 76.9366,
-          initialAddress: _addressCtrl.text.trim().isEmpty
-              ? null
-              : _addressCtrl.text.trim(),
-        ),
-      ),
-    );
-    if (result == null || !mounted) return;
-    final live = ref.read(citiesProvider).value ?? const <CityEntry>[];
-    final matched = matchPinnedCity(
-      live,
-      localityLabel: result.cityLabel,
-      address: result.address,
-      region: result.region,
-    );
-    final parts = result.address
-        .split(',')
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    setState(() {
-      _pinLat = result.lat;
-      _pinLng = result.lng;
-      _cityCtrl.text = matched?.displayName ?? result.cityLabel;
-      _pinLabel = parts.isNotEmpty ? parts.first : (result.locality ?? 'Pinned location');
-      _pinSub = parts.length > 1
-          ? parts.skip(1).join(', ')
-          : _cityCtrl.text;
-      _addressCtrl.text = result.address.trim();
-    });
   }
 
   @override
@@ -562,56 +507,15 @@ class _HiringBusinessDetailsScreenState
                             maxLines: 2,
                           ),
                           const SizedBox(height: 14),
-                          _cityField(context),
-                          if (_pinLat != null) ...[
-                            const SizedBox(height: 12),
-                            Container(
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(14),
-                                color: businessAccent(context)
-                                    .withValues(alpha: 0.06),
-                                border: Border.all(
-                                    color: businessAccent(context)
-                                        .withValues(alpha: 0.22)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '📍 ${_pinLabel ?? 'Pinned location'}',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 14,
-                                      color: context.gx.ink,
-                                    ),
-                                  ),
-                                  if ((_pinSub ?? '').isNotEmpty) ...[
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      _pinSub!,
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        color: cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 10),
-                                  GxPressable(
-                                    onTap: _pickOnMap,
-                                    child: Text(
-                                      'Change location',
-                                      style: TextStyle(
-                                        color: businessAccent(context),
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                          AddressPlacePicker(
+                            pin: _pin,
+                            onChanged: (value) => setState(() => _place = value),
+                            onPin: (pin) => setState(() {
+                              _pin = pin;
+                              _place = null;
+                              _addressCtrl.text = pin.address;
+                            }),
+                          ),
                         ],
                       ),
                     ),
@@ -730,53 +634,6 @@ class _HiringBusinessDetailsScreenState
           color: cs.onSurfaceVariant,
         ),
       ),
-    );
-  }
-
-  Widget _cityField(BuildContext context) {
-    final citiesAsync = ref.watch(citiesProvider);
-    final cities = citiesAsync.value ?? const <CityEntry>[];
-    if (!_citySeeded && cities.isNotEmpty) {
-      _citySeeded = true;
-      final loc = ref.read(selectedLocationProvider);
-      final city = resolveLiveCity(
-        cities,
-        ref.read(currentCityProvider),
-        lat: loc?.lat,
-        lng: loc?.lng,
-      );
-      if (city != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _pinLat == null && _cityCtrl.text.trim().isEmpty) {
-            _cityCtrl.text = city.displayName;
-          }
-        });
-      }
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        GxCityField(
-          cities: cities,
-          controller: _cityCtrl,
-          focusNode: _cityFocus,
-          label: 'City *',
-          hint: 'Search any city — Trivandrum or Thiruvananthapuram',
-        ),
-        const SizedBox(height: 10),
-        OutlinedButton.icon(
-          onPressed: _pickOnMap,
-          icon: Icon(
-            _pinLat == null
-                ? Icons.add_location_alt_outlined
-                : Icons.edit_location_alt_outlined,
-            size: 18,
-          ),
-          label: Text(
-            _pinLat == null ? 'Pin business location' : 'Adjust pin on map',
-          ),
-        ),
-      ],
     );
   }
 

@@ -421,13 +421,13 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
                  $13 = '' OR POSITION($13 IN LOWER(place.item->>'label')) > 0
              ))
              OR req.id = cand.id
-             OR (req."districtId" IS NOT NULL AND req."districtId" = cand."districtId")
+             OR (p."seekerDetails"->>'travelRadiusKm' IS NULL AND req."districtId" IS NOT NULL AND req."districtId" = cand."districtId")
              OR (req.lat IS NOT NULL AND req.lng IS NOT NULL
                  AND cand.lat IS NOT NULL AND cand.lng IS NOT NULL
                  AND ST_DWithin(
                    ST_SetSRID(ST_MakePoint(req.lng, req.lat), 4326)::geography,
                    ST_SetSRID(ST_MakePoint(cand.lng, cand.lat), 4326)::geography,
-                   COALESCE(t."travelRadiusKm", 25) * 1000
+                   COALESCE((p."seekerDetails"->>'travelRadiusKm')::integer, t."travelRadiusKm", 25) * 1000
                  ))
         ) ranked ON true
         WHERE p."isActive" = true

@@ -8,13 +8,12 @@ String composeAddressLine({
   String city = '',
   String pincode = '',
 }) {
-  return [
-    house.trim(),
-    landmark.trim(),
-    area.trim(),
-    city.trim(),
-    pincode.trim(),
-  ].where((part) => part.isNotEmpty).join(', ');
+  final seen = <String>{};
+  return [house, landmark, area, city, pincode]
+      .expand((part) => part.split(','))
+      .map((part) => part.trim())
+      .where((part) => part.isNotEmpty && seen.add(part.toLowerCase()))
+      .join(', ');
 }
 
 /// Append [city] onto [address] when it is not already present.

@@ -1,5 +1,6 @@
 mod activity;
 mod addresses;
+mod geography;
 mod admin_staff;
 mod auth;
 mod billing;

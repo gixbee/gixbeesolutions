@@ -15,7 +15,7 @@ use crate::state::AppState;
 
 mod operators;
 mod hiring_admin;
-mod place_city;
+
 mod service_schedule;
 mod shop_claims;
 pub(crate) use service_schedule::require_schedule_access;
@@ -178,23 +178,13 @@ async fn create(
     {
         return Err(AppError::BadRequest("Unsupported service type".into()));
     }
-    let mut city_id = resolve_city_id(
-        &state.db,
-        body.get("cityId")
-            .and_then(Value::as_str)
-            .map(Uuid::parse_str)
-            .transpose()?,
-    )
-    .await?;
+    let (lat, lng) = crate::geography::pin(&body)?;
+    let place = crate::geography::place_id(&body)?;
     let event_services = event_services(body.get("eventServices"))?;
     let phone = phone(body.get("phone"))?;
     let hiring_profile = hiring_profile(body.get("hiringProfile"), biz_type)?;
     let mut tx = state.db.begin().await?;
-    if city_id.is_none() {
-        if let Some(place) = body.get("locationId").and_then(Value::as_str) {
-            city_id = Some(place_city::city_for_place(&mut tx, place, &user.user_id).await?);
-        }
-    }
+    let city_id = crate::geography::coverage(&mut tx, place, body.get("cityId")).await?;
     let document_url = body
         .get("documentUrl")
         .and_then(Value::as_str)
@@ -219,9 +209,9 @@ async fn create(
     }
     sqlx::query(
         r#"INSERT INTO businesses (id, "ownerId", name, type, location, status,
-           "serviceType", "cityId", description, "documentUrl",phone,"eventServices","hiringProfile")
+           "serviceType", "cityId", description, "documentUrl",phone,"eventServices","hiringProfile","locationId","pinLat","pinLng")
            VALUES ($1, $2, $3, $4::businesses_type_enum, $5, 'PENDING',
-           $6::businesses_servicetype_enum, $7, $8, $9,$10,$11,$12)"#,
+           $6::businesses_servicetype_enum, $7, $8, $9,$10,$11,$12,$13,$14,$15)"#,
     )
     .bind(id)
     .bind(uid)
@@ -239,30 +229,11 @@ async fn create(
     .bind(phone)
     .bind(json!(if biz_type=="SERVICE" {event_services} else {vec![]}))
     .bind(hiring_profile)
+    .bind(place).bind(lat).bind(lng)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     get_one(State(state), user, Path(id.to_string())).await
-}
-
-/// Accept a live city, or drop a stale cached UUID so POST /businesses does
-/// not 400 on `businesses_cityId_fkey` after cities are re-seeded.
-async fn resolve_city_id(db: &sqlx::PgPool, city_id: Option<Uuid>) -> AppResult<Option<Uuid>> {
-    let Some(id) = city_id else {
-        return Ok(None);
-    };
-    let active: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM cities WHERE id = $1 AND "isActive" = true)"#,
-    )
-    .bind(id)
-    .fetch_one(db)
-    .await?;
-    if active {
-        Ok(Some(id))
-    } else {
-        tracing::warn!(%id, "dropping unknown or inactive cityId on POST /businesses");
-        Ok(None)
-    }
 }
 
 async fn get_one(
@@ -285,6 +256,8 @@ async fn get_one(
         if row.get::<String, _>("status") != "VERIFIED" {
             return Err(AppError::NotFound("Business not found".into()));
         }
+        result.as_object_mut().unwrap().remove("pinLat");
+        result.as_object_mut().unwrap().remove("pinLng");
         result.as_object_mut().unwrap().remove("documentUrl");
         result.as_object_mut().unwrap().remove("operatorIds");
         result.as_object_mut().unwrap().remove("hiringProfile");
@@ -359,31 +332,18 @@ async fn update(
         sqlx::query(r#"UPDATE businesses SET "eventServices"=$1,"serviceType"=$3::businesses_servicetype_enum WHERE id=$2 AND type='SERVICE'"#)
             .bind(json!(services)).bind(bid).bind(primary.map(String::as_str)).execute(&mut *tx).await?;
     }
-    if let Some(city) = body.get("cityId").and_then(Value::as_str) {
-        let city = Uuid::parse_str(city)?;
-        let active: bool = sqlx::query_scalar(
-            r#"SELECT EXISTS(SELECT 1 FROM cities WHERE id=$1 AND "isActive"=true)"#,
-        )
-        .bind(city)
-        .fetch_one(&mut *tx)
-        .await?;
-        if !active {
-            return Err(AppError::BadRequest(
-                "Select an active serviceable city".into(),
-            ));
-        }
-        sqlx::query(r#"UPDATE businesses SET "cityId"=$1 WHERE id=$2"#)
-            .bind(city)
-            .bind(bid)
-            .execute(&mut *tx)
-            .await?;
-    } else if let Some(place) = body.get("locationId").and_then(Value::as_str) {
-        let city = place_city::city_for_place(&mut tx, place, &user.user_id).await?;
-        sqlx::query(r#"UPDATE businesses SET "cityId"=$1 WHERE id=$2"#)
-            .bind(city)
-            .bind(bid)
-            .execute(&mut *tx)
-            .await?;
+    let changed_place = body.get("locationId").is_some();
+    let changed_pin = body.get("pinLat").is_some() || body.get("pinLng").is_some();
+    if changed_place || body.get("cityId").is_some() || changed_pin {
+        let place = crate::geography::place_id(&body)?;
+        let (lat, lng) = crate::geography::pin(&body)?;
+        let city = crate::geography::coverage(&mut tx, place, body.get("cityId")).await?;
+        sqlx::query(r#"UPDATE businesses SET "cityId"=$1,
+          "locationId"=CASE WHEN $2 THEN $3 ELSE "locationId" END,
+          "pinLat"=CASE WHEN $2 THEN $4 ELSE "pinLat" END,
+          "pinLng"=CASE WHEN $2 THEN $5 ELSE "pinLng" END WHERE id=$6"#)
+            .bind(city).bind(changed_place || changed_pin).bind(place).bind(lat).bind(lng).bind(bid)
+            .execute(&mut *tx).await?;
     }
     let mut resubmit = false;
     if body.get("documentUrl").is_some() {
@@ -758,6 +718,9 @@ fn business_json(row: &sqlx::postgres::PgRow) -> Value {
         "type": row.get::<String, _>("type"),
         "serviceType": row.get::<Option<String>, _>("serviceType"),
         "location": row.get::<String, _>("location"),
+        "locationId": row.get::<Option<String>, _>("locationId"),
+        "pinLat": row.get::<Option<f64>, _>("pinLat"),
+        "pinLng": row.get::<Option<f64>, _>("pinLng"),
         "cityId": row.try_get::<Option<Uuid>, _>("cityId").ok().flatten().map(|u| u.to_string()),
         "description": row.get::<Option<String>, _>("description"),
         "phone": row.get::<Option<String>,_>("phone"),

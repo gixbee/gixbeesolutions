@@ -157,6 +157,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   }
 
   String get _currentAddress {
+    if (_confirmedHome != null) return _confirmedHome!.address;
     final loc = ref.read(selectedLocationProvider);
     final addr = ref.read(currentAddressProvider);
     return loc?.address ?? (addr != 'Select Location' ? addr : '');
@@ -222,19 +223,37 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     }
   }
 
-  /// Coordinates for the request.
-  /// - "Current location" → the home-picked coords.
-  /// - A typed / different location → the pin the user CONFIRMED on the map
-  ///   ([_pinnedCoords]). We never silently forward-geocode-with-city-centre-
-  ///   fallback here any more: that path put dispatch, routing and GPS strikes
-  ///   on the wrong spot (and always fired on web). If somehow no pin was
-  ///   captured, we return null and the caller asks the user to drop one.
+  // Home may represent a browsing city. Freeze the confirmed service pin for
+  // the entire booking, even if the app refreshes its GPS while this is open.
+  PinnedLocation? _confirmedHome;
+
   Future<({double lat, double lng})?> _resolveCoords() async {
+    if (!_useCurrentLocation) return _pinnedCoords;
+    final pin = _confirmedHome;
+    return pin == null ? null : (lat: pin.lat, lng: pin.lng);
+  }
+
+  Future<bool> _confirmHomePin() async {
     final loc = ref.read(selectedLocationProvider);
-    if (_useCurrentLocation) {
-      return loc == null ? null : (lat: loc.lat, lng: loc.lng);
+    if (loc == null) return false;
+    final result = await Navigator.push<PinnedLocation>(context, MaterialPageRoute(
+      builder: (_) => LocationPinScreen(
+        initialLat: loc.lat, initialLng: loc.lng,
+      ),
+    ));
+    if (!mounted || result == null) return false;
+    if (result.address.trim().isEmpty) {
+      setState(() {
+        _useCurrentLocation = false;
+        _selectedAddressId = null;
+        _addressCtrl.clear();
+        _pinnedCoords = (lat:result.lat,lng:result.lng);
+      });
+      showGxSnack(context, 'Enter the street and building for your pin');
+      return false;
     }
-    return _pinnedCoords;
+    setState(() => _confirmedHome = result);
+    return true;
   }
 
   /// Best-effort STARTING camera target for the pin map (never the booking
@@ -258,8 +277,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     if (loc != null) return (lat: loc.lat, lng: loc.lng);
     final city = ref.read(currentCityProvider);
     if (city != null) return (lat: city.lat, lng: city.lng);
-    // Absolute last resort — Kerala centre-ish; the user will move the pin.
-    return (lat: 8.5241, lng: 76.9366);
+    return (lat: LocationPinScreen.overviewLat, lng: LocationPinScreen.overviewLng);
   }
 
   /// Push the pin-drop map for a typed / different location and store the
@@ -621,11 +639,11 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
           context: context,
           selected: _useCurrentLocation,
           icon: Icons.my_location_rounded,
-          title: 'Use my current location',
+          title: 'Confirm selected location on map',
           sub: _currentAddress.isEmpty
               ? 'Pick on the home screen'
               : _currentAddress,
-          onTap: () => setState(() => _useCurrentLocation = true),
+          onTap: () => setState(() { _confirmedHome = null; _useCurrentLocation = true; }),
         ),
         _optionCard(
           context: context,
@@ -1237,7 +1255,9 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   /// must have a confirmed map pin first — if it doesn't, we open the pin
   /// drop instead of advancing, and only move on once the user confirms.
   Future<void> _advance() async {
-    if (_step == 0 && !_useCurrentLocation) {
+    if (_step == 0 && _useCurrentLocation) {
+      if (!await _confirmHomePin()) return;
+    } else if (_step == 0) {
       if (_pinnedCoords == null) {
         final confirmed = await _confirmPinForTypedAddress();
         if (!confirmed) return; // user backed out of the map — stay put
