@@ -42,6 +42,7 @@ class _FakeMatchingRepo extends MatchingRepository {
     String query = '',
     String? sectorId,
     int limit = 30,
+    int offset = 0,
   }) async {
     return [
       {'id': 'pos-1', 'label': 'Welder', 'subtitle': 'Fabrication & welding'},

@@ -2,6 +2,14 @@ use super::*;
 use crate::businesses::{require_catering_verification, OFFERS_CATERING};
 use sqlx::PgConnection;
 
+// Package choices are shared across caterers. They are never independently
+// priced items in a vendor's catalogue. Keep published dish IDs stable.
+static PACKAGE_DISHES: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("catering_menu.json")).expect("valid catering menu")
+});
+const MAX_CATALOGUE_BYTES: usize = 300_000;
+const MAX_TEXT: usize = 3000;
+
 pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/catalogues", get(discover)).route(
         "/catalogues/{business_id}/{service}",
@@ -85,7 +93,7 @@ async fn get_catalogue(
     Path((business, service)): Path<(Uuid, String)>,
 ) -> AppResult<Json<Value>> {
     validate_service(&service)?;
-    let (status, catering, value): (String, bool, Value) = sqlx::query_as(&format!(
+    let (status, catering, mut value): (String, bool, Value) = sqlx::query_as(&format!(
         r#"SELECT b.status::text, {OFFERS_CATERING},
                jsonb_build_object('revision', COALESCE(c.revision,0),
                  'catalogue', COALESCE(c.catalogue, '{{"items":[],"photos":[]}}'::jsonb))
@@ -96,11 +104,14 @@ async fn get_catalogue(
     ))
     .bind(business)
     .bind(Uuid::parse_str(&user.user_id)?)
-    .bind(service)
+    .bind(&service)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
     require_catering_verification(&status, catering)?;
+    if service == "CATERING" {
+        value["packageDishes"] = PACKAGE_DISHES.clone();
+    }
     Ok(Json(value))
 }
 
@@ -114,6 +125,9 @@ async fn save_catalogue(
     validate_catalogue(&input.catalogue, &service)?;
     if service == "CATERING" {
         populate_menus(&mut input.catalogue)?;
+        if input.catalogue.to_string().len() > MAX_CATALOGUE_BYTES {
+            return Err(AppError::BadRequest("Catalogue is too large".into()));
+        }
     }
     let mut tx = state.db.begin().await?;
     let (status, catering): (String, bool) = sqlx::query_as(&format!(
@@ -220,14 +234,13 @@ fn service_area_ids(catalogue: &Value) -> AppResult<Vec<String>> {
 }
 
 fn validate_catalogue(catalogue: &Value, service: &str) -> AppResult<()> {
-    const MAX_TEXT: usize = 3000;
     let invalid = || AppError::BadRequest("Check the catalogue fields and pricing".into());
     let items = catalogue["items"].as_array().ok_or_else(invalid)?;
     let photos = catalogue["photos"].as_array().ok_or_else(invalid)?;
     let mut ids = std::collections::HashSet::new();
     if items.len() > 150
         || photos.len() > 24
-        || catalogue.to_string().len() > 300_000
+        || catalogue.to_string().len() > MAX_CATALOGUE_BYTES
         || catalogue
             .get("serviceCityIds")
             .is_some_and(|areas| areas.as_array().is_none_or(|a| a.len() > 30))
@@ -570,16 +583,22 @@ fn validate_catering_discounts(item: &Value) -> AppResult<()> {
 
 fn populate_menus(catalogue: &mut Value) -> AppResult<()> {
     let items = catalogue["items"].as_array_mut().expect("validated items");
-    let dishes: std::collections::HashMap<String, Value> = items
+    let dishes: std::collections::HashMap<_, _> = items
         .iter()
         .filter(|item| item["kind"] == "ITEM")
-        .filter_map(|item| Some((item["id"].as_str()?.to_owned(), item["name"].clone())))
+        .chain(PACKAGE_DISHES.as_array().expect("dish list"))
+        .filter_map(|item| {
+            let name = item["name"].as_str()?.to_owned();
+            let diet = item["diet"].as_str().unwrap_or_default().to_lowercase();
+            Some((item["id"].as_str()?.to_owned(), (name, diet)))
+        })
         .collect();
     for package in items.iter_mut().filter(|item| item["kind"] == "PACKAGE") {
         let Some(ids) = package.get("dishIds") else {
             continue;
         };
         let mut selected = std::collections::HashSet::new();
+        let vegetarian = package["diet"] == "veg";
         let menu = ids
             .as_array()
             .ok_or_else(|| AppError::BadRequest("Choose dishes from the menu".into()))?
@@ -589,13 +608,25 @@ fn populate_menus(catalogue: &mut Value) -> AppResult<()> {
                     .as_str()
                     .filter(|id| selected.insert(*id))
                     .and_then(|id| dishes.get(id))
-                    .cloned()
+                    .filter(|(_, diet)| {
+                        !vegetarian || !(diet.contains("non") || diet.contains("meat"))
+                    })
+                    .map(|(name, _)| name.as_str())
                     .ok_or_else(|| {
-                        AppError::BadRequest("Choose distinct dishes from the menu".into())
+                        AppError::BadRequest(
+                            "Choose distinct dishes matching the package diet".into(),
+                        )
                     })
             })
             .collect::<AppResult<Vec<_>>>()?;
         package["menuItems"] = json!(menu);
+        // Older clients display a text summary. Long menus use menuItems only.
+        let summary = menu.join(", ");
+        package["includes"] = if summary.len() <= MAX_TEXT {
+            json!(summary)
+        } else {
+            Value::Null
+        };
     }
     Ok(())
 }
@@ -919,6 +950,55 @@ mod catalogue_metadata_tests {
         assert!(validate_catering_discounts(&item).is_ok());
         item["tiers"][0]["price"] = json!(500);
         assert!(validate_catering_discounts(&item).is_err());
+    }
+
+    #[test]
+    fn package_menu_resolves_all_groups_without_creating_priced_items() {
+        let dishes = PACKAGE_DISHES.as_array().unwrap();
+        for number in 1..=9 {
+            let category = format!("g{number:02}");
+            assert!(dishes
+                .iter()
+                .any(|d| d["category"] == category && d["diet"] == "veg"));
+        }
+        let ids: Vec<_> = dishes
+            .iter()
+            .map(|dish| {
+                let id = dish["id"].as_str().unwrap();
+                assert_eq!(id.split("::").next(), dish["category"].as_str());
+                assert!(matches!(dish["diet"].as_str(), Some("veg" | "non_veg")));
+                id
+            })
+            .collect();
+        let mut catalogue = json!({"items": [{"kind": "PACKAGE", "dishIds": ids}]});
+        populate_menus(&mut catalogue).unwrap();
+        assert_eq!(catalogue["items"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            catalogue["items"][0]["menuItems"].as_array().unwrap().len(),
+            dishes.len()
+        );
+        assert!(catalogue["items"][0]["includes"].is_null());
+    }
+
+    #[test]
+    fn package_menu_mixes_custom_and_shared_dishes_and_validates_ids_and_diet() {
+        let lime = "g01::juices::fresh-lime-juice";
+        let chicken = "g05::non-veg-curries::chicken-curry";
+        let mut catalogue = json!({"items": [
+            {"kind":"ITEM","id":"custom","name":"House curry","diet":"veg"},
+            {"kind":"PACKAGE","dishIds":[lime,"custom",chicken],"diet":"mixed"}
+        ]});
+        populate_menus(&mut catalogue).unwrap();
+        assert_eq!(
+            catalogue["items"][1]["menuItems"],
+            json!(["Fresh Lime Juice", "House curry", "Chicken Curry"])
+        );
+        catalogue["items"][1]["diet"] = json!("veg");
+        assert!(populate_menus(&mut catalogue).is_err());
+        for ids in [json!([lime, lime]), json!(["g01::unknown"])] {
+            catalogue["items"][1]["dishIds"] = ids;
+            assert!(populate_menus(&mut catalogue).is_err());
+        }
     }
 
     #[test]

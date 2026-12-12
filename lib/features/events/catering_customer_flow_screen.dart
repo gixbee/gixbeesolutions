@@ -534,17 +534,25 @@ class _CateringCustomerItemDetailScreenState
 
   Map<String, List<String>> get _menu {
     final groups = <String, List<String>>{};
-    final ids = (widget.item['dishIds'] as List? ?? const []).toSet();
-    final included = widget.allItems.where((dish) =>
-        dish['kind'] == 'ITEM' && ids.contains(dish['id']));
-    for (final dish in included) {
-      final group = CateringMenuGroups.classify(dish);
-      groups.putIfAbsent(group, () => []).add(dish['name'].toString());
+    final ids = widget.item['dishIds'] as List? ?? const [];
+    final names = widget.item['menuItems'] as List? ?? const [];
+    final individual = {
+      for (final dish in widget.allItems)
+        if (dish['kind'] == 'ITEM') dish['id']: dish,
+    };
+    // The API snapshots names in dishIds order. Shared choices have keys
+    // like g01::juices::fresh-lime-juice and no separately priced item.
+    for (final (index, id) in ids.indexed) {
+      final dish = individual[id];
+      final name = dish?['name'] ?? (index < names.length ? names[index] : null);
+      if (name == null) continue;
+      final group = CateringMenuGroups.classify(dish ?? {
+        'category': id.toString().split('::').first,
+      });
+      (groups[group] ??= []).add(name.toString());
     }
-    if (groups.isEmpty &&
-        (widget.item['menuItems'] as List? ?? const []).isNotEmpty) {
-      groups['other'] = (widget.item['menuItems'] as List)
-          .map((dish) => dish.toString()).toList();
+    if (groups.isEmpty && names.isNotEmpty) {
+      groups['other'] = names.map((dish) => dish.toString()).toList();
     }
     return groups;
   }
@@ -553,6 +561,7 @@ class _CateringCustomerItemDetailScreenState
   Widget build(BuildContext context) {
     final item = widget.item;
     final price = _price;
+    final menu = _menu;
     return Scaffold(
       appBar: AppBar(title: Text(item['name']?.toString() ?? 'Menu details')),
       body: SafeArea(child: Column(children: [
@@ -629,11 +638,11 @@ class _CateringCustomerItemDetailScreenState
               const Text('What’s included in the plate price',
                 style: TextStyle(color: _forest, fontWeight: FontWeight.w800)),
               const SizedBox(height: 8),
-              if (_menu.isEmpty)
+              if (menu.isEmpty)
                 Text(item['includes']?.toString() ??
                     'Contact the caterer for the full menu.'),
               for (final group in CateringMenuGroups.all)
-                if (_menu[group.id] case final List<String> rows when rows.isNotEmpty)
+                if (menu[group.id] case final List<String> rows when rows.isNotEmpty)
                   Card(child: ExpansionTile(
                     leading: Text(group.emoji),
                     title: Text(group.title),
@@ -643,12 +652,6 @@ class _CateringCustomerItemDetailScreenState
                         ListTile(dense: true, title: Text(name)),
                     ],
                   )),
-              if (_menu['other'] case final List<String> other when other.isNotEmpty)
-                Card(child: ExpansionTile(
-                  title: const Text('Other included dishes'),
-                  children: [for (final name in other)
-                    ListTile(dense: true, title: Text(name))],
-                )),
             ] else
               Text(item['description']?.toString() ??
                   'Select this dish to include it in your enquiry.'),

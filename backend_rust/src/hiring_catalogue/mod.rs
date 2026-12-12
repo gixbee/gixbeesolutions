@@ -268,7 +268,7 @@ async fn load_position_search(
                  WHERE a."isActive" AND a."entityType" = 'position' AND a."entityId" = p.id
                    AND a.alias ILIKE '%' || $2 || '%'
                ))
-           ORDER BY p.label
+           ORDER BY p.label, p.id
            LIMIT $3 OFFSET $4"#,
     )
     .bind(&sector)

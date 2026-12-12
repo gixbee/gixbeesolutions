@@ -93,11 +93,13 @@ class CateringPackageWizardScreen extends StatefulWidget {
   const CateringPackageWizardScreen({
     super.key,
     required this.dishes,
+    this.packageDishes = const [],
     this.package,
     this.onSave,
   });
 
   final List<Map<String, dynamic>> dishes;
+  final List<Map<String, dynamic>> packageDishes;
   final Map<String, dynamic>? package;
   final Future<bool> Function(Map<String, dynamic> entry)? onSave;
 
@@ -165,15 +167,43 @@ class _CateringPackageWizardScreenState
   bool _saving = false;
   String? _saveError;
 
-  List<Map<String, dynamic>> get _dishes => widget.dishes
-      .where((d) =>
-          d['kind'] == 'ITEM' && d['active'] != false && d['id'] is String)
-      .toList();
+  late final List<Map<String, dynamic>> _dishes;
+
+  String get _previewTitle {
+    final name = _name.text.trim();
+    if (name.isEmpty) return '$_level – Your package name';
+    if (name.toLowerCase() == _level.toLowerCase()) return _level;
+    if (RegExp('^$_level\\s*[-–—]\\s+', caseSensitive: false).hasMatch(name)) {
+      return name;
+    }
+    return '$_level – $name';
+  }
+
+  List<Map<String, dynamic>> _packageChoices(Set<String> saved) {
+    String key(Map<String, dynamic> dish) =>
+        "${CateringMenuGroups.classify(dish)}:${dish['name'].toString().trim().toLowerCase()}";
+    final individual = widget.dishes.where((dish) =>
+        dish['kind'] == 'ITEM' &&
+        dish['id'] is String &&
+        dish['active'] != false);
+    // Prefer a vendor's own dish, but keep the original ID when editing a
+    // package that already used the equivalent shared dish.
+    final ownKeys = individual.map(key).toSet();
+    final savedShared = widget.packageDishes
+        .where((d) => saved.contains(d['id']))
+        .map(key)
+        .toSet();
+    return [
+      for (final dish in individual)
+        if (!savedShared.contains(key(dish)) || saved.contains(dish['id'])) dish,
+      for (final dish in widget.packageDishes)
+        if (dish['id'] is String && dish['active'] != false &&
+            (!ownKeys.contains(key(dish)) || saved.contains(dish['id']))) dish,
+    ];
+  }
 
   bool _allowed(Map<String, dynamic> dish) {
-    if (_diet != 'veg') return true;
-    final value = (dish['diet'] ?? '').toString().toLowerCase();
-    return !value.contains('non') && !value.contains('meat');
+    return _diet != 'veg' || _allowedByDiet(dish);
   }
 
   @override
@@ -192,9 +222,14 @@ class _CateringPackageWizardScreenState
     final serve = existing?['serveStyle']?.toString();
     if (const ['table', 'buffet', 'both'].contains(serve)) _serve = serve!;
     _active = existing?['active'] != false;
-    _dishIds.addAll((existing?['dishIds'] as List? ?? const [])
+    final saved = (existing?['dishIds'] as List? ?? const [])
         .whereType<String>()
-        .where((id) => _dishes.any((d) => d['id'] == id)));
+        .toSet();
+    _dishes = _packageChoices(saved);
+    _dishIds.addAll(_dishes
+        .where(_allowed)
+        .map((d) => d['id'] as String)
+        .where(saved.contains));
     final discount = (existing?['discountPct'] as num?)?.toInt() ?? 0;
     _offer = discount > 0;
     _discount.text = discount > 0 ? '$discount' : '';
@@ -282,8 +317,7 @@ class _CateringPackageWizardScreenState
         return true;
       case 2:
         if (_dishIds.isEmpty) {
-          _notice(
-              'Select at least one dish. Add dishes to the catalogue first if needed.');
+          _notice('Select at least one dish from the menu.');
           return false;
         }
         return true;
@@ -329,7 +363,6 @@ class _CateringPackageWizardScreenState
       'packageLevel': _level,
       'diet': _diet,
       'serveStyle': _serve,
-      'includes': selected.map((d) => d['name'].toString()).join(', '),
       'dishIds': selected.map((d) => d['id'].toString()).toList(),
       'baseTiers': base,
       'discountPct': pct,
@@ -338,7 +371,10 @@ class _CateringPackageWizardScreenState
       'active': _active,
       'paymentStages': widget.package?['paymentStages'] ?? '',
       'policy': widget.package?['policy'] ?? '',
-    };
+    }
+      // The server rebuilds both fields from the current dishIds.
+      ..remove('menuItems')
+      ..remove('includes');
     if (widget.onSave == null) {
       Navigator.of(context).pop(result);
       return;
@@ -605,8 +641,7 @@ class _CateringPackageWizardScreenState
                 selected: _diet == 'veg',
                 onSelected: (_) => setState(() {
                       _diet = 'veg';
-                      _dishIds.removeWhere((id) =>
-                          !_allowed(_dishes.firstWhere((d) => d['id'] == id)));
+                      _dishIds.retainAll(_dishes.where(_allowed).map((d) => d['id']));
                     })),
             ChoiceChip(
                 label: const Text('🟢🟠 Veg + Non-vegetarian'),
@@ -655,19 +690,7 @@ class _CateringPackageWizardScreenState
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
             child: Text(
-              'Customer preview: $_level – ${_name.text.trim().isEmpty ? 'Your package name' : _name.text.trim()}',
-              style: const TextStyle(color: _navy, fontWeight: FontWeight.w800),
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            child: Text(
-              'Customer preview: $_level – ${_name.text.trim().isEmpty ? 'Your package name' : _name.text.trim()}',
+              'Customer preview: $_previewTitle',
               style: const TextStyle(color: _navy, fontWeight: FontWeight.w800),
             ),
           ),
@@ -688,6 +711,18 @@ class _CateringPackageWizardScreenState
     final veg = selected.where((d) => _allowedByDiet(d)).length;
     final nonVeg = selected.length - veg;
     final term = _search.text.trim().toLowerCase();
+    final groups = <String, List<Map<String, dynamic>>>{};
+    final matchingGroups = CateringMenuGroups.all
+        .where((g) => g.title.toLowerCase().contains(term))
+        .map((g) => g.id)
+        .toSet();
+    for (final dish in visible) {
+      final id = CateringMenuGroups.classify(dish);
+      if (matchingGroups.contains(id) ||
+          dish['name'].toString().toLowerCase().contains(term)) {
+        (groups[id] ??= []).add(dish);
+      }
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Container(
         padding: const EdgeInsets.all(14),
@@ -766,27 +801,13 @@ class _CateringPackageWizardScreenState
       ),
       const SizedBox(height: 10),
       for (final group in CateringMenuGroups.all)
-        if (visible.any((dish) =>
-                CateringMenuGroups.classify(dish) == group.id) &&
-            (term.isEmpty ||
-             group.title.toLowerCase().contains(term) ||
-             visible.any((dish) =>
-                CateringMenuGroups.classify(dish) == group.id &&
-                dish['name'].toString().toLowerCase().contains(term))))
-          _groupCard(
-              group,
-              visible
-                  .where((d) =>
-                      CateringMenuGroups.classify(d) == group.id &&
-                      (term.isEmpty ||
-                          group.title.toLowerCase().contains(term) ||
-                          d['name'].toString().toLowerCase().contains(term)))
-                  .toList()),
-      if (visible.isEmpty)
-        const Padding(
-          padding: EdgeInsets.all(12),
-          child: Text(
-              'No individual dishes available. Add dishes in Menu & packages, save the catalogue, then create a package.'),
+        if (groups[group.id] case final dishes?) _groupCard(group, dishes),
+      if (groups.isEmpty)
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Text(term.isEmpty
+              ? 'No dishes available for this food preference.'
+              : 'No matching dishes.'),
         ),
     ]);
   }
@@ -818,9 +839,7 @@ class _CateringPackageWizardScreenState
 
   Widget _groupCard(
       CateringMenuGroup group, List<Map<String, dynamic>> dishes) {
-    final selected = _dishes.where((dish) =>
-      CateringMenuGroups.classify(dish) == group.id &&
-      _dishIds.contains(dish['id'])).length;
+    final selected = dishes.where((dish) => _dishIds.contains(dish['id'])).length;
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       color: Colors.white,
@@ -857,7 +876,7 @@ class _CateringPackageWizardScreenState
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(30),
                 color: const Color(0xFFFFF1F5)),
-              child: Text('$selected dishes', style: const TextStyle(
+              child: Text('$selected / ${dishes.length} selected', style: const TextStyle(
                 color: _pink, fontWeight: FontWeight.w900, fontSize: 10)),
             ),
             const Icon(Icons.chevron_right, color: Color(0xFFCBD5E1)),
@@ -1152,7 +1171,7 @@ class _CateringPackageWizardScreenState
           const Text('🍛  ', style: TextStyle(fontSize: 31)),
           Expanded(child: Column(
             crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('$_level – ${_name.text.trim()}',
+              Text(_previewTitle,
                   style: const TextStyle(color: _navy, fontSize: 17,
                       fontWeight: FontWeight.w900)),
               Text(_diet == 'veg' ? 'Vegetarian only' : 'Veg + Non-vegetarian'),

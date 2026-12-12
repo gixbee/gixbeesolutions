@@ -283,11 +283,13 @@ class MatchingRepository {
     String query = '',
     String? sectorId,
     int limit = 30,
+    int offset = 0,
   }) async {
     final res = await _dio.get('/hiring/catalogue/positions', queryParameters: {
       if (query.isNotEmpty) 'q': query,
       if (sectorId != null && sectorId.isNotEmpty) 'sectorId': sectorId,
       'limit': limit,
+      if (offset > 0) 'offset': offset,
     });
     return ((res.data['items'] as List?) ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))

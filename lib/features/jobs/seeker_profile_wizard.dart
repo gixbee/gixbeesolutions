@@ -16,7 +16,6 @@ import 'hiring_master_picker.dart';
 import 'job_matching_details_screen.dart';
 import 'pending_payments_screen.dart';
 import 'qualification_marks.dart';
-import 'seeker_position_groups.dart';
 import '../billing/platform_plans_screen.dart';
 
 bool jobProfileNeedsWizard(Map<String, dynamic> profile) {
@@ -645,14 +644,6 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
           selectedId: _positionId,
           selectedLabel: _positionLabel,
           onPick: _pickPosition,
-          browseGroups: _sectorId == null
-              ? null
-              : (positions, onPick) => SeekerPositionGroups(
-                    sectorId: _sectorId!,
-                    selectedId: _positionId,
-                    positions: positions,
-                    onPick: onPick,
-                  ),
         ),
         if (_positionLoading) const LinearProgressIndicator(),
         if (_positionError != null)

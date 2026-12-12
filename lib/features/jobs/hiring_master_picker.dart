@@ -402,10 +402,6 @@ class HiringPositionSearch extends ConsumerStatefulWidget {
   final String? selectedLabel;
   final ValueChanged<HiringPositionPick> onPick;
   final int initialVisible;
-  final Widget Function(
-    List<HiringPositionPick> positions,
-    ValueChanged<HiringPositionPick> onPick,
-  )? browseGroups;
   const HiringPositionSearch({
     super.key,
     this.sectorId,
@@ -413,7 +409,6 @@ class HiringPositionSearch extends ConsumerStatefulWidget {
     this.selectedLabel,
     required this.onPick,
     this.initialVisible = 8,
-    this.browseGroups,
   });
 
   @override
@@ -423,17 +418,16 @@ class HiringPositionSearch extends ConsumerStatefulWidget {
 class _HiringPositionSearchState extends ConsumerState<HiringPositionSearch> {
   final _ctrl = TextEditingController();
   Timer? _debounce;
-  List<HiringPositionPick> _items = [];
-  List<HiringPositionPick> _sectorPool = [];
+  final List<HiringPositionPick> _items = [];
   bool _loading = false;
-  bool _showAll = false;
+  bool _hasMore = false;
   String? _error;
   int _loadGen = 0;
 
   @override
   void initState() {
     super.initState();
-    _loadSectorPositions();
+    _load();
   }
 
   @override
@@ -447,107 +441,80 @@ class _HiringPositionSearchState extends ConsumerState<HiringPositionSearch> {
   void didUpdateWidget(covariant HiringPositionSearch oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sectorId != widget.sectorId) {
-      _items = [];
-      _sectorPool = [];
-      _showAll = false;
       _ctrl.clear();
-      _loadSectorPositions();
+      _search('');
     }
   }
 
-  Future<void> _loadSectorPositions() async {
-    if (widget.sectorId == null || widget.sectorId!.isEmpty) return;
+  void _search(String value) {
+    _debounce?.cancel();
+    // Invalidate pending responses immediately, including during debounce.
+    _loadGen++;
+    setState(() {
+      _items.clear();
+      _hasMore = false;
+      _error = null;
+      _loading = value.trim().isNotEmpty;
+    });
+    if (value.trim().isEmpty) {
+      _load();
+    } else {
+      _debounce = Timer(const Duration(milliseconds: 300), _load);
+    }
+  }
+
+  Future<void> _load() async {
+    final query = _ctrl.text.trim();
+    if (query.isEmpty && (widget.sectorId ?? '').isEmpty) return;
     final gen = ++_loadGen;
+    final offset = _items.length;
+    final count = query.isEmpty && offset == 0 ? widget.initialVisible : 30;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
+      // Request one extra row to detect another page, including alias hits.
       final page = await ref.read(matchingRepositoryProvider).searchHiringPositions(
-            query: '',
+            query: query,
             sectorId: widget.sectorId,
-            limit: 200,
+            limit: count + 1,
+            offset: offset,
           );
       if (!mounted || gen != _loadGen) return;
       setState(() {
-        _sectorPool = page
-            .map((row) => HiringPositionPick(
-                  id: '${row['id']}',
-                  label: '${row['label'] ?? ''}',
-                  subtitle: '${row['subtitle'] ?? ''}',
-                ))
-            .toList();
+        _items.addAll(page.take(count).map((row) => HiringPositionPick(
+              id: '${row['id']}',
+              label: '${row['label'] ?? ''}',
+              subtitle: '${row['subtitle'] ?? ''}',
+            )));
+        _hasMore = page.length > count;
         _loading = false;
       });
     } catch (_) {
       if (!mounted || gen != _loadGen) return;
       setState(() {
         _loading = false;
-        _error = 'Unable to load positions';
+        _error = query.isEmpty
+            ? 'Unable to load positions'
+            : 'Unable to search positions';
       });
     }
   }
 
-  void _search(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), () async {
-      final q = value.trim();
-      if (q.isEmpty) {
-        setState(() => _items = []);
-        return;
-      }
-      final gen = ++_loadGen;
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
-      try {
-        final page = await ref.read(matchingRepositoryProvider).searchHiringPositions(
-              query: q,
-              sectorId: widget.sectorId,
-            );
-        if (!mounted || gen != _loadGen) return;
-        setState(() {
-          _items = page
-              .map((row) => HiringPositionPick(
-                    id: '${row['id']}',
-                    label: '${row['label'] ?? ''}',
-                    subtitle: '${row['subtitle'] ?? ''}',
-                  ))
-              .toList();
-          _loading = false;
-        });
-      } catch (_) {
-        if (!mounted || gen != _loadGen) return;
-        setState(() {
-          _loading = false;
-          _error = 'Unable to search positions';
-        });
-      }
-    });
-  }
-
-  List<HiringPositionPick> get _visible {
-    if (_ctrl.text.trim().isNotEmpty) return _items;
-    final pool = _sectorPool;
-    if (_showAll || pool.length <= widget.initialVisible) return pool;
-    return pool.take(widget.initialVisible).toList();
-  }
-
   void _select(HiringPositionPick item) {
-    widget.onPick(item);
-    setState(() {
-      _items = [];
+    if (_ctrl.text.isNotEmpty) {
       _ctrl.clear();
-    });
+      _search('');
+    }
+    widget.onPick(item);
   }
 
   @override
   Widget build(BuildContext context) {
     final selectedId = widget.selectedId;
-    final visible = _visible;
     final selectedInList =
-        selectedId != null && visible.any((p) => p.id == selectedId);
+        selectedId != null && _items.any((p) => p.id == selectedId);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -577,10 +544,12 @@ class _HiringPositionSearchState extends ConsumerState<HiringPositionSearch> {
         if (_loading) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
         if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         const SizedBox(height: 8),
-        if (widget.browseGroups case final groups?
-            when _ctrl.text.trim().isEmpty && _sectorPool.isNotEmpty)
-          groups(_sectorPool, _select),
-        for (final item in visible)
+        if (!_loading && _error == null && _items.isEmpty)
+          if (_ctrl.text.trim().isNotEmpty)
+            const Text('No matching positions.')
+          else if ((widget.sectorId ?? '').isNotEmpty)
+            const Text('No positions available in this sector.'),
+        for (final item in _items)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: _PositionTile(
@@ -589,11 +558,9 @@ class _HiringPositionSearchState extends ConsumerState<HiringPositionSearch> {
               onTap: () => _select(item),
             ),
           ),
-        if (_ctrl.text.trim().isEmpty &&
-            !_showAll &&
-            _sectorPool.length > widget.initialVisible)
+        if (_hasMore && !_loading)
           TextButton(
-            onPressed: () => setState(() => _showAll = true),
+            onPressed: _load,
             child: const Text('Show more positions'),
           ),
       ],

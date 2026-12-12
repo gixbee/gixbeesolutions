@@ -39,6 +39,7 @@ class _EventServiceCatalogueScreenState
   Set<String> _serviceCities = {};
   Set<String> _serviceAreas = {};
   List<Map<String, dynamic>> _items = [];
+  List<Map<String, dynamic>> _packageDishes = [];
   List<String> _photos = [];
   int _revision = 0;
   bool _loading = true;
@@ -81,6 +82,10 @@ class _EventServiceCatalogueScreenState
       final catalogue = result['catalogue'] as Map;
       setState(() {
         _revision = result['revision'] as int;
+        _packageDishes = (result['packageDishes'] as List? ?? const [])
+            .whereType<Map>()
+            .map((dish) => Map<String, dynamic>.from(dish))
+            .toList();
         _about.text = catalogue['about']?.toString() ?? '';
         _notice.text = '${catalogue['minNoticeDays'] ?? 0}';
         _advance.text = '${catalogue['maxAdvanceDays'] ?? 730}';
@@ -253,6 +258,7 @@ class _EventServiceCatalogueScreenState
             ? CateringPackageWizardScreen(
                 package: original,
                 dishes: dishes,
+                packageDishes: _packageDishes,
                 onSave: (entry) => _savePackage(entry, index),
               )
             : cateringDishFlow
