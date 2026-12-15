@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal, HostListener } from '@angular/core';
+import { afterNextRender, Component, computed, ElementRef, inject, Injector, signal, HostListener, viewChild } from '@angular/core';
 import { RouterOutlet, RouterLink, RouterLinkActive } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { AuthService } from '../../services/auth.service';
@@ -19,20 +19,21 @@ interface NavItem {
   standalone: true,
   imports: [RouterOutlet, RouterLink, RouterLinkActive, CommonModule, FormsModule],
   template: `
-    <a class="gx-skip-link" href="#admin-content">Skip to content</a>
+    <a class="gx-skip-link" href="#admin-content" [inert]="sidebarOpen()">Skip to content</a>
     <div class="gx-admin-shell">
       <!-- Backdrop shown only when the mobile drawer is open -->
       <div class="gx-backdrop d-lg-none"
            [class.show]="sidebarOpen()"
            (click)="closeSidebar()"></div>
 
-      <aside id="admin-navigation" class="gx-sidebar" [class.open]="sidebarOpen()" aria-label="Admin navigation">
+      <aside id="admin-navigation" class="gx-sidebar" [class.open]="sidebarOpen()" aria-label="Admin navigation"
+             [attr.role]="sidebarOpen() ? 'dialog' : null" [attr.aria-modal]="sidebarOpen() || null">
         <div class="gx-sidebar-brand">
           <a [routerLink]="homeRoute" class="gx-brand-link" (click)="closeSidebar()">
             <span class="gx-brand-mark" aria-hidden="true">g</span>
             <span>gixbee<span class="gx-brand-caption">Admin workspace</span></span>
           </a>
-          <button class="gx-sidebar-close d-lg-none" (click)="closeSidebar()" aria-label="Close menu">
+          <button #drawerClose class="gx-sidebar-close d-lg-none" (click)="closeSidebar()" aria-label="Close menu">
             <i class="bi bi-x-lg"></i>
           </button>
         </div>
@@ -65,10 +66,10 @@ interface NavItem {
         </div>
       </aside>
 
-      <div class="flex-grow-1 d-flex flex-column" style="min-width: 0;">
+      <div class="flex-grow-1 d-flex flex-column" style="min-width: 0;" [inert]="sidebarOpen()">
         <header class="gx-topbar">
           <div class="d-flex align-items-center gap-2" style="min-width: 0;">
-            <button class="gx-menu-toggle d-lg-none" (click)="toggleSidebar()"
+            <button #drawerToggle class="gx-menu-toggle d-lg-none" (click)="toggleSidebar()"
                     [attr.aria-expanded]="sidebarOpen()" aria-controls="admin-navigation"
                     [attr.aria-label]="sidebarOpen() ? 'Close menu' : 'Open menu'">
               <i class="bi bi-list"></i>
@@ -79,11 +80,11 @@ interface NavItem {
             </div>
           </div>
           <div class="d-flex align-items-center gap-2 gap-md-3">
-            <span class="gx-admin-chip">
+            <span class="gx-admin-chip" [title]="displayName">
               <span class="avatar">{{ initials }}</span>
               <span class="gx-admin-name">{{ displayName }}</span>
             </span>
-            <button class="btn btn-sm btn-outline-secondary" (click)="onLogout()" aria-label="Sign out">
+            <button class="btn btn-sm btn-outline-secondary text-nowrap" (click)="onLogout()" aria-label="Sign out">
               <i class="bi bi-box-arrow-right me-1"></i><span class="d-none d-sm-inline">Sign out</span>
             </button>
           </div>
@@ -149,13 +150,21 @@ export class LayoutComponent {
 
   /** Whether the off-canvas sidebar drawer is open (mobile only). */
   readonly sidebarOpen = signal(false);
+  private readonly drawerClose = viewChild.required<ElementRef<HTMLButtonElement>>('drawerClose');
+  private readonly drawerToggle = viewChild.required<ElementRef<HTMLButtonElement>>('drawerToggle');
+  private readonly injector = inject(Injector);
 
   toggleSidebar() {
-    this.sidebarOpen.update((v) => !v);
+    if (this.sidebarOpen()) return this.closeSidebar();
+    this.sidebarOpen.set(true);
+    afterNextRender(() => this.drawerClose().nativeElement.focus(), { injector: this.injector });
   }
 
   closeSidebar() {
+    if (!this.sidebarOpen()) return;
     this.sidebarOpen.set(false);
+    this.navQuery.set('');
+    afterNextRender(() => this.drawerToggle().nativeElement.focus(), { injector: this.injector });
   }
 
   /** Auto-close the drawer if the viewport grows back to desktop width. */
@@ -177,6 +186,7 @@ export class LayoutComponent {
       title: 'Operations',
       items: [
         { page: 'bookings', path: '/bookings', label: 'Bookings', icon: 'bi-calendar-check' },
+        { page: 'payment-recovery', path: '/payment-recovery', label: 'Payments & refunds', icon: 'bi-receipt' },
         { page: 'verifications', path: '/verifications', label: 'Verifications', icon: 'bi-patch-check' },
         { page: 'disputes', path: '/disputes', label: 'Disputes', icon: 'bi-flag' },
         { page: 'disputes', path: '/strikes', label: 'Strike Appeals', icon: 'bi-hammer' },

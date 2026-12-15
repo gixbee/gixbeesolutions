@@ -623,23 +623,19 @@ async fn verification_status(
     user: AuthUser,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let row = sqlx::query(
-        r#"SELECT "verificationStatus"::text AS "verificationStatus", "maskedAadhaar"
-           FROM worker_profiles WHERE "userId" = $1"#,
+    let professional_status: Option<String> = sqlx::query_scalar(
+        r#"SELECT "verificationStatus"::text FROM worker_profiles WHERE "userId"=$1"#,
     )
     .bind(uid)
     .fetch_optional(&state.db)
     .await?;
-    if let Some(r) = row {
-        let status = r.get::<String, _>("verificationStatus");
-        Ok(Json(json!({
-            "status": status,
-            "verified": status == "VERIFIED",
-            "maskedAadhaar": r.get::<Option<String>, _>("maskedAadhaar"),
-        })))
-    } else {
-        Ok(Json(json!({ "status": "NOT_STARTED", "verified": false })))
-    }
+    // A worker approval or a masked number cannot establish an identity check.
+    // Older clients use "verified" alone to display an Aadhaar badge.
+    Ok(Json(json!({
+        "professionalStatus": professional_status.as_deref().unwrap_or("NOT_STARTED"),
+        "status": "UNAVAILABLE", "verified": false, "available": false,
+        "message": "Automated identity verification is unavailable. Your professional profile is reviewed by Gixbee."
+    })))
 }
 
 // Automated KYC is unavailable until this runtime verifies a real provider response.

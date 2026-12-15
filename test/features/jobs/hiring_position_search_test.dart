@@ -1,13 +1,20 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gixbee/features/business/hire_employee_screen.dart';
+import 'package:gixbee/features/jobs/hiring_catalog.dart';
 import 'package:gixbee/features/jobs/hiring_master_picker.dart';
 import 'package:gixbee/features/jobs/seeker_profile_wizard.dart';
+import 'package:gixbee/providers/hiring_catalogue_provider.dart';
 import 'package:gixbee/repositories/matching_repository.dart';
 
 class _Positions extends MatchingRepository {
   _Positions(super.dio);
+
+  @override
+  Future<Map<String, dynamic>> hiringCreditBalance() async => {};
 
   @override
   Future<Map<String, dynamic>> hiringCatalogue() async => {
@@ -25,6 +32,68 @@ class _Positions extends MatchingRepository {
 }
 
 void main() {
+  testWidgets('hiring keeps sector and position choices readable at large text',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const sector = 'Electrical installation & maintenance';
+    const position = 'Control & Automation Engineer';
+    final dio = Dio();
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      handler.resolve(Response(requestOptions: options, data: {
+        'items': [
+          {'id': 'plc', 'label': position, 'subtitle': 'PLC'},
+        ],
+      }));
+    }));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        matchingRepositoryProvider.overrideWithValue(_Positions(dio)),
+        hiringCatalogProvider.overrideWith((_) async => HiringCatalog.fallback),
+        hiringCatalogueSnapshotProvider.overrideWith((_) async => {
+              'employmentTypes': [
+                {'code': 'FT', 'label': 'Full time'}
+              ],
+              'sectors': [
+                {'id': 'electrical', 'label': sector}
+              ],
+            }),
+      ],
+      child: MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(1.6)),
+          child: child!,
+        ),
+        home: const HireEmployeeScreen(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('My requests'), findsOneWidget);
+    await tester.ensureVisible(find.text('Full time'));
+    await tester.tap(find.text('Full time'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(sector));
+    expect(
+        tester
+            .renderObject<RenderParagraph>(find.text(sector))
+            .didExceedMaxLines,
+        isFalse);
+    await tester.tap(find.text(sector));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    final item = find.text(position);
+    await tester.ensureVisible(item);
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<HiringPositionSearch>(find.byType(HiringPositionSearch))
+            .selectedId,
+        'plc');
+  });
+
   testWidgets(
       'Find a Job shows the flat hiring catalogue in API order and pages past 100',
       (tester) async {

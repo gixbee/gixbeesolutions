@@ -41,6 +41,13 @@ export interface AdminBooking {
   disputeResolvedAt?: string | null;
 }
 
+export interface AdminBookingsPage {
+  data: AdminBooking[];
+  page: number;
+  limit: number;
+  hasMore: boolean;
+}
+
 export interface AdminBusiness {
   id: string;
   name: string;
@@ -121,10 +128,10 @@ export class AdminOpsService {
   }
 
   // ── Bookings monitor ──
-  getBookings(status?: string, page = 1, limit = 50): Observable<AdminBooking[]> {
+  getBookings(status?: string, page = 1, limit = 50): Observable<AdminBookingsPage> {
     const params: any = { page, limit };
     if (status) params.status = status;
-    return this.http.get<AdminBooking[]>('/api/bookings/admin/all', { params });
+    return this.http.get<AdminBookingsPage>('/api/bookings/admin/all', { params });
   }
 
   // ── Disputes ──

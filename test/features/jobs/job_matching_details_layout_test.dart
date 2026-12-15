@@ -19,11 +19,18 @@ void main() {
                 .copyWith(textScaler: const TextScaler.linear(1.6)),
             child: child!,
           ),
-          home: const JobMatchingDetailsScreen(details: {}, languages: []),
+          home: const JobMatchingDetailsScreen(
+            details: {'dateOfBirth': '1991-05-10'},
+            languages: [],
+          ),
         ),
       ),
     );
 
+    expect(find.textContaining('1991'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Languages you speak'), 150);
+    expect(find.text('Languages you speak'), findsOneWidget);
+    expect(find.text('Languages (0 selected)'), findsNothing);
     final question = find.text('Do you have a disability? (optional)');
     await tester.scrollUntilVisible(question, 200);
     final status = find.ancestor(
@@ -57,6 +64,19 @@ void main() {
     expect(tester.getRect(percentageLabel).bottom,
         lessThan(tester.getRect(percentage).top));
     expect(tester.getRect(percentageLabel).left, fieldLeft);
+    final category = find.byType(DropdownButtonFormField<String>).last;
+    await Scrollable.ensureVisible(tester.element(category), alignment: 0.35);
+    await tester.pumpAndSettle();
+    await tester.tap(category);
+    await tester.pumpAndSettle();
+    const label = 'Intellectual disability';
+    await tester.ensureVisible(find.text(label).last);
+    await tester.tap(find.text(label).last);
+    await tester.pumpAndSettle();
+    expect(
+        tester.getRect(category).contains(
+            tester.getRect(find.text(label)).bottomRight - const Offset(1, 1)),
+        isTrue);
     expect(tester.takeException(), isNull);
   });
 }

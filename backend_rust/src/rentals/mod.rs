@@ -53,14 +53,45 @@ pub fn routes() -> Router<AppState> {
 
 #[derive(Clone, Deserialize, Default)]
 struct CatalogQuery {
-    lat: Option<String>,
-    lng: Option<String>,
+    lat: Option<f64>,
+    lng: Option<f64>,
     #[serde(rename = "cityId", default)]
-    city_id: Option<String>,
+    city_id: Option<Uuid>,
     #[serde(rename = "businessId", default)]
-    business_id: Option<String>,
+    business_id: Option<Uuid>,
     #[serde(rename = "radiusKm", default)]
     radius_km: Option<String>,
+    page: Option<u32>,
+    limit: Option<u32>,
+}
+
+impl CatalogQuery {
+    fn bounds(&self) -> (i64, i64) {
+        let limit = self.limit.unwrap_or(100).clamp(1, 100) as i64;
+        let offset = self.page.unwrap_or(1).saturating_sub(1) as i64 * limit;
+        (limit, offset)
+    }
+
+    fn radius(&self) -> f64 {
+        listing::parse_radius_km(self.radius_km.as_deref())
+    }
+}
+
+// Haversine in km. Keep missing pins null so they sort after known pickups.
+// Same-city stock remains available even if the pickup is outside the radius.
+const PICKUP_DISTANCE: &str = r#"
+    CASE WHEN $1::float8 IS NOT NULL AND $2::float8 IS NOT NULL
+          AND i."pickupLat" BETWEEN -90 AND 90 AND i."pickupLng" BETWEEN -180 AND 180
+    THEN 12742 * asin(sqrt(least(1.0,
+        sin(radians(i."pickupLat"-$1)/2)^2 +
+        cos(radians(i."pickupLat"))*cos(radians($1))*sin(radians(i."pickupLng"-$2)/2)^2
+    ))) END"#;
+
+fn with_distance(mut item: Value, row: &sqlx::postgres::PgRow) -> Value {
+    if let Some(km) = row.get::<Option<f64>, _>("distance") {
+        item["distanceKm"] = json!((km * 10.0).round() / 10.0);
+    }
+    item
 }
 
 fn aliased_rental_cols() -> String {
@@ -76,13 +107,15 @@ async fn list_items(
     headers: HeaderMap,
     Query(q): Query<CatalogQuery>,
 ) -> AppResult<Response> {
+    listing::parse_pin(q.lat, q.lng)?;
     let suffix = format!(
-        "items:{}:{}:{}:{}:{}",
-        q.city_id.as_deref().unwrap_or("-"),
-        q.business_id.as_deref().unwrap_or("-"),
-        q.lat.as_deref().unwrap_or("-"),
-        q.lng.as_deref().unwrap_or("-"),
-        q.radius_km.as_deref().unwrap_or("-"),
+        "items:v2:{:?}:{:?}:{:?}:{:?}:{}:{:?}",
+        q.city_id,
+        q.business_id,
+        q.lat,
+        q.lng,
+        q.radius(),
+        q.bounds(),
     );
     let if_none = headers
         .get(axum::http::header::IF_NONE_MATCH)
@@ -116,278 +149,115 @@ async fn list_items(
 }
 
 async fn load_list_items_uncached(state: &AppState, q: &CatalogQuery) -> AppResult<Vec<Value>> {
-    let coords = match (&q.lat, &q.lng) {
-        (None, None) => None,
-        (Some(lat), Some(lng)) => {
-            let lat = lat
-                .parse::<f64>()
-                .map_err(|_| AppError::BadRequest("lat must be a number".into()))?;
-            let lng = lng
-                .parse::<f64>()
-                .map_err(|_| AppError::BadRequest("lng must be a number".into()))?;
-            if !lat.is_finite()
-                || !lng.is_finite()
-                || !(-90.0..=90.0).contains(&lat)
-                || !(-180.0..=180.0).contains(&lng)
-            {
-                return Err(AppError::BadRequest("lat and lng are required".into()));
-            }
-            Some((lat, lng))
-        }
-        _ => return Err(AppError::BadRequest("lat and lng are required".into())),
-    };
-    let city_id = match q
-        .city_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        None => None,
-        Some(raw) => {
-            Some(Uuid::parse_str(raw).map_err(|_| AppError::BadRequest("Invalid city".into()))?)
-        }
-    };
-    let store_id = match q
-        .business_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        None => None,
-        Some(raw) => {
-            Some(Uuid::parse_str(raw).map_err(|_| AppError::BadRequest("Invalid store".into()))?)
-        }
-    };
-
-    if let Some(store_id) = store_id {
-        return list_store_items_vec(state.clone(), store_id).await;
-    }
-
-    if coords.is_none() && city_id.is_none() {
+    if q.lat.is_none() && q.city_id.is_none() && q.business_id.is_none() {
         return Ok(vec![]);
     }
-
-    let has_gps = coords.is_some();
-    let (lat, lng) = coords.unwrap_or((0.0, 0.0));
-    let radius = listing::parse_radius_km(q.radius_km.as_deref());
-    let (min_lat, max_lat, min_lng, max_lng) = if has_gps {
-        listing::catalog_bbox(lat, lng, radius)
-    } else {
-        (-90.0, 90.0, -180.0, 180.0)
-    };
+    let (limit, offset) = q.bounds();
     let cols = aliased_rental_cols();
+    // A specific store returns all its stock, ordered from the nearest pickup.
+    // The public catalogue is limited to the chosen city or search radius.
     let rows = sqlx::query(&format!(
-        r#"SELECT {cols},
-            i."pickupLat"::float8 AS pin_lat,
-            i."pickupLng"::float8 AS pin_lng,
-            b."cityId" AS "businessCityId"
-           FROM rental_items i
-           LEFT JOIN businesses b ON b.id = i."businessId"
-           WHERE i."isAvailable" = true
-           AND (i."businessId" IS NULL OR b.status::text = 'VERIFIED')
-           AND (
-             ($1::uuid IS NOT NULL AND b."cityId" = $1)
-             OR (
-               $2::float8 IS NOT NULL
-               AND i."pickupLat"::float8 BETWEEN $3 AND $4
-               AND i."pickupLng"::float8 BETWEEN $5 AND $6
-             )
+        r#"WITH available AS (
+             SELECT i.id, i."createdAt", b."cityId", {PICKUP_DISTANCE} AS distance
+             FROM rental_items i
+             LEFT JOIN businesses b ON b.id=i."businessId"
+             WHERE i."isAvailable"
+               AND (i."businessId" IS NULL OR (b.status='VERIFIED' AND b.type='RENTAL'))
+               AND ($7::uuid IS NULL OR i."businessId"=$7)
+               AND ($7 IS NOT NULL OR b."cityId"=$3::uuid OR
+                    i."pickupLat" BETWEEN $1-$4::float8/110 AND $1+$4/110)
+           ), page AS (
+             SELECT id, distance FROM available
+             WHERE $7 IS NOT NULL OR "cityId"=$3 OR distance <= $4
+             ORDER BY distance NULLS LAST, "createdAt" DESC, id
+             LIMIT $5 OFFSET $6
            )
-           ORDER BY i."createdAt" DESC
-           LIMIT 400"#
+           SELECT {cols}, p.distance FROM page p JOIN rental_items i ON i.id=p.id
+           ORDER BY p.distance NULLS LAST, i."createdAt" DESC, i.id"#
     ))
-    .bind(city_id)
-    .bind(if has_gps { Some(lat) } else { None::<f64> })
-    .bind(min_lat)
-    .bind(max_lat)
-    .bind(min_lng)
-    .bind(max_lng)
+    .bind(q.lat)
+    .bind(q.lng)
+    .bind(q.city_id)
+    .bind(q.radius())
+    .bind(limit)
+    .bind(offset)
+    .bind(q.business_id)
     .fetch_all(&state.db)
     .await?;
-
-    let mut scored: Vec<(f64, Value)> = Vec::new();
-    for row in &rows {
-        let pin = match (
-            row.try_get::<Option<f64>, _>("pin_lat").ok().flatten(),
-            row.try_get::<Option<f64>, _>("pin_lng").ok().flatten(),
-        ) {
-            (Some(a), Some(b)) => Some((a, b)),
-            _ => None,
-        };
-        let item_city = row
-            .try_get::<Option<Uuid>, _>("businessCityId")
-            .ok()
-            .flatten();
-        if has_gps {
-            if !listing::is_nearby(lat, lng, city_id, pin, item_city, radius) {
-                continue;
-            }
-        } else if city_id != item_city {
-            continue;
-        }
-        let mut value = item_json(row);
-        let distance = if has_gps {
-            pin.map(|(plat, plng)| listing::haversine_km(lat, lng, plat, plng))
-        } else {
-            None
-        };
-        if let Some(d) = distance {
-            value["distanceKm"] = json!((d * 10.0).round() / 10.0);
-        }
-        scored.push((distance.unwrap_or(f64::MAX), value));
-    }
-    scored.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    Ok(scored.into_iter().take(100).map(|(_, v)| v).collect())
-}
-
-async fn list_store_items_vec(state: AppState, store_id: Uuid) -> AppResult<Vec<Value>> {
-    let cols = aliased_rental_cols();
-    let rows = sqlx::query(&format!(
-        r#"SELECT {cols}
-           FROM rental_items i
-           JOIN businesses b ON b.id = i."businessId"
-           WHERE i."businessId" = $1
-             AND i."isAvailable" = true
-             AND b.type = 'RENTAL'
-             AND b.status::text = 'VERIFIED'
-           ORDER BY i."createdAt" DESC
-           LIMIT 200"#
-    ))
-    .bind(store_id)
-    .fetch_all(&state.db)
-    .await?;
-    Ok(rows.iter().map(item_json).collect())
-}
-
-async fn list_store_items(state: AppState, store_id: Uuid) -> AppResult<Json<Vec<Value>>> {
-    Ok(Json(list_store_items_vec(state, store_id).await?))
+    Ok(rows
+        .iter()
+        .map(|row| with_distance(item_json(row), row))
+        .collect())
 }
 
 async fn list_stores(
     State(state): State<AppState>,
     Query(q): Query<CatalogQuery>,
 ) -> AppResult<Json<Vec<Value>>> {
-    let coords = match (&q.lat, &q.lng) {
-        (None, None) => None,
-        (Some(lat), Some(lng)) => {
-            let lat = lat
-                .parse::<f64>()
-                .map_err(|_| AppError::BadRequest("lat must be a number".into()))?;
-            let lng = lng
-                .parse::<f64>()
-                .map_err(|_| AppError::BadRequest("lng must be a number".into()))?;
-            if !lat.is_finite()
-                || !lng.is_finite()
-                || !(-90.0..=90.0).contains(&lat)
-                || !(-180.0..=180.0).contains(&lng)
-            {
-                return Err(AppError::BadRequest("lat and lng are required".into()));
-            }
-            Some((lat, lng))
-        }
-        _ => return Err(AppError::BadRequest("lat and lng are required".into())),
-    };
-    let city_id = match q
-        .city_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        None => None,
-        Some(raw) => {
-            Some(Uuid::parse_str(raw).map_err(|_| AppError::BadRequest("Invalid city".into()))?)
-        }
-    };
-    if coords.is_none() && city_id.is_none() {
+    listing::parse_pin(q.lat, q.lng)?;
+    if q.lat.is_none() && q.city_id.is_none() {
         return Ok(Json(vec![]));
     }
-    let has_gps = coords.is_some();
-    let (lat, lng) = coords.unwrap_or((0.0, 0.0));
-    let radius = listing::parse_radius_km(q.radius_km.as_deref());
-    let (min_lat, max_lat, min_lng, max_lng) = if has_gps {
-        listing::catalog_bbox(lat, lng, radius)
-    } else {
-        (-90.0, 90.0, -180.0, 180.0)
-    };
-    let rows = sqlx::query(
-        r#"SELECT b.id, b.name, b.location, b."cityId", b.phone, b.status::text AS status,
-            p.lat::float8 AS pin_lat,
-            p.lng::float8 AS pin_lng,
-            (SELECT COUNT(*)::int FROM rental_items i
-              WHERE i."businessId" = b.id AND i."isAvailable" = true) AS "itemCount"
-           FROM businesses b
-           LEFT JOIN LATERAL (
-             SELECT i."pickupLat" AS lat, i."pickupLng" AS lng
-             FROM rental_items i
-             WHERE i."businessId" = b.id AND i."isAvailable"
-               AND i."pickupLat" IS NOT NULL
-               AND i."pickupLng" IS NOT NULL
-             ORDER BY i."createdAt" DESC
-             LIMIT 1
-           ) p ON true
-           WHERE b.type = 'RENTAL' AND b.status::text = 'VERIFIED'
-           AND (
-             ($1::uuid IS NOT NULL AND b."cityId" = $1)
-             OR (
-               $2::float8 IS NOT NULL
-               AND p.lat::float8 BETWEEN $3 AND $4
-               AND p.lng::float8 BETWEEN $5 AND $6
-             )
+    let (limit, offset) = q.bounds();
+    let rows = sqlx::query(&format!(
+        r#"WITH stock AS (
+             SELECT i."businessId", count(*)::int AS count, min({PICKUP_DISTANCE}) AS distance
+             FROM rental_items i WHERE i."isAvailable" AND i."businessId" IS NOT NULL
+             GROUP BY i."businessId"
            )
-           ORDER BY b."createdAt" DESC
-           LIMIT 200"#,
-    )
-    .bind(city_id)
-    .bind(if has_gps { Some(lat) } else { None::<f64> })
-    .bind(min_lat)
-    .bind(max_lat)
-    .bind(min_lng)
-    .bind(max_lng)
+           SELECT b.id, b.name, b.location, b."cityId", b.phone, b.status::text AS status,
+                  s.distance, COALESCE(s.count, 0) AS "itemCount"
+           FROM businesses b LEFT JOIN stock s ON s."businessId"=b.id
+           WHERE b.type='RENTAL' AND b.status='VERIFIED'
+             AND (b."cityId"=$3::uuid OR s.distance <= $4::float8)
+           ORDER BY s.distance NULLS LAST, b."createdAt" DESC, b.id
+           LIMIT $5 OFFSET $6"#
+    ))
+    .bind(q.lat)
+    .bind(q.lng)
+    .bind(q.city_id)
+    .bind(q.radius())
+    .bind(limit)
+    .bind(offset)
     .fetch_all(&state.db)
     .await?;
+    Ok(Json(
+        rows.iter()
+            .map(|row| {
+                with_distance(
+                    json!({
+                        "id": row.get::<Uuid, _>("id"),
+                        "name": row.get::<String, _>("name"),
+                        "location": row.get::<String, _>("location"),
+                        "cityId": row.get::<Option<Uuid>, _>("cityId"),
+                        "phone": row.try_get::<Option<String>, _>("phone").ok().flatten(),
+                        "status": row.get::<String, _>("status"),
+                        "itemCount": row.get::<i32, _>("itemCount"),
+                    }),
+                    row,
+                )
+            })
+            .collect(),
+    ))
+}
 
-    let mut scored: Vec<(f64, Value)> = Vec::new();
-    for row in &rows {
-        let pin = match (
-            row.try_get::<Option<f64>, _>("pin_lat").ok().flatten(),
-            row.try_get::<Option<f64>, _>("pin_lng").ok().flatten(),
-        ) {
-            (Some(a), Some(b)) => Some((a, b)),
-            _ => None,
-        };
-        let item_city = row.try_get::<Option<Uuid>, _>("cityId").ok().flatten();
-        if has_gps {
-            if !listing::is_nearby(lat, lng, city_id, pin, item_city, radius) {
-                continue;
-            }
-        } else if city_id != item_city {
-            continue;
-        }
-        let mut value = json!({
-            "id": row.get::<Uuid, _>("id").to_string(),
-            "name": row.get::<String, _>("name"),
-            "location": row.get::<String, _>("location"),
-            "cityId": item_city.map(|u| u.to_string()),
-            "phone": row.try_get::<Option<String>, _>("phone").ok().flatten(),
-            "status": row.get::<String, _>("status"),
-            "itemCount": row.try_get::<i32, _>("itemCount").unwrap_or(0),
-        });
-        if has_gps {
-            if let Some((plat, plng)) = pin {
-                let d = listing::haversine_km(lat, lng, plat, plng);
-                value["distanceKm"] = json!((d * 10.0).round() / 10.0);
-            }
-        }
-        scored.push((
-            value
-                .get("distanceKm")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(f64::MAX),
-            value,
-        ));
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    #[test]
+    fn rental_pages_use_the_same_bounds_for_sql_and_cache() {
+        let mut q = CatalogQuery::default();
+        assert_eq!(q.bounds(), (100, 0));
+        q.page = Some(0);
+        q.limit = Some(0);
+        assert_eq!(q.bounds(), (1, 0));
+        q.page = Some(3);
+        q.limit = Some(21);
+        assert_eq!(q.bounds(), (21, 42));
+        q.limit = Some(300);
+        assert_eq!(q.bounds(), (100, 200));
     }
-    scored.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    Ok(Json(scored.into_iter().take(100).map(|(_, v)| v).collect()))
 }
 
 #[derive(Deserialize)]
@@ -1276,8 +1146,9 @@ pub(super) fn reservation_json_view(
 }
 
 /// A service city is never a pickup pin.
-fn required_pickup_pin(pin: Option<(f64,f64)>) -> AppResult<(f64,f64)> {
-    pin.filter(|p| *p != (0.0,0.0)).ok_or_else(||AppError::BadRequest("Pin the exact pickup location".into()))
+fn required_pickup_pin(pin: Option<(f64, f64)>) -> AppResult<(f64, f64)> {
+    pin.filter(|p| *p != (0.0, 0.0))
+        .ok_or_else(|| AppError::BadRequest("Pin the exact pickup location".into()))
 }
 
 async fn validate_business(

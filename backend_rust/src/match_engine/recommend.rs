@@ -18,6 +18,41 @@ use super::skills::{self, SkillNeed};
 use super::structured;
 use super::weights::MatchingWeights;
 
+// The board follows the primary career profile, the same one projected
+// into talent_profiles by matching::profiles. Resolve its ranked places
+// on read so previously saved profiles and catalogue changes work too.
+const BOARD_PROFILES: &str = r#"
+    SELECT t.id, t."userId", u.name, t.skills, t."preferredRoles", t."expectedSalary",
+           t.experience, t.lat, t.lng, t.availability, t."profileStatus",
+           t."preferredWorkMode", t."employmentTypes", t."expectedSalaryPeriod", t."positionIds",
+           COALESCE((pref.details->>'travelRadiusKm')::float8, t."travelRadiusKm", 25) AS "travelRadiusKm",
+           (SELECT jsonb_agg(jsonb_build_array(h.lat, h.lng) ORDER BY place.priority)
+            FROM jsonb_array_elements(pref.details->'locations') WITH ORDINALITY AS place(item, priority)
+            JOIN hiring_locations h ON h.id = place.item->>'id'
+            WHERE h.lat IS NOT NULL AND h.lng IS NOT NULL) AS origins
+    FROM talent_profiles t
+    JOIN users u ON u.id = t."userId"
+    LEFT JOIN LATERAL (
+        SELECT p."seekerDetails" AS details
+        FROM job_preferences p
+        WHERE p."userId" = t."userId" AND p."isActive"
+        ORDER BY p."createdAt", p.id LIMIT 1
+    ) pref ON true"#;
+
+// Preserve a precise pin when present. Place-only posts use catalogue
+// coordinates, including for jobs created before location pins were added.
+const BOARD_JOBS: &str = r#"
+    SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
+           j.location, j."salaryMin", j."salaryMax", j."isActive", j."employerId", j."businessId",
+           j."workMode", j."workSchedule", j."salaryPeriod", j."experienceMin", j.openings, j.status,
+           j."createdAt", j."positionId", b.name AS "businessName",
+           (b.status::text = 'VERIFIED') AS business_ok,
+           CASE WHEN j.lat IS NOT NULL AND j.lng IS NOT NULL THEN j.lat ELSE h.lat END AS lat,
+           CASE WHEN j.lat IS NOT NULL AND j.lng IS NOT NULL THEN j.lng ELSE h.lng END AS lng
+    FROM job_posts j
+    LEFT JOIN businesses b ON b.id = j."businessId"
+    LEFT JOIN hiring_locations h ON h.id = j."locationId" AND (j.lat IS NULL OR j.lng IS NULL)"#;
+
 struct Seeker {
     profile_id: Option<Uuid>,
     skills: Vec<String>,
@@ -26,13 +61,35 @@ struct Seeker {
     expected_salary: f32,
     expected_period: String,
     years: f32,
-    lat: Option<f64>,
-    lng: Option<f64>,
+    origins: Vec<(f64, f64)>,
     radius: f64,
     availability: String,
     active: bool,
     work_mode: Option<String>,
     position_ids: String,
+}
+
+impl Seeker {
+    fn distance(&self, job: &JobView) -> (Option<f64>, usize) {
+        let Some((lat, lng)) = job.lat.zip(job.lng) else {
+            return (None, 0);
+        };
+        if job.work_mode.eq_ignore_ascii_case("REMOTE") {
+            return (None, 0);
+        }
+        // Use the closest point for radius and Nearby. Best Match also
+        // honours the first ranked area covering this job.
+        let mut distance = None::<f64>;
+        let mut area = None;
+        for (i, &(from_lat, from_lng)) in self.origins.iter().enumerate() {
+            let km = super::geo::haversine_km(from_lat, from_lng, lat, lng);
+            distance = Some(distance.map_or(km, |prev| prev.min(km)));
+            if km <= self.radius {
+                area.get_or_insert(i);
+            }
+        }
+        (distance, area.unwrap_or_default())
+    }
 }
 
 struct JobView {
@@ -47,8 +104,8 @@ struct JobView {
     experience_label: String,
     experience_min: f32,
     location: String,
-    salary_min: f32,
-    salary_max: f32,
+    salary_min: Option<f64>,
+    salary_max: Option<f64>,
     salary_period: String,
     work_mode: String,
     work_schedule: Option<String>,
@@ -62,13 +119,94 @@ struct JobView {
     position_id: Option<String>,
 }
 
+#[derive(serde::Deserialize, Default, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum MatchOrder {
+    #[default]
+    Best,
+    Nearby,
+    New,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Experience {
+    Fresher,
+    OneToThree,
+    ThreeToFive,
+    FivePlus,
+}
+
+impl Experience {
+    fn includes(&self, years: f32) -> bool {
+        match self {
+            Self::Fresher => years < 1.0,
+            Self::OneToThree => (1.0..3.0).contains(&years),
+            Self::ThreeToFive => (3.0..5.0).contains(&years),
+            Self::FivePlus => years >= 5.0,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchPage {
+    page: Option<u32>,
+    limit: Option<u32>,
+    pub work_schedule: Option<String>,
+    category: Option<String>,
+    #[serde(default)]
+    sort: MatchOrder,
+    pay_min: Option<f64>,
+    pay_max: Option<f64>,
+    experience: Option<Experience>,
+}
+
+type Ranked = (JobView, Card);
+
+impl MatchOrder {
+    fn compare(self, a: &Ranked, b: &Ranked) -> std::cmp::Ordering {
+        let score = b.1.score.total_cmp(&a.1.score);
+        let newest = b.0.created_at.cmp(&a.0.created_at);
+        match self {
+            Self::Nearby => {
+                a.1.distance_km
+                    .unwrap_or(f64::INFINITY)
+                    .total_cmp(&b.1.distance_km.unwrap_or(f64::INFINITY))
+                    .then(score)
+                    .then(newest)
+            }
+            Self::New => newest.then(score),
+            Self::Best => a.1.area.cmp(&b.1.area).then(score).then(newest),
+        }
+        .then_with(|| a.0.id.cmp(&b.0.id))
+    }
+}
+
 pub async fn jobs_for_seeker(
     state: &AppState,
     user_id: Uuid,
-    page: i64,
-    limit: i64,
-    work_schedule: Option<&str>,
+    query: MatchPage,
 ) -> AppResult<Value> {
+    let page = query.page.unwrap_or(1).max(1);
+    let limit = query.limit.unwrap_or(20).clamp(1, 50);
+    let category = query
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if category.is_some_and(|s| s.len() > 200)
+        || [query.pay_min, query.pay_max]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_finite() || v < 0.0)
+        || query
+            .pay_min
+            .zip(query.pay_max)
+            .is_some_and(|(low, high)| low > high)
+    {
+        return Err(AppError::BadRequest("Check the job search filters".into()));
+    }
     let started = Instant::now();
     let seeker = load_seeker(state, user_id).await?;
     if seeker.profile_id.is_some() && !seeker.active {
@@ -76,63 +214,91 @@ pub async fn jobs_for_seeker(
     }
     let weights = load_weights(state).await;
     let related = load_related(state).await;
-    let mut search = sqlx::QueryBuilder::<sqlx::Postgres>::new(
-        r#"SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
-                  j.location, j."salaryMin", j."salaryMax", j."isActive", j."employerId", j."businessId",
-                  j."workMode", j."workSchedule", j."salaryPeriod", j."experienceMin", j.lat, j.lng, j.openings, j.status,
-                  j."createdAt", j."positionId",
-                  b.name AS "businessName",
-                  (j."businessId" IS NOT NULL AND b.status::text = 'VERIFIED') AS business_ok
-           FROM job_posts j
-           LEFT JOIN businesses b ON b.id = j."businessId"
-           WHERE j."isActive" = true AND COALESCE(j.status, 'PUBLISHED') = 'PUBLISHED'
-             AND j."employerId" <> "#,
-    );
-    search.push_bind(user_id);
-    // Narrow the candidate pool before the ranking cap and page calculation.
-    if let Some(schedule) = work_schedule {
-        search.push(r#" AND j."workSchedule" = "#).push_bind(schedule);
-    }
-    if let (Some(lat), Some(lng)) = (seeker.lat, seeker.lng) {
-        search
-            .push(r#" AND (j."workMode" = 'REMOTE' OR j.geo IS NULL OR ST_DWithin(j.geo, ST_SetSRID(ST_MakePoint("#)
-            .push_bind(lng)
-            .push(", ")
-            .push_bind(lat)
-            .push("), 4326)::geography, ")
-            .push_bind(seeker.radius * 1000.0)
-            .push("))");
-    }
-    search.push(r#" ORDER BY j."createdAt" DESC, j.id LIMIT 300"#);
-    let rows = search.build().fetch_all(&state.db).await?;
-    let before = rows.len();
-    let job_ids: Vec<Uuid> = rows.iter().map(|row| row.get("id")).collect();
-    let sims = job_similarities(state, &job_ids, &seeker).await;
-    let mut ranked = Vec::new();
+    // Keyset batches bound the amount fetched from PostgreSQL. Rank every
+    // eligible job, keeping only the prefix needed for this page. Never let a
+    // newer, ineligible batch crowd out an older matching job.
+    const BATCH: usize = 256;
+    let start = ((page - 1) as usize).saturating_mul(limit as usize);
+    let keep = start.saturating_add(limit as usize);
+    let mut cursor: Option<Uuid> = None;
+    let mut before = 0;
     let mut after_hard = 0;
-    for row in &rows {
-        let job = job_from_row(row);
-        if hard_filter::admit(&gate(&seeker, &job, true)).is_err() {
-            continue;
+    let mut total = 0;
+    let mut ranked = Vec::new();
+    let compare = |a: &Ranked, b: &Ranked| query.sort.compare(a, b);
+    let latitudes: Vec<_> = seeker.origins.iter().map(|&(lat, _)| lat).collect();
+    let jobs_sql = format!(
+        r#"{BOARD_JOBS}
+        WHERE j."isActive" AND COALESCE(j.status, 'PUBLISHED')='PUBLISHED' AND j."employerId"<>$1
+          AND b.status='VERIFIED'
+          AND ($2::text IS NULL OR j."workSchedule"=$2)
+          AND ($3::text IS NULL OR strpos(lower(j.title),lower($3))>0
+                               OR strpos(lower(j."jobType"),lower($3))>0)
+          AND ($4::float8 IS NULL OR coalesce(j."salaryMax",j."salaryMin") >= $4)
+          AND ($5::float8 IS NULL OR coalesce(j."salaryMin",j."salaryMax") <= $5)
+          AND (cardinality($6::float8[]) = 0 OR upper(btrim(j."workMode"))='REMOTE'
+               OR j.lat IS NULL OR j.lng IS NULL OR EXISTS (
+                    SELECT 1 FROM unnest($6::float8[]) AS origin(lat)
+                    WHERE j.lat BETWEEN origin.lat-$7::float8 AND origin.lat+$7))
+          AND ($8::uuid IS NULL OR j.id>$8)
+        ORDER BY j.id LIMIT $9"#
+    );
+    loop {
+        // Coarse latitude check for every origin. Exact distance is checked
+        // before ranking and pagination below, including place-only jobs.
+        let rows = sqlx::query(&jobs_sql)
+            .bind(user_id)
+            .bind(query.work_schedule.as_deref())
+            .bind(category)
+            .bind(query.pay_min)
+            .bind(query.pay_max)
+            .bind(&latitudes)
+            .bind(seeker.radius / 110.0)
+            .bind(cursor)
+            .bind(BATCH as i64)
+            .fetch_all(&state.db)
+            .await?;
+        before += rows.len();
+        cursor = rows.last().map(|row| row.get("id"));
+        let jobs: Vec<_> = rows
+            .iter()
+            .map(job_from_row)
+            .filter(|job| {
+                query
+                    .experience
+                    .as_ref()
+                    .is_none_or(|band| band.includes(job.experience_min))
+            })
+            .filter(|job| hard_filter::admit(&gate(&seeker, job, true)).is_ok())
+            .collect();
+        after_hard += jobs.len();
+        let sims = if weights.semantic > 0.0 {
+            let job_ids: Vec<_> = jobs.iter().map(|job| job.id).collect();
+            job_similarities(state, &job_ids, &seeker).await
+        } else {
+            HashMap::new()
+        };
+        for job in jobs {
+            if let Some(card) = score_pair(
+                &seeker,
+                &job,
+                &related,
+                &weights,
+                sims.get(&job.id).copied(),
+            ) {
+                total += 1;
+                ranked.push((job, card));
+            }
         }
-        after_hard += 1;
-        if let Some(card) = score_pair(
-            &seeker,
-            &job,
-            &related,
-            &weights,
-            sims.get(&job.id).copied(),
-        ) {
-            ranked.push((job, card));
+        if ranked.len() > keep {
+            ranked.select_nth_unstable_by(keep, compare);
+            ranked.truncate(keep);
+        }
+        if rows.len() < BATCH {
+            break;
         }
     }
-    ranked.sort_by(|a, b| {
-        b.1.score
-            .partial_cmp(&a.1.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let total = ranked.len();
-    let start = ((page - 1).max(0) * limit) as usize;
+    ranked.sort_unstable_by(compare);
     let page_rows: Vec<_> = ranked
         .into_iter()
         .skip(start)
@@ -171,17 +337,9 @@ pub async fn candidates_for_job(
     job_id: Uuid,
 ) -> AppResult<Value> {
     let started = Instant::now();
-    let job_row = sqlx::query(
-        r#"SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
-                  j.location, j."salaryMin", j."salaryMax", j."isActive", j."employerId", j."businessId",
-                  j."workMode", j."workSchedule", j."salaryPeriod", j."experienceMin", j.lat, j.lng, j.openings, j.status,
-                  j."createdAt", j."positionId",
-                  b.name AS "businessName",
-                  (j."businessId" IS NOT NULL AND b.status::text = 'VERIFIED') AS business_ok
-           FROM job_posts j
-           LEFT JOIN businesses b ON b.id = j."businessId"
-           WHERE j.id = $1 AND j."employerId" = $2"#,
-    )
+    let job_row = sqlx::query(&format!(
+        "{BOARD_JOBS} WHERE j.id = $1 AND j.\"employerId\" = $2"
+    ))
     .bind(job_id)
     .bind(employer_id)
     .fetch_optional(&state.db)
@@ -190,59 +348,69 @@ pub async fn candidates_for_job(
     let job = job_from_row(&job_row);
     let weights = load_weights(state).await;
     let related = load_related(state).await;
-    let people = sqlx::query(
-        r#"SELECT t.id, t."userId", u.name, t.skills, t."preferredRoles", t."expectedSalary",
-                  t.experience, t.lat, t.lng, t."travelRadiusKm", t.availability, t."profileStatus",
-                  t."preferredWorkMode", t."employmentTypes", t."expectedSalaryPeriod", t."positionIds"
-           FROM talent_profiles t
-           JOIN users u ON u.id = t."userId"
-           WHERE t."userId" <> $1
-             AND COALESCE(t."profileStatus", 'ACTIVE') = 'ACTIVE'
-             AND (
-               $2 = 'REMOTE'
-               OR $3::float8 IS NULL
-               OR t.geo IS NULL
-               OR ST_DWithin(
-                    t.geo,
-                    ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography,
-                    GREATEST(COALESCE(t."travelRadiusKm", 25), 1) * 1000
-                  )
-             )
-           ORDER BY t."updatedAt" DESC NULLS LAST
-           LIMIT 200"#,
-    )
-    .bind(employer_id)
-    .bind(job.work_mode.to_ascii_uppercase())
-    .bind(job.lat)
-    .bind(job.lng)
-    .fetch_all(&state.db)
-    .await?;
-    let before = people.len();
-    let profile_ids: Vec<Uuid> = people.iter().map(|row| row.get("id")).collect();
-    let sims = candidate_similarities(state, &profile_ids, &job).await;
+    // Page through eligible accounts. Truncating to the most recently
+    // edited profiles before checking their locations can miss every match.
+    const BATCH: i64 = 256;
+    let people_sql = format!(
+        r#"{BOARD_PROFILES}
+        WHERE t."userId" <> $1
+          AND COALESCE(t."profileStatus", 'ACTIVE') = 'ACTIVE'
+          AND ($2::uuid IS NULL OR t.id > $2)
+          AND ($3::text IS NULL OR NULLIF(trim(t."positionIds"), '') IS NULL
+               OR $3 = ANY(regexp_split_to_array(trim(t."positionIds"), '\s*,\s*')))
+        ORDER BY t.id LIMIT $4"#
+    );
+    let mut cursor: Option<Uuid> = None;
+    let mut before = 0;
     let mut ranked = Vec::new();
-    for row in &people {
-        let seeker = seeker_from_candidate_row(row);
-        if hard_filter::admit(&gate(&seeker, &job, false)).is_err() {
-            continue;
+    loop {
+        let rows = sqlx::query(&people_sql)
+            .bind(employer_id)
+            .bind(cursor)
+            .bind(
+                job.position_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty()),
+            )
+            .bind(BATCH)
+            .fetch_all(&state.db)
+            .await?;
+        let done = rows.len() < BATCH as usize;
+        before += rows.len();
+        cursor = rows.last().map(|row| row.get("id"));
+        let people: Vec<_> = rows
+            .into_iter()
+            .filter_map(|row| {
+                let seeker = seeker_from_candidate_row(&row);
+                hard_filter::admit(&gate(&seeker, &job, false)).ok()?;
+                Some((row, seeker))
+            })
+            .collect();
+        let sims = if weights.semantic > 0.0 {
+            let ids: Vec<Uuid> = people.iter().map(|(row, _)| row.get("id")).collect();
+            candidate_similarities(state, &ids, &job).await
+        } else {
+            HashMap::new()
+        };
+        for (row, seeker) in people {
+            let id: Uuid = row.get("id");
+            if let Some(card) =
+                score_pair(&seeker, &job, &related, &weights, sims.get(&id).copied())
+            {
+                ranked.push((row, card));
+            }
         }
-        let profile_id: Uuid = row.get("id");
-        if let Some(card) = score_pair(
-            &seeker,
-            &job,
-            &related,
-            &weights,
-            sims.get(&profile_id).copied(),
-        ) {
-            ranked.push((row, card));
+        ranked.sort_by(|a, b| {
+            a.1.area
+                .cmp(&b.1.area)
+                .then_with(|| b.1.score.total_cmp(&a.1.score))
+        });
+        ranked.truncate(30);
+        if done {
+            break;
         }
     }
-    ranked.sort_by(|a, b| {
-        b.1.score
-            .partial_cmp(&a.1.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    ranked.truncate(30);
     tracing::info!(
         before,
         after_rank = ranked.len(),
@@ -260,19 +428,10 @@ pub async fn annotate_job(
     job_id: Uuid,
 ) -> AppResult<Option<Value>> {
     let seeker = load_seeker(state, user_id).await?;
-    let row = sqlx::query(
-        r#"SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
-                  j.location, j."salaryMin", j."salaryMax", j."isActive", j."employerId", j."businessId",
-                  j."workMode", j."workSchedule", j."salaryPeriod", j."experienceMin", j.lat, j.lng, j.openings, j.status,
-                  j."createdAt", j."positionId",
-                  b.name AS "businessName",
-                  (j."businessId" IS NOT NULL AND b.status::text = 'VERIFIED') AS business_ok
-           FROM job_posts j LEFT JOIN businesses b ON b.id = j."businessId"
-           WHERE j.id = $1"#,
-    )
-    .bind(job_id)
-    .fetch_optional(&state.db)
-    .await?;
+    let row = sqlx::query(&format!("{BOARD_JOBS} WHERE j.id = $1"))
+        .bind(job_id)
+        .fetch_optional(&state.db)
+        .await?;
     let Some(row) = row else { return Ok(None) };
     let job = job_from_row(&row);
     if job.employer_id == user_id {
@@ -315,6 +474,7 @@ pub async fn annotate_job(
 }
 
 struct Card {
+    area: usize,
     score: f32,
     reasons: Vec<String>,
     warnings: Vec<String>,
@@ -329,10 +489,8 @@ fn score_pair(
     weights: &MatchingWeights,
     similarity: Option<f32>,
 ) -> Option<Card> {
-    let (distance_km, exact) = match (seeker.lat, seeker.lng, job.lat, job.lng) {
-        (Some(a), Some(b), Some(c), Some(d)) => (Some(super::geo::haversine_km(a, b, c, d)), true),
-        _ => (None, false),
-    };
+    let (distance_km, area) = seeker.distance(job);
+    let exact = distance_km.is_some();
     let input = PairInput {
         job_category: format!("{} {}", job.title, job.category),
         seeker_roles: seeker.roles.clone(),
@@ -357,8 +515,8 @@ fn score_pair(
         remote: job.work_mode.eq_ignore_ascii_case("REMOTE"),
         job_employment: job.employment.clone(),
         seeker_employment: seeker.employment.clone(),
-        job_salary_min: job.salary_min,
-        job_salary_max: job.salary_max,
+        job_salary_min: job.salary_min.unwrap_or_default() as f32,
+        job_salary_max: job.salary_max.unwrap_or_default() as f32,
         job_salary_period: job.salary_period.clone(),
         expected_salary: seeker.expected_salary,
         expected_period: seeker.expected_period.clone(),
@@ -375,6 +533,7 @@ fn score_pair(
     features.employer_fit = employer_fit;
     let explained = super::explanation::build(&features);
     Some(Card {
+        area,
         score: blended,
         reasons: explained.reasons,
         warnings: explained.warnings,
@@ -384,10 +543,7 @@ fn score_pair(
 }
 
 fn gate(seeker: &Seeker, job: &JobView, seeker_side: bool) -> GateInput {
-    let distance_km = match (seeker.lat, seeker.lng, job.lat, job.lng) {
-        (Some(a), Some(b), Some(c), Some(d)) => Some(super::geo::haversine_km(a, b, c, d)),
-        _ => None,
-    };
+    let (distance_km, _) = seeker.distance(job);
     GateInput {
         job_published: job.published,
         business_verified: job.business_ok,
@@ -443,6 +599,7 @@ pub fn candidate_card(row: &sqlx::postgres::PgRow, card: &Card) -> Value {
         "roles": crate::common::pg::string_list(row, "preferredRoles"),
         "experienceYears": skills::parse_years(row.try_get::<Option<String>, _>("experience").ok().flatten().as_deref().unwrap_or("")),
         "expectedSalary": num(row, "expectedSalary"),
+        "expectedSalaryPeriod": row.try_get::<String, _>("expectedSalaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
         "availability": row.try_get::<String, _>("availability").unwrap_or_else(|_| "IMMEDIATE".into()),
         "distanceKm": card.distance_km.filter(|_| card.distance_exact),
         "matchScore": card.score.round() as i32,
@@ -464,16 +621,10 @@ pub fn public_name(full: &str) -> String {
 }
 
 async fn load_seeker(state: &AppState, user_id: Uuid) -> AppResult<Seeker> {
-    let row = sqlx::query(
-        r#"SELECT id, skills, "preferredRoles", "expectedSalary", "expectedSalaryPeriod",
-                  "employmentTypes", experience, lat, lng,
-                  "travelRadiusKm", availability, "profileStatus", "preferredWorkMode",
-                  "positionIds"
-           FROM talent_profiles WHERE "userId" = $1"#,
-    )
-    .bind(user_id)
-    .fetch_optional(&state.db)
-    .await?;
+    let row = sqlx::query(&format!("{BOARD_PROFILES} WHERE t.\"userId\" = $1"))
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await?;
     let pref = sqlx::query(
         r#"SELECT "jobType", skills, "employmentType"::text AS "employmentType", "experienceYears", "expectedSalary"
            FROM job_preferences p WHERE p."userId" = $1 AND p."isActive" = true
@@ -488,41 +639,7 @@ async fn load_seeker(state: &AppState, user_id: Uuid) -> AppResult<Seeker> {
     .fetch_optional(&state.db)
     .await?;
     let mut seeker = if let Some(row) = row {
-        Seeker {
-            profile_id: Some(row.get("id")),
-            skills: crate::common::pg::string_list(&row, "skills"),
-            roles: crate::common::pg::string_list(&row, "preferredRoles"),
-            employment: employment_list(&row),
-            expected_salary: num(&row, "expectedSalary"),
-            expected_period: row
-                .try_get::<String, _>("expectedSalaryPeriod")
-                .unwrap_or_else(|_| "MONTHLY".into()),
-            years: skills::parse_years(
-                row.try_get::<Option<String>, _>("experience")
-                    .ok()
-                    .flatten()
-                    .as_deref()
-                    .unwrap_or(""),
-            ),
-            lat: row.try_get::<Option<f64>, _>("lat").ok().flatten(),
-            lng: row.try_get::<Option<f64>, _>("lng").ok().flatten(),
-            radius: row
-                .try_get::<f64, _>("travelRadiusKm")
-                .unwrap_or(25.0)
-                .max(1.0),
-            availability: row
-                .try_get::<String, _>("availability")
-                .unwrap_or_else(|_| "IMMEDIATE".into()),
-            active: row
-                .try_get::<String, _>("profileStatus")
-                .unwrap_or_else(|_| "ACTIVE".into())
-                == "ACTIVE",
-            work_mode: row
-                .try_get::<Option<String>, _>("preferredWorkMode")
-                .ok()
-                .flatten(),
-            position_ids: row.try_get::<String, _>("positionIds").unwrap_or_default(),
-        }
+        seeker_from_candidate_row(&row)
     } else {
         Seeker {
             profile_id: None,
@@ -532,8 +649,7 @@ async fn load_seeker(state: &AppState, user_id: Uuid) -> AppResult<Seeker> {
             expected_salary: 0.0,
             expected_period: "MONTHLY".into(),
             years: 0.0,
-            lat: None,
-            lng: None,
+            origins: Vec::new(),
             radius: 25.0,
             availability: "IMMEDIATE".into(),
             active: true,
@@ -592,8 +708,15 @@ fn seeker_from_candidate_row(row: &sqlx::postgres::PgRow) -> Seeker {
                 .as_deref()
                 .unwrap_or(""),
         ),
-        lat: row.try_get::<Option<f64>, _>("lat").ok().flatten(),
-        lng: row.try_get::<Option<f64>, _>("lng").ok().flatten(),
+        origins: row
+            .get::<Option<sqlx::types::Json<Vec<(f64, f64)>>>, _>("origins")
+            .map(|locations| locations.0)
+            .unwrap_or_else(|| {
+                row.get::<Option<f64>, _>("lat")
+                    .zip(row.get::<Option<f64>, _>("lng"))
+                    .into_iter()
+                    .collect()
+            }),
         radius: row
             .try_get::<f64, _>("travelRadiusKm")
             .unwrap_or(25.0)
@@ -601,7 +724,9 @@ fn seeker_from_candidate_row(row: &sqlx::postgres::PgRow) -> Seeker {
         availability: row
             .try_get::<String, _>("availability")
             .unwrap_or_else(|_| "IMMEDIATE".into()),
-        active: true,
+        active: row
+            .try_get::<String, _>("profileStatus")
+            .map_or(true, |s| s == "ACTIVE"),
         work_mode: row
             .try_get::<Option<String>, _>("preferredWorkMode")
             .ok()
@@ -650,8 +775,8 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
             .ok()
             .flatten()
             .unwrap_or_default(),
-        salary_min: money(row, "salaryMin"),
-        salary_max: money(row, "salaryMax"),
+        salary_min: salary_amount(row, "salaryMin"),
+        salary_max: salary_amount(row, "salaryMax"),
         salary_period: row
             .try_get::<String, _>("salaryPeriod")
             .unwrap_or_else(|_| "MONTHLY".into()),
@@ -697,11 +822,14 @@ fn text_col(row: &sqlx::postgres::PgRow, column: &str) -> String {
         .unwrap_or_default()
 }
 
-fn money(row: &sqlx::postgres::PgRow, column: &str) -> f32 {
-    if let Ok(Some(value)) = row.try_get::<Option<rust_decimal::Decimal>, _>(column) {
-        return value.to_f64().unwrap_or(0.0) as f32;
-    }
-    num(row, column)
+// Missing salary bounds are absent, not zero. Preserve currency precision
+// for the API and only convert to f32 inside the ranking calculation.
+pub(crate) fn salary_amount(row: &sqlx::postgres::PgRow, column: &str) -> Option<f64> {
+    row.try_get::<rust_decimal::Decimal, _>(column)
+        .ok()
+        .and_then(|v| v.to_f64())
+        .or_else(|| row.try_get::<f64, _>(column).ok())
+        .or_else(|| row.try_get::<i32, _>(column).ok().map(f64::from))
 }
 
 fn num(row: &sqlx::postgres::PgRow, column: &str) -> f32 {

@@ -52,7 +52,7 @@ import { adminMediaUrl } from '../../core/media/admin-media-url';
               <a routerLink="/users" class="btn btn-sm btn-outline-secondary">View users <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></a>
             }
           </div>
-          <div class="table-responsive">
+          <div class="table-responsive gx-records">
             <table class="table table-hover align-middle">
               <caption class="visually-hidden">Recent user registrations and verification status</caption>
               <thead><tr><th scope="col">User</th><th scope="col">Phone</th><th scope="col">Joined</th><th scope="col" class="text-end">Verification</th></tr></thead>
@@ -64,7 +64,7 @@ import { adminMediaUrl } from '../../core/media/admin-media-url';
                 } @else {
                   @for (user of summary?.recentUsers; track user.id) {
                     <tr>
-                      <td>
+                      <td class="gx-record-title">
                         <div class="d-flex align-items-center gap-2">
                           @if (failedAvatars.has(user.id) ? null : mediaUrl(user.profileImageUrl); as photo) {
                             <img class="gx-user-avatar object-fit-cover" [src]="photo" alt=""
@@ -75,9 +75,9 @@ import { adminMediaUrl } from '../../core/media/admin-media-url';
                           <span class="fw-semibold">{{ user.name || 'Unnamed user' }}</span>
                         </div>
                       </td>
-                      <td class="gx-nowrap">{{ user.phoneNumber || '—' }}</td>
-                      <td class="gx-nowrap">{{ user.createdAt | date:'d MMM, HH:mm' }}</td>
-                      <td class="text-end"><span class="badge" [ngClass]="user.isVerified ? 'bg-success' : 'bg-warning'">{{ user.isVerified ? 'Verified' : 'Pending' }}</span></td>
+                      <td data-label="Phone" class="gx-nowrap">{{ user.phoneNumber || '—' }}</td>
+                      <td data-label="Joined" class="gx-nowrap">{{ user.createdAt | date:'d MMM, HH:mm' }}</td>
+                      <td data-label="Verified" class="text-end"><span class="badge" [ngClass]="user.isVerified ? 'bg-success' : 'bg-warning'">{{ user.isVerified ? 'Verified' : 'Pending' }}</span></td>
                     </tr>
                   } @empty {
                     <tr><td colspan="4"><div class="gx-empty"><i class="bi bi-people" aria-hidden="true"></i>No registrations yet.</div></td></tr>

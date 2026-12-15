@@ -131,6 +131,53 @@ void main() {
       expect(find.text('Sharma Plumbing'), findsNothing);
     });
 
+    for (final primary in ['HALL', 'CATERING']) {
+      testWidgets('mixed $primary listing keeps hall and catalogue actions',
+          (tester) async {
+        await tester.pumpWidget(_host(() => [
+              Business(
+                id: 'mixed',
+                name: 'Town Hall',
+                ownerId: 'owner_1',
+                type: 'SERVICE',
+                serviceType: primary,
+                specialty: 'Wedding receptions',
+                eventServices: const [
+                  'CATERING',
+                  'DECORATION',
+                  'HALL',
+                  'PHOTOGRAPHY',
+                ],
+                status: 'VERIFIED',
+              ),
+            ]));
+        await tester.pumpAndSettle();
+        expect(find.text('Wedding receptions'), findsOneWidget);
+        expect(find.text('Calendar'), findsOneWidget);
+        expect(find.text('Requests'), findsOneWidget);
+        await tester.tap(find.byTooltip('More actions for Town Hall'));
+        await tester.pumpAndSettle();
+        for (final label in [
+          'Menu & packages',
+          'Photography catalogue',
+          'Decoration catalogue',
+          'Catering service areas',
+          'Booking register',
+          if (primary == 'HALL') ...[
+            'Event quotes',
+            'Service calendar'
+          ] else ...[
+            'Manage halls',
+            'Hall calendar',
+            'Hall enquiries'
+          ],
+        ]) {
+          expect(find.text(label), findsOneWidget, reason: label);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     for (final status in ['PENDING', 'REJECTED', 'NEEDS_CHANGES', 'VERIFIED']) {
       testWidgets('catering management actions for $status', (tester) async {
         await tester.pumpWidget(_host(() => [
@@ -153,6 +200,11 @@ void main() {
         expect(find.text('Requests'), actions);
         expect(find.text('Manage'), actions);
         expect(find.byTooltip('More actions for Test Caterer'), actions);
+        expect(
+            find.text('Contact support'),
+            status == 'REJECTED' || status == 'NEEDS_CHANGES'
+                ? findsOneWidget
+                : findsNothing);
       });
     }
 
@@ -168,7 +220,8 @@ void main() {
       expect(find.text('Couldn’t load your businesses'), findsOneWidget);
     });
 
-    testWidgets('empty list → single add CTA (no duplicate FAB)', (tester) async {
+    testWidgets('empty list → single add CTA (no duplicate FAB)',
+        (tester) async {
       await tester.pumpWidget(_host(() async => <Business>[]));
       await tester.pump();
       await tester.pump();

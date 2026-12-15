@@ -48,7 +48,7 @@ pub(super) async fn detail(
 }
 
 async fn listed_hall(conn: &mut PgConnection, hall: Uuid) -> AppResult<(Value, Value)> {
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         r#"SELECT jsonb_build_object('hallId',h.id,'hallName',h.name,'spaceType',h."spaceType",
                'coverImageUrl',h."coverImageUrl",'businessId',b.id,'businessName',b.name,
                'location',b.location,'cityId',b."cityId",'parking',v."commonParking") AS details, r.package
@@ -56,8 +56,9 @@ async fn listed_hall(conn: &mut PgConnection, hall: Uuid) -> AppResult<(Value, V
            JOIN business_hall_package_revisions r ON r.id=h."packageRevisionId"
            LEFT JOIN business_hall_venue v ON v."businessId"=b.id
            WHERE h.id=$1 AND h."listingActive" AND h."packageSaved" AND h."archivedAt" IS NULL
-             AND b.type='SERVICE' AND b."serviceType"='HALL' AND b.status='VERIFIED'"#,
-    )
+             AND {hall} AND b.status='VERIFIED'"#,
+        hall = super::OFFERS_HALL,
+    ))
     .bind(hall)
     .fetch_optional(conn)
     .await?

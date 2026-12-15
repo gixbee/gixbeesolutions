@@ -11,6 +11,8 @@ import 'theme.dart';
 import 'features/home/home_screen.dart';
 import 'features/home/active_booking_card.dart';
 import 'features/messages/messages_list_screen.dart';
+import 'features/notifications/notifications_screen.dart';
+import 'features/business/business_unit_dashboard.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/jobs/booking_detail_screen.dart';
 import 'features/activity/activity_screen.dart';
@@ -72,6 +74,17 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   int _currentIndex = 0;
   StreamSubscription? _notifSub; // AUDIT FIX: was leaked (never cancelled)
   StreamSubscription? _voiceSub;
+  StreamSubscription<String>? _tokenSub;
+  StreamSubscription<RemoteMessage>? _foregroundSub;
+  StreamSubscription<RemoteMessage>? _clickSub;
+  late final int _session;
+
+  bool get _hasSession => mounted && !_sessionExitStarted &&
+      ref.read(authTokenServiceProvider).session == _session;
+
+  bool _acceptsPush(Object? recipient) =>
+      _hasSession && (recipient == null ||
+          recipient == ref.read(currentUserProvider).value?.id);
 
   /// One-shot guard for the first-run location prompt (Swiggy pattern).
   bool _locationPromptShown = false;
@@ -146,10 +159,12 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   @override
   void initState() {
     super.initState();
+    _session = ref.read(authTokenServiceProvider).session;
     // Observe app lifecycle to reconcile offers received while backgrounded.
     WidgetsBinding.instance.addObserver(this);
     // Use addPostFrameCallback so ref is safe to use after first frame
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_hasSession) return;
       _initSocket();
       _initNotifications();
       _checkWorkerPendingOnce();
@@ -180,6 +195,9 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     WidgetsBinding.instance.removeObserver(this);
     _notifSub?.cancel();
     _voiceSub?.cancel();
+    _tokenSub?.cancel();
+    _foregroundSub?.cancel();
+    _clickSub?.cancel();
     super.dispose();
   }
 
@@ -193,6 +211,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       unawaited(_reconcilePendingBookings());
       unawaited(refreshWorkerAvailabilityFromServerWidget(ref));
       ref.invalidate(myBookingsProvider);
+      ref.invalidate(notificationsProvider);
     }
   }
 
@@ -218,11 +237,13 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     // STEP 2 — Sync FCM token with backend on every app start.
     // If the token was rotated by FCM while the app was killed, this ensures
     // the backend always has the current token.
+    if (!_hasSession) return;
     await _syncFcmToken(notifService);
+    if (!_hasSession) return;
 
     // STEP 3 — Listen for token rotation by FCM (happens ~monthly)
-    notifService.onTokenRefresh((newToken) async {
-      if (_sessionExitStarted || !mounted) return;
+    _tokenSub = notifService.onTokenRefresh((newToken) async {
+      if (!_hasSession) return;
       try {
         await ref.read(authRepositoryProvider).registerFcmToken(newToken);
         debugPrint('[FCM] Token refreshed and re-registered with backend');
@@ -232,14 +253,13 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     });
 
     // STEP 4 — Foreground messages (app is open)
-    notifService.addForegroundListener((RemoteMessage message) {
-      _handleFcmMessage(message);
-    });
+    _foregroundSub = notifService.addForegroundListener(
+      _handleFcmMessage,
+      accepts: (message) => _acceptsPush(message.data['recipientId']),
+    );
 
     // STEP 5 — Notification tap (app was in background)
-    notifService.addClickListener((RemoteMessage message) {
-      _handleNotificationTap(message);
-    });
+    _clickSub = notifService.addClickListener(_handleNotificationTap);
 
     // STEP 6 — App was killed and launched via notification tap
     // Must be called after initialize() to be reliable
@@ -253,13 +273,13 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
 
   Future<void> _syncFcmToken(NotificationService notifService) async {
     for (int attempt = 1; attempt <= 3; attempt++) {
-      if (_sessionExitStarted || !mounted) return;
+      if (!_hasSession) return;
       try {
         final token = await notifService.getDeviceToken();
         if (token == null) return;
-        if (_sessionExitStarted || !mounted) return;
+        if (!_hasSession) return;
         await ref.read(authRepositoryProvider).registerFcmToken(token);
-        if (_sessionExitStarted || !mounted) return;
+        if (!_hasSession) return;
         ref.read(debugLogProvider.notifier).log('FCM token synced on start');
         return;
       } catch (e) {
@@ -275,17 +295,19 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
 
   Future<void> _initSocket() async {
     final token = await ref.read(authTokenServiceProvider).getToken();
-    if (token == null) return;
+    if (token == null || !_hasSession) return;
 
     final socketService = ref.read(socketServiceProvider);
     socketService.connect(token);
 
     // Join personal chat room so the server can push `new_message` events.
     final user = await ref.read(currentUserProvider.future);
+    if (!_hasSession) return;
     if (user != null) socketService.joinUserRoom(user.id);
 
     _notifSub?.cancel();
     _notifSub = socketService.notifications.listen((data) {
+      if (!_hasSession) return;
       final event = data['_event'] as String?;
       final id = data['id'] as String?;
 
@@ -379,9 +401,20 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     String? notificationTitle,
     bool fromUserGesture = false,
   }) async {
-    if (!mounted) return;
+    if (!_acceptsPush(data['recipientId'])) return;
+    ref.invalidate(notificationsProvider);
     final type = data['type'];
     final bookingId = data['bookingId'];
+
+    if (type == 'business_status') {
+      ref.invalidate(myBusinessesProvider);
+      if (fromUserGesture) {
+        await Navigator.push(context, MaterialPageRoute(
+          builder: (_) => const BusinessUnitDashboard(),
+        ));
+      }
+      return;
+    }
 
     if (type == 'new_booking') {
       // Dedup auto-delivery only. Taps always open the popup — workers often
@@ -790,29 +823,41 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     required String label,
   }) {
     final selected = _currentIndex == index;
-    // Shell accent: violet in Gixbee Dark, Grab green in light.
-    final color = selected ? context.gx.accent : scheme.onSurfaceVariant;
+    final color = selected ? context.gxAccentInk : scheme.onSurfaceVariant;
     return Expanded(
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label: label,
-        child: InkWell(
-        onTap: () => _goToTab(index),
-        borderRadius: BorderRadius.circular(12),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(selected ? activeIcon : icon, size: 22, color: color),
-            const SizedBox(height: 2),
-            Text(label,
-                style: TextStyle(
-                    fontSize: 9, fontWeight: FontWeight.w700, color: color)),
-          ],
-        ),
-        ),
-      ),
+      child: LayoutBuilder(builder: (context, constraints) {
+        // Use the same threshold for all four destinations, even with the
+        // central worker button taking up some of the space.
+        final showLabels = constraints.maxWidth >=
+            MediaQuery.textScalerOf(context).scale(11) * 5.5;
+        return Semantics(
+          button: true,
+          selected: selected,
+          label: label,
+          child: Tooltip(
+            message: label,
+            excludeFromSemantics: true,
+            child: InkWell(
+              onTap: () => _goToTab(index),
+              borderRadius: BorderRadius.circular(12),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(selected ? activeIcon : icon, size: 24, color: color),
+                  if (showLabels) ...[
+                    const SizedBox(height: 3),
+                    ExcludeSemantics(
+                      child: Text(label, maxLines: 1,
+                          style: TextStyle(fontSize: 11, height: 1.2,
+                              letterSpacing: 0, fontWeight: FontWeight.w700, color: color)),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      }),
     );
   }
 }

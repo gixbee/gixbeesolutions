@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../shared/models/worker.dart';
+import '../../shared/widgets/gx_profile_avatar.dart';
 import '../../repositories/worker_repository.dart';
 import '../../services/socket_service.dart';
 import '../../shared/widgets/dribbble_background.dart';
@@ -229,9 +230,10 @@ class _WorkerDirectoryScreenState extends ConsumerState<WorkerDirectoryScreen> {
             child: GlassContainer(
             child: ListTile(
               contentPadding: const EdgeInsets.all(16),
-              leading: CircleAvatar(
-                radius: 30,
-                backgroundImage: NetworkImage(worker.imageUrl),
+              leading: GxProfileAvatar(
+                imageUrl: worker.imageUrl,
+                name: worker.name,
+                size: 60,
               ),
             title: Text(
               worker.name,

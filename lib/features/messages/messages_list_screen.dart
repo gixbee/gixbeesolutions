@@ -60,6 +60,7 @@ class _MessagesListScreenState extends ConsumerState<MessagesListScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final convosAsync = ref.watch(conversationsProvider);
+    final stale = convosAsync.hasError && (convosAsync.value?.isNotEmpty ?? false);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -138,6 +139,8 @@ class _MessagesListScreenState extends ConsumerState<MessagesListScreen> {
               ),
             ),
 
+            if (stale)
+              const Text('Could not refresh messages. Showing previous conversations.'),
             // ── Conversations ──
             Expanded(
               child: GxFade(
@@ -148,6 +151,7 @@ class _MessagesListScreenState extends ConsumerState<MessagesListScreen> {
                     orElse: () => 'loading',
                   )),
                   child: convosAsync.when(
+                skipError: stale,
                 loading: () => _skeletonList(),
                 error: (e, __) => GxNetworkError(
                   error: e,

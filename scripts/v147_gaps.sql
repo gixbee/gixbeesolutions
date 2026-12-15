@@ -1,5 +1,6 @@
 -- v147 shop businesses, owner offers, and enquiries.
 ALTER TYPE businesses_type_enum ADD VALUE IF NOT EXISTS 'SHOP';
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS specialty text;
 
 CREATE TABLE IF NOT EXISTS shop_offers (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

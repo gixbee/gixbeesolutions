@@ -45,7 +45,7 @@ class Worker {
       name: map['name'],
       title: map['title'],
       bio: map['bio'],
-      imageUrl: map['image_url'],
+      imageUrl: (map['image_url'] as String?)?.trim() ?? '',
       rating: (map['rating'] as num).toDouble(),
       completedJobs: map['completed_jobs'] ?? 0,
       reviewCount: map['review_count'] ?? 0,

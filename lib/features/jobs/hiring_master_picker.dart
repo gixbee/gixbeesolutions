@@ -503,6 +503,7 @@ class _HiringPositionSearchState extends ConsumerState<HiringPositionSearch> {
   }
 
   void _select(HiringPositionPick item) {
+    FocusScope.of(context).unfocus();
     if (_ctrl.text.isNotEmpty) {
       _ctrl.clear();
       _search('');
@@ -599,7 +600,7 @@ class _PositionTile extends StatelessWidget {
             border: Border.all(color: border, width: selected ? 2 : 1),
           ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
                 child: Column(
@@ -627,10 +628,11 @@ class _PositionTile extends StatelessWidget {
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
               if (selected)
                 Container(
-                  width: 26,
-                  height: 26,
+                  width: 24,
+                  height: 24,
                   decoration: const BoxDecoration(
                     color: GixbeeTheme.greenAction,
                     shape: BoxShape.circle,
@@ -640,7 +642,7 @@ class _PositionTile extends StatelessWidget {
               else
                 Icon(
                   Icons.radio_button_unchecked,
-                  size: 22,
+                  size: 24,
                   color: gx.ink.withValues(alpha: 0.25),
                 ),
             ],

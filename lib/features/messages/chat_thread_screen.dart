@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/auth_repository.dart';
 import '../../repositories/chat_repository.dart';
 import '../../services/socket_service.dart';
+import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../theme.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -38,7 +39,8 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
   final List<ChatMessage> _messages = [];
   StreamSubscription<Map<String, dynamic>>? _sub;
 
-  bool _loading = true;
+  bool _loading = false;
+  Object? _loadError;
   bool _sending = false;
   String? _myId;
 
@@ -58,19 +60,37 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
   }
 
   Future<void> _bootstrap() async {
-    final user = await ref.read(currentUserProvider.future);
-    final thread =
-        await ref.read(chatRepositoryProvider).getThread(widget.otherUserId);
-    if (!mounted) return;
+    if (_loading) return;
     setState(() {
-      _myId = user?.id;
-      _messages
-        ..clear()
-        ..addAll(thread);
-      _loading = false;
+      _loading = true;
+      _loadError = null;
     });
-    _scrollToBottom();
-    ref.invalidate(conversationsProvider); // thread read clears unread badge
+    try {
+      final user = await ref.read(currentUserProvider.future);
+      if (!mounted) return;
+      _myId = user?.id;
+      final thread =
+          await ref.read(chatRepositoryProvider).getThread(widget.otherUserId);
+      if (!mounted) return;
+      // Keep messages delivered by the socket while history was loading.
+      final seen = thread.map((m) => m.id).toSet();
+      final incoming = _messages.where((m) => seen.add(m.id)).toList();
+      setState(() {
+        _messages
+          ..clear()
+          ..addAll(thread)
+          ..addAll(incoming);
+        _loading = false;
+      });
+      _scrollToBottom();
+      ref.invalidate(conversationsProvider);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = error;
+        _loading = false;
+      });
+    }
   }
 
   void _onIncoming(Map<String, dynamic> data) {
@@ -207,9 +227,20 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
       ),
       body: Column(
         children: [
+          if (_loadError != null && _messages.isNotEmpty)
+            TextButton(
+              onPressed: _bootstrap,
+              child: const Text('Could not load earlier messages. Try again'),
+            ),
           Expanded(
-            child: _loading
+            child: _loading && _messages.isEmpty
                 ? const Center(child: CircularProgressIndicator())
+                : _loadError != null && _messages.isEmpty
+                    ? GxNetworkError(
+                        title: 'Could not load messages',
+                        error: _loadError,
+                        onRetry: _bootstrap,
+                      )
                 : _messages.isEmpty
                     ? Center(
                         child: Text('Say hello 👋',

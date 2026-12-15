@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::businesses::{OFFERS_CATERING, OFFERS_HALL};
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
@@ -83,21 +84,20 @@ async fn require_hall_business(
     business_id: Uuid,
     user_id: Uuid,
 ) -> AppResult<(Uuid, bool)> {
-    let row = sqlx::query(
-        r#"SELECT "ownerId", "serviceType"::text AS st, type::text AS t
-           FROM businesses WHERE id = $1"#,
-    )
+    let row = sqlx::query(&format!(
+        r#"SELECT "ownerId", {OFFERS_HALL} AS hall, {OFFERS_CATERING} AS catering,
+           status::text AS status FROM businesses b WHERE id = $1"#,
+    ))
     .bind(business_id)
     .fetch_optional(db)
     .await?
     .ok_or_else(|| AppError::NotFound("Business not found".into()))?;
-    if row.get::<String, _>("t") != "SERVICE"
-        || row.get::<Option<String>, _>("st").as_deref() != Some("HALL")
-    {
+    if !row.get::<bool, _>("hall") {
         return Err(AppError::BadRequest(
-            "Hall APIs require a SERVICE business with serviceType HALL".into(),
+            "This business does not offer hall services".into(),
         ));
     }
+    crate::businesses::require_catering_verification(row.get("status"), row.get("catering"))?;
     let owner: Uuid = row.get("ownerId");
     Ok((owner, owner == user_id))
 }
@@ -1368,7 +1368,7 @@ async fn discover_halls(
     let mut offset = 0i64;
     let mut results = Vec::new();
     loop {
-        let rows = sqlx::query(
+        let rows = sqlx::query(&format!(
             r#"SELECT jsonb_build_object(
              'hallId', h.id,
              'hallName', h.name,
@@ -1384,14 +1384,14 @@ async fn discover_halls(
              'facilities', pr.package->'facilities',
              'events', pr.package->'events',
              'slotOffers', pr.package->'slotOffers',
-             'parking', COALESCE(v."commonParking", '{}'::jsonb)
+             'parking', COALESCE(v."commonParking", '{{}}'::jsonb)
            ) AS data, h.id AS hall_id, b.id AS business_id,
              CASE WHEN $2::date IS NOT NULL THEN pr.package END AS package
            FROM business_halls h
            JOIN businesses b ON b.id = h."businessId"
            JOIN business_hall_package_revisions pr ON pr.id = h."packageRevisionId"
            LEFT JOIN business_hall_venue v ON v."businessId" = b.id
-           WHERE b.type = 'SERVICE' AND b."serviceType"::text = 'HALL'
+           WHERE {OFFERS_HALL}
              AND b.status = 'VERIFIED'
              AND h."archivedAt" IS NULL
              AND h."listingActive" = true
@@ -1402,7 +1402,7 @@ async fn discover_halls(
                       AND g.family='SERVICE' AND g.valid_until>NOW()),0) DESC,
                     b.name, h."hallNumber", h.id
            LIMIT $3 OFFSET $4"#,
-        )
+        ))
         .bind(q.city_id)
         .bind(q.day)
         .bind(PAGE_SIZE as i64)

@@ -18,7 +18,7 @@ class RentalsCatalogScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final storesAsync = ref.watch(rentalStoresProvider);
+    final storesAsync = ref.watch(rentalCatalogProvider(null));
     final hasFix = ref.watch(selectedLocationProvider) != null ||
         ref.watch(currentCityProvider) != null;
 
@@ -88,7 +88,7 @@ class RentalsCatalogScreen extends ConsumerWidget {
                         style: TextStyle(
                             color: context.gx.ink.withValues(alpha: 0.54))),
                   ),
-                  data: (stores) => stores.isEmpty
+                  data: (catalog) => catalog.rows.isEmpty
                       ? Center(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
@@ -119,16 +119,29 @@ class RentalsCatalogScreen extends ConsumerWidget {
                         )
                       : RefreshIndicator(
                           onRefresh: () async =>
-                              ref.refresh(rentalStoresProvider.future),
+                              ref.refresh(rentalCatalogProvider(null).future),
                           child: ListView.separated(
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding:
                                 const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                            itemCount: stores.length,
+                            itemCount: catalog.rows.length + (catalog.hasMore ? 1 : 0),
                             separatorBuilder: (_, __) =>
                                 const SizedBox(height: 10),
-                            itemBuilder: (context, i) =>
-                                _storeCard(context, stores[i]),
+                            itemBuilder: (context, i) {
+                              if (i < catalog.rows.length) {
+                                return _storeCard(context, catalog.rows[i]);
+                              }
+                              return TextButton(
+                                onPressed: catalog.loading
+                                    ? null
+                                    : ref.read(rentalCatalogProvider(null).notifier).loadMore,
+                                child: Text(catalog.loading
+                                    ? 'Loading…'
+                                    : catalog.failed
+                                        ? 'Could not load stores. Try again'
+                                        : 'Load more stores'),
+                              );
+                            },
                           ),
                         ),
                 ),

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../repositories/events_repository.dart';
 import 'catering_package_wizard_screen.dart';
 import 'catering_price_math.dart';
+import 'catering_text_field.dart';
 
 /// Edit an individual catering dish using the same guest slabs and offers
 /// as packages. A successful save is confirmed by the Rust catalogue API.
@@ -123,9 +125,9 @@ class _CateringFoodItemScreenState extends State<CateringFoodItemScreen> {
 
   Future<void> _save() async {
     if (_saving) return;
-    if (_name.text.trim().isEmpty || _name.text.trim().length > 150 ||
-        _description.text.trim().length > 3000) {
-      _error('Enter a food item name and a valid description.');
+    final error = CateringTextField.validate(_name.text, _description.text);
+    if (error != null) {
+      _error(error);
       return;
     }
     final pct = _offer ? (int.tryParse(_discount.text.trim()) ?? -1) : 0;
@@ -163,10 +165,10 @@ class _CateringFoodItemScreenState extends State<CateringFoodItemScreen> {
       if (saved) {
         Navigator.pop(context);
       } else {
-        _error('Food item was not saved. Check the error and retry.');
+        _error('Unable to save the food item. Please retry.');
       }
-    } catch (_) {
-      if (mounted) _error('Unable to save the food item. Retry.');
+    } catch (error) {
+      if (mounted) _error(eventError(error));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -262,16 +264,9 @@ class _CateringFoodItemScreenState extends State<CateringFoodItemScreen> {
             child: const Text('🍲', style: TextStyle(fontSize: 50)),
           ),
           const SizedBox(height: 14),
-          TextField(
-            controller: _name, maxLength: 150,
-            decoration: const InputDecoration(
-              labelText: 'Food Item Name *',
-              border: OutlineInputBorder())),
-          TextField(
-            controller: _description, maxLines: 2, maxLength: 3000,
-            decoration: const InputDecoration(
-              labelText: 'Description (optional)',
-              border: OutlineInputBorder())),
+          CateringTextField(controller: _name, label: 'Food Item Name *'),
+          CateringTextField(controller: _description, maxLines: 2,
+              label: 'Description (optional)'),
           DropdownButtonFormField<String>(
             initialValue: _category,
             decoration: const InputDecoration(labelText: 'Dish Group *'),

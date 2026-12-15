@@ -61,14 +61,19 @@ async fn get_summary(State(state): State<AppState>, user: AuthUser) -> AppResult
     .bind(can_view_phone)
     .fetch_all(&state.db)
     .await?;
-    let recent_users: Vec<Value> = recent.iter().map(|row| json!({
-        "id": row.get::<Uuid, _>("id"),
-        "name": row.get::<Option<String>, _>("name"),
-        "phoneNumber": row.get::<Option<String>, _>("phone"),
-        "profileImageUrl": row.get::<Option<String>, _>("profileImageUrl"),
-        "isVerified": row.get::<bool, _>("isVerified"),
-        "createdAt": date_json(row, "createdAt"),
-    })).collect();
+    let recent_users: Vec<Value> = recent
+        .iter()
+        .map(|row| {
+            json!({
+                "id": row.get::<Uuid, _>("id"),
+                "name": row.get::<Option<String>, _>("name"),
+                "phoneNumber": row.get::<Option<String>, _>("phone"),
+                "profileImageUrl": row.get::<Option<String>, _>("profileImageUrl"),
+                "isVerified": row.get::<bool, _>("isVerified"),
+                "createdAt": date_json(row, "createdAt"),
+            })
+        })
+        .collect();
     Ok(Json(json!({
         "totalUsers": metrics.get::<i64, _>("users"),
         "totalWorkers": metrics.get::<i64, _>("workers"),
@@ -134,7 +139,9 @@ async fn get_all_users(
     let offset = pagination_offset(page, limit);
     let search = q.q.as_deref().unwrap_or_default().trim();
     if search.chars().count() > 100 {
-        return Err(AppError::BadRequest("Search must be 100 characters or fewer".into()));
+        return Err(AppError::BadRequest(
+            "Search must be 100 characters or fewer".into(),
+        ));
     }
     let rows = sqlx::query(
         r#"SELECT id, "phoneNumber", name, role::text AS role, "isVerified", "hasWorkerProfile",
@@ -284,12 +291,7 @@ async fn update_fcm_token(
         ));
     }
     let uid = Uuid::parse_str(&id)?;
-    sqlx::query(r#"UPDATE users SET "fcmToken" = $1 WHERE id = $2"#)
-        .bind(&body.token)
-        .bind(uid)
-        .execute(&state.db)
-        .await?;
-    state.redis.cache_fcm_token(&id, &body.token).await?;
+    crate::auth::register_device(&state, uid, &body.token).await?;
     Ok(Json(json!({ "message": "Updated" })))
 }
 
@@ -309,13 +311,24 @@ async fn update_status(
         return Err(AppError::BadRequest("Invalid approval status".into()));
     }
     let uid = Uuid::parse_str(&id)?;
-    sqlx::query(
-        r#"UPDATE users SET "approvalStatus" = $1::users_approvalstatus_enum, "updatedAt" = NOW() WHERE id = $2"#,
+    // Account approval is independent of professional review. Revocation
+    // takes the pro offline, but reapproval cannot opt the pro back in.
+    let offline = sqlx::query(
+        r#"WITH account AS (
+             UPDATE users SET "approvalStatus"=$1::text::users_approvalstatus_enum,
+               "updatedAt"=NOW() WHERE id=$2 RETURNING id, "approvalStatus"
+           )
+           UPDATE worker_profiles w SET "isActive"=false, "updatedAt"=NOW()
+           FROM account a WHERE a.id=w."userId" AND a."approvalStatus"<>'APPROVED'
+           RETURNING w.skills"#,
     )
     .bind(&body.status)
     .bind(uid)
-    .execute(&state.db)
+    .fetch_optional(&state.db)
     .await?;
+    if let Some(row) = offline {
+        crate::workers::clear_presence(&state, uid, row.get("skills")).await;
+    }
     get_user(State(state), user, Path(id)).await
 }
 

@@ -1,8 +1,8 @@
-use super::{AppError, AppResult, AppState, AuthUser, Json, Path, State, Uuid};
+use super::{AppError, AppResult, AppState, AuthUser, Json, Path, State, Uuid, OFFERS_HALL};
 use serde_json::{json, Value};
 
 const LISTABLE: &str = r#"h."listingActive" AND h."packageSaved" AND h."archivedAt" IS NULL
-    AND b.type='SERVICE' AND b."serviceType"='HALL' AND b.status='VERIFIED'
+    AND b.status='VERIFIED'
     AND EXISTS(SELECT 1 FROM business_hall_package_revisions pr WHERE pr.id=h."packageRevisionId")"#;
 
 pub(super) async fn list(
@@ -18,7 +18,7 @@ pub(super) async fn list(
                ) ELSE '{{}}'::jsonb END AS data
                FROM saved_halls s JOIN business_halls h ON h.id=s."hallId"
                JOIN businesses b ON b.id=h."businessId"
-               CROSS JOIN LATERAL (SELECT COALESCE(({LISTABLE}),false) AS listed) visibility
+               CROSS JOIN LATERAL (SELECT COALESCE(({OFFERS_HALL} AND {LISTABLE}),false) AS listed) visibility
                WHERE s."userId"=$1 ORDER BY s."savedAt" DESC,h.id"#,
     ))
     .bind(uid)
@@ -36,7 +36,7 @@ pub(super) async fn save(
     let listed: bool = sqlx::query_scalar(&format!(
         r#"WITH visible AS (
                SELECT h.id FROM business_halls h JOIN businesses b ON b.id=h."businessId"
-               WHERE h.id=$2 AND ({LISTABLE})
+               WHERE h.id=$2 AND {OFFERS_HALL} AND ({LISTABLE})
            ), saved AS (
                INSERT INTO saved_halls ("userId","hallId") SELECT $1,id FROM visible
                ON CONFLICT ("userId","hallId") DO NOTHING

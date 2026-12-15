@@ -47,22 +47,15 @@ final nearbyWorkersProvider =
       );
 });
 
-/// Approximate live-pro counts per trade around the selected location
-/// ("~8 live nearby" on the Instant Help grid). Empty map when no location
-/// is picked yet or the fetch fails — the grid then simply shows no counts.
+/// The API reports explicit zeroes. A missing trade has unknown availability.
 final nearbyCountsProvider =
     FutureProvider.autoDispose<Map<String, int>>((ref) async {
   final location = ref.watch(selectedLocationProvider);
   if (location == null) return const {};
-  try {
-    return await ref.watch(workerRepositoryProvider).getNearbyCounts(
-          lat: location.lat,
-          lng: location.lng,
-        );
-  } catch (e) {
-    debugPrint('Nearby counts fetch failed: $e');
-    return const {};
-  }
+  return ref.watch(workerRepositoryProvider).getNearbyCounts(
+        lat: location.lat,
+        lng: location.lng,
+      );
 });
 
 /// The worker's own strike ledger (Profile → Strikes & Appeals). Refreshed
@@ -88,10 +81,12 @@ class WorkerRepository {
       queryParameters: {'lat': lat, 'lng': lng},
     );
     final data = response.data;
-    if (data is! Map) return const {};
-    return data.map(
-      (k, v) => MapEntry('$k', (v is num) ? v.toInt() : 0),
-    );
+    if (data is! Map) throw const FormatException('Invalid nearby counts');
+    return {
+      for (final entry in data.entries)
+        if (entry.value is int && entry.value >= 0)
+          entry.key.toString(): entry.value as int,
+    };
   }
 
   Future<List<Worker>> getWorkers() async {

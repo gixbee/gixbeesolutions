@@ -10,6 +10,7 @@ final socketServiceProvider = Provider((ref) => SocketService());
 class SocketService {
   io.Socket? _socket;
   StreamSubscription<Position>? _locationStreamSub;
+  String? _streamJobId;
   DateTime? _lastPresenceEmit;
 
   // Broadcast controllers — must survive logout/re-login. disconnect() must
@@ -99,6 +100,7 @@ class SocketService {
       io.OptionBuilder()
           .setTransports(['websocket'])
           .setAuth({'token': token})
+          .enableForceNew()
           .enableAutoConnect()
           .enableReconnection()
           .setReconnectionAttempts(10)
@@ -260,6 +262,7 @@ class SocketService {
       _socket!.emit('leaveJobRoom', {'jobId': id});
     }
     if (_activeJobId == id) _activeJobId = null;
+    if (_streamJobId == id) stopLocationStream();
   }
 
   void onLocationUpdated(Function(Map<String, dynamic>) callback) {
@@ -400,7 +403,8 @@ class SocketService {
   /// Starts streaming the worker's GPS location to the booking's Socket.IO room.
   /// Call after accepting a booking. Emits `updateLocation` every ~5 seconds.
   void startLocationStream(String userId, String jobId) {
-    stopLocationStream(); // Cancel any existing stream
+    stopLocationStream();
+    _streamJobId = jobId;
     // Ensure the worker is also in the job room (harmless if already joined).
     joinJobRoom(jobId);
 
@@ -414,7 +418,7 @@ class SocketService {
     ).listen(
       (position) {
         updateLocation(userId, position.latitude, position.longitude, jobId: jobId);
-        debugPrint('[Socket] Location update sent: ${position.latitude}, ${position.longitude}');
+
       },
       onError: (e) {
         debugPrint('[Socket] Location stream error: $e');
@@ -424,6 +428,7 @@ class SocketService {
 
   /// Stops the worker's GPS streaming.
   void stopLocationStream() {
+    _streamJobId = null;
     _locationStreamSub?.cancel();
     _locationStreamSub = null;
     debugPrint('[Socket] Location stream stopped');
@@ -433,6 +438,7 @@ class SocketService {
   /// [connect] / re-login keeps working in the same process.
   void disconnect() {
     stopLocationStream();
+    _userId = null;
     _activeJobId = null;
     _locationUpdatedCallback = null;
     _userRoomJoined = false;
@@ -449,14 +455,8 @@ class SocketService {
   /// After Dio silent JWT refresh — reconnect with the new access token so
   /// guarded handlers (`joinUserRoom`) keep working.
   void reconnectWithToken(String token) {
-    final uid = _userId;
-    final jobId = _activeJobId;
-    final locCb = _locationUpdatedCallback;
-    disconnect();
-    _userId = uid;
-    _activeJobId = jobId;
-    _locationUpdatedCallback = locCb;
+    // connect replaces only the transport and rejoins the current rooms.
+    // The active stream continues to emit through the replacement socket.
     connect(token);
-    if (uid != null) joinUserRoom(uid);
   }
 }

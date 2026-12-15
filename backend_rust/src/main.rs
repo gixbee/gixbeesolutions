@@ -1,6 +1,5 @@
 mod activity;
 mod addresses;
-mod geography;
 mod admin_staff;
 mod auth;
 mod billing;
@@ -13,6 +12,7 @@ mod config;
 mod error;
 mod events;
 mod favourites;
+mod geography;
 mod hall_enquiries;
 mod halls;
 mod hiring;

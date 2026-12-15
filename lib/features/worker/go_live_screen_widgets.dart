@@ -127,7 +127,7 @@ class GoLiveVerificationBadge extends StatelessWidget {
           const Icon(Icons.verified_user,
               size: 12, color: GixbeeTheme.accentGreen),
           const SizedBox(width: 5),
-          Text('Aadhaar Verified',
+          Text('Profile approved',
               style: TextStyle(
                   fontSize: 12, color: context.gx.ink.withValues(alpha: 0.55))),
         ]);

@@ -8,6 +8,7 @@ final talentRepositoryProvider = Provider((ref) {
 });
 
 final talentProfileProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+  ref.watch(currentUserProvider.select((user) => user.value?.id));
   return await ref.watch(talentRepositoryProvider).getProfile();
 });
 
@@ -50,33 +51,9 @@ class TalentRepository {
     await _dio.post('/talent/saved-jobs/toggle', data: {'jobId': jobId});
   }
 
-  /// Aadhaar eKYC readiness + OTP flow (Surepass when creds exist).
+  /// Professional review and independent identity verification status.
   Future<Map<String, dynamic>> getVerificationStatus() async {
     final response = await _dio.get('/talent/verification/status');
-    return Map<String, dynamic>.from(response.data as Map);
-  }
-
-  Future<Map<String, dynamic>> initiateVerification() async {
-    final response = await _dio.post('/talent/verification/initiate');
-    return Map<String, dynamic>.from(response.data as Map);
-  }
-
-  Future<Map<String, dynamic>> generateAadhaarOtp(String aadhaarNumber) async {
-    final response = await _dio.post(
-      '/talent/verification/generate-otp',
-      data: {'aadhaarNumber': aadhaarNumber},
-    );
-    return Map<String, dynamic>.from(response.data as Map);
-  }
-
-  Future<Map<String, dynamic>> submitAadhaarOtp({
-    required String clientId,
-    required String otp,
-  }) async {
-    final response = await _dio.post(
-      '/talent/verification/submit-otp',
-      data: {'clientId': clientId, 'otp': otp},
-    );
     return Map<String, dynamic>.from(response.data as Map);
   }
 

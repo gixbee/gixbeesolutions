@@ -63,6 +63,7 @@ class HiringLanguageSection extends StatefulWidget {
     this.restoredDraft = false,
     this.applyEmployerDefaults = false,
     this.minSelection = 0,
+    this.forJobSeeker = false,
   });
 
   final List<String> selectedIds;
@@ -71,6 +72,7 @@ class HiringLanguageSection extends StatefulWidget {
   final bool restoredDraft;
   final bool applyEmployerDefaults;
   final int minSelection;
+  final bool forJobSeeker;
 
   @override
   State<HiringLanguageSection> createState() => _HiringLanguageSectionState();
@@ -254,8 +256,8 @@ class _HiringLanguageSectionState extends State<HiringLanguageSection> {
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
         child: Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
@@ -270,12 +272,14 @@ class _HiringLanguageSectionState extends State<HiringLanguageSection> {
                   padding: const EdgeInsets.only(right: 4),
                   child: Icon(Icons.check, size: 16, color: fg),
                 ),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: fg,
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
                 ),
               ),
               if (onRemove != null) ...[
@@ -304,12 +308,18 @@ class _HiringLanguageSectionState extends State<HiringLanguageSection> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Languages ($_uniqueCount selected)',
-          style: TextStyle(fontWeight: FontWeight.w800, color: gx.ink),
+          widget.forJobSeeker
+              ? 'Languages you speak'
+              : 'Languages ($_uniqueCount selected)',
+          style: widget.forJobSeeker
+              ? Theme.of(context).textTheme.titleMedium
+              : TextStyle(fontWeight: FontWeight.w800, color: gx.ink),
         ),
         const SizedBox(height: 4),
         Text(
-          'Candidates who speak these languages rank higher in matching.',
+          widget.forJobSeeker
+              ? '$_uniqueCount selected · Choose at least one language.'
+              : 'Candidates who speak these languages rank higher in matching.',
           style: TextStyle(fontSize: 12, color: context.gxMutedInk),
         ),
         const SizedBox(height: 10),
@@ -325,9 +335,10 @@ class _HiringLanguageSectionState extends State<HiringLanguageSection> {
               ),
             for (final id in extraIds)
               _chip(
-                label: HiringLanguageCatalog.labelFor(id),
+                label: _catalog.where((language) => language.id == id)
+                    .firstOrNull?.label ?? HiringLanguageCatalog.labelFor(id),
                 selected: true,
-                onTap: () {},
+                onTap: () => _toggle(id),
                 onRemove: _ids.length <= widget.minSelection
                     ? null
                     : () => _toggle(id),

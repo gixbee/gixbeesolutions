@@ -107,11 +107,10 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
     .await
     .map_err(|e| e.to_string())?;
     let recipients = sqlx::query(
-        r#"SELECT o.worker_id,o.expires_at,u."fcmToken",
+        r#"SELECT o.worker_id,o.expires_at,
                   COALESCE(o.push_retry_at<=NOW(),true) AS due
            FROM booking_offer_recipients o
            JOIN bookings b ON b.id=o.booking_id
-           JOIN users u ON u.id=o.worker_id
            WHERE o.booking_id=$1 AND o.worker_id=ANY($2) AND o.dismissed_at IS NULL
              AND o.expires_at>NOW() AND b.status='REQUESTED' AND b."operatorId" IS NULL
              AND (o.push_status IS NULL OR o.push_status='RETRY')"#,
@@ -239,27 +238,33 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
     use crate::notifications::PushOutcome;
     let message = format!("{customer_name} needs {skill} help nearby · ₹{amount}/hr");
     // Owned recipient fields so push work stays `Send` for the outbox poller task.
-    let jobs: Vec<(
-        uuid::Uuid,
-        chrono::DateTime<chrono::Utc>,
-        Option<String>,
-        bool,
-    )> = recipients
+    let jobs: Vec<(uuid::Uuid, chrono::DateTime<chrono::Utc>, bool)> = recipients
         .iter()
         .map(|row| {
             (
                 row.get::<uuid::Uuid, _>("worker_id"),
                 row.get::<chrono::DateTime<chrono::Utc>, _>("expires_at"),
-                row.get::<Option<String>, _>("fcmToken"),
                 row.get::<bool, _>("due"),
             )
         })
         .collect();
     let mut needs_retry = false;
-    for (worker_id, expires_at, token, due) in jobs {
+    for (worker_id, expires_at, due) in jobs {
         if !due {
             continue;
         }
+        // Other sends in this batch may have taken seconds. Resolve the
+        // current registration just before sending, after any account switch.
+        let token: Option<String> =
+            sqlx::query_scalar(r#"SELECT "fcmToken" FROM users WHERE id=$1"#)
+                .bind(worker_id)
+                .fetch_optional(&state.db)
+                .await
+                .map_err(|error| error.to_string())?
+                .flatten();
+        let recipient = worker_id.to_string();
+        let mut fields = fcm_data.to_vec();
+        fields.push(("recipientId", &recipient));
         let (status, retry) = match token.as_deref().filter(|token| !token.is_empty()) {
             Some(token) => match state
                 .fcm
@@ -267,7 +272,7 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
                     token,
                     "New Job Request",
                     &message,
-                    Some(&fcm_data),
+                    Some(&fields),
                     Some(expires_at),
                 )
                 .await

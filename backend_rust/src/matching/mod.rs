@@ -15,16 +15,16 @@ use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 use rust_decimal::prelude::ToPrimitive;
 
-mod engine;
 mod account_details;
+mod engine;
 mod estimate;
 mod flow;
 mod profiles;
 mod progress;
 pub(crate) mod saved_offers;
 mod terms;
-pub(crate) use terms::valid_schedule;
 pub use engine::run_scheduler;
+pub(crate) use terms::valid_schedule;
 #[cfg(test)]
 pub async fn poll_for_tests(state: &AppState) -> AppResult<()> {
     engine::poll_due(state).await
@@ -260,8 +260,8 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
             "jobType": row.try_get::<String, _>("title").unwrap_or_else(|_| row.try_get::<Option<String>, _>("jobType").ok().flatten().unwrap_or_default()),
             "businessName": row.try_get::<Option<String>, _>("businessName").ok().flatten(),
             "location": row.try_get::<Option<String>, _>("location").ok().flatten(),
-            "salaryMin": row.try_get::<Option<f64>, _>("salaryMin").ok().flatten(),
-            "salaryMax": row.try_get::<Option<f64>, _>("salaryMax").ok().flatten(),
+            "salaryMin": crate::match_engine::recommend::salary_amount(&row, "salaryMin"),
+            "salaryMax": crate::match_engine::recommend::salary_amount(&row, "salaryMax"),
             "salaryPeriod": row.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
             "notifiedAt": crate::common::pg::date_json(&row, "createdAt"),
         }));
@@ -1255,7 +1255,11 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
     let position_id = text_field(meta, "positionId");
     let location_id = text_field(meta, "locationId");
     let needs_place = required && text_field(meta, "workMode") != "REMOTE";
-    if required && (position_id.is_empty() || sector_id.is_empty() || (needs_place && location_id.is_empty())) {
+    if required
+        && (position_id.is_empty()
+            || sector_id.is_empty()
+            || (needs_place && location_id.is_empty()))
+    {
         return Err(AppError::BadRequest(
             "Choose a sector, position and work location from the catalogue".into(),
         ));
@@ -1345,7 +1349,9 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
     }
     let qualification_id = text_field(meta, "qualificationId");
     if required && qualification_id == "below-class-10" {
-        return Err(AppError::BadRequest("Choose a qualification with marks".into()));
+        return Err(AppError::BadRequest(
+            "Choose a qualification with marks".into(),
+        ));
     }
     if !qualification_id.is_empty() {
         let ok: bool = sqlx::query_scalar(
@@ -1557,7 +1563,9 @@ async fn start_request(
             return Err(AppError::Conflict("HIRING_CHECKOUT_EXPIRED".into()));
         }
         if order_amount != fee_dec - credit_dec || order_amount <= rust_decimal::Decimal::ZERO {
-            return Err(AppError::Conflict("Hiring checkout amount does not match the saved quote".into()));
+            return Err(AppError::Conflict(
+                "Hiring checkout amount does not match the saved quote".into(),
+            ));
         }
     }
     let business = resolve_business(state, employer_id, meta).await?;
@@ -1567,7 +1575,8 @@ async fn start_request(
     let other_reserved = reserved_hiring_credit(&mut *tx, employer, payment_order_id).await?;
     // Fee and credit split were calculated by the server at checkout. Paid
     // orders must still fulfill when a package setting changes afterward.
-    if fee <= 0 || credit_applied < 0
+    if fee <= 0
+        || credit_applied < 0
         || credit_applied > fee
         || balance - other_reserved < credit_dec
     {

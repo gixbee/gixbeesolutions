@@ -49,7 +49,11 @@ class BusinessUnitDashboard extends ConsumerWidget {
   const BusinessUnitDashboard({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context, WidgetRef ref) => BusinessWorkspace(
+        builder: (context) => _buildWorkspace(context, ref),
+      );
+
+  Widget _buildWorkspace(BuildContext context, WidgetRef ref) {
     final businesses = ref.watch(myBusinessesProvider);
     final unread = ref.watch(hasUnreadNotificationsProvider).value == true;
     final green = businessAccent(context);
@@ -60,9 +64,11 @@ class BusinessUnitDashboard extends ConsumerWidget {
       appBar: AppBar(
         backgroundColor: context.gx.card,
         surfaceTintColor: Colors.transparent,
-        titleSpacing: 0,
-        title:
-            const Text('Gixbee', style: TextStyle(fontWeight: FontWeight.w900)),
+        titleSpacing: Navigator.of(context).canPop() ? 0 : 16,
+        title: const FittedBox(
+            fit: BoxFit.scaleDown,
+            child:
+                Text('Gixbee', style: TextStyle(fontWeight: FontWeight.w900))),
         actions: [
           IconButton(
             tooltip: unread ? 'Unread notifications' : 'Notifications',
@@ -98,7 +104,10 @@ class BusinessUnitDashboard extends ConsumerWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
             child: RefreshIndicator(
-              onRefresh: () => ref.refresh(myBusinessesProvider.future),
+              onRefresh: () {
+                ref.invalidate(notificationsProvider);
+                return ref.refresh(myBusinessesProvider.future);
+              },
               child: CustomScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
@@ -164,8 +173,10 @@ class BusinessUnitDashboard extends ConsumerWidget {
                       minimumSize: const Size(220, 52),
                       padding: const EdgeInsets.symmetric(
                           horizontal: 30, vertical: 12),
-                      textStyle: const TextStyle(
-                          fontSize: 17, fontWeight: FontWeight.w800),
+                      textStyle: Theme.of(context)
+                          .textTheme
+                          .titleMedium
+                          ?.copyWith(fontSize: 17, fontWeight: FontWeight.w800),
                     ),
                   ),
                 ),
@@ -195,9 +206,11 @@ class _BusinessHero extends StatelessWidget {
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                       color: green, fontWeight: FontWeight.w900, height: 1.1),
                 ),
-                const SizedBox(height: 6),
-                const Text(
-                    'Manage your businesses, hiring, and bookings in one place.'),
+                if (MediaQuery.textScalerOf(context).scale(16) <= 20) ...[
+                  const SizedBox(height: 6),
+                  const Text(
+                      'Manage your businesses, hiring, and bookings in one place.'),
+                ],
               ],
             ),
           ),
@@ -208,8 +221,9 @@ class _BusinessHero extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 12),
                 child: Image.asset(
                   'assets/images/business_storefront.webp',
-                  width: 105,
-                  height: 94,
+                  width: (MediaQuery.sizeOf(context).width * 0.24)
+                      .clamp(74.0, 108.0),
+                  height: 90,
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) =>
                       Icon(Icons.storefront_rounded, size: 48, color: green),
@@ -258,7 +272,8 @@ class _BusinessCard extends ConsumerWidget {
   Future<void> _open(BuildContext context, WidgetRef ref, Widget page) async {
     await Navigator.push<void>(
       context,
-      MaterialPageRoute(builder: (_) => BusinessWorkspace(builder: (_) => page)),
+      MaterialPageRoute(
+          builder: (_) => BusinessWorkspace(builder: (_) => page)),
     );
     if (context.mounted) ref.invalidate(myBusinessesProvider);
   }
@@ -269,7 +284,30 @@ class _BusinessCard extends ConsumerWidget {
     final (icon, subtitle) = _identity;
     final green = businessAccent(context);
     final address = business.address?.trim() ?? '';
+    final specialty = business.specialty?.trim() ?? '';
     final note = hiringReviewNote(business.hiringProfile);
+    final status = _StatusChip(
+      status: _isHiring && business.status == 'PENDING'
+          ? 'UNDER_REVIEW'
+          : business.status,
+    );
+    final location = Tooltip(
+      message: address,
+      child: Row(
+        children: [
+          Icon(Icons.location_on_outlined,
+              size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          const SizedBox(width: 4),
+          Expanded(
+              child: Text(
+            address,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          )),
+        ],
+      ),
+    );
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       color: context.gx.card,
@@ -314,34 +352,16 @@ class _BusinessCard extends ConsumerWidget {
                               color: Theme.of(context)
                                   .colorScheme
                                   .onSurfaceVariant)),
-                      const SizedBox(height: 7),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 5,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          _StatusChip(
-                              status: _isHiring && business.status == 'PENDING'
-                                  ? 'UNDER_REVIEW'
-                                  : business.status),
-                          if (address.isNotEmpty)
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.location_on_outlined,
-                                    size: 15),
-                                const SizedBox(width: 3),
-                                Flexible(
-                                    child: Text(address,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall)),
-                              ],
-                            ),
-                        ],
-                      ),
+                      if (specialty.isNotEmpty &&
+                          (business.type == 'SERVICE' ||
+                              business.type == 'RENTAL'))
+                        Tooltip(
+                          message: specialty,
+                          child: Text(specialty,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall),
+                        ),
                     ],
                   ),
                 ),
@@ -357,6 +377,25 @@ class _BusinessCard extends ConsumerWidget {
                   ),
               ],
             ),
+            const SizedBox(height: 10),
+            if (address.isEmpty)
+              status
+            else
+              LayoutBuilder(builder: (context, constraints) {
+                final textScale =
+                    MediaQuery.textScalerOf(context).scale(12) / 12;
+                if (constraints.maxWidth < 300 * textScale) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 8,
+                    children: [status, location],
+                  );
+                }
+                return Row(
+                  spacing: 10,
+                  children: [status, Expanded(child: location)],
+                );
+              }),
             if (_isHiring && business.status == 'NEEDS_CHANGES') ...[
               const SizedBox(height: 10),
               Text(note.isEmpty
@@ -365,23 +404,57 @@ class _BusinessCard extends ConsumerWidget {
             ],
             if (_cateringLocked) ...[
               const SizedBox(height: 12),
-              Text(
-                'Packages, calendar and requests are available after your '
-                'business is verified.',
-                style: Theme.of(context).textTheme.bodySmall,
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: context.gx.card2,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
+                  children: [
+                    Icon(Icons.lock_outline_rounded, size: 18, color: green),
+                    Expanded(
+                      child: Text(
+                        'Packages, calendar and requests are available after your '
+                        'business is verified.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (business.status == 'REJECTED' ||
+                (!_isHiring && business.status == 'NEEDS_CHANGES')) ...[
+              const SizedBox(height: 10),
+              Text(note.isEmpty
+                  ? 'Contact support to review your business documents.'
+                  : note),
+              TextButton.icon(
+                icon: const Icon(Icons.support_agent_outlined),
+                label: const Text('Contact support'),
+                onPressed: () => _open(context, ref, const HelpSupportScreen()),
               ),
             ],
             if (actions.isNotEmpty) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               LayoutBuilder(builder: (context, constraints) {
-                final stacked = constraints.maxWidth < 260 ||
-                    MediaQuery.textScalerOf(context).scale(13) > 17;
+                final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+                final widthPerButton =
+                    (constraints.maxWidth - (actions.length - 1) * 6) /
+                        actions.length;
+                final stacked = widthPerButton < 84 * scale || scale > 1.3;
+                final compact =
+                    !stacked && widthPerButton < (_isHiring ? 145 : 98) * scale;
                 final buttons = [
                   for (var i = 0; i < actions.length; i++)
                     _BusinessActionButton(
                       action: actions[i],
                       primary: i == actions.length - 1,
-                      compact: !stacked && constraints.maxWidth < 440,
+                      compact: compact,
+                      inlineBadge: stacked,
                     ),
                 ];
                 return stacked
@@ -389,9 +462,16 @@ class _BusinessCard extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         spacing: 6,
                         children: buttons)
-                    : Row(spacing: 6, children: [
-                        for (final button in buttons) Expanded(child: button)
-                      ]);
+                    : IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: 6,
+                          children: [
+                            for (final button in buttons)
+                              Expanded(child: button)
+                          ],
+                        ),
+                      );
               }),
             ],
           ],
@@ -490,26 +570,34 @@ class _BusinessCard extends ConsumerWidget {
 
     menu.add(_action(Icons.tune, 'Services & contact',
         () => open(EventBusinessSettingsScreen(business: business))));
-    if (business.serviceType == 'HALL') {
-      menu.add(_action(Icons.celebration_outlined, 'Event quotes',
-          () => open(EventPlansScreen(business: business))));
-      return (
-        [
-          _action(Icons.calendar_month_outlined, 'Calendar',
-              () => _openHallCalendar(context, ref)),
-          _action(Icons.inbox_outlined, 'Requests',
-              () => open(HallEnquiriesInboxScreen(business: business)),
-              count: pending),
-          _action(Icons.settings_outlined, 'Manage',
-              () => openHallOwnerFlow(context, ref, business)),
-        ],
-        menu
-      );
-    }
+    // Keep the main buttons tied to the primary service while making every
+    // additional service available, including halls on older mixed listings.
+    final primaryHall = business.serviceType == 'HALL';
+    final hasOtherServices =
+        business.eventServices.any((service) => service != 'HALL');
     menu.addAll([
-      operators,
-      _action(Icons.event_note_outlined, 'Booking register',
-          () => open(EventPlansScreen(business: business, bookingsOnly: true))),
+      if (primaryHall) ...[
+        _action(Icons.celebration_outlined, 'Event quotes',
+            () => open(EventPlansScreen(business: business))),
+        if (hasOtherServices)
+          _action(Icons.calendar_month_outlined, 'Service calendar',
+              () => _openServiceCalendar(context, ref)),
+      ] else if (_offers('HALL')) ...[
+        _action(Icons.account_balance_outlined, 'Manage halls',
+            () => openHallOwnerFlow(context, ref, business)),
+        _action(Icons.calendar_month_outlined, 'Hall calendar',
+            () => _openHallCalendar(context, ref)),
+        _action(Icons.inbox_outlined, 'Hall enquiries',
+            () => open(HallEnquiriesInboxScreen(business: business))),
+      ],
+      if (!primaryHall || hasOtherServices) ...[
+        operators,
+        _action(
+            Icons.event_note_outlined,
+            'Booking register',
+            () =>
+                open(EventPlansScreen(business: business, bookingsOnly: true))),
+      ],
       for (final service in const ['CATERING', 'PHOTOGRAPHY', 'DECORATION'])
         if (_offers(service)) ...[
           _action(
@@ -531,6 +619,20 @@ class _BusinessCard extends ConsumerWidget {
                     business: business, service: service))),
         ],
     ]);
+    if (primaryHall) {
+      return (
+        [
+          _action(Icons.calendar_month_outlined, 'Calendar',
+              () => _openHallCalendar(context, ref)),
+          _action(Icons.inbox_outlined, 'Requests',
+              () => open(HallEnquiriesInboxScreen(business: business)),
+              count: pending),
+          _action(Icons.settings_outlined, 'Manage',
+              () => openHallOwnerFlow(context, ref, business)),
+        ],
+        menu
+      );
+    }
     return (
       [
         _action(Icons.calendar_month_outlined, 'Calendar',
@@ -579,7 +681,7 @@ class _BusinessCard extends ConsumerWidget {
           : await showGxSheet<Map<String, dynamic>>(
               context,
               title: 'Choose a hall',
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
+              child: ListView(shrinkWrap: true, children: [
                 for (final hall in halls)
                   ListTile(
                       title: Text(hall['name']?.toString() ?? 'Hall'),
@@ -668,8 +770,8 @@ class _BusinessCard extends ConsumerWidget {
       final picked = await showGxSheet<Map<String, dynamic>>(
         context,
         title: 'Select job post',
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
             for (final j in jobs)
               ListTile(
@@ -779,8 +881,8 @@ class _BusinessCard extends ConsumerWidget {
     final picked = await showGxSheet<DateTime>(
       context,
       title: 'Remove offline day',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: ListView(
+        shrinkWrap: true,
         children: [
           for (final d in days)
             ListTile(
@@ -820,42 +922,38 @@ class _StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final amber = dark ? const Color(0xFFFFD16D) : const Color(0xFF784200);
+    final red = dark ? const Color(0xFFFFAEA9) : const Color(0xFFAA2520);
     final (color, icon, label) = switch (status) {
       'VERIFIED' => (businessAccent(context), Icons.check_circle, 'Verified'),
-      'REJECTED' => (Colors.redAccent, Icons.cancel_outlined, 'REJECTED'),
-      'UNDER_REVIEW' => (
-          const Color(0xFFFBBF24),
-          Icons.schedule_rounded,
-          'UNDER REVIEW'
-        ),
-      'NEEDS_CHANGES' => (
-          const Color(0xFFF59E0B),
-          Icons.edit_note_rounded,
-          'NEEDS CHANGES'
-        ),
-      _ => (const Color(0xFFFBBF24), Icons.schedule_rounded, 'PENDING'),
+      'REJECTED' => (red, Icons.cancel_outlined, 'REJECTED'),
+      'UNDER_REVIEW' => (amber, Icons.schedule_rounded, 'UNDER REVIEW'),
+      'NEEDS_CHANGES' => (amber, Icons.edit_note_rounded, 'NEEDS CHANGES'),
+      _ => (amber, Icons.schedule_rounded, 'PENDING'),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
+        color: color.withValues(alpha: 0.09),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: color.withValues(alpha: 0.4)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: color),
+          Icon(icon, size: 15, color: color),
           const SizedBox(width: 4),
-          Text(
+          Flexible(
+              child: Text(
             label,
             style: TextStyle(
-              fontSize: 10,
+              fontSize: 11,
               fontWeight: FontWeight.w700,
-              letterSpacing: 0.5,
+              letterSpacing: 0.3,
               color: color,
             ),
-          ),
+          )),
         ],
       ),
     );
@@ -864,10 +962,14 @@ class _StatusChip extends StatelessWidget {
 
 class _BusinessActionButton extends StatelessWidget {
   const _BusinessActionButton(
-      {required this.action, required this.primary, required this.compact});
+      {required this.action,
+      required this.primary,
+      required this.compact,
+      required this.inlineBadge});
   final _Action action;
   final bool primary;
   final bool compact;
+  final bool inlineBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -885,13 +987,17 @@ class _BusinessActionButton extends StatelessWidget {
             children: [
                 icon,
                 Flexible(child: label),
+                if (inlineBadge && action.count > 0)
+                  Badge.count(count: action.count),
               ]);
     final shape =
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(13));
     final padding =
         EdgeInsets.symmetric(horizontal: compact ? 4 : 8, vertical: 6);
-    const textStyle =
-        TextStyle(fontSize: 12, fontWeight: FontWeight.w800, height: 1.15);
+    final textStyle = Theme.of(context)
+        .textTheme
+        .labelLarge
+        ?.copyWith(fontSize: 12, fontWeight: FontWeight.w800, height: 1.15);
     final size = Size(0, compact ? 64 : 48);
     final button = primary
         ? FilledButton(
@@ -918,12 +1024,20 @@ class _BusinessActionButton extends StatelessWidget {
             ),
             child: content,
           );
-    if (action.count <= 0) return button;
-    return Badge.count(
-      count: action.count,
-      alignment: Alignment.topRight,
-      offset: const Offset(-6, -4),
-      child: SizedBox(width: double.infinity, child: button),
+    if (action.count <= 0 || inlineBadge) return button;
+    return Stack(
+      clipBehavior: Clip.none,
+      fit: StackFit.passthrough,
+      children: [
+        button,
+        PositionedDirectional(
+          top: -10,
+          end: 4,
+          child: IgnorePointer(
+            child: Badge.count(count: action.count),
+          ),
+        ),
+      ],
     );
   }
 }

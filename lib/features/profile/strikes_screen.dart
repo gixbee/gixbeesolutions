@@ -150,7 +150,7 @@ class _SummaryCard extends StatelessWidget {
                 Text(
                   suspended
                       ? 'Appeal a strike below — if it\'s overturned and you '
-                          'drop under $threshold, Go Live unlocks immediately.'
+                          'drop under $threshold, the suspension ends.'
                       : 'At $threshold strikes you\'ll be suspended from '
                           'going live. Every strike can be appealed once.',
                   style: TextStyle(
@@ -192,6 +192,7 @@ class _StrikeCard extends ConsumerWidget {
     final type = (strike['type'] ?? '').toString();
     final createdAt = DateTime.tryParse('${strike['createdAt'] ?? ''}');
     final resolutionNote = (strike['resolutionNote'] ?? '').toString();
+    final appeal = (strike['appealMessage'] ?? '').toString();
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -252,6 +253,13 @@ class _StrikeCard extends ConsumerWidget {
                 height: 1.5,
                 color: context.gx.ink.withValues(alpha: 0.75)),
           ),
+          if (appeal.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text('Your appeal', style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w700, color: context.gx.ink)),
+            Text(appeal, style: TextStyle(
+                fontSize: 12.5, height: 1.5, color: context.gx.ink)),
+          ],
           if (resolutionNote.isNotEmpty) ...[
             const SizedBox(height: 10),
             Container(
@@ -300,7 +308,7 @@ class _StrikeCard extends ConsumerWidget {
   }
 
   void _openAppealSheet(BuildContext context, WidgetRef ref) {
-    final ctrl = TextEditingController();
+    var draft = '';
     var submitting = false;
     showGxSheet<void>(
       context,
@@ -322,7 +330,8 @@ class _StrikeCard extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               TextField(
-                controller: ctrl,
+                onChanged: (value) => draft = value,
+                enabled: !submitting,
                 maxLines: 4,
                 maxLength: 1000,
                 style: TextStyle(color: ctx.gx.ink, fontSize: 14),
@@ -348,7 +357,7 @@ class _StrikeCard extends ConsumerWidget {
                 onTap: submitting
                     ? null
                     : () async {
-                        final message = ctrl.text.trim();
+                        final message = draft.trim();
                         if (message.isEmpty) {
                           showGxSnack(
                               ctx, 'Please describe what happened first',
@@ -360,15 +369,16 @@ class _StrikeCard extends ConsumerWidget {
                           final result = await ref
                               .read(workerRepositoryProvider)
                               .appealStrike('${strike['id']}', message);
+                          if (!context.mounted) return;
                           ref.invalidate(myStrikesProvider);
                           if (ctx.mounted) {
                             Navigator.pop(ctx);
-                            showGxSnack(ctx, result,
+                            showGxSnack(context, result,
                                 type: GxSnackType.success);
                           }
                         } catch (e) {
-                          setSheetState(() => submitting = false);
                           if (ctx.mounted) {
+                            setSheetState(() => submitting = false);
                             showGxSnack(ctx, 'Could not submit appeal: $e',
                                 type: GxSnackType.error);
                           }

@@ -41,11 +41,21 @@ class HiringRepository {
     int page = 1,
     int limit = 20,
     String? workSchedule,
+    String? category,
+    String? sort,
+    int? payMin,
+    int? payMax,
+    String? experience,
   }) async {
     final res = await _dio.get('/hiring/jobs/matched', queryParameters: {
       'page': page,
       'limit': limit,
       if (workSchedule != null) 'workSchedule': workSchedule,
+      if (category != null) 'category': category,
+      if (sort != null) 'sort': sort,
+      if (payMin != null) 'payMin': payMin,
+      if (payMax != null) 'payMax': payMax,
+      if (experience != null) 'experience': experience,
     });
     final data = res.data;
     final total = data is Map ? (data['total'] as num?)?.toInt() ?? 0 : 0;

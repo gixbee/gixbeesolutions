@@ -636,8 +636,10 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       ];
 
   List<Widget> _positionStep() => [
+        const SizedBox(height: 8),
         Text(_options('sectors', 'id', _sectorId)[_sectorId] ??
             'Select position'),
+        const SizedBox(height: 12),
         HiringPositionSearch(
           key: ValueKey(_sectorId),
           sectorId: _sectorId,
@@ -812,65 +814,85 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         ),
         const SizedBox(height: 12),
         if (_mode != 'REMOTE') ...[
-        _heading('Preferred work locations (${_locations.length}/5)'),
-        const Text(
-            'Order your locations by preference. Priority 1 is matched first.'),
-        for (var i = 0; i < _locations.length; i++)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Text('${i + 1}'),
-            title: Text(_locations[i].label),
-            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(
-                  tooltip: 'Move up',
-                  onPressed: i == 0 ? null : () => _moveLocation(i, i - 1),
-                  icon: const Icon(Icons.arrow_upward)),
-              IconButton(
-                  tooltip: 'Move down',
-                  onPressed: i + 1 == _locations.length
-                      ? null
-                      : () => _moveLocation(i, i + 1),
-                  icon: const Icon(Icons.arrow_downward)),
-              IconButton(
-                  tooltip: 'Remove location',
-                  onPressed: () => setState(() => _locations.removeAt(i)),
-                  icon: const Icon(Icons.close)),
-            ]),
+          _heading('Preferred work locations (${_locations.length}/5)'),
+          const Text(
+              'Order your locations by preference. Priority 1 is matched first.'),
+          for (var i = 0; i < _locations.length; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  Text('${i + 1}. ${_locations[i].label}'),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(
+                        tooltip: 'Move up',
+                        onPressed:
+                            i == 0 ? null : () => _moveLocation(i, i - 1),
+                        icon: const Icon(Icons.arrow_upward)),
+                    IconButton(
+                        tooltip: 'Move down',
+                        onPressed: i + 1 == _locations.length
+                            ? null
+                            : () => _moveLocation(i, i + 1),
+                        icon: const Icon(Icons.arrow_downward)),
+                    IconButton(
+                        tooltip: 'Remove location',
+                        onPressed: () => setState(() => _locations.removeAt(i)),
+                        icon: const Icon(Icons.close)),
+                  ]),
+                ],
+              ),
+            ),
+          if (_locations.length < 5)
+            HiringLocationSearch(
+              key: ValueKey(_locationPickerKey),
+              enableGps: true,
+              onPick: (pick) {
+                if (_locations.any((place) => place.id == pick.id)) {
+                  _message('That location is already selected.');
+                  return;
+                }
+                setState(() {
+                  _locations.add((id: pick.id, label: pick.label));
+                  _locationPickerKey++;
+                });
+              },
+            ),
+          _heading('Travel distance from each preferred location'),
+          DropdownButtonFormField<int>(
+            initialValue: _radius ?? 0,
+            isDense: false,
+            itemHeight: null,
+            decoration: const InputDecoration(
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 14, vertical: 4)),
+            isExpanded: true,
+            items: [
+              const DropdownMenuItem(
+                  value: 0, child: Text('Default matching area')),
+              for (final km in <int>{
+                5,
+                10,
+                15,
+                25,
+                50,
+                100,
+                if (_radius != null) _radius!
+              })
+                DropdownMenuItem(value: km, child: Text('Within $km km')),
+            ],
+            onChanged: (v) => setState(() => _radius = v == 0 ? null : v),
           ),
-        if (_locations.length < 5)
-          HiringLocationSearch(
-            key: ValueKey(_locationPickerKey),
-            enableGps: true,
-            onPick: (pick) {
-              if (_locations.any((place) => place.id == pick.id)) {
-                _message('That location is already selected.');
-                return;
-              }
-              setState(() {
-                _locations.add((id: pick.id, label: pick.label));
-                _locationPickerKey++;
-              });
-            },
-          ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<int>(
-          initialValue: _radius ?? 0,
-          decoration: const InputDecoration(labelText: 'Travel distance from each preferred location'),
-          isExpanded: true,
-          items: [
-            const DropdownMenuItem(value: 0, child: Text('Default matching area')),
-            for (final km in <int>{5,10,15,25,50,100, if (_radius != null) _radius!})
-              DropdownMenuItem(value: km, child: Text('Within $km km')),
-          ],
-          onChanged: (v) => setState(() => _radius = v == 0 ? null : v),
-        ),
-        const SizedBox(height: 12),
+          const SizedBox(height: 12),
         ],
-        _select(
-          'Work schedule',
-          const {'': 'Any schedule', ...workScheduleLabels},
-          _workSchedule ?? '',
-          (value) => setState(() => _workSchedule = _text(value)),
+        _heading('Work schedule'),
+        WorkScheduleChoices(
+          includeAny: true,
+          selected: _workSchedule ?? '',
+          onSelect: (value) => setState(() => _workSchedule = _text(value)),
         ),
         if (_isIntern) ...[
           _heading('Internship stipend'),

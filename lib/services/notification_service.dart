@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -5,8 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'debug_log_service.dart';
 
-final notificationServiceProvider =
-    Provider((ref) => NotificationService(ref));
+final notificationServiceProvider = Provider((ref) => NotificationService(ref));
 
 /// Top-level background message handler.
 /// Registered in main() ONLY — not in initialize() to avoid double registration.
@@ -28,6 +29,36 @@ class NotificationService {
   // Guard against calling initialize() more than once.
   // Can happen if both otp_screen and main_wrapper call it.
   bool _initialized = false;
+  void Function(Map<String, String>)? _tapHandler;
+
+  /// A failed or offline unregister must never hold the user in the app.
+  /// Token rotation and the server's atomic transfer on next login provide
+  /// independent recovery paths if one of the requests fails.
+  static Future<void> releaseDevice(
+      String? registered, Future<void> Function(String) detach) async {
+    Future<void> attempt(Future<void> Function() task) async {
+      try {
+        await task().timeout(const Duration(seconds: 3));
+      } catch (_) {
+        debugPrint('[FCM] Device sign-out step unavailable');
+      }
+    }
+
+    var token = registered;
+    if (token == null) {
+      await attempt(() async {
+        token = await FirebaseMessaging.instance
+            .getToken()
+            .timeout(const Duration(seconds: 1));
+      });
+    }
+    final current = token;
+    await Future.wait([
+      attempt(() => FlutterLocalNotificationsPlugin().cancelAll()),
+      if (current != null) attempt(() => detach(current)),
+      attempt(() => FirebaseMessaging.instance.deleteToken()),
+    ]);
+  }
 
   // ── User alert preferences (Settings → Notifications) ────────────────
   // Android 8+ makes sound/vibration CHANNEL-level and immutable after the
@@ -68,7 +99,9 @@ class NotificationService {
 
   /// The channel matching the current sound/vibration prefs.
   String get _activeChannelId => soundEnabled
-      ? (vibrationEnabled ? 'gixbee_high_importance_v2' : 'gixbee_alerts_novibe_v2')
+      ? (vibrationEnabled
+          ? 'gixbee_high_importance_v2'
+          : 'gixbee_alerts_novibe_v2')
       : (vibrationEnabled
           ? 'gixbee_alerts_vibe_only_v2'
           : 'gixbee_alerts_silent_v2');
@@ -116,8 +149,7 @@ class NotificationService {
     ),
   ];
 
-  static const AndroidNotificationChannel _channel =
-      AndroidNotificationChannel(
+  static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'gixbee_high_importance',
     'Gixbee Job Alerts',
     description: 'Booking requests and job notifications',
@@ -131,6 +163,7 @@ class NotificationService {
   Future<void> initialize({
     void Function(Map<String, String> payload)? onLocalNotificationTap,
   }) async {
+    _tapHandler = onLocalNotificationTap;
     if (_initialized) {
       debugPrint('[FCM] Already initialized — skipping');
       return;
@@ -147,15 +180,17 @@ class NotificationService {
       sound: true,
       provisional: false,
     );
-    _ref.read(debugLogProvider.notifier).log('FCM Permission: ${settings.authorizationStatus}');
+    _ref
+        .read(debugLogProvider.notifier)
+        .log('FCM Permission: ${settings.authorizationStatus}');
 
     // Load persisted sound/vibration prefs BEFORE any banner can show.
     await _loadAlertPrefs();
 
     // Create all four Android channels (required for Android 8+). Channels
     // are immutable once created — the prefs pick which one each alert uses.
-    final androidPlugin = _localNotifications
-        .resolvePlatformSpecificImplementation<
+    final androidPlugin =
+        _localNotifications.resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>();
     // Remove the pre-chime v1 channels so updated installs don't show two
     // duplicate "Gixbee Job Alerts" sets in system notification settings.
@@ -165,7 +200,9 @@ class NotificationService {
       'gixbee_alerts_vibe_only',
       'gixbee_alerts_silent',
     ]) {
-      await androidPlugin?.deleteNotificationChannel(channelId: oldId).catchError((_) {});
+      await androidPlugin
+          ?.deleteNotificationChannel(channelId: oldId)
+          .catchError((_) {});
     }
     for (final ch in _channels) {
       await androidPlugin?.createNotificationChannel(ch);
@@ -189,7 +226,7 @@ class NotificationService {
       ),
       onDidReceiveNotificationResponse: (response) {
         final raw = response.payload;
-        if (raw == null || raw.isEmpty || onLocalNotificationTap == null) {
+        if (raw == null || raw.isEmpty || _tapHandler == null) {
           return;
         }
         final map = <String, String>{};
@@ -199,7 +236,7 @@ class NotificationService {
           map[Uri.decodeComponent(part.substring(0, i))] =
               Uri.decodeComponent(part.substring(i + 1));
         }
-        onLocalNotificationTap(map);
+        _tapHandler?.call(map);
       },
     );
 
@@ -212,8 +249,9 @@ class NotificationService {
     try {
       final token = await _messaging.getToken();
       // Length-guarded: a short/null token must not RangeError.
-      final tokenPreview =
-          token == null ? 'null' : (token.length > 10 ? token.substring(0, 10) : token);
+      final tokenPreview = token == null
+          ? 'null'
+          : (token.length > 10 ? token.substring(0, 10) : token);
       _ref.read(debugLogProvider.notifier).log('FCM Token: $tokenPreview...');
       return token;
     } catch (e) {
@@ -224,16 +262,21 @@ class NotificationService {
 
   /// Re-register with backend when FCM rotates the token.
   /// Set up once in main_wrapper._initNotifications().
-  void onTokenRefresh(void Function(String token) handler) {
-    _messaging.onTokenRefresh.listen(handler);
-  }
+  StreamSubscription<String> onTokenRefresh(
+          void Function(String token) handler) =>
+      _messaging.onTokenRefresh.listen(handler);
 
   /// Listen for messages arriving while app is in the FOREGROUND.
   /// Shows a local notification banner AND calls [handler] for in-app UI.
   /// Works for both data-only and notification+data FCM messages.
-  void addForegroundListener(void Function(RemoteMessage message) handler) {
-    FirebaseMessaging.onMessage.listen((message) {
-      _ref.read(debugLogProvider.notifier).log('FCM Foreground: ${message.notification?.title ?? "Data message"}');
+  StreamSubscription<RemoteMessage> addForegroundListener(
+    void Function(RemoteMessage message) handler, {
+    required bool Function(RemoteMessage message) accepts,
+  }) {
+    return FirebaseMessaging.onMessage.listen((message) {
+      if (!accepts(message)) return;
+      _ref.read(debugLogProvider.notifier).log(
+          'FCM Foreground: ${message.notification?.title ?? "Data message"}');
 
       // Support both notification+data and data-only FCM messages
       final title = message.notification?.title ??
@@ -284,9 +327,10 @@ class NotificationService {
 
   /// Listen for notification taps when app is in the BACKGROUND.
   /// Called when user taps the system tray notification.
-  void addClickListener(void Function(RemoteMessage message) handler) {
-    FirebaseMessaging.onMessageOpenedApp.listen(handler);
-  }
+  StreamSubscription<RemoteMessage> addClickListener(
+    void Function(RemoteMessage message) handler,
+  ) =>
+      FirebaseMessaging.onMessageOpenedApp.listen(handler);
 
   /// Check if app was launched by tapping a notification (app was KILLED).
   /// Must be called after initialize() to be reliable.

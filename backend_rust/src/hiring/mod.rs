@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::common::pg::{JOB_APPLICATION_COLS, JOB_POST_COLS};
 use crate::error::{AppError, AppResult};
+use crate::match_engine::recommend::{salary_amount, MatchPage};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
@@ -71,25 +72,11 @@ async fn matched_jobs(
     user: AuthUser,
     Query(q): Query<MatchPage>,
 ) -> AppResult<Json<Value>> {
-    let page = q.page.unwrap_or(1).max(1);
-    let limit = q.limit.unwrap_or(20).clamp(1, 50);
-    let body = crate::match_engine::recommend::jobs_for_seeker(
-        &state,
-        Uuid::parse_str(&user.user_id)?,
-        page,
-        limit,
-        checked_schedule(q.work_schedule.as_deref())?,
-    )
-    .await?;
+    checked_schedule(q.work_schedule.as_deref())?;
+    let body =
+        crate::match_engine::recommend::jobs_for_seeker(&state, Uuid::parse_str(&user.user_id)?, q)
+            .await?;
     Ok(Json(body))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MatchPage {
-    page: Option<i64>,
-    limit: Option<i64>,
-    work_schedule: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -536,8 +523,8 @@ fn post_json(row: &sqlx::postgres::PgRow) -> Value {
         "jobType": row.get::<Option<String>, _>("jobType"),
         "experience": row.get::<Option<String>, _>("experience"),
         "location": row.get::<Option<String>, _>("location"),
-        "salaryMin": row.try_get::<Option<rust_decimal::Decimal>, _>("salaryMin").ok().flatten(),
-        "salaryMax": row.try_get::<Option<rust_decimal::Decimal>, _>("salaryMax").ok().flatten(),
+        "salaryMin": salary_amount(row, "salaryMin"),
+        "salaryMax": salary_amount(row, "salaryMax"),
         "isActive": row.get::<bool, _>("isActive"),
         "workMode": row.try_get::<String, _>("workMode").unwrap_or_else(|_| "ONSITE".into()),
         "workSchedule": row.get::<Option<String>, _>("workSchedule"),

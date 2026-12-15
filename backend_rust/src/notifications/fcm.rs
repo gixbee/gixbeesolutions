@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::Row;
 use tokio::sync::Mutex;
 use tracing::{error, warn};
 use uuid::Uuid;
@@ -80,7 +79,10 @@ impl FcmService {
                 return false;
             }
         };
-        self.send_to_device(&token, title, body, data).await
+        let mut fields = data.unwrap_or_default().to_vec();
+        fields.push(("recipientId", user_id));
+        self.send_to_device(&token, title, body, Some(&fields))
+            .await
     }
 
     pub async fn send_to_users(
@@ -404,29 +406,12 @@ fn build_credentials(
 }
 
 async fn resolve_fcm_token(state: &AppState, user_id: &str) -> Option<String> {
-    if let Ok(Ok(Some(t))) = tokio::time::timeout(
-        crate::redis::OPTIONAL_REDIS_TIMEOUT,
-        state.redis.get_fcm_token(user_id),
-    )
-    .await
-    {
-        return Some(t);
-    }
     let uid = Uuid::parse_str(user_id).ok()?;
-    let row = sqlx::query(r#"SELECT "fcmToken" FROM users WHERE id = $1"#)
+    sqlx::query_scalar::<_, Option<String>>(r#"SELECT "fcmToken" FROM users WHERE id = $1"#)
         .bind(uid)
         .fetch_optional(&state.db)
         .await
         .ok()
-        .flatten()?;
-    let token: Option<String> = row.try_get("fcmToken").ok().flatten();
-    if let Some(t) = token {
-        let _ = tokio::time::timeout(
-            crate::redis::OPTIONAL_REDIS_TIMEOUT,
-            state.redis.cache_fcm_token(user_id, &t),
-        )
-        .await;
-        return Some(t);
-    }
-    None
+        .flatten()
+        .flatten()
 }

@@ -167,20 +167,27 @@ class _TodaysOffersScreenState extends ConsumerState<TodaysOffersScreen> {
               child: dealsAsync.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
                 error: (_, __) => const Center(child: Text('Failed to load offers')),
-                data: (deals) {
-                  final visible = deals
+                data: (feed) {
+                  final visible = feed.items
                       .where((deal) =>
                           matchesOfferCategory(deal.category, _selectedTab))
                       .toList();
                   if (visible.isEmpty) {
-                    return const Center(child: Text('No offers in this category'));
+                    return Center(
+                      child: Text(feed.incomplete
+                          ? 'Could not load all offers in this category'
+                          : 'No offers in this category'),
+                    );
                   }
                   return ListView.separated(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                    itemCount: visible.length,
+                    itemCount: visible.length + (feed.incomplete ? 1 : 0),
                     separatorBuilder: (_, __) => const SizedBox(height: 16),
                     itemBuilder: (context, index) {
-                      final deal = visible[index];
+                      if (feed.incomplete && index == 0) {
+                        return const Text('Some offers could not be loaded.');
+                      }
+                      final deal = visible[index - (feed.incomplete ? 1 : 0)];
                       return _OfferListItem(deal: deal);
                     },
                   );

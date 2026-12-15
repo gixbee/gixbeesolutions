@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../shared/models/worker.dart';
+import '../../shared/widgets/gx_profile_avatar.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../theme.dart';
 import 'cancel_request_actions.dart';
@@ -120,13 +121,10 @@ class LiveTrackingBottomPanel extends StatelessWidget {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  CircleAvatar(
-                    radius: 24,
-                    backgroundImage: NetworkImage(worker.imageUrl),
-                    onBackgroundImageError: (_, __) {},
-                    child: worker.imageUrl.isEmpty
-                        ? Text(displayName.isNotEmpty ? displayName[0] : '?')
-                        : null,
+                  GxProfileAvatar(
+                    imageUrl: worker.imageUrl,
+                    name: displayName,
+                    size: 48,
                   ),
                   const SizedBox(width: 12),
                   Expanded(

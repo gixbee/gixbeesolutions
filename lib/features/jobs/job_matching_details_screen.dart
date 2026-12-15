@@ -139,12 +139,16 @@ class _JobMatchingDetailsScreenState
     }
   }
 
-  Widget _select(String? label, Map<String, String> options, String? value,
+  Widget _select(Map<String, String> options, String? value,
           ValueChanged<String?>? onChanged) =>
       DropdownButtonFormField<String>(
         initialValue: value,
         isExpanded: true,
-        decoration: InputDecoration(labelText: label),
+        isDense: false,
+        itemHeight: null,
+        decoration: const InputDecoration(
+          contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        ),
         items: [
           for (final entry in options.entries)
             DropdownMenuItem(value: entry.key, child: Text(entry.value)),
@@ -173,13 +177,16 @@ class _JobMatchingDetailsScreenState
               const Text(
                   'These details apply to all your career profiles. You must be 18 or older.'),
               const SizedBox(height: 16),
-              _select(
-                  'Gender as shown on your ID',
+              _labeledField(
+                'Gender as shown on your ID',
+                _select(
                   _genders,
                   _gender,
                   _accountGender
                       ? null
-                      : (value) => setState(() => _gender = value)),
+                      : (value) => setState(() => _gender = value),
+                ),
+              ),
               const SizedBox(height: 12),
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -187,16 +194,15 @@ class _JobMatchingDetailsScreenState
                 subtitle: Text(_dateOfBirth == null
                     ? 'Select your date of birth'
                     : MaterialLocalizations.of(context)
-                        .formatMediumDate(_dateOfBirth!)),
+                        .formatShortDate(_dateOfBirth!)),
                 trailing: Icon(_accountDob
                     ? Icons.lock_outline
                     : Icons.calendar_today_outlined),
                 onTap: _accountDob ? null : _chooseBirthday,
               ),
               const SizedBox(height: 12),
-              Text('Languages you speak',
-                  style: Theme.of(context).textTheme.titleMedium),
               HiringLanguageSection(
+                forJobSeeker: true,
                 selectedIds: _languages,
                 catalogRows: widget.languages,
                 restoredDraft: true,
@@ -210,7 +216,6 @@ class _JobMatchingDetailsScreenState
               _labeledField(
                 'Do you have a disability? (optional)',
                 _select(
-                  null,
                   _disabilityStatuses,
                   _disability,
                   (value) => setState(() {
@@ -226,7 +231,7 @@ class _JobMatchingDetailsScreenState
                 const SizedBox(height: 12),
                 _labeledField(
                   'Disability category',
-                  _select(null, _categories, _category,
+                  _select(_categories, _category,
                       (value) => setState(() => _category = value)),
                 ),
                 const SizedBox(height: 12),
@@ -242,7 +247,7 @@ class _JobMatchingDetailsScreenState
                     decoration: const InputDecoration(
                       helperText:
                           'Enter the percentage on your certificate (1–100).',
-                      helperMaxLines: 3,
+                      helperMaxLines: 5,
                       suffixText: '%',
                     ),
                   ),

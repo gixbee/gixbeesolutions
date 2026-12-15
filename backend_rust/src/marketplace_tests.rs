@@ -1,4 +1,4 @@
-//! HTTP contracts against a disposable Nest-generated PostgreSQL schema.
+//! HTTP contracts against the repository SQL scripts in a disposable PostgreSQL database.
 //! Run explicitly with GIXBEE_TEST_DATABASE_URL and `cargo test marketplace_tests -- --ignored`.
 use crate::{
     config::Config,
@@ -14,6 +14,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+mod booking_recovery;
+mod worker_integrity;
 
 async fn fixture() -> (AppState, Router) {
     // Never load .env or accept a production database URL.
@@ -125,6 +128,91 @@ async fn api(app: &Router, token: &str, method: &str, path: &str, body: Value) -
     let value =
         serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes)));
     (status, value)
+}
+
+#[path = "discovery_tests.rs"]
+mod discovery_tests;
+
+#[path = "business_review_tests.rs"]
+mod business_review_tests;
+#[path = "dispute_review_tests.rs"]
+mod dispute_review_tests;
+#[path = "jobs_review_tests.rs"]
+mod jobs_review_tests;
+
+#[tokio::test]
+#[ignore = "Requires the isolated session and notification PostgreSQL schema"]
+async fn account_switch_transfers_device_and_isolates_durable_notifications() {
+    let (state, app) = fixture().await;
+    let (a_id, a) = user(&state).await;
+    let (b_id, b) = user(&state).await;
+    let device = Uuid::new_v4().to_string();
+    let registration = json!({"fcmToken":device});
+    let endpoint = "/auth/fcm-token";
+    assert_eq!(
+        api(&app, &a, "PATCH", endpoint, registration.clone())
+            .await
+            .0,
+        200
+    );
+    let legacy_key = format!("user:fcm:{a_id}");
+    state.redis.set(&legacy_key, &device, 60).await.unwrap();
+    let path = format!("/admin-user-list/{b_id}/fcm-token");
+    assert_eq!(
+        api(&app, &b, "PATCH", &path, json!({"token":device}))
+            .await
+            .0,
+        200
+    );
+    assert!(state.redis.get(&legacy_key).await.unwrap().is_none());
+    assert_eq!(
+        api(&app, &a, "DELETE", endpoint, registration.clone())
+            .await
+            .0,
+        200
+    );
+    let owners = sqlx::query_scalar::<_, Uuid>(r#"SELECT id FROM users WHERE "fcmToken"=$1"#)
+        .bind(&device)
+        .fetch_all(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(owners, vec![b_id]);
+    assert_eq!(api(&app, &b, "DELETE", endpoint, registration).await.0, 200);
+    let token: Option<String> = sqlx::query_scalar(r#"SELECT "fcmToken" FROM users WHERE id=$1"#)
+        .bind(b_id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert!(token.is_none());
+
+    let aggregate = Uuid::new_v4();
+    let mut tx = state.db.begin().await.unwrap();
+    crate::outbox::notify(
+        &mut tx,
+        aggregate,
+        a_id,
+        "Job application",
+        "New candidate",
+        json!({"type":"board_application"}),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let inbox = "/notifications/inbox";
+    let (status, alerts) = api(&app, &a, "GET", inbox, Value::Null).await;
+    assert_eq!(status, 200, "{alerts}");
+    assert_eq!(alerts[0]["type"], "board_application");
+    assert!(alerts[0]["timestamp"].is_string());
+    let event: Uuid =
+        sqlx::query_scalar(r#"DELETE FROM outbox_events WHERE "aggregateId"=$1 RETURNING id"#)
+            .bind(aggregate)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    assert_eq!(alerts[0]["id"], json!(event));
+    assert_eq!(api(&app, &a, "GET", inbox, Value::Null).await.1, alerts);
+    assert_eq!(api(&app, &b, "GET", inbox, Value::Null).await.1, json!([]));
+    assert_eq!(api(&app, "", "GET", inbox, Value::Null).await.0, 401);
 }
 
 #[tokio::test]
@@ -276,11 +364,26 @@ async fn business_ownership_and_calendar_persist() {
                 &admin,
                 "PATCH",
                 &format!("/businesses/admin/{id}/status"),
-                json!({"status":verification}),
+                json!({"status":verification,"reviewNote":"Please replace the certificate."}),
             )
             .await;
             assert_eq!(status, 200, "{reviewed}");
             assert_eq!(reviewed["status"], verification);
+            let (status, inbox) =
+                api(&app, &owner, "GET", "/notifications/inbox", Value::Null).await;
+            assert_eq!(status, 200, "{inbox}");
+            assert_eq!(inbox[0]["type"], "business_status");
+            let body = inbox[0]["body"].as_str().unwrap();
+            assert!(!body.contains("posting jobs"));
+            if verification == "REJECTED" {
+                assert_eq!(
+                    reviewed["hiringProfile"]["reviewNote"],
+                    "Please replace the certificate."
+                );
+            } else {
+                assert!(body.contains("packages"));
+                assert!(reviewed["hiringProfile"]["reviewNote"].is_null());
+            }
         }
         let allowed = verification == "VERIFIED";
         let expected = if allowed { 200 } else { 403 };

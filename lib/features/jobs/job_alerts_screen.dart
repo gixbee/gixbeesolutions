@@ -111,15 +111,34 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
     }
   }
 
+  static const _experienceCodes = {
+    'Fresher': 'fresher',
+    '1-3 Years': 'one_to_three',
+    '3-5 Years': 'three_to_five',
+    '5+ Years': 'five_plus',
+  };
+
+  Future<MatchedJobsPage> _requestPage(int page) =>
+      ref.read(hiringRepositoryProvider).getMatchedJobsPage(
+            page: page,
+            workSchedule: _workSchedule,
+            category: _category,
+            sort: switch (_rank) {
+              'Nearby' => 'nearby',
+              'New' => 'new',
+              _ => 'best',
+            },
+            payMin: _payRange.start > 0 ? _payRange.start.toInt() : null,
+            payMax: _payRange.end < 2000 ? _payRange.end.toInt() : null,
+            experience: _experienceCodes[_selectedExp],
+          );
+
   Future<void> _loadMore() async {
     if (_isLoading || _loadingMore || _jobs.length >= _total) return;
     final generation = _requestGeneration;
     setState(() => _loadingMore = true);
     try {
-      final page = await ref.read(hiringRepositoryProvider).getMatchedJobsPage(
-            page: _page + 1,
-            workSchedule: _workSchedule,
-          );
+      final page = await _requestPage(_page + 1);
       if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _jobs = [..._jobs, ...page.items];
@@ -167,7 +186,10 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
         setState(() {
           if (wasSaved) {
             _savedJobIds.add(job.id);
-            _savedJobs = [..._savedJobs.where((item) => item.id != job.id), job];
+            _savedJobs = [
+              ..._savedJobs.where((item) => item.id != job.id),
+              job
+            ];
           } else {
             _savedJobIds.remove(job.id);
             _savedJobs.removeWhere((item) => item.id == job.id);
@@ -223,9 +245,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
     });
     var ready = _profileReady;
     try {
-      final page = await ref.read(hiringRepositoryProvider).getMatchedJobsPage(
-            workSchedule: _workSchedule,
-          );
+      final page = await _requestPage(1);
       if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _jobs = page.items;
@@ -263,44 +283,41 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
     } catch (_) {}
   }
 
-  List<JobPost> get _filteredJobs {
-    Iterable<JobPost> out = _jobs;
-    if (_rank == 'Saved') {
-      out = _savedJobs;
-    } else {
-      out = out.where((j) => !_skippedJobIds.contains(j.id));
-    }
-    if (_workSchedule != null) {
-      out = out.where((job) => job.workSchedule == _workSchedule);
-    }
-    if (_category != null) {
-      out = out.where((j) =>
-          j.jobType.toLowerCase().contains(_category!.toLowerCase()) ||
-          j.title.toLowerCase().contains(_category!.toLowerCase()));
-    }
-    final list = out.toList();
-    if (_rank == 'Nearby') {
-      list.sort((a, b) {
-        final ad = a.distanceExact ? a.distanceKm : null;
-        final bd = b.distanceExact ? b.distanceKm : null;
-        if (ad == null && bd == null) return 0;
-        if (ad == null) return 1;
-        if (bd == null) return -1;
-        return ad.compareTo(bd);
-      });
-    } else if (_rank == 'New') {
-      list.sort((a, b) {
-        final ad = a.createdAt;
-        final bd = b.createdAt;
-        if (ad == null && bd == null) return 0;
-        if (ad == null) return 1;
-        if (bd == null) return -1;
-        return bd.compareTo(ad);
-      });
-    } else if (_rank == 'Best Match') {
-      list.sort((a, b) => (b.matchScore ?? 0).compareTo(a.matchScore ?? 0));
-    }
-    return list;
+  // Matched results are already globally ranked and filtered on the server.
+  // Saved jobs are fetched by ID, so apply their filters locally.
+  List<JobPost> _visibleJobs() {
+    final saved = _rank == 'Saved';
+    final category = _category?.toLowerCase();
+    return (saved ? _savedJobs : _jobs).where((job) {
+      if (_workSchedule != null && job.workSchedule != _workSchedule) {
+        return false;
+      }
+      if (!saved) return !_skippedJobIds.contains(job.id);
+      if (category != null &&
+          !job.title.toLowerCase().contains(category) &&
+          !job.jobType.toLowerCase().contains(category)) {
+        return false;
+      }
+      final high = job.salaryMax ?? job.salaryMin;
+      final low = job.salaryMin ?? job.salaryMax;
+      if ((_payRange.start > 0 && (high == null || high < _payRange.start)) ||
+          (_payRange.end < 2000 && (low == null || low > _payRange.end))) {
+        return false;
+      }
+      if (_selectedExp == null) return true;
+      final years = job.experienceMin ??
+          double.tryParse(
+              RegExp(r'\d+(?:\.\d+)?').firstMatch(job.experience)?.group(0) ??
+                  '') ??
+          0;
+      return switch (_experienceCodes[_selectedExp]) {
+        'fresher' => years < 1,
+        'one_to_three' => years >= 1 && years < 3,
+        'three_to_five' => years >= 3 && years < 5,
+        'five_plus' => years >= 5,
+        _ => true,
+      };
+    }).toList(growable: false);
   }
 
   void _showFilterSheet() {
@@ -310,17 +327,22 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
 
     void apply(BuildContext ctx, {bool reset = false}) {
       final next = reset || schedule.isEmpty ? null : schedule;
-      final reload = next != _workSchedule;
+      final nextRange = reset ? const RangeValues(0, 2000) : range;
+      final nextExp = reset ? null : exp;
+      final reload = next != _workSchedule ||
+          nextRange != _payRange ||
+          nextExp != _selectedExp;
       Navigator.pop(ctx);
       if (!mounted) return;
       setState(() {
-        _payRange = reset ? const RangeValues(0, 2000) : range;
-        _selectedExp = reset ? null : exp;
+        _payRange = nextRange;
+        _selectedExp = nextExp;
         _workSchedule = next;
       });
-      if (reload) _fetchJobs();
+      if (reload && _rank != 'Saved') _fetchJobs();
     }
 
+    final labelStyle = Theme.of(context).textTheme.titleSmall;
     showGxSheet<void>(
       context,
       title: 'Filters',
@@ -329,15 +351,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
           shrinkWrap: true,
           padding: EdgeInsets.zero,
           children: [
-            Text(
-              'WORK SCHEDULE',
-              style: TextStyle(
-                color: context.gx.ink.withValues(alpha: 0.45),
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1.2,
-              ),
-            ),
+            Text('Work schedule', style: labelStyle),
             const SizedBox(height: 10),
             WorkScheduleChoices(
               selected: schedule,
@@ -345,14 +359,11 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
               onSelect: (code) => setSheet(() => schedule = code),
             ),
             const SizedBox(height: 12),
+            Text('Pay range (as listed)', style: labelStyle),
             Text(
-              'PAY RANGE',
+              '₹${range.start.toInt()} – ₹${range.end.toInt()}${range.end == 2000 ? '+' : ''}',
               style: TextStyle(
-                color: context.gx.ink.withValues(alpha: 0.45),
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1.2,
-              ),
+                  color: context.gxSuccessInk, fontWeight: FontWeight.w700),
             ),
             RangeSlider(
               values: range,
@@ -361,34 +372,24 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
               divisions: 20,
               labels: RangeLabels(
                 '₹${range.start.toInt()}',
-                '₹${range.end.toInt()}',
+                range.end == 2000 ? '₹2000+' : '₹${range.end.toInt()}',
               ),
               activeColor: GixbeeTheme.accentGreen,
               onChanged: (val) => setSheet(() => range = val),
             ),
             const SizedBox(height: 12),
-            Text(
-              'EXPERIENCE LEVEL',
-              style: TextStyle(
-                color: context.gx.ink.withValues(alpha: 0.45),
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1.2,
-              ),
-            ),
+            Text('Experience level', style: labelStyle),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
-              children:
-                  ['Fresher', '1-3 Years', '3-5 Years', '5+ Years'].map((e) {
+              children: _experienceCodes.keys.map((e) {
                 final selected = exp == e;
                 return ChoiceChip(
                   label: Text(e),
                   selected: selected,
                   selectedColor:
                       GixbeeTheme.accentGreen.withValues(alpha: 0.18),
-                  onSelected: (_) =>
-                      setSheet(() => exp = selected ? null : e),
+                  onSelected: (_) => setSheet(() => exp = selected ? null : e),
                 );
               }).toList(),
             ),
@@ -400,7 +401,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
                     label: 'Reset',
                     onTap: () => apply(ctx, reset: true),
                     filled: false,
-                    accent: GixbeeTheme.accentGreen,
+                    accent: context.gxSuccessInk,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -408,11 +409,8 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
                   child: GxButton(
                     label: 'Apply',
                     onTap: () => apply(ctx),
-                    gradient: const [
-                      GixbeeTheme.accentGreen,
-                      GixbeeTheme.accentGreen
-                    ],
-                    accent: GixbeeTheme.accentGreen,
+                    gradient: GixbeeTheme.greenActionGradient,
+                    accent: context.gxSuccessInk,
                   ),
                 ),
               ],
@@ -423,10 +421,108 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
     );
   }
 
+  Widget _boardStatus(String? schedule) {
+    if (_loadFailed && _rank != 'Saved') {
+      return GxEmptyState(
+        icon: Icons.cloud_off_outlined,
+        title: 'Unable to load matches',
+        actionLabel: 'Refresh Matches',
+        onAction: _fetchJobs,
+      );
+    }
+    if (!_profileReady) {
+      return GxEmptyState(
+        icon: Icons.badge_outlined,
+        title: 'Create your job profile',
+        message:
+            'Tell us what work you’re looking for so Gixbee can find matching jobs near you.',
+        actionLabel: 'Create Profile',
+        onAction: widget.onCreateProfile,
+      );
+    }
+    final filtered = _filtersActive || _category != null;
+    final saved = _rank == 'Saved';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GxEmptyState(
+          icon: saved ? Icons.bookmark_border : Icons.search_off,
+          title: saved ? 'No saved jobs' : 'No jobs match yet',
+          message: !saved && !_openToWork
+              ? 'Open to work is off, so your profile is not being matched.'
+              : schedule != null
+                  ? 'Try another work schedule or choose Any schedule.'
+                  : filtered
+                      ? 'Try a different category or adjust your filters.'
+                      : saved
+                          ? 'Tap the bookmark on a job to save it here.'
+                          : 'We’ll show jobs here when they match your profile, skills and preferred location.',
+          actionLabel: _filtersActive ? 'Change filters' : 'Refresh Matches',
+          onAction: _filtersActive
+              ? _showFilterSheet
+              : saved
+                  ? null
+                  : _fetchJobs,
+        ),
+        if (!saved) ...[
+          TextButton(
+            onPressed: widget.onEditProfile,
+            child: const Text('Edit Profile'),
+          ),
+          if (_jobs.length < _total)
+            TextButton(
+              onPressed: _loadingMore ? null : _loadMore,
+              child: Text(_loadingMore ? 'Loading…' : 'Load more'),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _filterRow(
+    List<String> labels,
+    String? selected,
+    ValueChanged<String> onSelect, {
+    bool category = false,
+  }) =>
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Row(
+          children: [
+            for (final label in labels) ...[
+              if (label != labels.first) const SizedBox(width: 8),
+              ChoiceChip(
+                label: Text(label),
+                showCheckmark: category,
+                checkmarkColor: context.gxSuccessInk,
+                selected: label == selected,
+                selectedColor: category
+                    ? context.gxSuccessSurface
+                    : GixbeeTheme.greenAction,
+                side: BorderSide(
+                    color: label == selected
+                        ? context.gxSuccessInk
+                        : context.gx.border),
+                labelStyle: TextStyle(
+                  color: label == selected
+                      ? (category ? context.gxSuccessInk : Colors.white)
+                      : context.gx.ink,
+                  fontSize: 13,
+                  fontWeight:
+                      label == selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+                onSelected: (_) => onSelect(label),
+              ),
+            ],
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final schedule = workScheduleLabels[_workSchedule];
+    final visibleJobs = _visibleJobs();
 
     return SafeArea(
       child: Column(
@@ -458,9 +554,11 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
                       Text(
                         schedule != null
                             ? 'Work schedule: $schedule'
-                            : _jobs.isEmpty
-                                ? 'Recommended jobs for you'
-                                : 'Jobs matched to your profile',
+                            : _rank == 'Saved'
+                                ? 'Your saved jobs'
+                                : _jobs.isEmpty
+                                    ? 'Recommended jobs for you'
+                                    : 'Jobs matched to your profile',
                         style: TextStyle(
                           color: context.gx.ink.withValues(alpha: 0.55),
                           fontSize: 12,
@@ -495,82 +593,20 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
             ),
           ),
 
-          // ── FILTER CHIPS ──
-          SizedBox(
-            height: 42,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: _ranks.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (context, i) {
-                final f = _ranks[i];
-                final selected = _rank == f;
-                return GxPressable(
-                  onTap: () => setState(() => _rank = f),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 9),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? GixbeeTheme.accentGreen.withValues(alpha: 0.16)
-                          : cs.surfaceContainerHighest
-                              .withValues(alpha: 0.6),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: selected
-                            ? GixbeeTheme.accentGreen.withValues(alpha: 0.5)
-                            : cs.outlineVariant.withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Text(
-                      f,
-                      style: TextStyle(
-                        color: selected
-                            ? GixbeeTheme.accentGreen
-                            : cs.onSurface,
-                        fontSize: 12.5,
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 36,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: _categories.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (context, i) {
-                final f = _categories[i];
-                final selected = _category == f;
-                return GxPressable(
-                  onTap: () => setState(() => _category = selected ? null : f),
-                  child: Text(
-                    f,
-                    style: TextStyle(
-                      color: selected ? GixbeeTheme.accentGreen : cs.onSurface,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      fontSize: 12,
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-
+          _filterRow(_ranks, _rank, (rank) {
+            if (_rank == rank) return;
+            setState(() => _rank = rank);
+            if (rank != 'Saved') _fetchJobs();
+          }),
+          _filterRow(_categories, _category, (category) {
+            setState(() => _category = _category == category ? null : category);
+            if (_rank != 'Saved') _fetchJobs();
+          }, category: true),
           const SizedBox(height: 12),
 
           // ── JOB LIST ──
           Expanded(
-            child: _isLoading
+            child: _isLoading && _rank != 'Saved'
                 ? ListView.separated(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     physics: const NeverScrollableScrollPhysics(),
@@ -579,86 +615,54 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen> {
                     itemBuilder: (_, __) => const GxSkeleton(
                         width: double.infinity, height: 150, radius: 16),
                   )
-                : _loadFailed
-                    ? GxEmptyState(
-                        icon: Icons.cloud_off_outlined,
-                        title: 'Unable to load matches',
-                        actionLabel: 'Refresh Matches',
-                        onAction: _fetchJobs,
-                      )
-                    : !_profileReady
-                    ? GxEmptyState(
-                        icon: Icons.badge_outlined,
-                        title: 'Create your job profile',
-                        message:
-                            'Tell us what work you’re looking for so Gixbee can find matching jobs near you.',
-                        actionLabel: 'Create Profile',
-                        onAction: widget.onCreateProfile,
-                      )
-                    : _filteredJobs.isEmpty
-                    ? Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          GxEmptyState(
-                            icon: Icons.search_off,
-                            title: 'No jobs match yet',
-                            message: !_openToWork
-                                ? 'Open to work is off, so your profile is not being matched.'
-                                : schedule != null
-                                    ? 'Try another work schedule or choose Any schedule.'
-                                    : 'We’ll show jobs here when they match your profile, skills and preferred location.',
-                            actionLabel: schedule == null ? 'Refresh Matches' : 'Change filters',
-                            onAction: schedule == null ? _fetchJobs : _showFilterSheet,
-                          ),
-                          TextButton(
-                            onPressed: widget.onEditProfile,
-                            child: const Text('Edit Profile'),
-                          ),
-                          if (_rank != 'Saved' && _jobs.length < _total)
-                            TextButton(
-                              onPressed: _loadingMore ? null : _loadMore,
-                              child: Text(_loadingMore ? 'Loading…' : 'Load more'),
-                            ),
-                        ],
+                : ((_loadFailed && _rank != 'Saved') ||
+                        !_profileReady ||
+                        visibleJobs.isEmpty)
+                    ? Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: _boardStatus(schedule),
+                        ),
                       )
                     : RefreshIndicator(
                         onRefresh: _fetchJobs,
                         child: ListView.builder(
-                          padding:
-                              const EdgeInsets.symmetric(horizontal: 20),
-                          itemCount: _filteredJobs.length + (_rank != 'Saved' && _jobs.length < _total ? 1 : 0),
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          itemCount: visibleJobs.length +
+                              (_rank != 'Saved' && _jobs.length < _total
+                                  ? 1
+                                  : 0),
                           itemBuilder: (context, i) {
-                            if (i >= _filteredJobs.length) {
+                            if (i >= visibleJobs.length) {
                               return Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
                                 child: TextButton(
                                   onPressed: _loadingMore ? null : _loadMore,
-                                  child: Text(_loadingMore ? 'Loading…' : 'Load more'),
+                                  child: Text(
+                                      _loadingMore ? 'Loading…' : 'Load more'),
                                 ),
                               );
                             }
                             return _JobBentoCard(
-                            job: _filteredJobs[i],
-                            applied: _appliedJobIds
-                                .contains(_filteredJobs[i].id),
-                            saved: _savedJobIds
-                                .contains(_filteredJobs[i].id),
-                            onApply: () async {
-                              final applied = await Navigator.push<bool>(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => MatchedJobDetailScreen(
-                                      job: _filteredJobs[i]),
-                                ),
-                              );
-                              if (applied == true) _fetchJobs();
-                            },
-                            onSave: () =>
-                                _toggleSaved(_filteredJobs[i]),
-                            onSkip: () =>
-                                _notInterested(_filteredJobs[i]),
-                          );
-                            },
+                              job: visibleJobs[i],
+                              applied:
+                                  _appliedJobIds.contains(visibleJobs[i].id),
+                              saved: _savedJobIds.contains(visibleJobs[i].id),
+                              onApply: () async {
+                                final applied = await Navigator.push<bool>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => MatchedJobDetailScreen(
+                                        job: visibleJobs[i]),
+                                  ),
+                                );
+                                if (applied == true) _fetchJobs();
+                              },
+                              onSave: () => _toggleSaved(visibleJobs[i]),
+                              onSkip: () => _notInterested(visibleJobs[i]),
+                            );
+                          },
                         ),
                       ),
           ),
@@ -715,14 +719,6 @@ class _JobBentoCard extends StatelessWidget {
       required this.onSave,
       required this.onSkip});
 
-  String get _payLabel {
-    if (job.salaryMin != null && job.salaryMax != null) {
-      return '₹${job.salaryMin!.toInt()}–₹${job.salaryMax!.toInt()}';
-    }
-    if (job.salaryMin != null) return '₹${job.salaryMin!.toInt()}';
-    return 'Competitive';
-  }
-
   IconData get _typeIcon => switch (job.jobType) {
         'Electrician' => Icons.electrical_services,
         'Plumbing' => Icons.plumbing,
@@ -752,19 +748,17 @@ class _JobBentoCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Top: logo block + title/employer + type badge
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 46,
-                  height: 46,
+                  width: 44,
+                  height: 44,
                   decoration: BoxDecoration(
-                    color: GixbeeTheme.accentGreen.withValues(alpha: 0.12),
+                    color: context.gxSuccessSurface,
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Icon(_typeIcon,
-                      color: GixbeeTheme.accentGreen, size: 22),
+                  child: Icon(_typeIcon, color: context.gxSuccessInk, size: 22),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -775,67 +769,55 @@ class _JobBentoCard extends StatelessWidget {
                         job.title,
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
-                          fontSize: 15,
+                          fontSize: 16,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Text(
                         job.businessName ?? job.employerName ?? 'Business',
                         style: TextStyle(
                           color: cs.onSurfaceVariant,
-                          fontSize: 12,
+                          fontSize: 13,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
                       if (job.businessVerified)
-                        const Text('Verified',
+                        Text('Verified',
                             style: TextStyle(
-                                color: GixbeeTheme.accentGreen,
-                                fontSize: 11,
+                                color: context.gxSuccessInk,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w800)),
                     ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: GixbeeTheme.accentGreen.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    job.jobType.toUpperCase(),
-                    style: const TextStyle(
-                      color: GixbeeTheme.accentGreen,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.6,
-                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 10),
-
-            if (workScheduleLabels[job.workSchedule] case final String schedule) ...[
-              Text(schedule, style: Theme.of(context).textTheme.labelMedium),
-              const SizedBox(height: 6),
-            ],
-            // Description
-            Text(
-              job.description,
-              style: TextStyle(
-                color: cs.onSurfaceVariant,
-                fontSize: 12,
-                height: 1.4,
-              ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (job.jobType.isNotEmpty)
+                  _badge(context, job.jobType.toUpperCase()),
+                if (workScheduleLabels[job.workSchedule]
+                    case final String schedule)
+                  Text(schedule,
+                      style: Theme.of(context).textTheme.labelMedium),
+              ],
             ),
+            if (job.description.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                job.description,
+                style: TextStyle(
+                  color: cs.onSurfaceVariant,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
             if (job.distanceExact && job.distanceKm != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -853,147 +835,67 @@ class _JobBentoCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 12),
-
-            // Location row
-            Row(
+            Wrap(
+              spacing: 12,
+              runSpacing: 6,
               children: [
-                const Icon(Icons.location_on_outlined,
-                    size: 13, color: GixbeeTheme.accentGreen),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    job.location.isEmpty ? 'Location not set' : job.location,
-                    style: TextStyle(
-                        fontSize: 11, color: cs.onSurfaceVariant),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                Icon(Icons.schedule,
-                    size: 13, color: cs.onSurfaceVariant),
-                const SizedBox(width: 4),
-                Text(
-                  job.createdAt != null
-                      ? DateFormat.yMMMd().format(job.createdAt!)
-                      : '',
-                  style:
-                      TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
-                ),
+                _detail(context, Icons.location_on_outlined,
+                    job.location.isEmpty ? 'Location not set' : job.location),
+                if (job.createdAt != null)
+                  _detail(context, Icons.schedule,
+                      DateFormat.yMMMd().format(job.createdAt!)),
               ],
             ),
-
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Divider(
-                height: 1,
-                thickness: 1,
-                color: cs.outlineVariant.withValues(alpha: 0.15),
-              ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _badge(context, job.payLabel ?? 'Pay not listed', fontSize: 14),
+                if (job.experience.isNotEmpty)
+                  _detail(context, Icons.work_outline, job.experience),
+              ],
             ),
-
-            // Bottom: pay pill + experience + apply
+            Divider(height: 22, color: cs.outlineVariant),
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: GixbeeTheme.accentGreen.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    _payLabel,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                      color: GixbeeTheme.accentGreen,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    job.experience,
-                    style: TextStyle(
-                        color: cs.onSurfaceVariant, fontSize: 11),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                // v126 alert actions: Later (persisted bookmark) + Skip
-                // (session hide) beside the primary Interested action.
-                Semantics(
-                  button: true,
-                  label: saved ? 'Remove from saved' : 'Save for later',
-                  child: GxPressable(
-                    onTap: onSave,
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Icon(
-                        saved
-                            ? Icons.bookmark_rounded
-                            : Icons.bookmark_outline_rounded,
-                        size: 20,
-                        color: saved
-                            ? GixbeeTheme.accentGreen
-                            : cs.onSurfaceVariant,
-                      ),
-                    ),
+                IconButton(
+                  tooltip: saved ? 'Remove from saved' : 'Save for later',
+                  onPressed: onSave,
+                  icon: Icon(
+                    saved
+                        ? Icons.bookmark_rounded
+                        : Icons.bookmark_outline_rounded,
+                    color: saved ? context.gxSuccessInk : cs.onSurfaceVariant,
                   ),
                 ),
                 if (!applied)
-                  Semantics(
-                    button: true,
-                    label: 'Skip this job',
-                    child: GxPressable(
-                      onTap: onSkip,
-                      child: Padding(
-                        padding: const EdgeInsets.all(6),
-                        child: Icon(Icons.close_rounded,
-                            size: 20, color: cs.onSurfaceVariant),
-                      ),
-                    ),
+                  IconButton(
+                    tooltip: 'Skip this job',
+                    onPressed: onSkip,
+                    icon: Icon(Icons.close_rounded, color: cs.onSurfaceVariant),
                   ),
-                const SizedBox(width: 4),
-                applied
-                    ? Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: Colors.green.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                              color:
-                                  Colors.green.withValues(alpha: 0.3)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: applied
+                      ? Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: _badge(context, 'Applied', fontSize: 14),
+                        )
+                      : FilledButton(
+                          style: FilledButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            backgroundColor: GixbeeTheme.greenAction,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 10),
+                            minimumSize: const Size(0, 48),
+                          ),
+                          onPressed: onApply,
+                          child: const Text('View Job',
+                              textAlign: TextAlign.center),
                         ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.check_circle,
-                                size: 15, color: Colors.green),
-                            SizedBox(width: 5),
-                            Text('Applied',
-                                style: TextStyle(
-                                    color: Colors.green,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 12)),
-                          ],
-                        ),
-                      )
-                    : GxButton(
-                        label: 'View Job',
-                        icon: Icons.arrow_forward_rounded,
-                        onTap: onApply,
-                        gradient: const [
-                          GixbeeTheme.accentGreen,
-                          GixbeeTheme.accentGreen
-                        ],
-                        accent: GixbeeTheme.accentGreen,
-                        expand: false,
-                        height: 40,
-                        radius: 999,
-                        fontSize: 12,
-                      ),
+                ),
               ],
             ),
           ],
@@ -1001,4 +903,32 @@ class _JobBentoCard extends StatelessWidget {
       ),
     );
   }
+
+  Widget _detail(BuildContext context, IconData icon, String text) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: context.gxMutedInk),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(text,
+                style: TextStyle(color: context.gxMutedInk, fontSize: 12)),
+          ),
+        ],
+      );
+
+  Widget _badge(BuildContext context, String label, {double fontSize = 11}) =>
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: context.gxSuccessSurface,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: fontSize,
+              color: context.gxSuccessInk),
+        ),
+      );
 }

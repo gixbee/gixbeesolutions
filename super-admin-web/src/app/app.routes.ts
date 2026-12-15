@@ -13,6 +13,7 @@ export const routes: Routes = [
     children: [
       { path: '', loadComponent: () => import('./features/dashboard/dashboard.component').then(m => m.DashboardComponent), canActivate: [pageGuard], data: { page: 'dashboard' } },
       { path: 'bookings', loadComponent: () => import('./features/bookings/bookings.component').then(m => m.BookingsComponent), canActivate: [pageGuard], data: { page: 'bookings' } },
+      { path: 'payment-recovery', loadComponent: () => import('./features/payment-recovery/payment-recovery.component').then(m => m.PaymentRecoveryComponent), canActivate: [pageGuard], data: { page: 'payment-recovery' } },
       { path: 'verifications', loadComponent: () => import('./features/verifications/verifications.component').then(m => m.VerificationsComponent), canActivate: [pageGuard], data: { page: 'verifications' } },
       { path: 'disputes', loadComponent: () => import('./features/disputes/disputes.component').then(m => m.DisputesComponent), canActivate: [pageGuard], data: { page: 'disputes' } },
       // Strike appeals share the disputes permission — same operational job

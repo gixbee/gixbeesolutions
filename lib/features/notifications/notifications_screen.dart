@@ -9,6 +9,7 @@ import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_fade.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../repositories/booking_repository.dart';
+import '../../repositories/auth_repository.dart';
 import '../../theme.dart';
 
 /// Simple in-app notification model
@@ -32,10 +33,41 @@ class AppNotification {
   });
 }
 
-/// Provider that builds notifications from booking history
-final notificationsProvider = FutureProvider.autoDispose<List<AppNotification>>((ref) async {
-  final bookings = await ref.watch(myBookingsProvider.future);
+final _inboxOwnerProvider = Provider<String?>(
+  (ref) => ref.watch(currentUserProvider.select((state) => state.value?.id)),
+);
+
+/// Keep the transactional inbox alongside existing personal booking updates.
+final notificationsProvider =
+    FutureProvider.autoDispose<List<AppNotification>>((ref) async {
+  final owner = ref.watch(_inboxOwnerProvider);
+  if (owner == null) return const [];
+  final results = await Future.wait([
+    ref.watch(myBookingsProvider.future),
+    ref
+        .watch(dioProvider)
+        .get<List<dynamic>>('/notifications/inbox')
+        .then((response) => response.data ?? const <dynamic>[]),
+  ]);
+  return mergeNotifications(results.first, results.last, owner);
+});
+
+List<AppNotification> mergeNotifications(
+    List<dynamic> bookings, List<dynamic> events, String owner) {
   final notifications = <AppNotification>[];
+  final seen = <String>{};
+  for (final event in events.whereType<Map>()) {
+    final id = event['id']?.toString() ?? '';
+    final timestamp = DateTime.tryParse(event['timestamp']?.toString() ?? '');
+    if (id.isEmpty || timestamp == null || !seen.add(id)) continue;
+    notifications.add(AppNotification(
+      id: id,
+      title: event['title']?.toString() ?? '',
+      body: event['body']?.toString() ?? '',
+      type: event['type']?.toString() ?? 'marketplace',
+      timestamp: timestamp.toLocal(),
+    ));
+  }
 
   for (final b in bookings) {
     final status = (b['status'] ?? '').toString().toUpperCase();
@@ -43,16 +75,28 @@ final notificationsProvider = FutureProvider.autoDispose<List<AppNotification>>(
     final operatorName = b['operator']?['name'] ?? 'Worker';
     final customerName = b['customer']?['name'] ?? 'Customer';
     final skill = b['skill'] ?? b['serviceName'] ?? 'Service';
-    final updatedAt = b['updatedAt'] != null
-        ? DateTime.tryParse(b['updatedAt'].toString()) ?? DateTime.now()
-        : DateTime.now();
+    if (id.isEmpty) continue;
+    final isCustomer = b['customerId'] == owner;
+    final eventAt = switch (status) {
+      'REQUESTED' => b['createdAt'],
+      'ACCEPTED' => b['acceptedAt'],
+      'ACTIVE' || 'IN_PROGRESS' => b['startedAt'],
+      'COMPLETED' => b['completedAt'],
+      _ => b['updatedAt'],
+    };
+    final updatedAt = DateTime.tryParse(
+            (eventAt ?? b['updatedAt'] ?? b['createdAt'] ?? '').toString())
+        ?.toLocal();
+    if (updatedAt == null) continue;
 
     switch (status) {
       case 'REQUESTED':
         notifications.add(AppNotification(
           id: '${id}_requested',
           title: 'New Booking Request',
-          body: '$customerName needs help with $skill',
+          body: isCustomer
+              ? 'You requested $skill'
+              : '$customerName needs help with $skill',
           type: 'new_booking',
           timestamp: updatedAt,
           data: b,
@@ -62,7 +106,9 @@ final notificationsProvider = FutureProvider.autoDispose<List<AppNotification>>(
         notifications.add(AppNotification(
           id: '${id}_accepted',
           title: 'Booking Accepted',
-          body: '$operatorName has accepted your request for $skill',
+          body: isCustomer
+              ? '$operatorName has accepted your request for $skill'
+              : 'You accepted a $skill request from $customerName',
           type: 'booking_accepted',
           timestamp: updatedAt,
           data: b,
@@ -73,7 +119,9 @@ final notificationsProvider = FutureProvider.autoDispose<List<AppNotification>>(
         notifications.add(AppNotification(
           id: '${id}_active',
           title: 'Job In Progress',
-          body: '$operatorName has arrived and started the job',
+          body: isCustomer
+              ? '$operatorName has arrived and started the job'
+              : 'You started the $skill job for $customerName',
           type: 'job_started',
           timestamp: updatedAt,
           data: b,
@@ -83,7 +131,8 @@ final notificationsProvider = FutureProvider.autoDispose<List<AppNotification>>(
         notifications.add(AppNotification(
           id: '${id}_completed',
           title: 'Job Completed ✅',
-          body: '$skill with $operatorName has been completed',
+          body:
+              '$skill with ${isCustomer ? operatorName : customerName} has been completed',
           type: 'job_completed',
           timestamp: updatedAt,
           data: b,
@@ -104,65 +153,97 @@ final notificationsProvider = FutureProvider.autoDispose<List<AppNotification>>(
   }
 
   // Sort newest first
-  notifications.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+  notifications.sort((a, b) {
+    final order = b.timestamp.compareTo(a.timestamp);
+    return order == 0 ? b.id.compareTo(a.id) : order;
+  });
   return notifications;
+}
+
+const _storage = FlutterSecureStorage();
+String _seenKey(String owner) => 'seen_notifications_$owner';
+
+Future<Set<String>> _readIds(String key) async {
+  try {
+    final raw = await _storage.read(key: key);
+    if (raw != null) return Set<String>.from(jsonDecode(raw) as List);
+  } catch (_) {
+    debugPrint('Could not load notification preferences.');
+  }
+  return {};
+}
+
+final hasUnreadNotificationsProvider =
+    FutureProvider.autoDispose<bool>((ref) async {
+  final owner = ref.watch(_inboxOwnerProvider);
+  if (owner == null) return false;
+  final notifications = await ref.watch(notificationsProvider.future);
+  if (notifications.isEmpty) return false;
+  final read = await _readIds(_seenKey(owner));
+  return notifications.any((n) => !read.contains(n.id));
 });
 
-/// Checks whether any notification is newer than when the user last viewed the notifications screen
-final hasUnreadNotificationsProvider = FutureProvider.autoDispose<bool>((ref) async {
-  final notifs = await ref.watch(notificationsProvider.future);
-  if (notifs.isEmpty) return false;
-
-  const storage = FlutterSecureStorage();
-  final lastSeenStr = await storage.read(key: 'last_seen_notification_time');
-  if (lastSeenStr == null) return true;
-
-  final lastSeen = DateTime.tryParse(lastSeenStr);
-  if (lastSeen == null) return true;
-
-  return notifs.any((n) => n.timestamp.isAfter(lastSeen));
-});
-
-class NotificationsScreen extends ConsumerStatefulWidget {
+class NotificationsScreen extends ConsumerWidget {
   const NotificationsScreen({super.key});
 
   @override
-  ConsumerState<NotificationsScreen> createState() => _NotificationsScreenState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final owner = ref.watch(_inboxOwnerProvider);
+    return _Inbox(key: ValueKey(owner), owner: owner);
+  }
 }
 
-class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
-  // Track dismissed notification IDs locally
+class _Inbox extends ConsumerStatefulWidget {
+  const _Inbox({super.key, required this.owner});
+  final String? owner;
+
+  @override
+  ConsumerState<_Inbox> createState() => _InboxState();
+}
+
+class _InboxState extends ConsumerState<_Inbox> {
   final Set<String> _dismissedIds = {};
-  static const _storage = FlutterSecureStorage();
-  static const _dismissedKey = 'dismissed_notifications';
+  String get _dismissedKey => 'dismissed_notifications_${widget.owner}';
+
+  void _refreshInbox() {
+    // The inbox includes booking-derived alerts. Refreshing just the inbox
+    // would reuse the last booking list after a missed socket update.
+    ref.invalidate(myBookingsProvider);
+    ref.invalidate(notificationsProvider);
+  }
 
   @override
   void initState() {
     super.initState();
-    _loadDismissed();
-  }
-
-  Future<void> _loadDismissed() async {
-    try {
-      await _storage.write(key: 'last_seen_notification_time', value: DateTime.now().toIso8601String());
-      ref.invalidate(hasUnreadNotificationsProvider);
-
-      final data = await _storage.read(key: _dismissedKey);
-      if (data != null && mounted) {
-        setState(() {
-          _dismissedIds.addAll(List<String>.from(json.decode(data)));
-        });
+    final owner = widget.owner;
+    if (owner == null) return;
+    _readIds(_dismissedKey).then((ids) {
+      if (mounted && ids.isNotEmpty) setState(() => _dismissedIds.addAll(ids));
+    });
+    ref.listenManual(notificationsProvider, (_, next) async {
+      final events = next.asData?.value;
+      // Only mark successfully loaded events. Device clock changes, a slow
+      // request, or a failed refresh must never hide an unseen alert.
+      if (events == null || events.isEmpty) return;
+      try {
+        await _storage.write(
+          key: _seenKey(owner),
+          value: jsonEncode(events.map((n) => n.id).toList()),
+        );
+        if (mounted) ref.invalidate(hasUnreadNotificationsProvider);
+      } catch (_) {
+        debugPrint('Could not save read notifications.');
       }
-    } catch (e) {
-      debugPrint('Error loading dismissed notifications: $e');
-    }
+    }, fireImmediately: true);
   }
 
   Future<void> _saveDismissed() async {
+    if (widget.owner == null) return;
     try {
-      await _storage.write(key: _dismissedKey, value: json.encode(_dismissedIds.toList()));
-    } catch (e) {
-      debugPrint('Error saving dismissed notifications: $e');
+      await _storage.write(
+          key: _dismissedKey, value: jsonEncode(_dismissedIds.toList()));
+    } catch (_) {
+      debugPrint('Could not save dismissed notifications.');
     }
   }
 
@@ -180,10 +261,11 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
               onTap: () async {
                 setState(() => _dismissedIds.clear());
                 await _saveDismissed();
-                ref.invalidate(notificationsProvider);
+                if (mounted) _refreshInbox();
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Text(
                   'Restore All',
                   style: TextStyle(
@@ -197,10 +279,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),
-            onPressed: () {
-              // Only invalidate the data, do NOT clear the dismissed IDs
-              ref.invalidate(notificationsProvider);
-            },
+            onPressed: _refreshInbox,
           ),
         ],
       ),
@@ -212,75 +291,76 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
             orElse: () => 'loading',
           )),
           child: notifAsync.when(
-        loading: () => _buildSkeletonList(),
-        error: (err, _) => GxNetworkError(
-          error: err,
-          title: 'Could not load notifications',
-          accent: context.gx.accent,
-          onRetry: () => ref.invalidate(notificationsProvider),
-        ),
-        data: (notifications) {
-          // Filter out dismissed notifications
-          final visible = notifications
-              .where((n) => !_dismissedIds.contains(n.id))
-              .toList();
-
-          if (visible.isEmpty) {
-            return GxEmptyState(
-              icon: Icons.notifications_off_outlined,
-              title: 'No notifications yet',
-              message: _dismissedIds.isNotEmpty
-                  ? 'All notifications cleared.'
-                  : 'Your booking updates will appear here.',
+            loading: () => _buildSkeletonList(),
+            error: (err, _) => GxNetworkError(
+              error: err,
+              title: 'Could not load notifications',
               accent: context.gx.accent,
-            );
-          }
+              onRetry: _refreshInbox,
+            ),
+            data: (notifications) {
+              // Filter out dismissed notifications
+              final visible = notifications
+                  .where((n) => !_dismissedIds.contains(n.id))
+                  .toList();
 
-          return ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: visible.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final notif = visible[index];
-              return Dismissible(
-                key: Key(notif.id),
-                direction: DismissDirection.endToStart,
-                onDismissed: (_) async {
-                  setState(() => _dismissedIds.add(notif.id));
-                  await _saveDismissed();
-                  // itemBuilder's context needs its own mounted check —
-                  // State.mounted is "unrelated" to this BuildContext.
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: const Text('Notification cleared'),
-                      behavior: SnackBarBehavior.floating,
-                      action: SnackBarAction(
-                        label: 'Undo',
-                        onPressed: () async {
-                          setState(() => _dismissedIds.remove(notif.id));
-                          await _saveDismissed();
-                        },
+              if (visible.isEmpty) {
+                return GxEmptyState(
+                  icon: Icons.notifications_off_outlined,
+                  title: 'No notifications yet',
+                  message: _dismissedIds.isNotEmpty
+                      ? 'All notifications cleared.'
+                      : 'Your business, hiring and booking updates will appear here.',
+                  accent: context.gx.accent,
+                );
+              }
+
+              return ListView.separated(
+                padding: const EdgeInsets.all(16),
+                itemCount: visible.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final notif = visible[index];
+                  return Dismissible(
+                    key: Key(notif.id),
+                    direction: DismissDirection.endToStart,
+                    onDismissed: (_) async {
+                      setState(() => _dismissedIds.add(notif.id));
+                      await _saveDismissed();
+                      // itemBuilder's context needs its own mounted check —
+                      // State.mounted is "unrelated" to this BuildContext.
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: const Text('Notification cleared'),
+                          behavior: SnackBarBehavior.floating,
+                          action: SnackBarAction(
+                            label: 'Undo',
+                            onPressed: () async {
+                              setState(() => _dismissedIds.remove(notif.id));
+                              await _saveDismissed();
+                            },
+                          ),
+                          duration: const Duration(seconds: 3),
+                        ),
+                      );
+                    },
+                    background: Container(
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 20),
+                      decoration: BoxDecoration(
+                        color: colorScheme.error.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(16),
                       ),
-                      duration: const Duration(seconds: 3),
+                      child:
+                          Icon(Icons.delete_outline, color: colorScheme.error),
                     ),
+                    child: _buildNotificationTile(context, notif, colorScheme),
                   );
                 },
-                background: Container(
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.only(right: 20),
-                  decoration: BoxDecoration(
-                    color: colorScheme.error.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Icon(Icons.delete_outline, color: colorScheme.error),
-                ),
-                child: _buildNotificationTile(context, notif, colorScheme),
               );
             },
-          );
-        },
-      ),
+          ),
         ),
       ),
     );
@@ -298,7 +378,8 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     );
   }
 
-  Widget _buildNotificationTile(BuildContext context, AppNotification notif, ColorScheme cs) {
+  Widget _buildNotificationTile(
+      BuildContext context, AppNotification notif, ColorScheme cs) {
     final icon = _getIcon(notif.type);
     final iconColor = _getColor(notif.type);
     final timeAgo = _formatTimeAgo(notif.timestamp);
@@ -307,68 +388,79 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     // notification reads as a single item rather than three swipe stops.
     return MergeSemantics(
       child: GlassContainer(
-      padding: const EdgeInsets.all(14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: iconColor.withValues(alpha: 0.1),
-              shape: BoxShape.circle,
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: iconColor.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: iconColor, size: 20),
             ),
-            child: Icon(icon, color: iconColor, size: 20),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        notif.title,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          notif.title,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
                         ),
                       ),
-                    ),
-                    Text(
-                      timeAgo,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: cs.onSurface.withValues(alpha: 0.4),
+                      Text(
+                        timeAgo,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: cs.onSurface.withValues(alpha: 0.4),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  notif.body,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: cs.onSurface.withValues(alpha: 0.7),
+                    ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 4),
+                  Text(
+                    notif.body,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: cs.onSurface.withValues(alpha: 0.7),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }
 
   IconData _getIcon(String type) {
     switch (type) {
-      case 'new_booking': return Icons.add_circle_outline;
-      case 'booking_accepted': return Icons.check_circle_outline;
-      case 'job_started': return Icons.play_circle_outline;
-      case 'job_completed': return Icons.verified_outlined;
-      case 'cancelled': return Icons.cancel_outlined;
-      default: return Icons.notifications_outlined;
+      case 'business_status':
+        return Icons.storefront_outlined;
+      case 'board_application':
+      case 'hiring_progress':
+        return Icons.work_outline;
+      case 'new_booking':
+        return Icons.add_circle_outline;
+      case 'booking_accepted':
+        return Icons.check_circle_outline;
+      case 'job_started':
+        return Icons.play_circle_outline;
+      case 'job_completed':
+        return Icons.verified_outlined;
+      case 'cancelled':
+        return Icons.cancel_outlined;
+      default:
+        return Icons.notifications_outlined;
     }
   }
 

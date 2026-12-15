@@ -76,6 +76,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
 
   int _step = 0;
   bool _submitting = false;
+  final _attempt = InstantRequestAttempt();
 
   // Step 1 — location
   bool _useCurrentLocation = true;
@@ -362,8 +363,11 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
 
   Future<void> _submit() async {
     if (_submitting) return;
+    setState(() => _submitting = true);
     final coords = await _resolveCoords();
+    if (!mounted) return;
     if (coords == null) {
+      setState(() => _submitting = false);
       if (mounted) {
         showGxSnack(
             context, 'Please pick your location from the home screen first',
@@ -393,10 +397,10 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
       };
     }
 
-    setState(() => _submitting = true);
     try {
       final res =
           await ref.read(bookingRepositoryProvider).sendBroadcastRequest(
+                attempt: _attempt,
                 skill: widget.skill,
                 serviceLocation: address,
                 lat: coords.lat,

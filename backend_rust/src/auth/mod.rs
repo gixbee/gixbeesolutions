@@ -27,7 +27,10 @@ pub fn routes() -> Router<AppState> {
         .route("/profile", get(get_profile))
         .route("/profile/setup", post(complete_profile_setup))
         .route("/push-token", patch(update_push_token))
-        .route("/fcm-token", patch(update_fcm_token))
+        .route(
+            "/fcm-token",
+            patch(update_fcm_token).delete(remove_fcm_token),
+        )
         .route("/admin-login", post(admin_login))
 }
 
@@ -534,14 +537,81 @@ async fn update_token_inner(
     token: &str,
 ) -> AppResult<Json<MessageResponse>> {
     let uid = Uuid::parse_str(user_id).map_err(|_| AppError::NotFound("User not found".into()))?;
-    sqlx::query(r#"UPDATE users SET "fcmToken" = $1 WHERE id = $2"#)
-        .bind(token)
-        .bind(uid)
-        .execute(&state.db)
-        .await?;
-    state.redis.cache_fcm_token(user_id, token).await?;
+    register_device(state, uid, token).await?;
     Ok(Json(MessageResponse {
         message: "Push token updated".into(),
+    }))
+}
+
+/// All registration paths transfer a device in one transaction. The lock
+/// serializes two first-time claims where there is no user row to lock yet.
+pub(crate) async fn register_device(state: &AppState, uid: Uuid, token: &str) -> AppResult<()> {
+    let token = token.trim();
+    if token.is_empty() || token.len() > 2048 {
+        return Err(AppError::BadRequest("Invalid device token".into()));
+    }
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(token)
+        .execute(&mut *tx)
+        .await?;
+    let owners = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id FROM users WHERE id = $1 OR "fcmToken" = $2 ORDER BY id FOR UPDATE"#,
+    )
+    .bind(uid)
+    .bind(token)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !owners.contains(&uid) {
+        return Err(AppError::NotFound("User not found".into()));
+    }
+    sqlx::query(r#"UPDATE users SET "fcmToken" = NULL WHERE "fcmToken" = $1 AND id <> $2"#)
+        .bind(token)
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        r#"UPDATE users SET "fcmToken" = $1 WHERE id = $2 AND "fcmToken" IS DISTINCT FROM $1"#,
+    )
+    .bind(token)
+    .bind(uid)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    for id in owners {
+        invalidate_device_cache(state, id).await;
+    }
+    Ok(())
+}
+
+async fn invalidate_device_cache(state: &AppState, uid: Uuid) {
+    // Old releases cached the registration for a week. Never rely on that
+    // cache to authorize delivery, even if Redis is temporarily unavailable.
+    let _ = tokio::time::timeout(
+        crate::redis::OPTIONAL_REDIS_TIMEOUT,
+        state.redis.del(&format!("user:fcm:{uid}")),
+    )
+    .await;
+}
+
+async fn remove_fcm_token(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<PushTokenBody>,
+) -> AppResult<Json<MessageResponse>> {
+    let uid = Uuid::parse_str(&user.user_id)?;
+    let token = body
+        .fcmToken
+        .ok_or_else(|| AppError::BadRequest("fcmToken required".into()))?;
+    // A delayed logout must never detach another device or account.
+    sqlx::query(r#"UPDATE users SET "fcmToken" = NULL WHERE id = $1 AND "fcmToken" = $2"#)
+        .bind(uid)
+        .bind(token)
+        .execute(&state.db)
+        .await?;
+    invalidate_device_cache(&state, uid).await;
+    Ok(Json(MessageResponse {
+        message: "Device signed out".into(),
     }))
 }
 

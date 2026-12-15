@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/config/app_config.dart';
@@ -9,7 +8,6 @@ import '../../repositories/worker_repository.dart';
 import '../../shared/widgets/dribbble_background.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_button.dart';
-import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_text_field.dart';
@@ -23,7 +21,7 @@ import 'pro_skill_taxonomy.dart';
 ///
 /// Step 1 Profile  — photo upload + short bio
 /// Step 2 Skills   — trade categories with sub-skill checkboxes + base rate
-/// Step 3 Verify   — Aadhaar eKYC (stubbed) + certificate upload
+/// Step 3 Verify   — professional review status + certificate upload
 /// Step 4 Review   — summary → submit → Go Live
 ///
 /// Gixbee 2026 design: neutral header, progress dots, glass cards, bento
@@ -51,11 +49,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
   bool _uploadingPhoto = false;
   bool _uploadingCert = false;
 
-  bool _aadhaarVerified = false;
-  String? _maskedAadhaar;
-  String? _aadhaarFullName;
-
-  String? _approvalStatus;
+  String? _professionalStatus;
   String? _photoUrl;
   final List<String> _certificates = [];
   List<dynamic> _professionalSkills = [];
@@ -121,9 +115,6 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         _certificates
           ..clear()
           ..addAll((profile['certificates'] as List? ?? []).cast<String>());
-        if (profile['user'] != null) {
-          _approvalStatus = profile['user']['approvalStatus'] as String?;
-        }
         // Pre-fill selections + rate + bio from any existing skills.
         
         for (final s in _professionalSkills) {
@@ -164,32 +155,21 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         }
         _isLoading = false;
       });
-      await _loadAadhaarStatus();
+      final status =
+          await ref.read(talentRepositoryProvider).getVerificationStatus();
+      if (!mounted) return;
+      // Older APIs called the professional status "status". Neither field
+      // represents an independent identity verification.
+      setState(() {
+        _professionalStatus =
+            (status['professionalStatus'] ?? status['status']) as String?;
+      });
     } catch (e) {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  Future<void> _loadAadhaarStatus() async {
-    try {
-      final status =
-          await ref.read(talentRepositoryProvider).getVerificationStatus();
-      if (!mounted) return;
-      final verified = status['verified'] == true;
-      final masked = status['maskedAadhaar'];
-      if (!mounted) return;
-      setState(() {
-        _aadhaarVerified = verified;
-        if (masked is String && masked.trim().isNotEmpty) {
-          _maskedAadhaar = masked.trim();
-        }
-      });
-    } catch (e) {
-      debugPrint('Aadhaar status load failed: $e');
-    }
-  }
-
-  bool get _isVerified => (_approvalStatus ?? '').toLowerCase() == 'approved';
+  bool get _isVerified => _professionalStatus == 'VERIFIED';
 
   bool get _hasSkillSelection => _selected.values.any((set) => set.isNotEmpty);
 
@@ -276,329 +256,6 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
     });
   }
 
-  // ── Aadhaar eKYC (Surepass when backend creds exist) ─────────────────────
-  static const String _aadhaarFallbackMsg =
-      'Aadhaar verification is coming soon. Enter your Aadhaar and confirm '
-      'with the OTP sent to your registered mobile — no DigiLocker account '
-      'needed. Verified pros rank higher and get more jobs. For now you can '
-      'upload certificates below as proof.';
-
-  Future<void> _showAadhaarSheet() async {
-    final repo = ref.read(talentRepositoryProvider);
-    Map<String, dynamic> status;
-    try {
-      status = await repo.getVerificationStatus();
-    } catch (e) {
-      if (!mounted) return;
-      showGxSnack(context, 'Could not load verification status',
-          type: GxSnackType.error);
-      return;
-    }
-    if (!mounted) return;
-
-    if (status['verified'] == true || _aadhaarVerified) {
-      _showAadhaarVerifiedSheet(
-        message: (status['message'] as String?)?.trim(),
-      );
-      return;
-    }
-
-    final available = status['available'] == true;
-    final needsApiKey = status['needsApiKey'] == true;
-    if (!available || needsApiKey) {
-      _showAadhaarUnavailableSheet(status);
-      return;
-    }
-
-    await _showAadhaarOtpFlow(repo);
-  }
-
-  void _showAadhaarVerifiedSheet({String? message}) {
-    showGxSheet(
-      context,
-      title: 'Aadhaar verified',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.verified_rounded,
-                  color: GixbeeTheme.accentGreen, size: 28),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _maskedAadhaar != null
-                      ? 'Linked Aadhaar $_maskedAadhaar'
-                      : 'Your Aadhaar is verified.',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: context.gx.ink,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (_aadhaarFullName != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _aadhaarFullName!,
-              style: TextStyle(
-                fontSize: 13,
-                color: context.gx.ink.withValues(alpha: 0.65),
-              ),
-            ),
-          ],
-          if (message != null && message.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              message,
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.5,
-                color: context.gx.ink.withValues(alpha: 0.7),
-              ),
-            ),
-          ],
-          const SizedBox(height: 16),
-          GxButton(
-            label: 'Done',
-            height: 48,
-            gradient: const [
-              GixbeeTheme.accentGreen,
-              GixbeeTheme.accentGreenDark,
-            ],
-            accent: GixbeeTheme.accentGreen,
-            onTap: () => Navigator.pop(context),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showAadhaarUnavailableSheet(Map<String, dynamic> status) {
-    final message = (status['message'] as String?)?.trim();
-    showGxSheet(
-      context,
-      title: 'Aadhaar verification',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            (message != null && message.isNotEmpty)
-                ? message
-                : _aadhaarFallbackMsg,
-            style: TextStyle(
-                fontSize: 13,
-                height: 1.5,
-                color: context.gx.ink.withValues(alpha: 0.7)),
-          ),
-          const SizedBox(height: 16),
-          GxButton(
-            label: 'Got it',
-            height: 48,
-            gradient: const [GixbeeTheme.accentGold, Color(0xFFB45309)],
-            accent: GixbeeTheme.accentGold,
-            onTap: () => Navigator.pop(context),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _showAadhaarOtpFlow(TalentRepository repo) async {
-    final aadhaarCtrl = TextEditingController();
-    final otpCtrl = TextEditingController();
-    var step = 0; // 0 = Aadhaar, 1 = OTP
-    String? clientId;
-    var busy = false;
-    String? errorText;
-
-    await showGxSheet(
-      context,
-      title: 'Verify with Aadhaar',
-      child: StatefulBuilder(
-        builder: (sheetContext, setSheetState) {
-          Future<void> sendOtp() async {
-            final digits = aadhaarCtrl.text.replaceAll(RegExp(r'\D'), '');
-            if (digits.length != 12) {
-              setSheetState(() => errorText = 'Enter a valid 12-digit Aadhaar');
-              return;
-            }
-            setSheetState(() {
-              busy = true;
-              errorText = null;
-            });
-            try {
-              final res = await repo.generateAadhaarOtp(digits);
-              if (res['verified'] == true) {
-                if (!mounted) return;
-                setState(() => _aadhaarVerified = true);
-                if (!sheetContext.mounted) return;
-                Navigator.pop(sheetContext);
-                _showAadhaarVerifiedSheet(
-                  message: res['message'] as String?,
-                );
-                return;
-              }
-              final id = res['clientId'] as String?;
-              if (id == null || id.isEmpty) {
-                throw Exception(
-                    res['message'] as String? ?? 'Could not send OTP');
-              }
-              setSheetState(() {
-                clientId = id;
-                step = 1;
-                busy = false;
-                errorText = null;
-              });
-            } catch (e) {
-              setSheetState(() {
-                busy = false;
-                errorText = e.toString().replaceFirst('Exception: ', '');
-              });
-            }
-          }
-
-          Future<void> submitOtp() async {
-            final otp = otpCtrl.text.replaceAll(RegExp(r'\D'), '');
-            if (otp.length != 6) {
-              setSheetState(() => errorText = 'Enter the 6-digit OTP');
-              return;
-            }
-            if (clientId == null) {
-              setSheetState(() => errorText = 'Session expired — resend OTP');
-              return;
-            }
-            setSheetState(() {
-              busy = true;
-              errorText = null;
-            });
-            try {
-              final res = await repo.submitAadhaarOtp(
-                clientId: clientId!,
-                otp: otp,
-              );
-              if (!mounted) return;
-              setState(() {
-                _aadhaarVerified = res['verified'] == true;
-                _maskedAadhaar = res['maskedAadhaar'] as String?;
-                _aadhaarFullName = res['fullName'] as String?;
-              });
-              if (!sheetContext.mounted) return;
-              Navigator.pop(sheetContext);
-              if (!mounted) return;
-              showGxSnack(
-                context,
-                res['message'] as String? ?? 'Aadhaar verified',
-                type: GxSnackType.success,
-              );
-            } catch (e) {
-              setSheetState(() {
-                busy = false;
-                errorText = e.toString().replaceFirst('Exception: ', '');
-              });
-            }
-          }
-
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                step == 0
-                    ? 'Enter your 12-digit Aadhaar. We send an OTP to your UIDAI-linked mobile — no DigiLocker needed.'
-                    : 'Enter the 6-digit OTP sent to your Aadhaar-linked mobile.',
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.5,
-                  color: context.gx.ink.withValues(alpha: 0.7),
-                ),
-              ),
-              const SizedBox(height: 14),
-              if (step == 0)
-                GxTextField(
-                  controller: aadhaarCtrl,
-                  label: 'Aadhaar number',
-                  hint: '12 digits',
-                  keyboardType: TextInputType.number,
-                  accent: GixbeeTheme.accentGold,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(12),
-                  ],
-                )
-              else
-                GxTextField(
-                  controller: otpCtrl,
-                  label: 'OTP',
-                  hint: '6 digits',
-                  keyboardType: TextInputType.number,
-                  accent: GixbeeTheme.accentGold,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(6),
-                  ],
-                ),
-              if (errorText != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  errorText!,
-                  style: TextStyle(
-                    color: Theme.of(sheetContext).colorScheme.error,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              GxButton(
-                label: step == 0 ? 'Send OTP' : 'Verify OTP',
-                height: 48,
-                loading: busy,
-                gradient: const [
-                  GixbeeTheme.accentGreen,
-                  GixbeeTheme.accentGreenDark,
-                ],
-                accent: GixbeeTheme.accentGreen,
-                onTap: busy
-                    ? null
-                    : () {
-                        if (step == 0) {
-                          sendOtp();
-                        } else {
-                          submitOtp();
-                        }
-                      },
-              ),
-              if (step == 1) ...[
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => setSheetState(() {
-                            step = 0;
-                            clientId = null;
-                            otpCtrl.clear();
-                            errorText = null;
-                          }),
-                  child: Text(
-                    'Change Aadhaar number',
-                    style: TextStyle(color: context.gx.accent, fontSize: 13),
-                  ),
-                ),
-              ],
-            ],
-          );
-        },
-      ),
-    );
-
-    aadhaarCtrl.dispose();
-    otpCtrl.dispose();
-  }
-
   /// Advance / submit with rate validation. Leaving the skills step (or
   /// saving in edit mode) requires every selected trade to carry a rate —
   /// missing ones are auto-expanded and named so the fix is one glance away.
@@ -676,32 +333,28 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         await repo.addOrUpdateSkill(entry.key, specificRate, skillBio, {});
       }
       
-      try {
-        final workerRepo = ref.read(workerRepositoryProvider);
-        // Go Live toggles are trade-level only ("Electrician"). Sub-skills
-        // stay on the talent profile bio via addOrUpdateSkill above.
-        // Instant Help dispatches by trade name, so indexing trades is enough.
-        final tradeSkills = _selected.keys.toList();
-        // Representative profile rate — this was HARDCODED 0.0, so every
-        // wizard-registered pro advertised ₹0/hr on worker cards and dragged
-        // the customer-side "Suggested ₹X" average down to zero. Use the
-        // average of the per-trade rates the pro actually entered.
-        final rates = tradeSkills
-            .map((t) =>
-                double.tryParse(_tradeRateCtrls[t]?.text.trim() ?? '') ?? 0)
-            .where((r) => r > 0)
-            .toList();
-        final profileRate = rates.isEmpty
-            ? 0.0
-            : (rates.reduce((a, b) => a + b) / rates.length).roundToDouble();
-        await workerRepo.registerWorker(
-          skills: tradeSkills.isNotEmpty ? tradeSkills : ['General Services'],
-          hourlyRate: profileRate,
-          bio: bio,
-        );
-      } catch (e) {
-        debugPrint('Worker registration failed: $e');
-      }
+      final workerRepo = ref.read(workerRepositoryProvider);
+      // Go Live toggles are trade-level only ("Electrician"). Sub-skills
+      // stay on the talent profile bio via addOrUpdateSkill above.
+      // Instant Help dispatches by trade name, so indexing trades is enough.
+      final tradeSkills = _selected.keys.toList();
+      // Representative profile rate — this was HARDCODED 0.0, so every
+      // wizard-registered pro advertised ₹0/hr on worker cards and dragged
+      // the customer-side "Suggested ₹X" average down to zero. Use the
+      // average of the per-trade rates the pro actually entered.
+      final rates = tradeSkills
+          .map((t) =>
+              double.tryParse(_tradeRateCtrls[t]?.text.trim() ?? '') ?? 0)
+          .where((r) => r > 0)
+          .toList();
+      final profileRate = rates.isEmpty
+          ? 0.0
+          : (rates.reduce((a, b) => a + b) / rates.length).roundToDouble();
+      await workerRepo.registerWorker(
+        skills: tradeSkills.isNotEmpty ? tradeSkills : ['General Services'],
+        hourlyRate: profileRate,
+        bio: bio,
+      );
 
       // Registration flips hasWorkerProfile on the backend — refetch the user
       // so user.isWorker is true IN THIS SESSION (Go Live gate + Earn Hourly
@@ -819,7 +472,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
                 border: Border.all(
                     color: GixbeeTheme.accentGreen.withValues(alpha: 0.4)),
               ),
-              child: Text('VERIFIED',
+              child: Text('PRO APPROVED',
                   style: TextStyle(
                       color: GixbeeTheme.accentGreen,
                       fontSize: 9,
@@ -840,7 +493,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
       case 2:
         return 'Step 3 of 4 — Verification';
       default:
-        return 'Step 4 of 4 — Review & go live';
+        return 'Step 4 of 4 — Review & submit';
     }
   }
 
@@ -1222,92 +875,50 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
 
   // ── STEP 3: Verify ──────────────────────────────────────────────────────
   Widget _stepVerify(ColorScheme cs) {
-    final aadhaarDone = _aadhaarVerified;
+    final (title, detail) = switch (_professionalStatus) {
+      'VERIFIED' => (
+          'Professional profile approved',
+          'Your professional profile has passed manual review.',
+        ),
+      'REJECTED' => (
+          'Professional profile rejected',
+          'Contact support for help with your application.',
+        ),
+      'PENDING' => (
+          'Review in progress',
+          'Gixbee is reviewing your professional profile.',
+        ),
+      'NOT_STARTED' => (
+          'Professional profile review',
+          'Submit your profile for review before going live.',
+        ),
+      _ => (
+          'Review status unavailable',
+          'Check your status in Go Live before accepting work.',
+        ),
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _label(cs, 'IDENTITY'),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
-            borderRadius: BorderRadius.circular(16),
-            border:
-                Border.all(color: cs.outlineVariant.withValues(alpha: 0.2)),
+        _label(cs, 'PROFESSIONAL REVIEW'),
+        Material(
+          color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
+          borderRadius: BorderRadius.circular(16),
+          child: ListTile(
+            leading: Icon(
+              _isVerified ? Icons.verified_rounded : Icons.fact_check_outlined,
+              color: _isVerified ? GixbeeTheme.accentGreen : cs.onSurfaceVariant,
+            ),
+            title: Text(title,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+            subtitle: Text(detail,
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
           ),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(11),
-                decoration: BoxDecoration(
-                  color: (aadhaarDone
-                          ? GixbeeTheme.accentGreen
-                          : GixbeeTheme.accentGold)
-                      .withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(
-                    aadhaarDone
-                        ? Icons.verified_rounded
-                        : Icons.verified_user_outlined,
-                    color: aadhaarDone
-                        ? GixbeeTheme.accentGreen
-                        : GixbeeTheme.accentGold,
-                    size: 24),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                        aadhaarDone
-                            ? 'Aadhaar verified'
-                            : 'Verify with Aadhaar',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w800, fontSize: 14)),
-                    const SizedBox(height: 3),
-                    Text(
-                        aadhaarDone
-                            ? (_maskedAadhaar != null
-                                ? 'Linked Aadhaar $_maskedAadhaar'
-                                : 'Your Aadhaar is verified.')
-                            : 'OTP on your Aadhaar-linked mobile. No DigiLocker needed.',
-                        style: TextStyle(
-                            color: cs.onSurfaceVariant, fontSize: 11)),
-                    if (aadhaarDone && _aadhaarFullName != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        _aadhaarFullName!,
-                        style: TextStyle(
-                          color: cs.onSurfaceVariant.withValues(alpha: 0.85),
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        GxButton(
-          label: aadhaarDone ? 'View verification' : 'Verify with Aadhaar',
-          icon: Icons.badge_outlined,
-          filled: false,
-          accent: aadhaarDone
-              ? GixbeeTheme.accentGreen
-              : GixbeeTheme.accentGold,
-          height: 46,
-          onTap: _showAadhaarSheet,
         ),
         const SizedBox(height: 24),
         _label(cs, 'CERTIFICATES & DOCUMENTS'),
         Text(
-            'Upload certificates, licenses or ID proof (images). '
-            'These build trust with customers.',
+            'Upload certificates or licenses that support your professional profile.',
             style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
         const SizedBox(height: 12),
         Wrap(
@@ -1499,8 +1110,8 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                    'Submitting saves your profile and skills, then takes you '
-                    'to the Go Live screen to start accepting jobs.',
+                    'Submit your profile and skills for review. You can go live '
+                    'once your profile is approved and you meet the Go Live requirements.',
                     style: TextStyle(
                         color: cs.onSurfaceVariant,
                         fontSize: 11,
@@ -1551,7 +1162,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
                     : isLast
                         ? (_savedSkillIds.isNotEmpty
                             ? 'Save skills'
-                            : 'Submit & Go Live')
+                            : 'Submit for review')
                         : 'Continue',
                 icon: (isLast || widget.isEditingSkills)
                     ? Icons.check_rounded

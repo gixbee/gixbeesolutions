@@ -8,6 +8,7 @@ import '../../core/config/app_config.dart';
 import 'active_job_controls.dart';
 import 'collect_payment_screen.dart';
 import 'customer_pay_screen.dart';
+import 'report_issue_sheet.dart';
 import '../../theme.dart';
 import '../../shared/widgets/gx_dialog.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -785,7 +786,12 @@ class _CompletionOtpScreenState extends ConsumerState<CompletionOtpScreen> {
 
                 // Dispute link
                 GxPressable(
-                  onTap: _showDisputeDialog,
+                  onTap: () => showReportIssueSheet(
+                    context,
+                    ref,
+                    bookingId: widget.bookingId,
+                    isWorker: widget.isWorker,
+                  ),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
@@ -804,81 +810,6 @@ class _CompletionOtpScreenState extends ConsumerState<CompletionOtpScreen> {
           ),
         ),
       ),
-    );
-  }
-
-  void _showDisputeDialog() {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Report an Issue',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 12),
-            Text('What went wrong? Our team will review your report.',
-                style: TextStyle(
-                    color: context.gx.ink.withValues(alpha: 0.55))),
-            const SizedBox(height: 16),
-            _disputeOption('Worker didn\'t show up'),
-            _disputeOption('Unprofessional behavior'),
-            _disputeOption('Work not completed as expected'),
-            _disputeOption('Payment / Pricing issue'),
-            const SizedBox(height: 24),
-            GxButton(
-              label: 'Cancel',
-              onTap: () => Navigator.pop(ctx),
-              filled: false,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _disputeOption(String reason) {
-    return ListTile(
-      title: Text(reason),
-      leading: Icon(Icons.report_problem_outlined,
-          color: GixbeeTheme.accentGold),
-      trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-      onTap: () async {
-        Navigator.pop(context);
-        try {
-          await ref
-              .read(bookingRepositoryProvider)
-              .reportDispute(widget.bookingId, reason);
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Row(
-                  children: [
-                    Icon(Icons.check_circle, color: context.gx.onAccent),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Dispute filed: $reason.\nOur support team will contact you shortly.',
-                      ),
-                    ),
-                  ],
-                ),
-                backgroundColor: GixbeeTheme.accentGold,
-                duration: const Duration(seconds: 4),
-              ),
-            );
-          }
-        } catch (e) {
-          if (mounted) {
-            showGxSnack(context, 'Failed to submit dispute: $e',
-                type: GxSnackType.error);
-          }
-        }
-      },
     );
   }
 }

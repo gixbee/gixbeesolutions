@@ -17,7 +17,7 @@ class RentalStoreScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final storeId = '${store['id'] ?? ''}';
-    final itemsAsync = ref.watch(rentalStoreItemsProvider(storeId));
+    final itemsAsync = ref.watch(rentalCatalogProvider(storeId));
     final name = '${store['name'] ?? 'Rental store'}';
     final location = '${store['location'] ?? ''}'.trim();
     final count = int.tryParse('${store['itemCount'] ?? ''}') ?? 0;
@@ -84,7 +84,7 @@ class RentalStoreScreen extends ConsumerWidget {
                         style: TextStyle(
                             color: context.gx.ink.withValues(alpha: 0.54))),
                   ),
-                  data: (items) => _StoreCatalog(storeId: storeId, items: items),
+                  data: (catalog) => _StoreCatalog(storeId: storeId, catalog: catalog),
                 ),
               ),
             ],
@@ -96,9 +96,9 @@ class RentalStoreScreen extends ConsumerWidget {
 }
 
 class _StoreCatalog extends ConsumerStatefulWidget {
-  const _StoreCatalog({required this.storeId, required this.items});
+  const _StoreCatalog({required this.storeId, required this.catalog});
   final String storeId;
-  final List<Map<String, dynamic>> items;
+  final RentalCatalog catalog;
 
   @override
   ConsumerState<_StoreCatalog> createState() => _StoreCatalogState();
@@ -110,13 +110,13 @@ class _StoreCatalogState extends ConsumerState<_StoreCatalog> {
   @override
   Widget build(BuildContext context) {
     final present = <String>{
-      for (final item in widget.items) '${item['category'] ?? 'OTHER'}',
+      for (final item in widget.catalog.rows) '${item['category'] ?? 'OTHER'}',
     };
     final chips = kRentalCategories.where((c) => present.contains(c.$1)).toList();
     final items = _category == null
-        ? widget.items
-        : widget.items.where((i) => '${i['category']}' == _category).toList();
-    if (widget.items.isEmpty) {
+        ? widget.catalog.rows
+        : widget.catalog.rows.where((i) => '${i['category']}' == _category).toList();
+    if (widget.catalog.rows.isEmpty) {
       return Center(
         child: Text('No items listed yet',
             style: TextStyle(
@@ -155,7 +155,7 @@ class _StoreCatalogState extends ConsumerState<_StoreCatalog> {
         Expanded(
           child: RefreshIndicator(
             onRefresh: () async =>
-                ref.refresh(rentalStoreItemsProvider(widget.storeId).future),
+                ref.refresh(rentalCatalogProvider(widget.storeId).future),
             child: items.isEmpty
                 ? ListView(children: [
                     const SizedBox(height: 80),
@@ -181,6 +181,17 @@ class _StoreCatalogState extends ConsumerState<_StoreCatalog> {
                   ),
           ),
         ),
+        if (widget.catalog.hasMore)
+          TextButton(
+            onPressed: widget.catalog.loading
+                ? null
+                : ref.read(rentalCatalogProvider(widget.storeId).notifier).loadMore,
+            child: Text(widget.catalog.loading
+                ? 'Loading…'
+                : widget.catalog.failed
+                    ? 'Could not load items. Try again'
+                    : 'Load more items'),
+          ),
       ],
     );
   }

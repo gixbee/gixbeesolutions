@@ -116,12 +116,12 @@ class HiringWorkModeCards extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         title: const Text('Work mode'),
         content: const Text(
-          'Onsite and hybrid roles use your chosen job location for geography matching. '
-          'Remote jobs do not require a workplace address. '
-          'Pick the location from search results so matching uses the correct master record.',
+          'Onsite and hybrid jobs use your chosen location to find nearby matches. '
+          'Remote jobs do not require a workplace address.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
         ],
       ),
     );
@@ -129,49 +129,68 @@ class HiringWorkModeCards extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const modes = ['ONSITE', 'HYBRID', 'REMOTE'];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Text(
-              'Work mode',
-              style: TextStyle(fontWeight: FontWeight.w800, color: context.gx.ink),
-            ),
-            IconButton(
-              tooltip: 'About work mode',
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              onPressed: () => showInfo(context),
-              icon: Icon(Icons.info_outline, size: 20, color: context.gx.ink.withValues(alpha: 0.45)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          width: double.infinity,
-          child: IntrinsicHeight(
+        _HiringFieldTitle(label: 'Work mode', onInfo: () => showInfo(context)),
+        const SizedBox(height: 6),
+        LayoutBuilder(builder: (context, constraints) {
+          // Keep the three equal cards together until a larger font needs
+          // more room for a readable title and the selected checkmark.
+          final minimumCardWidth =
+              88 * MediaQuery.textScalerOf(context).scale(13) / 13;
+          final stacked = constraints.maxWidth < 16 + 3 * minimumCardWidth;
+          final cards = [
+            for (final mode in _workModes.entries)
+              _WorkModeCard(
+                title: hiringWorkModeLabel(mode.key),
+                subtitle: mode.value.$1,
+                icon: mode.value.$2,
+                tint: mode.value.$3,
+                selected: selected == mode.key,
+                onTap: () => onSelect(mode.key),
+                stacked: stacked,
+              ),
+          ];
+          if (stacked) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: cards,
+            );
+          }
+          return IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < modes.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 8),
-                  Expanded(
-                    child: _WorkModeCard(
-                      title: hiringWorkModeLabel(modes[i]),
-                      subtitle: _workModes[modes[i]]!.$1,
-                      icon: _workModes[modes[i]]!.$2,
-                      tint: _workModes[modes[i]]!.$3,
-                      selected: selected == modes[i],
-                      onTap: () => onSelect(modes[i]),
-                    ),
-                  ),
-                ],
-              ],
+              spacing: 8,
+              children: [for (final card in cards) Expanded(child: card)],
             ),
-          ),
+          );
+        }),
+      ],
+    );
+  }
+}
+
+class _HiringFieldTitle extends StatelessWidget {
+  const _HiringFieldTitle({required this.label, required this.onInfo});
+
+  final String label;
+  final VoidCallback onInfo;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Flexible(
+          child: Text(label,
+              style: TextStyle(
+                  fontWeight: FontWeight.w800, color: context.gx.ink)),
+        ),
+        IconButton(
+          tooltip: 'About ${label.toLowerCase()}',
+          onPressed: onInfo,
+          icon: Icon(Icons.info_outline, size: 20, color: context.gxMutedInk),
         ),
       ],
     );
@@ -186,6 +205,7 @@ class _WorkModeCard extends StatelessWidget {
     required this.tint,
     required this.selected,
     required this.onTap,
+    required this.stacked,
   });
 
   final String title;
@@ -194,83 +214,87 @@ class _WorkModeCard extends StatelessWidget {
   final Color tint;
   final bool selected;
   final VoidCallback onTap;
+  final bool stacked;
 
   @override
   Widget build(BuildContext context) {
-    final border = selected ? context.gxSuccessInk : context.gx.border;
-    return Material(
-      color: selected ? context.gxSuccessSurface : context.gx.card,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(6, 10, 6, 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: border, width: selected ? 2 : 1),
+    final alignment = stacked ? TextAlign.start : TextAlign.center;
+    final symbol = CircleAvatar(
+      radius: 17,
+      backgroundColor: tint.withValues(alpha: 0.12),
+      child: Icon(icon, color: tint, size: 19),
+    );
+    final label = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment:
+          stacked ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+      children: [
+        Text(
+          title,
+          textAlign: alignment,
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 13,
+            color: selected ? context.gxSuccessInk : context.gx.ink,
           ),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              if (selected)
-                Positioned(
-                  top: -4,
-                  right: -2,
-                  child: Container(
-                    width: 18,
-                    height: 18,
-                    decoration: const BoxDecoration(
-                      color: GixbeeTheme.greenAction,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.check, size: 11, color: Colors.white),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          subtitle,
+          textAlign: alignment,
+          style: TextStyle(
+            fontSize: 11.5,
+            height: 1.25,
+            color: context.gxMutedInk,
+          ),
+        ),
+      ],
+    );
+    const check = CircleAvatar(
+      radius: 9,
+      backgroundColor: GixbeeTheme.greenAction,
+      child: Icon(Icons.check, size: 13, color: Colors.white),
+    );
+    return Semantics(
+      button: true,
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      child: Material(
+        color: selected ? context.gxSuccessSurface : context.gx.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+              color: selected ? context.gxSuccessInk : context.gx.border,
+              width: selected ? 2 : 1),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: stacked
+              ? Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    spacing: 10,
+                    children: [
+                      symbol,
+                      Expanded(child: label),
+                      selected ? check : const SizedBox(width: 18),
+                    ],
                   ),
-                ),
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.max,
-                children: [
-                  SizedBox(
-                    width: 32,
-                    height: 32,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: tint.withValues(alpha: 0.12),
-                        shape: BoxShape.circle,
+                )
+              : Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 12, 6, 10),
+                      child: Column(
+                        children: [symbol, const SizedBox(height: 8), label],
                       ),
-                      child: Center(child: Icon(icon, color: tint, size: 17)),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 11.5,
-                      color: selected ? context.gxSuccessInk : context.gx.ink,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      height: 1.15,
-                      color: context.gxMutedInk,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+                    if (selected)
+                      const PositionedDirectional(top: 6, end: 6, child: check),
+                  ],
+                ),
         ),
       ),
     );
@@ -299,7 +323,8 @@ class HiringSalaryPeriodChips extends StatelessWidget {
           'amounts are not converted automatically. Enter values in the selected period.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
         ],
       ),
     );
@@ -311,23 +336,9 @@ class HiringSalaryPeriodChips extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Text(
-              'Pay frequency',
-              style: TextStyle(fontWeight: FontWeight.w800, color: context.gx.ink),
-            ),
-            IconButton(
-              tooltip: 'About pay frequency',
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              onPressed: () => showInfo(context),
-              icon: Icon(Icons.info_outline, size: 20, color: context.gx.ink.withValues(alpha: 0.45)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
+        _HiringFieldTitle(
+            label: 'Pay frequency', onInfo: () => showInfo(context)),
+        const SizedBox(height: 6),
         SizedBox(
           width: double.infinity,
           child: Wrap(
@@ -389,12 +400,14 @@ class _PeriodChip extends StatelessWidget {
                 color: selected ? Colors.white : context.gxMutedInk,
               ),
               const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: selected ? Colors.white : context.gx.ink,
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? Colors.white : context.gx.ink,
+                  ),
                 ),
               ),
               if (selected) ...[
@@ -455,12 +468,14 @@ class HiringMatchEstimateCard extends StatelessWidget {
                 if (estimating)
                   Text(
                     'Updating estimate…',
-                    style: TextStyle(fontWeight: FontWeight.w700, color: context.gx.ink),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700, color: context.gx.ink),
                   )
                 else if (error != null) ...[
                   Text(
                     error!,
-                    style: TextStyle(fontWeight: FontWeight.w700, color: context.gx.ink),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700, color: context.gx.ink),
                   ),
                   TextButton(onPressed: onRetry, child: const Text('Retry')),
                 ] else if (estimated == null)

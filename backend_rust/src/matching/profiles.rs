@@ -83,7 +83,7 @@ impl SeekerDetails {
         if self.profile_name.is_empty()
             || self.profile_name.chars().count() > 100
             || self.bio.chars().count() > 1000
-            || self.locations.len()>5
+            || self.locations.len() > 5
             || (self.work_mode != "REMOTE" && self.locations.is_empty())
             || self.locations.iter().any(|location| {
                 location.id.is_empty()
@@ -97,8 +97,13 @@ impl SeekerDetails {
                 "Provide a profile name and 1–5 distinct work locations".into(),
             ));
         }
-        if self.travel_radius_km.is_some_and(|v| !(1..=100).contains(&v)) {
-            return Err(AppError::BadRequest("Travel distance must be 1 to 100 km".into()));
+        if self
+            .travel_radius_km
+            .is_some_and(|v| !(1..=100).contains(&v))
+        {
+            return Err(AppError::BadRequest(
+                "Travel distance must be 1 to 100 km".into(),
+            ));
         }
         if !["ONSITE", "HYBRID", "REMOTE"].contains(&self.work_mode.as_str()) {
             return Err(AppError::BadRequest("Unsupported work preference".into()));
@@ -328,8 +333,14 @@ impl Preference {
                     "Choose a sector, position, employment type, language and expected pay".into(),
                 ));
             }
-            input.location_id = details.locations.first().map(|p|p.id.clone());
-            input.preferred_location = Some(details.locations.first().map(|p|p.label.clone()).unwrap_or_else(||"Remote".into()));
+            input.location_id = details.locations.first().map(|p| p.id.clone());
+            input.preferred_location = Some(
+                details
+                    .locations
+                    .first()
+                    .map(|p| p.label.clone())
+                    .unwrap_or_else(|| "Remote".into()),
+            );
         }
         Ok(input)
     }
@@ -537,6 +548,7 @@ async fn sync_primary_profile(
         lng=(SELECT lng FROM hiring_locations WHERE id=$10::text),
         "expectedSalary"=$12, "expectedSalaryPeriod"=$13, "employmentTypes"=$14,
         "preferredWorkMode"=$15, experience=$16, availability=$17, "availableOn"=$18,
+        "travelRadiusKm"=$19,
         "profileStatus"=CASE WHEN t."profileStatus"='PAUSED' THEN 'PAUSED' ELSE 'ACTIVE' END,
         "updatedAt"=NOW()
         WHERE t."userId"=$1"#,
@@ -559,6 +571,7 @@ async fn sync_primary_profile(
     .bind(format!("{} years", input.experience_years))
     .bind(&input.notice_period)
     .bind(details.available_on)
+    .bind(f64::from(details.travel_radius_km.unwrap_or(25)))
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -805,16 +818,23 @@ mod location_tests {
     fn remote_and_travel_boundaries() {
         let mut details: SeekerDetails = serde_json::from_value(json!({
             "profileName": "Driver", "workMode": "REMOTE", "locations": []
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(details.validate("IMMEDIATE").is_ok());
         for mode in ["HYBRID", "ONSITE"] {
             details.work_mode = mode.to_owned();
             assert!(details.validate("IMMEDIATE").is_err());
         }
-        details.locations.push(RankedLocation {id: "1".into(), label: "Kochi".into()});
+        details.locations.push(RankedLocation {
+            id: "1".into(),
+            label: "Kochi".into(),
+        });
         for km in [0, 1, 100, 101] {
             details.travel_radius_km = Some(km);
-            assert_eq!(details.validate("IMMEDIATE").is_ok(), (1..=100).contains(&km));
+            assert_eq!(
+                details.validate("IMMEDIATE").is_ok(),
+                (1..=100).contains(&km)
+            );
         }
     }
 }

@@ -15,8 +15,23 @@ pub(crate) use fcm::PushOutcome;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/inbox", get(inbox))
         .route("/health", get(health))
         .route("/test-self", post(test_self))
+}
+
+async fn inbox(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
+    let recipient = uuid::Uuid::parse_str(&user.user_id)?;
+    let events = sqlx::query_scalar::<_, Value>(
+        r#"SELECT jsonb_build_object('id', event_id, 'timestamp', created_at,
+                'type', kind, 'title', title, 'body', body)
+           FROM user_notifications WHERE user_id = $1
+           ORDER BY created_at DESC, event_id DESC LIMIT 100"#,
+    )
+    .bind(recipient)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(events))
 }
 
 async fn health(State(state): State<AppState>) -> Json<Value> {

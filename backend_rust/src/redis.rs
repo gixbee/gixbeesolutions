@@ -295,15 +295,6 @@ impl RedisStore {
         }
     }
 
-    pub async fn cache_fcm_token(&self, user_id: &str, token: &str) -> Result<()> {
-        self.set(&format!("user:fcm:{user_id}"), token, 7 * 24 * 60 * 60)
-            .await
-    }
-
-    pub async fn get_fcm_token(&self, user_id: &str) -> Result<Option<String>> {
-        self.get(&format!("user:fcm:{user_id}")).await
-    }
-
     pub async fn sadd(&self, key: &str, member: &str) -> Result<()> {
         self.sadd_with_ttl(key, member, None).await
     }
@@ -739,6 +730,9 @@ impl RedisStore {
                 .query_async(&mut c)
                 .await;
             match members {
+                // GEOSEARCH returns the same empty array for a missing index
+                // and for a healthy region with zero matches.
+                Ok(ids) if ids.is_empty() && !c.exists::<_, bool>(GEO_INDEX).await? => Ok(None),
                 Ok(ids) => Ok(Some(ids)),
                 Err(e) => {
                     tracing::warn!("Redis GEOSEARCH failed: {e}");
@@ -746,10 +740,11 @@ impl RedisStore {
                 }
             }
         } else if self.allow_memory_fallback {
-            let result: Vec<String> = self
-                .mem_geo
-                .lock()
-                .await
+            let geo = self.mem_geo.lock().await;
+            if geo.is_empty() {
+                return Ok(None);
+            }
+            let result: Vec<String> = geo
                 .iter()
                 .filter(|(_, (wlat, wlng))| Self::haversine_km(lat, lng, *wlat, *wlng) <= radius_km)
                 .map(|(id, _)| id.clone())

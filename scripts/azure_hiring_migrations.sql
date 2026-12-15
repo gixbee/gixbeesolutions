@@ -124,12 +124,14 @@ ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "skillIds" text NOT NULL DE
 ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "qualificationId" varchar;
 ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "qualificationRequired" boolean NOT NULL DEFAULT false;
 ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "salaryPeriod" varchar NOT NULL DEFAULT 'MONTHLY';
+ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS description text;
 ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "locationId" varchar;
 ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "addressText" text;
 ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "locationMatchStatus" varchar NOT NULL DEFAULT 'UNRESOLVED';
 ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "workMode" varchar NOT NULL DEFAULT 'ONSITE';
 
 ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS "sectorId" varchar;
+ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS "expectedSalaryPeriod" varchar NOT NULL DEFAULT 'MONTHLY';
 ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS "positionId" varchar;
 ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS "specializationIds" text NOT NULL DEFAULT '';
 ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS "skillIds" text NOT NULL DEFAULT '';
@@ -139,6 +141,11 @@ ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS "addressText" text;
 ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS "locationMatchStatus" varchar NOT NULL DEFAULT 'UNRESOLVED';
 
 ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "positionIds" text NOT NULL DEFAULT '';
+ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "availableOn" date;
+ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "resumeUrl" text;
+ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "resumeFileName" text;
+ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "resumeMimeType" text;
+ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "resumeUploadedAt" timestamptz;
 ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "specializationIds" text NOT NULL DEFAULT '';
 ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "skillIds" text NOT NULL DEFAULT '';
 ALTER TABLE talent_profiles ADD COLUMN IF NOT EXISTS "qualificationId" varchar;

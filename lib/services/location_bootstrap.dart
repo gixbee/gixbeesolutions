@@ -5,14 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/utils/location_label.dart';
+import '../repositories/auth_repository.dart';
 import '../repositories/cities_repository.dart';
 import '../repositories/worker_repository.dart'; // selectedLocationProvider
 import 'location_service.dart';
 
 /// Restore the last address, but only reuse a service city checked against
 /// the current master. Older builds assigned cities by proximity.
-const _kLocationKey = 'gx_saved_location';
+String _locationKey(String userId) => 'gx_saved_location_$userId';
 const _storage = FlutterSecureStorage();
+
+String? _owner(WidgetRef ref) =>
+    ref.context.mounted ? ref.read(currentUserProvider).value?.id : null;
 
 /// Apply a location to all providers and persist it.
 Future<void> applyLocation(
@@ -22,6 +26,8 @@ Future<void> applyLocation(
   required double lng,
   CityEntry? city,
 }) async {
+  final owner = _owner(ref);
+  if (owner == null) return;
   final label = locationLabel([address]);
   ref.read(currentAddressProvider.notifier).state = label;
   ref.read(selectedLocationProvider.notifier).state =
@@ -30,7 +36,7 @@ Future<void> applyLocation(
 
   try {
     await _storage.write(
-      key: _kLocationKey,
+      key: _locationKey(owner),
       value: jsonEncode({
         'version': 2,
         'address': label,
@@ -56,11 +62,14 @@ Future<void> applyLocation(
 /// permission prompt). Failures leave the "Select Location" state untouched
 /// so the user can still pick manually.
 Future<void> ensureLocationInitialized(WidgetRef ref) async {
+  final owner = _owner(ref);
+  if (owner == null) return;
   if (ref.read(selectedLocationProvider) != null) return; // already set
 
-  // 1. Restore last saved pick.
+  // Never migrate a legacy shared pin to an unknown account.
   try {
-    final raw = await _storage.read(key: _kLocationKey);
+    final raw = await _storage.read(key: _locationKey(owner));
+    if (_owner(ref) != owner) return;
     if (ref.read(selectedLocationProvider) != null) return;
     if (raw != null) {
       final data = jsonDecode(raw) as Map<String, dynamic>;
@@ -83,7 +92,10 @@ Future<void> ensureLocationInitialized(WidgetRef ref) async {
         debugPrint('Cities load for saved location rematch failed: $e');
         return;
       }
-      if (ref.read(selectedLocationProvider) != restored) return;
+      if (_owner(ref) != owner ||
+          ref.read(selectedLocationProvider) != restored) {
+        return;
+      }
       ref.read(currentCityProvider.notifier).state =
           activeCityById(cities, city.id);
       return;
@@ -92,11 +104,13 @@ Future<void> ensureLocationInitialized(WidgetRef ref) async {
     debugPrint('Location restore failed: $e');
   }
 
-  if (ref.read(selectedLocationProvider) != null) return;
+  if (_owner(ref) != owner || ref.read(selectedLocationProvider) != null) {
+    return;
+  }
   // 2. First run — GPS auto-detect.
   try {
     final pos = await ref.read(locationServiceProvider).getCurrentPosition();
-    if (pos == null) return; // denied/off — user picks manually later
+    if (pos == null || _owner(ref) != owner) return;
     final fix = await ref
         .read(locationServiceProvider)
         .describePosition(pos)
@@ -109,7 +123,9 @@ Future<void> ensureLocationInitialized(WidgetRef ref) async {
     } catch (e) {
       debugPrint('Cities load for location bootstrap failed: $e');
     }
-    if (ref.read(selectedLocationProvider) != null) return;
+    if (_owner(ref) != owner || ref.read(selectedLocationProvider) != null) {
+      return;
+    }
     final city = matchExactCity(cities, fix.cityLabel ?? '');
 
     await applyLocation(
@@ -126,12 +142,14 @@ Future<void> ensureLocationInitialized(WidgetRef ref) async {
 
 /// Refresh the live GPS pin after the user turns location back on.
 Future<void> refreshLiveLocationFromGps(WidgetRef ref) async {
+  final owner = _owner(ref);
+  if (owner == null) return;
   final before = ref.read(selectedLocationProvider);
   try {
     final pos = await ref
         .read(locationServiceProvider)
         .getCurrentPosition(fallbackToLastKnown: true);
-    if (pos == null) return;
+    if (pos == null || _owner(ref) != owner) return;
     final fix = await ref
         .read(locationServiceProvider)
         .describePosition(pos)
@@ -140,7 +158,9 @@ Future<void> refreshLiveLocationFromGps(WidgetRef ref) async {
     try {
       cities = await ref.read(citiesProvider.future);
     } catch (_) {}
-    if (ref.read(selectedLocationProvider) != before) return;
+    if (_owner(ref) != owner || ref.read(selectedLocationProvider) != before) {
+      return;
+    }
     await applyLocation(
       ref,
       address: fix.address,

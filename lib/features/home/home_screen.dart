@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../../theme.dart';
 import '../../services/location_service.dart';
 import '../../services/location_bootstrap.dart';
@@ -10,6 +9,7 @@ import 'home_location_picker_screen.dart';
 import '../jobs/find_job_module.dart';
 import '../business/business_unit_dashboard.dart';
 import '../../shared/widgets/dribbble_background.dart';
+import '../../shared/widgets/gx_action_grid.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import 'home_sections.dart';
 import 'todays_offers_screen.dart';
@@ -21,12 +21,6 @@ import 'active_booking_card.dart';
 import '../../core/main_tab_provider.dart';
 import '../../shared/widgets/gx_profile_avatar.dart';
 
-/// Home — rebuilt to match the user's `Gixbee_home_v106.html` mockup:
-/// orange wordmark + location bar, search, a 2×2 colour-coded service quad,
-/// a "Gixbee for Business" button, Today's Offers, banner carousel, Popular
-/// Events, an "explore all" row, and a 5-item trust strip. The main-app
-/// accent is now violet (context.gx.accent/Violet); the wordmark keeps
-/// the orange brand gradient.
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
@@ -36,33 +30,22 @@ class HomeScreen extends ConsumerWidget {
       backgroundColor: context.gx.bg,
       body: DribbbleBackground(
         child: SafeArea(
-          child: CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(child: _locationBar(context, ref)),
-              SliverToBoxAdapter(child: _searchBar(context)),
-              const SliverToBoxAdapter(child: ActiveBookingCard()),
-              SliverToBoxAdapter(child: _servicesQuad(context, ref)),
-              // NEW Rentals module — its own entry beside Plan an Event
-              // (client: "don't drop Plan an Event, I need new as rental").
-              SliverToBoxAdapter(child: _rentalsButton(context)),
-              SliverToBoxAdapter(child: _businessButton(context)),
-              SliverToBoxAdapter(
-                child: _secRow(context, "Today's Offers",
-                    onTap: () => _go(context, const TodaysOffersScreen())),
-              ),
-              const SliverToBoxAdapter(child: DealsStrip()),
-              const SliverToBoxAdapter(child: EventPackagesStrip()),
-              const SliverToBoxAdapter(
-                child: CollegeBanner(),
-              ),
-              SliverToBoxAdapter(
-                child: _secRow(context, 'Popular Events',
-                    onTap: () => _go(context, const BookServicesSplitScreen())),
-              ),
-              const SliverToBoxAdapter(child: PopularEventsStrip()),
-              SliverToBoxAdapter(child: _exploreAllRow(context)),
-              SliverToBoxAdapter(child: _trustRow(context)),
-              const SliverToBoxAdapter(child: SizedBox(height: 110)),
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 48),
+            children: [
+              _locationBar(context, ref),
+              const ActiveBookingCard(),
+              _browseHelp(context),
+              _servicesQuad(context, ref),
+              _businessButton(context),
+              _secRow(context, "Today's Offers",
+                  onTap: () => _go(context, const TodaysOffersScreen())),
+              const DealsStrip(),
+              const EventPackagesStrip(),
+              _secRow(context, 'Popular Events',
+                  onTap: () => _go(context, const BookServicesSplitScreen())),
+              const PopularEventsStrip(),
+              const CollegeBanner(),
             ],
           ),
         ),
@@ -74,26 +57,63 @@ class HomeScreen extends ConsumerWidget {
     Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
   }
 
-  // ── Location bar: wordmark · separator · location · avatar ───────────────
   Widget _locationBar(BuildContext context, WidgetRef ref) {
     final address = ref.watch(currentAddressProvider);
     final user = ref.watch(currentUserProvider).value;
-    final avatarName = (user?.name?.trim().isNotEmpty ?? false)
-        ? user!.name!.trim()
-        : 'G';
-
+    final location = Semantics(
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _pickLocation(context, ref),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Row(children: [
+            Icon(Icons.location_on_rounded,
+                color: context.gxAccentInk, size: 18),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(address,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 14,
+                          height: 1.25,
+                          fontWeight: FontWeight.w800,
+                          color: context.gx.ink)),
+                  Text('Change location',
+                      style:
+                          TextStyle(fontSize: 12, color: context.gxMutedInk)),
+                ],
+              ),
+            ),
+            Icon(Icons.expand_more_rounded,
+                size: 18, color: context.gxMutedInk),
+          ]),
+        ),
+      ),
+    );
+    final stack = MediaQuery.sizeOf(context).width < 350 ||
+        MediaQuery.textScalerOf(context).scale(14) > 17;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-      child: Row(
-        children: [
-          // Orange wordmark (brand gradient kept).
+      padding: const EdgeInsets.fromLTRB(16, 6, 10, 10),
+      child: Column(children: [
+        Row(children: [
+          // Keep the brand mark at its designed size like the avatar.
           ShaderMask(
-            shaderCallback: (bounds) => LinearGradient(
-              colors: GixbeeTheme.brandGradient,
-            ).createShader(bounds),
-            child: Text(
-              'gixbee',
-              style: GoogleFonts.nunito(
+            shaderCallback: (bounds) =>
+                const LinearGradient(colors: GixbeeTheme.brandGradient)
+                    .createShader(bounds),
+            child: const Text.rich(
+              TextSpan(text: 'gixbee', children: [
+                TextSpan(text: '®', style: TextStyle(fontSize: 11)),
+              ]),
+              semanticsLabel: 'Gixbee',
+              textScaler: TextScaler.noScaling,
+              style: TextStyle(
                 fontSize: 23,
                 fontWeight: FontWeight.w900,
                 letterSpacing: -1,
@@ -101,92 +121,31 @@ class HomeScreen extends ConsumerWidget {
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(top: 2, left: 1),
-            child: Text('®',
-                style: TextStyle(
-                    color: GixbeeTheme.brandRed,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w900)),
-          ),
-          Container(
-            width: 1,
-            height: 24,
-            margin: const EdgeInsets.symmetric(horizontal: 9),
-            color: context.gx.border,
-          ),
-          // Location (tappable → picker).
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _pickLocation(context, ref),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.location_on,
-                          color: context.gx.accentSoft, size: 14),
-                      SizedBox(width: 3),
-                      Flexible(
-                        child: Text(
-                          address,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 14, fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                      Icon(Icons.keyboard_arrow_down,
-                          size: 15, color: context.gx.ink.withValues(alpha: 0.55)),
-                    ],
-                  ),
-                  Text('Tap to change location',
-                      style: TextStyle(fontSize: 11, color: context.gx.ink.withValues(alpha: 0.55))),
-                ],
-              ),
+          if (stack)
+            const Spacer()
+          else ...[
+            Container(
+                width: 1,
+                height: 28,
+                margin: const EdgeInsets.symmetric(horizontal: 12),
+                color: context.gx.border),
+            Expanded(child: location),
+          ],
+          IconButton(
+            tooltip: 'Open profile',
+            onPressed: () => ref.read(mainTabIndexProvider.notifier).state = 3,
+            padding: const EdgeInsets.all(6),
+            icon: GxProfileAvatar(
+              name: user?.name ?? 'G',
+              imageUrl: user?.avatar,
+              size: 36,
+              fontSize: 14,
+              colors: context.gxActionGradient,
             ),
           ),
-          SizedBox(width: 10),
-          // Avatar with online dot.
-          GxPressable(
-            onTap: () =>
-                ref.read(mainTabIndexProvider.notifier).state = 3, // Profile tab
-            child: SizedBox(
-              width: 36,
-              height: 36,
-              child: Stack(
-                alignment: Alignment.center,
-                clipBehavior: Clip.none,
-                children: [
-                  GxProfileAvatar(
-                    imageUrl: user?.avatar,
-                    name: avatarName,
-                    size: 36,
-                    fontSize: 14,
-                    colors: [context.gx.accentSoft, GixbeeTheme.accentPink],
-                  ),
-                  Positioned(
-                    bottom: -1,
-                    right: -1,
-                    child: Container(
-                      width: 9,
-                      height: 9,
-                      decoration: BoxDecoration(
-                        color: GixbeeTheme.accentGreen,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                            color: context.gx.bg, width: 2),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+        ]),
+        if (stack) location,
+      ]),
     );
   }
 
@@ -195,7 +154,7 @@ class HomeScreen extends ConsumerWidget {
       context,
       MaterialPageRoute(builder: (_) => const HomeLocationPickerScreen()),
     );
-    if (location != null) {
+    if (context.mounted && location != null) {
       // Sets all three providers AND persists to secure storage so the pick
       // survives app restarts (restored by ensureLocationInitialized).
       await applyLocation(
@@ -208,66 +167,69 @@ class HomeScreen extends ConsumerWidget {
     }
   }
 
-  // ── Search bar (purple mic) ──────────────────────────────────────────────
-  Widget _searchBar(BuildContext context) {
+  Widget _browseHelp(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: GxPressable(
-        // Uber/Grab model everywhere: search leads to the service-first
-        // Instant Help flow — the customer never picks a person.
-        onTap: () => _go(context, const InstantHelpScreen()),
-        child: Container(
-          decoration: BoxDecoration(
-            color: context.gx.card2,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: context.gx.border, width: 1.5),
-          ),
-          padding: const EdgeInsets.fromLTRB(14, 9, 9, 9),
-          child: Row(
-            children: [
-              Icon(Icons.search_rounded,
-                  color: context.gx.ink.withValues(alpha: 0.55), size: 18),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Search services, jobs & more',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: context.gx.ink.withValues(alpha: 0.55), fontSize: 13),
-                ),
-              ),
-              Container(
-                width: 32,
-                height: 32,
+      child: Semantics(
+        button: true,
+        child: GxPressable(
+          onTap: () => _go(context, const InstantHelpScreen()),
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: context.gxActionGradient),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+            child: Row(children: [
+              DecoratedBox(
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: context.gx.accentGradient),
-                  shape: BoxShape.circle,
+                  color: context.gx.onAccent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Icon(Icons.mic_rounded,
-                    color: Colors.white, size: 17),
+                child: Padding(
+                  padding: const EdgeInsets.all(9),
+                  child: Icon(Icons.bolt_rounded, color: context.gx.onAccent),
+                ),
               ),
-            ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Browse Instant Help',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 17,
+                              color: context.gx.onAccent)),
+                      const SizedBox(height: 2),
+                      Text('Request a local professional',
+                          style: TextStyle(
+                              fontSize: 12, color: context.gx.onAccent)),
+                    ]),
+              ),
+              Icon(Icons.arrow_forward_rounded,
+                  color: context.gx.onAccent, size: 21),
+            ]),
           ),
         ),
       ),
     );
   }
 
-  // ── Service quad (2×2) — calm tinted tiles, short tags ───────────────────
   Widget _servicesQuad(BuildContext context, WidgetRef ref) {
     final cards = <_QuadData>[
       _QuadData(
         title: 'Find a Job',
         tag: 'Full-time & gigs',
         icon: Icons.work_outline_rounded,
-        accent: GixbeeTheme.accentGreen,
+        accent: context.gxSuccessInk,
         onTap: () => _go(context, const FindJobModule()),
       ),
       _QuadData(
         title: 'Earn Hourly',
-        tag: 'Nearby · paid fast',
+        tag: 'Local hourly work',
         icon: Icons.schedule_rounded,
-        accent: GixbeeTheme.accentGold,
+        accent: context.gxWarningInk,
         // Registered pros go straight to the Go Live dashboard; only new
         // users see the onboarding wizard. Without this, every login forced
         // the full register + verify flow again (hasWorkerProfile fix pairs
@@ -283,48 +245,40 @@ class HomeScreen extends ConsumerWidget {
         },
       ),
       _QuadData(
-        title: 'Instant Help',
-        tag: 'At your door fast',
-        icon: Icons.bolt_rounded,
-        accent: context.gx.accentSoft,
-        // Uber/Grab model: pick the SERVICE, not the person — the request is
-        // broadcast to all nearby live pros, first accept wins.
-        onTap: () => _go(context, const InstantHelpScreen()),
-      ),
-      _QuadData(
         title: 'Plan an Event',
         tag: 'Venues, catering & more',
         icon: Icons.calendar_month_rounded,
         accent: GixbeeTheme.accentPink,
         onTap: () => _go(context, const BookServicesSplitScreen()),
       ),
-    ];
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 9),
-      child: GridView.count(
-        crossAxisCount: 2,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
-        childAspectRatio: 1.55,
-        children: [for (final c in cards) _quadCard(context, c)],
+      _QuadData(
+        title: 'Rentals',
+        tag: 'Tools, gear & supplies',
+        icon: Icons.handyman_rounded,
+        accent: context.gxInfoInk,
+        onTap: () => _go(context, const RentalsCatalogScreen()),
       ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: GxActionGrid(children: [
+        for (final c in cards) _quadCard(context, c),
+      ]),
     );
   }
 
   Widget _quadCard(BuildContext context, _QuadData d) {
-    return GxPressable(
-      onTap: d.onTap,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-        decoration: BoxDecoration(
-          color: context.gx.card,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: context.gx.border),
-        ),
-        child: MergeSemantics(
+    return Semantics(
+      button: true,
+      child: GxPressable(
+        onTap: d.onTap,
+        child: Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: context.gx.card,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: context.gx.border),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -332,82 +286,26 @@ class HomeScreen extends ConsumerWidget {
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                  color: d.accent.withValues(alpha: 0.14),
+                  color: d.accent.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(d.icon, color: d.accent, size: 20),
+                child: Icon(d.icon, color: d.accent, size: 21),
               ),
-              const Spacer(),
+              const SizedBox(height: 12),
               Text(d.title,
                   style: TextStyle(
-                      fontSize: 14,
+                      fontSize: 15,
                       fontWeight: FontWeight.w800,
-                      height: 1.1,
-                      color: context.gx.ink)),
-              const SizedBox(height: 3),
-              Text(d.tag,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 11,
                       height: 1.2,
+                      color: context.gx.ink)),
+              const SizedBox(height: 4),
+              Text(d.tag,
+                  style: TextStyle(
+                      fontSize: 12,
+                      height: 1.3,
                       fontWeight: FontWeight.w500,
-                      color: context.gx.ink.withValues(alpha: 0.5))),
+                      color: context.gxMutedInk)),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ── Rentals — quiet row entry ────────────────────────────────────────────
-  Widget _rentalsButton(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 9),
-      child: GxPressable(
-        onTap: () => _go(context, const RentalsCatalogScreen()),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-          decoration: BoxDecoration(
-            color: context.gx.card,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: context.gx.border),
-          ),
-          child: MergeSemantics(
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: GixbeeTheme.accentTeal.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: const Icon(Icons.handyman_rounded,
-                      color: GixbeeTheme.accentTeal, size: 19),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Rentals',
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: context.gx.ink)),
-                      const SizedBox(height: 2),
-                      Text('Tools, gear & event supplies',
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: context.gx.ink.withValues(alpha: 0.5))),
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded,
-                    color: context.gx.ink.withValues(alpha: 0.35), size: 22),
-              ],
-            ),
           ),
         ),
       ),
@@ -427,18 +325,19 @@ class HomeScreen extends ConsumerWidget {
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: context.gx.border),
           ),
-          child: MergeSemantics(
+          child: Semantics(
+            button: true,
             child: Row(
               children: [
                 Container(
                   width: 36,
                   height: 36,
                   decoration: BoxDecoration(
-                    color: GixbeeTheme.accentBlue.withValues(alpha: 0.14),
+                    color: context.gxAccentInk.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(11),
                   ),
-                  child: const Icon(Icons.storefront_rounded,
-                      color: GixbeeTheme.accentBlue, size: 19),
+                  child: Icon(Icons.storefront_rounded,
+                      color: context.gxAccentInk, size: 19),
                 ),
                 const SizedBox(width: 11),
                 Expanded(
@@ -453,13 +352,12 @@ class HomeScreen extends ConsumerWidget {
                       const SizedBox(height: 2),
                       Text('List a shop or hire staff',
                           style: TextStyle(
-                              fontSize: 11,
-                              color: context.gx.ink.withValues(alpha: 0.5))),
+                              fontSize: 12, color: context.gxMutedInk)),
                     ],
                   ),
                 ),
                 Icon(Icons.chevron_right_rounded,
-                    color: context.gx.ink.withValues(alpha: 0.35), size: 22),
+                    color: context.gxMutedInk, size: 22),
               ],
             ),
           ),
@@ -468,141 +366,31 @@ class HomeScreen extends ConsumerWidget {
     );
   }
 
-  // ── "Explore all services & events" row ──────────────────────────────────
-  Widget _exploreAllRow(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-      child: GxPressable(
-        onTap: () => _go(context, const BookServicesSplitScreen()),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(15, 14, 15, 14),
-          decoration: BoxDecoration(
-            color: context.gx.ink.withValues(alpha: 0.04),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: context.gx.border),
-          ),
-          child: MergeSemantics(
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: context.gx.accentSoft.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(Icons.apps_rounded,
-                      color: context.gx.accentSoft, size: 17),
-                ),
-                SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Explore all services & events',
-                          style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: context.gx.ink)),
-                      SizedBox(height: 2),
-                      Text('50+ vendors, packages & rentals',
-                          style:
-                              TextStyle(fontSize: 10.5, color: context.gx.ink.withValues(alpha: 0.55))),
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded,
-                    color: context.gx.accentSoft, size: 18),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ── Trust badges (5 items) ───────────────────────────────────────────────
-  Widget _trustRow(BuildContext context) {
-    final items = <(IconData, Color, String)>[
-      (Icons.badge_outlined, context.gx.accentSoft, 'Aadhaar\nVerified'),
-      (Icons.how_to_reg_rounded, GixbeeTheme.accentGreen, 'Background\nChecked'),
-      (Icons.star_rounded, GixbeeTheme.accentGold, 'Up to 4.8★\nWorker Rating'),
-      (Icons.verified_user_rounded, GixbeeTheme.accentBlue, 'Service\nGuarantee'),
-      (Icons.lock_rounded, GixbeeTheme.accentTeal, 'Secure\nPayments'),
-    ];
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-      decoration: BoxDecoration(
-        color: context.gx.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: context.gx.border),
-      ),
-      child: Row(
-        children: [
-          for (int i = 0; i < items.length; i++)
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  border: i == items.length - 1
-                      ? null
-                      : Border(
-                          right: BorderSide(color: context.gx.border)),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Column(
-                  children: [
-                    Icon(items[i].$1, color: items[i].$2, size: 17),
-                    SizedBox(height: 5),
-                    Text(items[i].$3,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w600,
-                            height: 1.3,
-                            color: context.gx.ink.withValues(alpha: 0.55))),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  // ── Section header with a "View all" link ────────────────────────────────
   Widget _secRow(BuildContext context, String title,
       {required VoidCallback onTap}) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(title,
-                style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                    color: context.gx.ink)),
-          ),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onTap,
-            child: Row(
-              children: [
-                Text('View all',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: context.gx.accentSoft)),
-                SizedBox(width: 3),
-                Icon(Icons.arrow_forward_rounded,
-                    size: 12, color: context.gx.accentSoft),
-              ],
-            ),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.fromLTRB(16, 8, 10, 4),
+      child: Row(children: [
+        Expanded(
+          child: Semantics(
+              header: true,
+              child: Text(title,
+                  style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: context.gx.ink))),
+        ),
+        TextButton(
+          onPressed: onTap,
+          style: TextButton.styleFrom(
+              foregroundColor: context.gxAccentInk,
+              padding: const EdgeInsets.symmetric(horizontal: 8)),
+          child: Text('View all',
+              semanticsLabel: 'View all $title',
+              style:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+        ),
+      ]),
     );
   }
 }

@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
+import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'auth_repository.dart';
@@ -15,6 +18,22 @@ final myBookingsProvider =
   final repo = ref.watch(bookingRepositoryProvider);
   return repo.getMyBookings();
 });
+
+/// One reviewed form owns this key. A transport retry reuses it, while an
+/// edited request or a fresh form represents a different booking.
+class InstantRequestAttempt {
+  String? _payload;
+  String? _key;
+
+  String keyFor(Map<String, dynamic> data) {
+    final payload = jsonEncode(data);
+    if (_payload != payload) {
+      _payload = payload;
+      _key = const Uuid().v4();
+    }
+    return _key!;
+  }
+}
 
 class BookingRepository {
   final Dio _dio;
@@ -89,6 +108,7 @@ class BookingRepository {
   /// notified == 0) so the customer sees the searching UX until accept or
   /// timeout.
   Future<Map<String, dynamic>> sendBroadcastRequest({
+    required InstantRequestAttempt attempt,
     required String skill,
     required String serviceLocation,
     required double lat,
@@ -101,7 +121,7 @@ class BookingRepository {
     String paymentMethod = 'CASH',
   }) async {
     try {
-      final response = await _dio.post('/bookings/instant', data: {
+      final data = <String, dynamic>{
         'skill': skill,
         'serviceLocation': serviceLocation,
         'serviceLat': lat,
@@ -113,7 +133,9 @@ class BookingRepository {
         if (addressId != null) 'addressId': addressId,
         if (onSiteContact != null) 'onSiteContact': onSiteContact,
         'paymentMethod': paymentMethod,
-      });
+      };
+      data['clientRequestId'] = attempt.keyFor(data);
+      final response = await _dio.post('/bookings/instant', data: data);
       return Map<String, dynamic>.from(response.data);
     } catch (e) {
       debugPrint('SendBroadcastRequest failed: $e');

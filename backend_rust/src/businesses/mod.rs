@@ -13,8 +13,8 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
-mod operators;
 mod hiring_admin;
+mod operators;
 
 mod service_schedule;
 mod shop_claims;
@@ -23,6 +23,21 @@ pub(crate) use service_schedule::require_schedule_access;
 pub(crate) const OFFERS_CATERING: &str = r#"(b.type='SERVICE'
     AND (COALESCE(b."serviceType"::text='CATERING',false)
     OR COALESCE(b."eventServices" ? 'CATERING',false)))"#;
+
+// Legacy listings may only have serviceType. A hall can also be one of
+// several services, even when another category is the primary label.
+pub(crate) const OFFERS_HALL: &str = r#"(b.type='SERVICE'
+    AND (COALESCE(b."serviceType"::text='HALL',false)
+    OR COALESCE(b."eventServices" ? 'HALL',false)))"#;
+
+// Only hall-only listings use venue blocks on the general calendar. Mixed
+// businesses manage their hall blocks separately from vendor availability.
+fn venue_calendar_sql() -> String {
+    format!(
+        r#"({OFFERS_HALL} AND COALESCE(b."serviceType"::text, 'HALL')='HALL'
+            AND (COALESCE(b."eventServices", '[]'::jsonb) - 'HALL')='[]'::jsonb)"#
+    )
+}
 
 pub(crate) fn require_catering_verification(status: &str, offers_catering: bool) -> AppResult<()> {
     if offers_catering && status != "VERIFIED" {
@@ -134,11 +149,14 @@ async fn list(
     .bind(options.include_pending_actions)
     .fetch_all(&state.db)
     .await?;
-    let mut items: Vec<Value> = rows.iter().map(|row| {
-        let mut business = business_json(row);
-        business["pendingActionCount"] = json!(row.get::<i64, _>("pendingActionCount"));
-        business
-    }).collect();
+    let mut items: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let mut business = business_json(row);
+            business["pendingActionCount"] = json!(row.get::<i64, _>("pendingActionCount"));
+            business
+        })
+        .collect();
     overlay_offline_days(&state.db, &mut items).await?;
     Ok(Json(items))
 }
@@ -165,7 +183,11 @@ async fn create(
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    if name.is_empty() || name.len() > 200 || location.is_empty() || location.len() > 1000 {
+    if name.is_empty()
+        || name.chars().count() > 200
+        || location.is_empty()
+        || location.chars().count() > 1000
+    {
         return Err(AppError::BadRequest(
             "A business name and address are required".into(),
         ));
@@ -209,9 +231,9 @@ async fn create(
     }
     sqlx::query(
         r#"INSERT INTO businesses (id, "ownerId", name, type, location, status,
-           "serviceType", "cityId", description, "documentUrl",phone,"eventServices","hiringProfile","locationId","pinLat","pinLng")
+           "serviceType", "cityId", description, "documentUrl",phone,"eventServices","hiringProfile","locationId","pinLat","pinLng",specialty)
            VALUES ($1, $2, $3, $4::businesses_type_enum, $5, 'PENDING',
-           $6::businesses_servicetype_enum, $7, $8, $9,$10,$11,$12,$13,$14,$15)"#,
+           $6::businesses_servicetype_enum, $7, $8, $9,$10,$11,$12,$13,$14,$15,$16)"#,
     )
     .bind(id)
     .bind(uid)
@@ -230,6 +252,7 @@ async fn create(
     .bind(json!(if biz_type=="SERVICE" {event_services} else {vec![]}))
     .bind(hiring_profile)
     .bind(place).bind(lat).bind(lng)
+    .bind(body.get("specialty").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -275,10 +298,16 @@ async fn update(
     let bid = Uuid::parse_str(&id)?;
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    let owned = sqlx::query(&format!(r#"SELECT name, type::text AS type, status::text AS status,
-        {OFFERS_CATERING} AS catering FROM businesses b WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#))
-        .bind(bid).bind(uid).fetch_optional(&mut *tx).await?
-        .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
+    let owned = sqlx::query(&format!(
+        r#"SELECT name, type::text AS type, status::text AS status,
+        "serviceType"::text AS primary_service, {OFFERS_CATERING} AS catering
+        FROM businesses b WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#
+    ))
+    .bind(bid)
+    .bind(uid)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
     let current_status = owned.get::<String, _>("status");
     let biz_type = owned.get::<String, _>("type");
     if biz_type == "SERVICE" && body.get("eventServices").is_some() {
@@ -286,7 +315,7 @@ async fn update(
     }
     if let Some(name) = body.get("name").and_then(|v| v.as_str()) {
         let name = name.trim();
-        if name.is_empty() || name.len() > 200 {
+        if name.is_empty() || name.chars().count() > 200 {
             return Err(AppError::BadRequest(
                 "A valid business name is required".into(),
             ));
@@ -303,7 +332,11 @@ async fn update(
             .execute(&mut *tx)
             .await?;
     }
-    for (field, column) in [("address", "location"), ("description", "description")] {
+    for (field, column) in [
+        ("address", "location"),
+        ("description", "description"),
+        ("specialty", "specialty"),
+    ] {
         if let Some(value) = body.get(field).and_then(Value::as_str) {
             if field == "address" && value.trim().is_empty() {
                 return Err(AppError::BadRequest("Address cannot be empty".into()));
@@ -326,11 +359,18 @@ async fn update(
     }
     if body.get("eventServices").is_some() {
         let services = event_services(body.get("eventServices"))?;
-        let primary = services
-            .iter()
-            .find(|s| ["HALL", "CATERING", "DECORATION", "PHOTOGRAPHY"].contains(&s.as_str()));
+        let current = owned.get::<Option<String>, _>("primary_service");
+        let primary = current
+            .as_deref()
+            .filter(|kind| services.iter().any(|s| s.as_str() == *kind))
+            .or_else(|| {
+                services
+                    .iter()
+                    .map(String::as_str)
+                    .find(|s| matches!(*s, "HALL" | "CATERING" | "DECORATION" | "PHOTOGRAPHY"))
+            });
         sqlx::query(r#"UPDATE businesses SET "eventServices"=$1,"serviceType"=$3::businesses_servicetype_enum WHERE id=$2 AND type='SERVICE'"#)
-            .bind(json!(services)).bind(bid).bind(primary.map(String::as_str)).execute(&mut *tx).await?;
+            .bind(json!(services)).bind(bid).bind(primary).execute(&mut *tx).await?;
     }
     let changed_place = body.get("locationId").is_some();
     let changed_pin = body.get("pinLat").is_some() || body.get("pinLng").is_some();
@@ -338,12 +378,20 @@ async fn update(
         let place = crate::geography::place_id(&body)?;
         let (lat, lng) = crate::geography::pin(&body)?;
         let city = crate::geography::coverage(&mut tx, place, body.get("cityId")).await?;
-        sqlx::query(r#"UPDATE businesses SET "cityId"=$1,
+        sqlx::query(
+            r#"UPDATE businesses SET "cityId"=$1,
           "locationId"=CASE WHEN $2 THEN $3 ELSE "locationId" END,
           "pinLat"=CASE WHEN $2 THEN $4 ELSE "pinLat" END,
-          "pinLng"=CASE WHEN $2 THEN $5 ELSE "pinLng" END WHERE id=$6"#)
-            .bind(city).bind(changed_place || changed_pin).bind(place).bind(lat).bind(lng).bind(bid)
-            .execute(&mut *tx).await?;
+          "pinLng"=CASE WHEN $2 THEN $5 ELSE "pinLng" END WHERE id=$6"#,
+        )
+        .bind(city)
+        .bind(changed_place || changed_pin)
+        .bind(place)
+        .bind(lat)
+        .bind(lng)
+        .bind(bid)
+        .execute(&mut *tx)
+        .await?;
     }
     let mut resubmit = false;
     if body.get("documentUrl").is_some() {
@@ -454,7 +502,9 @@ async fn admin_list(
     }
     let search = q.q.as_deref().unwrap_or_default().trim();
     if search.chars().count() > 100 {
-        return Err(AppError::BadRequest("Search must be 100 characters or fewer".into()));
+        return Err(AppError::BadRequest(
+            "Search must be 100 characters or fewer".into(),
+        ));
     }
     let rows=sqlx::query(&format!(r#"SELECT {BUSINESS_COLS},
         (SELECT jsonb_build_object('id',u.id,'name',u.name,'phoneNumber',u."phoneNumber") FROM users u WHERE u.id=businesses."ownerId") AS owner
@@ -472,6 +522,25 @@ async fn admin_list(
         .collect();
     overlay_offline_days(&state.db, &mut items).await?;
     Ok(Json(items))
+}
+
+fn verification_message(status: &str, kind: &str, service: Option<&str>) -> &'static str {
+    match (status, kind, service) {
+        ("VERIFIED", "HIRING", _) => "Your business is verified. You can start posting jobs.",
+        ("VERIFIED", "RENTAL", _) => {
+            "Your rental business is verified. You can manage your inventory."
+        }
+        ("VERIFIED", "SHOP", _) => "Your shop is verified. You can manage your offers.",
+        ("VERIFIED", "SERVICE", Some("CATERING")) => {
+            "Your catering business is verified. You can manage packages and availability."
+        }
+        ("VERIFIED", _, _) => "Your business is verified. You can manage your services.",
+        ("NEEDS_CHANGES", _, _) => "Open List My Business to check what needs to change.",
+        ("REJECTED", _, _) => {
+            "Your business was not verified. Open List My Business for next steps."
+        }
+        _ => "Your business is under review.",
+    }
 }
 
 async fn admin_status(
@@ -497,7 +566,8 @@ async fn admin_status(
     let bid = Uuid::parse_str(&id)?;
     let mut tx = state.db.begin().await?;
     let row = sqlx::query(
-        r#"SELECT "ownerId",status::text AS status FROM businesses WHERE id=$1 FOR UPDATE"#,
+        r#"SELECT "ownerId", name, type::text AS type, "serviceType"::text AS service,
+                  status::text AS status FROM businesses WHERE id=$1 FOR UPDATE"#,
     )
     .bind(bid)
     .fetch_optional(&mut *tx)
@@ -507,23 +577,18 @@ async fn admin_status(
     if status_changed {
         sqlx::query(r#"UPDATE businesses SET status=$1::businesses_status_enum,"updatedAt"=NOW() WHERE id=$2"#)
             .bind(status).bind(bid).execute(&mut *tx).await?;
-        let notify_body = match status {
-            "VERIFIED" => "Your business is now verified. You can start posting jobs.",
-            "NEEDS_CHANGES" => "Your hiring business needs changes.",
-            "REJECTED" => "Your business was not verified.",
-            _ => "Your business is under review.",
-        };
+        let notify_body = verification_message(status, row.get("type"), row.get("service"));
         crate::outbox::notify(
             &mut tx,
             bid,
             row.get("ownerId"),
-            "Business verification update",
+            &format!("Verification update for {}", row.get::<String, _>("name")),
             notify_body,
             json!({"type":"business_status","businessId":bid,"status":status}),
         )
         .await?;
     }
-    if status == "NEEDS_CHANGES" {
+    if status == "NEEDS_CHANGES" || (status == "REJECTED" && !review_note.is_empty()) {
         sqlx::query(
             r#"UPDATE businesses SET "hiringProfile" = COALESCE("hiringProfile", '{}'::jsonb) || jsonb_build_object('reviewNote', $1::text) WHERE id=$2"#,
         )
@@ -531,7 +596,7 @@ async fn admin_status(
         .bind(bid)
         .execute(&mut *tx)
         .await?;
-    } else if status == "VERIFIED" || status == "PENDING" {
+    } else {
         sqlx::query(
             r#"UPDATE businesses SET "hiringProfile" = COALESCE("hiringProfile", '{}'::jsonb) - 'reviewNote' WHERE id=$1"#,
         )
@@ -723,6 +788,7 @@ fn business_json(row: &sqlx::postgres::PgRow) -> Value {
         "pinLng": row.get::<Option<f64>, _>("pinLng"),
         "cityId": row.try_get::<Option<Uuid>, _>("cityId").ok().flatten().map(|u| u.to_string()),
         "description": row.get::<Option<String>, _>("description"),
+        "specialty": row.get::<Option<String>, _>("specialty"),
         "phone": row.get::<Option<String>,_>("phone"),
         "eventServices": row.get::<Value,_>("eventServices"),
         "documentUrl": row.get::<Option<String>, _>("documentUrl"),
@@ -749,30 +815,34 @@ async fn overlay_offline_days<'e>(
     if ids.is_empty() {
         return Ok(());
     }
-    let rows = sqlx::query(
-        r#"SELECT "businessId", day FROM (
+    let rows = sqlx::query(&format!(
+        r#"WITH calendars AS (
+             SELECT b.id, {venue_calendar} AS venue FROM businesses b WHERE b.id=ANY($1)
+           )
+           SELECT "businessId", day FROM (
              SELECT e."businessId",
                     to_char((e."startAt" AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD')
                       || 'T00:00:00.000' AS day
              FROM event_vendor_calendar e
-             WHERE e."businessId" = ANY($1)
-               AND e."cancelledAt" IS NULL
+             JOIN calendars c ON c.id=e."businessId" AND NOT c.venue
+             WHERE e."cancelledAt" IS NULL
                AND e.title = 'Unavailable'
              UNION
              SELECT b."businessId",
                     to_char(d, 'YYYY-MM-DD') || 'T00:00:00.000'
              FROM hall_calendar_blocks b
+             JOIN calendars c ON c.id=b."businessId" AND c.venue
              CROSS JOIN LATERAL generate_series(
                (b."startAt" AT TIME ZONE 'Asia/Kolkata')::date,
                ((b."endAt" - INTERVAL '1 millisecond') AT TIME ZONE 'Asia/Kolkata')::date,
                INTERVAL '1 day'
              ) AS d
-             WHERE b."businessId" = ANY($1)
-               AND b."releasedAt" IS NULL
+             WHERE b."releasedAt" IS NULL
                AND b."hallId" IS NULL
            ) days
            ORDER BY "businessId", day"#,
-    )
+        venue_calendar = venue_calendar_sql(),
+    ))
     .bind(&ids)
     .fetch_all(db)
     .await?;

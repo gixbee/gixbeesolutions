@@ -22,8 +22,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/notifications/notifications_screen.dart';
+import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/shared/models/user.dart';
 import 'package:gixbee/shared/widgets/gx_empty.dart';
 import 'package:gixbee/shared/widgets/gx_skeleton.dart';
 
@@ -31,7 +34,8 @@ import 'package:gixbee/shared/widgets/gx_skeleton.dart';
 /// replaced by [create]. A plain dark [ThemeData] is used (not `GixbeeTheme`)
 /// so `Theme.of(context).colorScheme` resolves without pulling in google_fonts'
 /// runtime font fetch.
-Widget _host(FutureOr<List<AppNotification>> Function() create) => ProviderScope(
+Widget _host(FutureOr<List<AppNotification>> Function() create) =>
+    ProviderScope(
       overrides: [
         notificationsProvider.overrideWith((ref) => create()),
       ],
@@ -51,6 +55,67 @@ AppNotification _notif(String id, String title, String body, String type) =>
     );
 
 void main() {
+  test('inbox keeps the same event id and time across reloads', () {
+    const event = {
+      'id': 'business-approval',
+      'type': 'business_status',
+      'title': 'Business verified',
+      'body': 'Manage packages',
+      'timestamp': '2026-12-01T08:00:00Z',
+    };
+    const bookings = [
+      {
+        'id': 'one',
+        'status': 'ACCEPTED',
+        'customerId': 'owner',
+        'createdAt': '2026-11-22T08:00:00Z'
+      },
+      {'id': 'two', 'status': 'COMPLETED'},
+    ];
+    final fresh = mergeNotifications(bookings, [event, event], 'owner');
+    final again = mergeNotifications(bookings, [event], 'owner');
+    expect(fresh.map((n) => n.id), ['business-approval', 'one_accepted']);
+    expect(fresh.map((n) => n.timestamp), again.map((n) => n.timestamp));
+    expect(fresh.first.timestamp.toUtc(), DateTime.utc(2026, 12, 1, 8));
+  });
+
+  testWidgets('opening the inbox marks alerts seen only for the active user',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues(
+        {'dismissed_notifications_b': '["one"]'});
+    var owner = 'a';
+    final container = ProviderContainer(overrides: [
+      currentUserProvider.overrideWith((_) => User(id: owner, phone: 'test')),
+      notificationsProvider.overrideWith((_) async =>
+          [_notif('one', 'Approval', 'Business verified', 'business_status')]),
+    ]);
+    addTearDown(container.dispose);
+    await container.read(currentUserProvider.future);
+    final sub = container.listen(hasUnreadNotificationsProvider, (_, __) {});
+    addTearDown(sub.close);
+    expect(await container.read(hasUnreadNotificationsProvider.future), isTrue);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: NotificationsScreen()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Approval'), findsOneWidget);
+    expect(
+        await container.read(hasUnreadNotificationsProvider.future), isFalse);
+    await tester.pumpWidget(const SizedBox());
+    owner = 'b';
+    container.invalidate(currentUserProvider);
+    await container.read(currentUserProvider.future);
+    expect(await container.read(hasUnreadNotificationsProvider.future), isTrue);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: NotificationsScreen()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Approval'), findsNothing);
+    expect(find.text('Restore All'), findsOneWidget);
+  });
+
   group('NotificationsScreen', () {
     testWidgets('loading → renders skeleton placeholders, not tiles',
         (tester) async {
@@ -71,7 +136,8 @@ void main() {
       await tester.pumpWidget(_host(() async => [
             _notif('1_requested', 'New Booking Request', 'x needs help',
                 'new_booking'),
-            _notif('2_accepted', 'Booking Accepted', 'y accepted', 'booking_accepted'),
+            _notif('2_accepted', 'Booking Accepted', 'y accepted',
+                'booking_accepted'),
           ]));
       await tester.pump(); // loading
       await tester.pump(); // provider resolves → data branch
@@ -93,7 +159,10 @@ void main() {
 
       expect(find.byType(GxEmptyState), findsOneWidget);
       expect(find.text('No notifications yet'), findsOneWidget);
-      expect(find.text('Your booking updates will appear here.'), findsOneWidget);
+      expect(
+          find.text(
+              'Your business, hiring and booking updates will appear here.'),
+          findsOneWidget);
       expect(find.byType(Dismissible), findsNothing);
     });
 

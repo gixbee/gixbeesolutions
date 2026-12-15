@@ -92,6 +92,7 @@ export class AuthService {
     const s = this.getSession();
     if (!s) return false;
     if (s.staffRole === 'SUPER_ADMIN') return true;
+    if (page === 'payment-recovery') return false;
     return (s.pages ?? []).includes(page);
   }
 

@@ -217,33 +217,18 @@ async fn create_plan(
             ));
         }
         let service = &input.services[0];
-        let provider_name: Option<String> = sqlx::query_scalar(
-            r#"SELECT name FROM businesses WHERE id=$1 AND "ownerId"<>$2
-                 AND type='SERVICE' AND status='VERIFIED'
-                 AND ("cityId"=$3::uuid OR EXISTS (
-                   SELECT 1 FROM event_service_catalogues c WHERE c."businessId"=businesses.id
-                     AND c."serviceType"=$4 AND (
-                       c.catalogue->'serviceCityIds' ? ($3::uuid)::text
-                       OR EXISTS (
-                         SELECT 1 FROM cities searched
-                         WHERE searched.id = $3
-                           AND EXISTS (
-                             SELECT 1
-                             FROM jsonb_array_elements_text(
-                               COALESCE(c.catalogue->'serviceAreaIds', '[]'::jsonb)) picked(id)
-                             JOIN hiring_locations area
-                               ON area.id = picked.id AND area."isActive"
-                             WHERE (area.kind = 'STATE'
-                                    AND lower(btrim(area.name)) = lower(btrim(searched.state)))
-                                OR (area.kind = 'DISTRICT'
-                                    AND lower(btrim(area."stateName")) = lower(btrim(searched.state))
-                                    AND lower(btrim(area.name)) = lower(btrim(searched.name)))
-                           )
-                       )
-                     )))
-                 AND ("serviceType"::text=$4 OR "eventServices" ? $4) FOR UPDATE"#,
-        ).bind(business).bind(uid).bind(input.city_id).bind(service)
-            .fetch_optional(&mut *tx).await?;
+        let provider_name: Option<String> = sqlx::query_scalar(concat!(
+            include_str!("covered_vendors.sql"),
+            r#"
+            SELECT b.name FROM businesses b JOIN covered c ON c.id=b.id
+            WHERE b.id=$3 AND b."ownerId"<>$4 FOR UPDATE OF b"#,
+        ))
+        .bind(service)
+        .bind(input.city_id)
+        .bind(business)
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?;
         let provider_name = provider_name
             .ok_or_else(|| AppError::NotFound("Provider unavailable in this city".into()))?;
         let mut selection = if service == "HALL" {

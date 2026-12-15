@@ -18,6 +18,7 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../jobs/register_pro_screen.dart';
+import '../profile/strikes_screen.dart';
 import '../booking/incoming_job_screen.dart';
 import '../billing/job_pack_screen.dart';
 import 'worker_languages_card.dart';
@@ -911,7 +912,7 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
     return GoLiveStatCard(label: label, value: value);
   }
 
-  /// Renders the Aadhaar/verification status row badge inside the profile card.
+  /// Renders the professional review status row badge inside the profile card.
   /// PENDING → amber warning, REJECTED → red, VERIFIED → green tick.
   Widget _buildVerificationBadge(Map<String, dynamic>? dash) {
     final status = (dash?['verificationStatus'] as String?) ?? 'PENDING';
@@ -919,10 +920,30 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
   }
 
   Widget _buildStickyFooter(bool isLive, Map<String, dynamic> dash) {
+    if (!isLive && dash['suspended'] == true) {
+      return Material(
+        color: context.gx.bg,
+        child: ListTile(
+          leading: Icon(Icons.block, color: Theme.of(context).colorScheme.error),
+          title: const Text('Go Live suspended'),
+          subtitle: const Text('View your strikes and appeals'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            await Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const StrikesScreen()),
+            );
+            if (!mounted) return;
+            ref.invalidate(goLiveDashboardProvider);
+            ref.invalidate(workerShellDashboardProvider);
+          },
+        ),
+      );
+    }
     final toggleBusy = ref.watch(workerLiveToggleBusyProvider);
     final credits = (dash['jobCredits'] as num?)?.toInt() ?? 0;
     final verStatus = (dash['verificationStatus'] as String?) ?? 'PENDING';
-    final isVerified = verStatus == 'VERIFIED';
+    final isVerified =
+        verStatus == 'VERIFIED' && dash['accountApproved'] != false;
     final fromCard = ref.watch(workerSpokenLanguagesProvider);
     final missingLanguages = fromCard != null
         ? fromCard.isEmpty
@@ -969,9 +990,13 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      verStatus == 'REJECTED'
-                          ? 'Verification rejected. Please re-upload your documents.'
-                          : 'Your profile is under review. You can go live once verified.',
+                      switch (verStatus) {
+                        'REJECTED' =>
+                          'Professional review rejected. Contact support for help.',
+                        'VERIFIED' =>
+                          'Your account needs approval. Contact support for help.',
+                        _ => 'Your profile is under review. You can go live once approved.',
+                      },
                       style: const TextStyle(
                           fontSize: 12,
                           color: GixbeeTheme.accentGold,

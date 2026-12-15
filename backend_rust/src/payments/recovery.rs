@@ -248,31 +248,59 @@ async fn release_unpaid_checkout(
     Ok(())
 }
 
-fn require_recovery_admin(user: &AuthUser) -> AppResult<()> {
-    require_admin(user)?;
-    if user.staff_role.as_deref() != Some("SUPER_ADMIN") {
-        return Err(AppError::Forbidden("Super admin access required".into()));
+// Reuse the existing outbox refund handler and its original provider key.
+// A pending refund with a provider ID is reconciled by GET, never re-created.
+pub(super) async fn retry_refund(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<Value>> {
+    require_super_admin(&user)?;
+    let mut tx = state.db.begin().await?;
+    let row = sqlx::query(
+        r#"SELECT "razorpayOrderId", "razorpayPaymentId" FROM payment_orders
+           WHERE id=$1 AND purpose::text IN ('HIRING_MATCH_FEE','RENTAL_ADVANCE')
+             AND "razorpayPaymentId" IS NOT NULL AND "razorpayOrderId" IS NOT NULL
+             AND (status='REFUND_REQUIRED' OR (status='REFUND_PENDING' AND "razorpayRefundId" IS NOT NULL))
+           FOR UPDATE"#,
+    ).bind(id).fetch_optional(&mut *tx).await?
+        .ok_or_else(|| AppError::Conflict("This refund cannot be retried. Refresh the queue.".into()))?;
+    if !razorpay_configured(&state) {
+        return Err(AppError::ServiceUnavailable(
+            "Payment gateway is unavailable".into(),
+        ));
     }
-    Ok(())
+    enqueue_refund_required(
+        &mut tx,
+        id,
+        row.get("razorpayOrderId"),
+        &json!({"id": row.get::<String,_>("razorpayPaymentId")}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"status": "queued"})))
 }
 
 pub(super) async fn admin_recovery(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> AppResult<Json<Value>> {
-    require_recovery_admin(&user)?;
+    require_super_admin(&user)?;
     let rows = sqlx::query(
-        r#"SELECT p.id,p."razorpayOrderId",p.purpose::text AS purpose,p."createdAt",p."creditReleasedAt",
+        r#"SELECT p.id,p.amount,p."razorpayOrderId",p.purpose::text AS purpose,p."createdAt",p."creditReleasedAt",
                   e.status AS "deliveryStatus",e."lastError",e.attempts
            FROM payment_orders p LEFT JOIN outbox_events e ON e.id=p.id AND e.type='payment.captured'
            WHERE p.status='CREATED' AND p.purpose::text=ANY($1)
-           ORDER BY (e.status IS NOT DISTINCT FROM 'failed') DESC,p."createdAt" DESC LIMIT 100"#,
+             AND (p."creditReleasedAt" IS NULL OR e.id IS NOT NULL)
+           ORDER BY (e.status IS NOT DISTINCT FROM 'failed') DESC,p."createdAt" DESC,p.id DESC LIMIT 100"#,
     ).bind(RECOVERABLE_PAYMENT_PURPOSES).fetch_all(&state.db).await?;
     let items: Vec<Value> = rows
         .iter()
         .map(|r| {
             json!({
                 "id":r.get::<Uuid,_>("id"),
+                "amount":r.get::<Decimal,_>("amount"),
+                "status":"CREATED",
                 "razorpayOrderId":r.get::<Option<String>,_>("razorpayOrderId"),
                 "purpose":r.get::<String,_>("purpose"),
                 "createdAt":crate::common::pg::date_json(r,"createdAt"),
@@ -291,7 +319,7 @@ pub(super) async fn admin_retry(
     user: AuthUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Value>> {
-    require_recovery_admin(&user)?;
+    require_super_admin(&user)?;
     let row = sqlx::query(
         r#"SELECT p."razorpayOrderId",p.status::text AS status,e.status AS "deliveryStatus"
            FROM payment_orders p LEFT JOIN outbox_events e ON e.id=p.id AND e.type='payment.captured'
@@ -305,11 +333,16 @@ pub(super) async fn admin_retry(
     }
     match row.get::<Option<String>, _>("deliveryStatus").as_deref() {
         Some("failed" | "processed") => {
-            sqlx::query(
+            let retry = sqlx::query(
                 r#"UPDATE outbox_events e SET status='pending',attempts=0,"availableAt"=NOW(),"processedAt"=NULL
                    FROM payment_orders p WHERE e.id=$1 AND p.id=e.id AND p.status='CREATED'
                      AND e.type='payment.captured' AND e.status IN ('failed','processed')"#,
             ).bind(id).execute(&state.db).await?;
+            if retry.rows_affected() == 0 {
+                return Err(AppError::Conflict(
+                    "Payment changed. Refresh the queue.".into(),
+                ));
+            }
         }
         Some("pending" | "processing") => {}
         _ => {
@@ -361,6 +394,8 @@ pub(super) async fn status(
     let status: String = r.get("status");
     let status = if status == "CREATED" && r.get::<bool, _>("creditReleased") {
         "EXPIRED"
+    } else if status == "CREATED" && r.get::<bool, _>("captured") {
+        "PROCESSING"
     } else {
         &status
     };
@@ -473,7 +508,10 @@ pub(super) async fn verify(
 async fn owned(state: &AppState, user: &AuthUser, id: &str) -> AppResult<sqlx::postgres::PgRow> {
     sqlx::query(
         r#"SELECT id,amount,status::text AS status,purpose::text AS purpose,meta,
-            "creditReleasedAt" IS NOT NULL AS "creditReleased" FROM payment_orders
+            "creditReleasedAt" IS NOT NULL AS "creditReleased",
+            ("razorpayPaymentId" IS NOT NULL OR EXISTS (
+                SELECT 1 FROM outbox_events e WHERE e.id=payment_orders.id AND e.type='payment.captured'
+            )) AS captured FROM payment_orders
         WHERE "razorpayOrderId"=$1 AND "userId"=$2 AND purpose::text IN (
             'HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN',
             'PERIOD_FEE','LATE_CANCEL_COMPENSATION','RENTAL_ADVANCE','RENTAL_SETTLEMENT'

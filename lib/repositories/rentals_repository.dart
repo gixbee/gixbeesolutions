@@ -9,31 +9,81 @@ final rentalsRepositoryProvider = Provider<RentalsRepository>((ref) {
   return RentalsRepository(ref.watch(dioProvider));
 });
 
-/// Nearby verified rental stores — scoped to the customer's GPS / city.
-final rentalStoresProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
-  final location = ref.watch(selectedLocationProvider);
-  final city = ref.watch(currentCityProvider);
-  if (location == null && city == null) return <Map<String, dynamic>>[];
-  return ref.watch(rentalsRepositoryProvider).getStores(
-        lat: location?.lat,
-        lng: location?.lng,
-        cityId: city?.id,
-      );
-});
+/// A null store ID browses nearby stores. A store ID browses its inventory.
+final rentalCatalogProvider = AsyncNotifierProvider.autoDispose
+    .family<RentalCatalogController, RentalCatalog, String?>(
+        RentalCatalogController.new);
 
-/// Inventory for one nearby store.
-final rentalStoreItemsProvider =
-    FutureProvider.family<List<Map<String, dynamic>>, String>((ref, businessId) async {
-  if (businessId.isEmpty) return <Map<String, dynamic>>[];
-  final location = ref.watch(selectedLocationProvider);
-  final city = ref.watch(currentCityProvider);
-  return ref.watch(rentalsRepositoryProvider).getItems(
-        lat: location?.lat,
-        lng: location?.lng,
-        cityId: city?.id,
-        businessId: businessId,
-      );
-});
+class RentalCatalog {
+  const RentalCatalog(this.rows, this.page,
+      {required this.hasMore, this.loading = false, this.failed = false});
+
+  final List<Map<String, dynamic>> rows;
+  final int page;
+  final bool hasMore;
+  final bool loading;
+  final bool failed;
+}
+
+class RentalCatalogController extends AsyncNotifier<RentalCatalog> {
+  RentalCatalogController(this.storeId);
+
+  final String? storeId;
+  static const _size = 30;
+  late Future<List<Map<String, dynamic>>> Function(int page) _load;
+
+  @override
+  Future<RentalCatalog> build() async {
+    final location = ref.watch(selectedLocationProvider);
+    final city = ref.watch(currentCityProvider);
+    final repo = ref.watch(rentalsRepositoryProvider);
+    if (storeId == '' || (storeId == null && location == null && city == null)) {
+      return const RentalCatalog([], 1, hasMore: false);
+    }
+    _load = (page) => storeId == null
+        ? repo.getStores(
+            lat: location?.lat,
+            lng: location?.lng,
+            cityId: city?.id,
+            page: page,
+            limit: _size,
+          )
+        : repo.getItems(
+            lat: location?.lat,
+            lng: location?.lng,
+            cityId: city?.id,
+            businessId: storeId,
+            page: page,
+            limit: _size,
+          );
+    final rows = await _load(1);
+    return RentalCatalog(rows, 1, hasMore: rows.length == _size);
+  }
+
+  Future<void> loadMore() async {
+    final old = state.value;
+    if (state.isLoading || old == null || old.loading || !old.hasMore) return;
+    final pending = RentalCatalog(old.rows, old.page,
+        hasMore: true, loading: true);
+    state = AsyncData(pending);
+    try {
+      final rows = await _load(old.page + 1);
+      // A location change or refresh may have replaced the first page.
+      if (!ref.mounted || state.isLoading || state.value != pending) return;
+      final seen = old.rows.map((row) => row['id']).toSet();
+      final added = rows.where((row) => seen.add(row['id'])).toList();
+      state = AsyncData(RentalCatalog(
+        [...old.rows, ...added],
+        old.page + 1,
+        hasMore: rows.length == _size && added.isNotEmpty,
+      ));
+    } catch (_) {
+      if (!ref.mounted || state.isLoading || state.value != pending) return;
+      state = AsyncData(RentalCatalog(old.rows, old.page,
+          hasMore: true, failed: true));
+    }
+  }
+}
 
 /// Public rentals catalog — scoped to the customer's GPS / city.
 final rentalItemsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
@@ -64,8 +114,12 @@ class RentalsRepository {
     double? lat,
     double? lng,
     String? cityId,
+    int page = 1,
+    int limit = 100,
   }) async {
     final res = await _dio.get('/rentals/stores', queryParameters: {
+      'page': page,
+      'limit': limit,
       if (lat != null) 'lat': lat,
       if (lng != null) 'lng': lng,
       if (cityId != null && cityId.isNotEmpty) 'cityId': cityId,
@@ -78,8 +132,12 @@ class RentalsRepository {
     double? lng,
     String? cityId,
     String? businessId,
+    int page = 1,
+    int limit = 100,
   }) async {
     final res = await _dio.get('/rentals', queryParameters: {
+      'page': page,
+      'limit': limit,
       if (lat != null) 'lat': lat,
       if (lng != null) 'lng': lng,
       if (cityId != null && cityId.isNotEmpty) 'cityId': cityId,

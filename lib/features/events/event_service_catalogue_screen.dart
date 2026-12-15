@@ -161,8 +161,9 @@ class _EventServiceCatalogueScreenState
       showGxSnack(context, 'Catalogue saved');
       return true;
     } catch (error) {
-      // The wizard shows its own inline retry error. A snackbar from the
-      // parent Scaffold would cover the wizard's bottom Save button.
+      // Catering editors show the actual API validation or conflict message
+      // next to the draft, where the owner can make a correction.
+      if (_catering && entries != null) rethrow;
       if (mounted && entries == null) {
         showGxSnack(context, eventError(error));
       }

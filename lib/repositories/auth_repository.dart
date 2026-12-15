@@ -9,9 +9,15 @@ import '../core/navigator_key.dart';
 import '../features/onboarding/welcome_screen.dart';
 import '../services/app_data_cache.dart';
 import '../services/auth_token_service.dart';
+import '../services/location_service.dart';
+import '../services/notification_service.dart';
 import '../services/socket_service.dart';
 import '../shared/models/user.dart';
 import '../features/worker/worker_instant_eligibility.dart';
+import 'booking_repository.dart';
+import 'cities_repository.dart';
+import 'profile_repository.dart';
+import 'worker_repository.dart';
 
 /// OTP / refresh / admin-login are public. A leftover Bearer token must not
 /// trigger silent refresh or a stack reset back to Welcome.
@@ -31,7 +37,8 @@ bool isPublicAuthPath(String path) {
 /// Treating that as logged-out bounces OTP back to "Continue with phone".
 /// Use [shouldLeaveAppShell] for the real gate — JWT gone *or* profile 401.
 @visibleForTesting
-bool authSessionIsGone(AsyncValue<bool> auth, {bool sessionExitStarted = false}) {
+bool authSessionIsGone(AsyncValue<bool> auth,
+    {bool sessionExitStarted = false}) {
   if (sessionExitStarted) return true;
   if (auth.isLoading || auth.isRefreshing) return false;
   return auth.asData?.value == false;
@@ -77,80 +84,145 @@ final dioProvider = Provider<Dio>((ref) {
 
   final tokenService = ref.read(authTokenServiceProvider);
 
+  Future<bool>? refreshing;
+  int? refreshingSession;
+
+  // A false result means invalid credentials or a replaced session. Transport
+  // errors propagate to the caller so an offline profile read remains retryable.
+  Future<bool> renew(int session, String previous) async {
+    final refresh = await tokenService.getRefreshToken();
+    if (refresh == null || session != tokenService.session) return false;
+
+    try {
+      final response = await dio.post(
+        '/auth/refresh',
+        data: {'refreshToken': refresh},
+      );
+      final data = response.data;
+      final token = data is Map ? data['accessToken'] : null;
+      if (token is! String || token.isEmpty) {
+        throw DioException(
+          requestOptions: response.requestOptions,
+          response: response,
+          message: 'Invalid session renewal response',
+        );
+      }
+      if (!await tokenService.renewToken(session, previous, token)) {
+        return false;
+      }
+      if (session != tokenService.session || !ref.mounted) return false;
+      try {
+        ref.read(socketServiceProvider).reconnectWithToken(token);
+      } catch (_) {
+        // Socket recovery is independent of a successful HTTP renewal.
+      }
+      return true;
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 401 ||
+          error.response?.statusCode == 403) {
+        return false;
+      }
+      rethrow;
+    }
+  }
+
+  Future<bool> refreshOnce(int session, String previous) {
+    final active = refreshing;
+    if (active != null && refreshingSession == session) return active;
+    refreshingSession = session;
+    return refreshing = renew(session, previous).whenComplete(() {
+      if (refreshingSession == session) refreshing = null;
+    });
+  }
+
+  bool publicPath(RequestOptions options) =>
+      isPublicAuthPath(options.path) || isPublicAuthPath(options.uri.path);
+
+  DioException stale(RequestOptions options) => DioException(
+        requestOptions: options,
+        type: DioExceptionType.cancel,
+        message: 'Session changed',
+      );
+
   dio.interceptors.add(InterceptorsWrapper(
     onRequest: (options, handler) async {
-      if (isPublicAuthPath(options.path) ||
-          isPublicAuthPath(options.uri.path)) {
+      if (publicPath(options)) {
         options.headers.remove('Authorization');
         return handler.next(options);
       }
+      final session = options.extra['authSession'] ??= tokenService.session;
       final token = await tokenService.getToken();
-      if (token != null) {
-        options.headers['Authorization'] = 'Bearer $token';
+      if (session != tokenService.session) {
+        return handler.reject(stale(options));
       }
-      // Remember which token this request was signed with so a late 401 from a
-      // previous session cannot tear down a session that has since re-logged in.
+      if (token != null) options.headers['Authorization'] = 'Bearer $token';
       options.extra['authToken'] = token;
       return handler.next(options);
     },
+    onResponse: (response, handler) {
+      final options = response.requestOptions;
+      if (!publicPath(options) &&
+          options.extra['authSession'] != tokenService.session) {
+        return handler.reject(stale(options));
+      }
+      return handler.next(response);
+    },
     onError: (e, handler) async {
-      final path = e.requestOptions.path;
-      final uriPath = e.requestOptions.uri.path;
-      if (e.response?.statusCode == 401 &&
-          !isPublicAuthPath(path) &&
-          !isPublicAuthPath(uriPath)) {
-        // Stale-session guard: if the current stored token differs from the one
-        // this request used, a new login already replaced it (e.g. logout →
-        // re-login). Ignore this late 401 so we don't wipe the fresh session.
-        final currentToken = await tokenService.getToken();
-        final usedToken = e.requestOptions.extra['authToken'] as String?;
-        if (currentToken == null || usedToken != currentToken) {
-          debugPrint('[DIO] Ignoring stale 401 from a previous session');
-          if (currentToken == null) {
-            // Token already cleared — do not leave authState stuck true
-            // so Home / bottom nav stay usable after Profile 401.
-            ref.invalidate(authStateProvider);
+      final options = e.requestOptions;
+      if (publicPath(options)) return handler.next(e);
+      final session = options.extra['authSession'] as int?;
+      if (session != tokenService.session || session == null) {
+        return handler.reject(stale(options));
+      }
+      if (e.response?.statusCode != 401 || options.extra['retried'] == true) {
+        return handler.next(e);
+      }
+
+      final previous = options.extra['authToken'] as String?;
+      final current = await tokenService.getToken();
+      if (session != tokenService.session) {
+        return handler.reject(stale(options));
+      }
+      if (previous == null || current == null) {
+        if (current == null && ref.mounted) ref.invalidate(authStateProvider);
+        return handler.next(e);
+      }
+
+      try {
+        // A later 401 on the same session can immediately use the new token.
+        if (previous == current && !await refreshOnce(session, previous)) {
+          if (session != tokenService.session) {
+            return handler.reject(stale(options));
           }
+          if (ref.mounted) await forceLogoutToWelcome(ref);
           return handler.next(e);
         }
-        // Attempt silent token refresh
-        debugPrint('[DIO] 401 — attempting token refresh');
-        final refreshToken = await tokenService.getRefreshToken();
-
-        if (refreshToken != null) {
-          try {
-            final refreshDio = Dio(BaseOptions(baseUrl: AppConfig.baseUrl));
-            final response = await refreshDio.post(
-              '/auth/refresh',
-              data: {'refreshToken': refreshToken},
-            );
-
-            final newAccessToken = response.data['accessToken'] as String?;
-            if (newAccessToken != null) {
-              await tokenService.saveToken(newAccessToken);
-              debugPrint('[DIO] Token refreshed — retrying original request');
-              try {
-                ref
-                    .read(socketServiceProvider)
-                    .reconnectWithToken(newAccessToken);
-              } catch (_) {}
-
-              // Retry the original request with the new token
-              final opts = e.requestOptions;
-              opts.headers['Authorization'] = 'Bearer $newAccessToken';
-              final retryResponse = await dio.fetch(opts);
-              return handler.resolve(retryResponse);
-            }
-          } catch (refreshError) {
-            debugPrint('[DIO] Token refresh failed: $refreshError');
-          }
+      } catch (error) {
+        if (session != tokenService.session) {
+          return handler.reject(stale(options));
         }
-
-        // Refresh failed — force logout (clears shell + tokens).
-        debugPrint('[DIO] 401 Unauthorized — clearing tokens and forcing logout');
-        await forceLogoutToWelcome(ref);
+        return handler.reject(error is DioException
+            ? error
+            : DioException(requestOptions: options, error: error));
       }
-      return handler.next(e);
+      if (session != tokenService.session) {
+        return handler.reject(stale(options));
+      }
+
+      // A replay error belongs to the original operation. In particular a
+      // conflict or timeout must never clear valid, freshly renewed credentials.
+      options.extra['retried'] = true;
+      if (options.data is Stream) return handler.next(e);
+      try {
+        if (options.data is FormData) {
+          options.data = (options.data as FormData).clone();
+        }
+        return handler.resolve(await dio.fetch(options));
+      } catch (error) {
+        return handler.reject(error is DioException
+            ? error
+            : DioException(requestOptions: options, error: error));
+      }
     },
   ));
 
@@ -159,35 +231,15 @@ final dioProvider = Provider<Dio>((ref) {
 
 /// Clear tokens, invalidate auth providers, and replace the nav stack with
 /// Welcome. Safe to call from interceptors and UI (idempotent).
-Future<void> forceLogoutToWelcome(Ref ref) => _forceLogoutToWelcome(
-      ref.read(socketServiceProvider),
-      ref.read(authTokenServiceProvider),
-      () {
-        clearWorkerAvailabilitySessionState(ref);
-        ref.invalidate(authStateProvider);
-        ref.invalidate(currentUserProvider);
-      },
-    );
+Future<void> forceLogoutToWelcome(Ref ref) =>
+    _forceLogoutToWelcome(ref.container);
 
-/// Same teardown from a widget. `WidgetRef` and `Ref` share no supertype, so
-/// sign-out buttons need their own entry point instead of a second copy of the
-/// teardown.
 Future<void> forceLogoutToWelcomeFromWidget(WidgetRef ref) =>
-    _forceLogoutToWelcome(
-      ref.read(socketServiceProvider),
-      ref.read(authTokenServiceProvider),
-      () {
-        clearWorkerAvailabilitySessionStateWidget(ref);
-        ref.invalidate(authStateProvider);
-        ref.invalidate(currentUserProvider);
-      },
-    );
+    _forceLogoutToWelcome(ref.container);
 
-Future<void> _forceLogoutToWelcome(
-  SocketService socketService,
-  AuthTokenService tokenService,
-  void Function() invalidateSession,
-) async {
+Future<void> _forceLogoutToWelcome(ProviderContainer container) async {
+  final tokenService = container.read(authTokenServiceProvider);
+  final socketService = container.read(socketServiceProvider);
   if (_logoutGate != null) {
     await _logoutGate!.future;
     return;
@@ -200,11 +252,23 @@ Future<void> _forceLogoutToWelcome(
     } catch (_) {}
     // Late 401s (FCM, polls) after the user already signed out must not
     // pushAndRemoveUntil(Welcome) — that wipes Login → OTP.
-    final hadToken = await tokenService.hasToken();
+    final session = tokenService.session;
+    final access = await tokenService.getToken();
+    final device = tokenService.registeredDevice;
+    if (tokenService.session != session) return;
     await tokenService.deleteToken();
     AppDataCache.instance.clearAll();
-    invalidateSession();
-    if (!hadToken) return;
+    clearWorkerAvailabilitySessionState(container);
+    container.invalidate(currentAddressProvider);
+    container.invalidate(selectedLocationProvider);
+    container.invalidate(currentCityProvider);
+    container.invalidate(myBookingsProvider);
+    container.invalidate(userStatsProvider);
+    container.invalidate(authStateProvider);
+    container.invalidate(currentUserProvider);
+    final signedOut = tokenService.session;
+    if (access != null) await _releaseDevice(access, device);
+    if (access == null || access.isEmpty || signedOut != tokenService.session) return;
     final nav = rootNavigatorKey.currentState;
     if (nav == null || !nav.mounted) return;
     nav.pushAndRemoveUntil(
@@ -215,6 +279,25 @@ Future<void> _forceLogoutToWelcome(
     if (!gate.isCompleted) gate.complete();
     if (identical(_logoutGate, gate)) _logoutGate = null;
   }
+}
+
+Future<void> _releaseDevice(String accessToken, String? device) async {
+  // A dedicated client avoids recursion into the refresh/logout interceptor.
+  // Revoke the Firebase registration too, including when the session expired.
+  await NotificationService.releaseDevice(device, (token) async {
+    const timeout = Duration(seconds: 2);
+    final client = Dio(BaseOptions(
+      baseUrl: AppConfig.baseUrl,
+      connectTimeout: timeout,
+      receiveTimeout: timeout,
+      headers: {'Authorization': 'Bearer $accessToken'},
+    ));
+    try {
+      await client.delete('/auth/fcm-token', data: {'fcmToken': token});
+    } finally {
+      client.close(force: true);
+    }
+  });
 }
 
 // ── Providers ─────────────────────────────────────────────────────────────────
@@ -287,11 +370,7 @@ class AuthRepository {
       if (accessToken == null) {
         throw Exception('OTP verification failed — no accessToken returned');
       }
-      await _tokenService.saveToken(accessToken);
-
-      if (refreshToken != null) {
-        await _tokenService.saveRefreshToken(refreshToken);
-      }
+      await _tokenService.startSession(accessToken, refreshToken);
     } catch (e) {
       debugPrint('[AUTH] verifyOtp failed: $e');
       rethrow;
@@ -346,18 +425,16 @@ class AuthRepository {
 
   Future<void> registerFcmToken(String fcmToken) async {
     try {
+      final session = _tokenService.session;
       await _dio.patch('/auth/fcm-token', data: {'fcmToken': fcmToken});
+      if (session == _tokenService.session) {
+        _tokenService.registeredDevice = fcmToken;
+      }
       debugPrint('[AUTH] FCM token registered');
     } catch (e) {
       debugPrint('[AUTH] FCM token registration failed: $e');
       // Non-fatal — rethrow so caller can retry
       rethrow;
     }
-  }
-
-  // ── Sign Out ───────────────────────────────────────────────────
-
-  Future<void> signOut() async {
-    await _tokenService.deleteToken();
   }
 }

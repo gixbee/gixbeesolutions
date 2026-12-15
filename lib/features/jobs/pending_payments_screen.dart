@@ -8,6 +8,16 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../business/hiring_location_pay.dart' show workScheduleLabels;
 
+String paymentStateMessage(String status) => switch (status) {
+  'CREDITED' => 'Payment confirmed. Your purchase is ready.',
+  'EXPIRED' => 'This checkout has expired. Start a new purchase.',
+  'REFUND_REQUIRED' || 'REFUND_PENDING' => 'Your refund is in progress.',
+  'REFUNDED' => 'This payment has been refunded.',
+  'PROCESSING' => 'Payment received. Confirmation is in progress.',
+  'CREATED' => 'Awaiting payment confirmation.',
+  _ => 'This order is unavailable. Check its status before paying.',
+};
+
 class PendingPaymentsScreen extends ConsumerStatefulWidget {
   const PendingPaymentsScreen({super.key});
   @override
@@ -79,8 +89,10 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      if (await ref.read(matchingRepositoryProvider).paymentStatus('${order['orderId']}') == 'CREDITED') {
-        await _load(); if (mounted) showGxSnack(context, 'Payment confirmed. Your purchase is ready.');
+      final status = await ref.read(matchingRepositoryProvider).paymentStatus('${order['orderId']}');
+      if (status != 'CREATED') {
+        await _load();
+        if (mounted) showGxSnack(context, paymentStateMessage(status));
         if (mounted) setState(() => _busy = false);
         return;
       }
@@ -140,7 +152,7 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
           TextButton(onPressed: _busy ? null : () async {
             try {
               final status = await ref.read(matchingRepositoryProvider).paymentStatus('${order['orderId']}');
-              if (context.mounted) showGxSnack(context, status == 'CREDITED' ? 'Payment confirmed. Your purchase is ready.' : 'Awaiting payment confirmation.');
+              if (context.mounted) showGxSnack(context, paymentStateMessage(status));
               await _load();
             } catch (e) { if (context.mounted) showGxSnack(context, eventError(e)); }
           }, child: const Text('Check confirmation')),

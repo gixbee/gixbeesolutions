@@ -1,21 +1,18 @@
-import '../profile/addresses/address_place_picker.dart';
-import '../../shared/widgets/business_workspace.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+
 import '../../repositories/auth_repository.dart';
 import '../../repositories/business_repository.dart';
 import '../../shared/models/business.dart';
-import '../../shared/widgets/gx_button.dart';
-import '../../shared/widgets/gx_glass_card.dart';
-import '../../shared/widgets/gx_pressable.dart';
-import '../../shared/widgets/gx_text_field.dart';
+import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_snackbar.dart';
-import '../../theme.dart';
 import '../booking/location_pin_screen.dart';
+import '../profile/addresses/address_place_picker.dart';
+import 'business_listing_page.dart';
 import 'list_business_type_screen.dart';
 import 'shop_offers_screen.dart';
 
@@ -76,8 +73,9 @@ class _ListBusinessDetailsScreenState
       if (x == null) return;
       setState(() => _uploadingDoc = true);
       final bytes = await x.readAsBytes();
-      final url =
-          await ref.read(businessRepositoryProvider).uploadVerificationDocument(bytes, x.name);
+      final url = await ref
+          .read(businessRepositoryProvider)
+          .uploadVerificationDocument(bytes, x.name);
       if (!mounted) return;
       setState(() {
         _docUrl = url;
@@ -109,59 +107,7 @@ class _ListBusinessDetailsScreenState
     _phoneCtrl.dispose();
     _addressCtrl.dispose();
     _specialtyCtrl.dispose();
-        super.dispose();
-  }
-
-  String get _title {
-    switch (widget.type) {
-      case BusinessType.service:
-        return 'Service Business';
-      case BusinessType.hiring:
-        return 'Hiring Business';
-      case BusinessType.rental:
-        return 'Rental Business';
-      case BusinessType.shop:
-        return 'Shop';
-    }
-  }
-
-  String get _typePill {
-    switch (widget.type) {
-      case BusinessType.service:
-        return 'SERVICE';
-      case BusinessType.hiring:
-        return 'HIRING';
-      case BusinessType.rental:
-        return 'RENTAL';
-      case BusinessType.shop:
-        return 'SHOP';
-    }
-  }
-
-  String get _specialtyLabel {
-    switch (widget.type) {
-      case BusinessType.service:
-        return 'Service Categories (e.g. Plumbing, IT)';
-      case BusinessType.hiring:
-        return 'Industries you hire for';
-      case BusinessType.rental:
-        return 'Types of assets you rent out';
-      case BusinessType.shop:
-        return 'Shop category';
-    }
-  }
-
-  IconData get _heroIcon {
-    switch (widget.type) {
-      case BusinessType.service:
-        return Icons.plumbing_rounded;
-      case BusinessType.hiring:
-        return Icons.work_outline_rounded;
-      case BusinessType.rental:
-        return Icons.car_rental_rounded;
-      case BusinessType.shop:
-        return Icons.storefront_rounded;
-    }
+    super.dispose();
   }
 
   void _submit() async {
@@ -170,8 +116,7 @@ class _ListBusinessDetailsScreenState
       return;
     }
     final phoneDigits = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
-    if (_nameCtrl.text.trim().isEmpty ||
-        _addressCtrl.text.trim().isEmpty) {
+    if (_nameCtrl.text.trim().isEmpty || _addressCtrl.text.trim().isEmpty) {
       showGxSnack(context, 'Please fill all required fields');
       return;
     }
@@ -198,12 +143,22 @@ class _ListBusinessDetailsScreenState
             ? (widget.shopCategory ?? '')
             : _specialtyCtrl.text,
         phone: phoneDigits.length == 10 ? phoneDigits : '+$phoneDigits',
-        address: place.id == null || address.toLowerCase().contains(place.label.split(',').first.toLowerCase())
-            ? address : '$address, ${place.label}',
+        address: place.id == null ||
+                address
+                    .toLowerCase()
+                    .contains(place.label.split(',').first.toLowerCase())
+            ? address
+            : '$address, ${place.label}',
         documentUrl: _docUrl,
-        serviceType:
-            widget.type == BusinessType.service && ['HALL', 'CATERING', 'DECORATION', 'PHOTOGRAPHY'].contains(_serviceType) ? _serviceType : null,
-        eventServices: widget.type == BusinessType.service && _serviceType != null ? [_serviceType!] : const [],
+        serviceType: widget.type == BusinessType.service &&
+                ['HALL', 'CATERING', 'DECORATION', 'PHOTOGRAPHY']
+                    .contains(_serviceType)
+            ? _serviceType
+            : null,
+        eventServices:
+            widget.type == BusinessType.service && _serviceType != null
+                ? [_serviceType!]
+                : const [],
         locationId: place.id,
         pinLat: _pin?.lat,
         pinLng: _pin?.lng,
@@ -236,55 +191,38 @@ class _ListBusinessDetailsScreenState
     }
   }
 
-  /// Glass success sheet. After dismiss, drop the type/details routes so
-  /// the owner lands on List My Business (the dashboard they added from).
   Future<void> _showSuccessSheet({Business? shop}) async {
-    final cs = Theme.of(context).colorScheme;
     await showGxSheet<void>(
       context,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.green.withValues(alpha: 0.12),
-            ),
-            child:
-                const Icon(Icons.check_circle, color: Colors.green, size: 52),
+      child: BusinessWorkspace(
+        builder: (context) => SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 14,
+            children: [
+              Icon(Icons.check_circle_rounded,
+                  color: businessAccent(context), size: 52),
+              Text(
+                'Application Submitted',
+                textAlign: TextAlign.center,
+                style: Theme.of(context)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const Text(
+                'Your business profile is under review. You can check its status in List My Business.',
+                textAlign: TextAlign.center,
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(
+                    shop == null ? 'View my businesses' : 'View shop offers',
+                    textAlign: TextAlign.center),
+              ),
+            ],
           ),
-          const SizedBox(height: 18),
-          Text(
-            'Application Submitted',
-            style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 20,
-                color: context.gx.ink),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Your business profile is under review. Our team will contact you within 24 hours to verify your details.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: cs.onSurfaceVariant,
-              height: 1.5,
-              fontSize: 13,
-            ),
-          ),
-          const SizedBox(height: 22),
-          GxButton(
-            label: 'View my businesses',
-            // Pops the sheet; then we drop the type/details routes so the
-            // owner lands on the dashboard (or home if they never opened it).
-            onTap: () => Navigator.of(context).pop(),
-            gradient: businessActionGradient,
-            accent: businessAccent(context),
-            height: 52,
-          ),
-        ],
+        ),
       ),
     );
     if (!mounted) return;
@@ -304,350 +242,217 @@ class _ListBusinessDetailsScreenState
   }
 
   @override
-  Widget build(BuildContext context) =>
-      BusinessWorkspace(builder: _buildWorkspace);
-
-  Widget _buildWorkspace(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-
-    return Scaffold(
-      backgroundColor: cs.surface,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _header(context),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Column(
+  Widget build(BuildContext context) {
+    final type = widget.type;
+    final shop = type == BusinessType.shop;
+    return BusinessListingPage(
+      title: 'Business Details',
+      step: shop ? 'Step 3 of 3' : 'Step 2 of 2',
+      actionLabel: 'Submit Application',
+      busy: _isSubmitting,
+      onContinue: _uploadingDoc ? null : _submit,
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 16,
+        children: [
+          BusinessSectionHeading(
+            icon: type.icon,
+            title: shop && widget.shopCategory != null
+                ? 'Shop · ${widget.shopCategory}'
+                : type.title,
+            subtitle: 'Fields marked * are required.',
+          ),
+          _FormSection(
+            title: 'Business information',
+            children: [
+              _field(
+                controller: _nameCtrl,
+                label: 'Business / Company Name *',
+                icon: Icons.business_rounded,
+              ),
+              if (type == BusinessType.service)
+                Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 6,
                   children: [
-                    const SizedBox(height: 8),
-
-                    // ── INFO BANNER (neutral bento, primary-tint icon) ──
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        color:
-                            cs.surfaceContainerHighest.withValues(alpha: 0.3),
-                        border: Border.all(
-                            color: cs.outlineVariant.withValues(alpha: 0.2)),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(11),
-                            decoration: BoxDecoration(
-                              color: businessAccent(context).withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(13),
-                            ),
-                            child:
-                                Icon(_heroIcon, color: businessAccent(context), size: 24),
+                    const _FieldLabel('Service category *'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final (value, label) in _serviceTypes)
+                          ChoiceChip(
+                            label: Text(label),
+                            selected: _serviceType == value,
+                            onSelected: (_) =>
+                                setState(() => _serviceType = value),
                           ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Registering as a $_title',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Tell us about your organization so we can verify and list you.',
-                                  style: TextStyle(
-                                    color: cs.onSurfaceVariant,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
+                      ],
                     ),
-
-                    const SizedBox(height: 22),
-
-                    // ── GLASS SECTION: BUSINESS INFO ──
-                    _sectionLabel(context, 'BUSINESS INFO'),
-                    GxGlassCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildTextField(
-                            controller: _nameCtrl,
-                            label: 'Business / Company Name *',
-                            icon: Icons.business_rounded,
-                          ),
-                          if (widget.type == BusinessType.service) ...[
-                            const SizedBox(height: 14),
-                            Text(
-                              'SERVICE CATEGORY *',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1.1,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                for (final (value, label) in _serviceTypes)
-                                  ChoiceChip(
-                                    label: Text(label),
-                                    selected: _serviceType == value,
-                                    onSelected: (_) =>
-                                        setState(() => _serviceType = value),
-                                  ),
-                              ],
-                            ),
-                          ],
-                          const SizedBox(height: 14),
-                          _buildTextField(
-                            controller: _descCtrl,
-                            label: 'Brief Description',
-                            icon: Icons.info_outline,
-                            maxLines: 3,
-                          ),
-                          const SizedBox(height: 14),
-                          _buildTextField(
-                            controller: _specialtyCtrl,
-                            label: _specialtyLabel,
-                            icon: Icons.category_outlined,
-                          ),
-                        ],
+                  ],
+                ),
+              _field(
+                controller: _descCtrl,
+                label: 'Brief Description',
+                icon: Icons.info_outline,
+                maxLines: 3,
+              ),
+              if (!shop)
+                _field(
+                  controller: _specialtyCtrl,
+                  label: switch (type) {
+                    BusinessType.rental => 'Types of assets you rent out',
+                    BusinessType.hiring => 'Industries you hire for',
+                    _ => 'Specialties',
+                  },
+                  icon: Icons.category_outlined,
+                ),
+            ],
+          ),
+          _FormSection(
+            title: 'Contact',
+            children: [
+              _field(
+                controller: _phoneCtrl,
+                label: 'Business Phone Number *',
+                icon: Icons.phone_outlined,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9+\s\-()]')),
+                  LengthLimitingTextInputFormatter(18),
+                ],
+              ),
+              _field(
+                controller: _addressCtrl,
+                label: 'Headquarters / Main Address *',
+                icon: Icons.location_on_outlined,
+                maxLines: 4,
+              ),
+              AddressPlacePicker(
+                pin: _pin,
+                onChanged: (value) => setState(() => _place = value),
+                onPin: (pin) => setState(() {
+                  _pin = pin;
+                  _place = null;
+                  _addressCtrl.text = pin.address;
+                }),
+              ),
+              if (_place == null)
+                Text(
+                  '* Choose a town from the suggestions or confirm the map locality.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+            ],
+          ),
+          _FormSection(
+            title: 'Documents (optional)',
+            children: [
+              OutlinedButton(
+                onPressed:
+                    _uploadingDoc || _isSubmitting ? null : _pickDocument,
+                style:
+                    OutlinedButton.styleFrom(padding: const EdgeInsets.all(16)),
+                child: Column(
+                  spacing: 8,
+                  children: [
+                    if (_uploadingDoc)
+                      const SizedBox.square(
+                        dimension: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      )
+                    else
+                      Icon(
+                        _docUrl != null
+                            ? Icons.check_circle_rounded
+                            : Icons.upload_file_rounded,
+                        size: 28,
                       ),
+                    Text(
+                      _uploadingDoc
+                          ? 'Uploading…'
+                          : _docUrl != null
+                              ? 'Document uploaded — tap to replace'
+                              : 'Upload registration or tax ID',
+                      textAlign: TextAlign.center,
                     ),
-
-                    const SizedBox(height: 22),
-
-                    // ── GLASS SECTION: CONTACT ──
-                    _sectionLabel(context, 'CONTACT'),
-                    GxGlassCard(
-                      child: Column(
-                        children: [
-                          _buildTextField(
-                            controller: _phoneCtrl,
-                            label: 'Business Phone Number *',
-                            icon: Icons.phone_outlined,
-                            keyboardType: TextInputType.phone,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.allow(
-                                  RegExp(r'[0-9+\s\-()]')),
-                              LengthLimitingTextInputFormatter(18),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                          _buildTextField(
-                            controller: _addressCtrl,
-                            label: 'Headquarters / Main Address *',
-                            icon: Icons.location_on_outlined,
-                            maxLines: 2,
-                          ),
-                          const SizedBox(height: 14),
-                          AddressPlacePicker(
-                            pin: _pin,
-                            onChanged: (value) => setState(() => _place = value),
-                            onPin: (pin) => setState(() {
-                              _pin = pin;
-                              _place = null;
-                              _addressCtrl.text = pin.address;
-                            }),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 22),
-
-                    // ── GLASS SECTION: DOCUMENTS ──
-                    _sectionLabel(context, 'DOCUMENTS'),
-                    GxGlassCard(
-                      padding: EdgeInsets.zero,
-                      child: GxPressable(
-                        onTap: _uploadingDoc ? null : _pickDocument,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 22),
-                          child: Center(
-                            child: Column(
-                              children: [
-                                if (_uploadingDoc)
-                                  const SizedBox(
-                                    width: 30,
-                                    height: 30,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2.5,
-                                        valueColor: AlwaysStoppedAnimation(
-                                            businessActionGreen)),
-                                  )
-                                else
-                                  Icon(
-                                      _docUrl != null
-                                          ? Icons.check_circle_rounded
-                                          : Icons.upload_file_rounded,
-                                      size: 30,
-                                      color: _docUrl != null
-                                          ? GixbeeTheme.accentGreen
-                                          : businessActionGreen),
-                                const SizedBox(height: 8),
-                                Text(
-                                  _uploadingDoc
-                                      ? 'Uploading…'
-                                      : _docUrl != null
-                                          ? 'Document uploaded — tap to replace'
-                                          : 'Upload Registration or Tax ID (Optional)',
-                                  style: TextStyle(
-                                      color: _docUrl != null
-                                          ? GixbeeTheme.accentGreen
-                                          : businessActionGreen,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'JPG or PNG up to 5MB',
-                                  style: TextStyle(
-                                      color: cs.onSurfaceVariant,
-                                      fontSize: 12),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 32),
+                    Text('JPG or PNG up to 5 MB',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall),
                   ],
                 ),
               ),
-            ),
-          ],
-        ),
-      ),
-
-      // ── STICKY BOTTOM CTA (single gradient on this screen) ──
-      bottomNavigationBar: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Theme.of(context).scaffoldBackgroundColor,
-          border: Border(
-            top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.1)),
-          ),
-        ),
-        child: SafeArea(
-          child: GxButton(
-            label: 'Submit Application',
-            onTap: _isSubmitting ? null : _submit,
-            loading: _isSubmitting,
-            gradient: businessActionGradient,
-            accent: businessAccent(context),
-            height: 56,
-            radius: 16,
-            fontSize: 16,
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ── Neutral header (no gradient — surgical orange) ──────────────────────
-  Widget _header(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      child: Row(
-        children: [
-          GxPressable(
-            onTap: () => Navigator.pop(context),
-            child: Container(
-              padding: const EdgeInsets.all(9),
-              decoration: BoxDecoration(
-                color: context.gx.ink.withValues(alpha: 0.06),
-                shape: BoxShape.circle,
-                border:
-                    Border.all(color: context.gx.ink.withValues(alpha: 0.10)),
-              ),
-              child: Icon(Icons.arrow_back_rounded,
-                  color: context.gx.ink, size: 18),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Business Details',
-                    style: TextStyle(
-                        color: context.gx.ink,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w900)),
-                Text('Step 2 of 2 — almost there',
-                    style: TextStyle(
-                        color: cs.onSurfaceVariant, fontSize: 11)),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: businessAccent(context).withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: businessAccent(context).withValues(alpha: 0.3)),
-            ),
-            child: Text(_typePill,
-                style: TextStyle(
-                    color: businessAccent(context),
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.8)),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _sectionLabel(BuildContext context, String text) {
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 10),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 1.2,
-          color: cs.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTextField({
+  Widget _field({
     required TextEditingController controller,
     required String label,
     required IconData icon,
     int maxLines = 1,
     TextInputType keyboardType = TextInputType.text,
     List<TextInputFormatter>? inputFormatters,
-  }) {
-    return GxTextField(
-      controller: controller,
-      label: label,
-      prefixIcon: icon,
-      maxLines: maxLines,
-      keyboardType: keyboardType,
-      inputFormatters: inputFormatters,
-      accent: businessAccent(context),
-    );
-  }
+  }) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          ExcludeSemantics(child: _FieldLabel(label)),
+          Semantics(
+            label: label,
+            child: TextField(
+              controller: controller,
+              keyboardType:
+                  maxLines > 1 ? TextInputType.multiline : keyboardType,
+              inputFormatters: inputFormatters,
+              minLines: maxLines > 1 ? 2 : 1,
+              maxLines: maxLines,
+              decoration: InputDecoration(prefixIcon: Icon(icon)),
+            ),
+          ),
+        ],
+      );
+}
+
+class _FieldLabel extends StatelessWidget {
+  const _FieldLabel(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(label, style: Theme.of(context).textTheme.titleSmall);
+}
+
+class _FormSection extends StatelessWidget {
+  const _FormSection({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            spacing: 16,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(title,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          color: businessAccent(context),
+                          fontWeight: FontWeight.w800,
+                        )),
+              ),
+              ...children,
+            ],
+          ),
+        ),
+      );
 }

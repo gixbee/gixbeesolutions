@@ -16,8 +16,7 @@ class WorkerAvailabilityFab extends ConsumerWidget {
     final gx = context.gx;
     final isLive = ref.watch(workerLiveStateProvider);
     final busy = ref.watch(workerLiveToggleBusyProvider);
-    final online = GixbeeTheme.accentGreen;
-    final onlineDark = GixbeeTheme.accentGreenDark;
+    final online = GixbeeTheme.greenAction;
 
     return Semantics(
       button: true,
@@ -34,11 +33,11 @@ class WorkerAvailabilityFab extends ConsumerWidget {
             gradient: isLive
                 ? LinearGradient(
                     colors: [
-                      Theme.of(context).colorScheme.error,
-                      GixbeeTheme.brandRed,
+                      const Color(0xFFA61C32),
+                      const Color(0xFFB81F39),
                     ],
                   )
-                : LinearGradient(colors: [onlineDark, online]),
+                : const LinearGradient(colors: GixbeeTheme.greenActionGradient),
             boxShadow: [
               BoxShadow(
                 color: (isLive ? GixbeeTheme.brandRed : online)
@@ -71,30 +70,35 @@ class WorkerAvailabilityFab extends ConsumerWidget {
                         ),
                       ),
                     )
-                  : Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          isLive ? 'Online' : 'Offline',
-                          style: TextStyle(
-                            color: gx.onAccent,
-                            fontSize: 8,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.2,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          isLive ? 'Go Offline' : 'Go Online',
-                          style: TextStyle(
-                            color: gx.onAccent,
-                            fontSize: 7,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
+                  : Padding(
+                      padding: const EdgeInsets.all(5),
+                      child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                isLive ? 'Online' : 'Offline',
+                                style: TextStyle(
+                                  color: gx.onAccent,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.2,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                isLive ? 'Go Offline' : 'Go Online',
+                                style: TextStyle(
+                                  color: gx.onAccent,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ))),
             ),
           ),
         ),

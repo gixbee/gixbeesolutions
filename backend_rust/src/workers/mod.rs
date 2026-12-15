@@ -16,11 +16,39 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::{require_admin_page, AuthUser};
 use crate::state::AppState;
 
+mod strikes;
+
 const MAX_DISPATCH_RADIUS_KM: f64 = 50.0;
 const DEFAULT_SERVICE_RADIUS_KM: f64 = 10.0;
 const MAX_NEARBY_CANDIDATES: usize = 40;
 const MAX_BROADCAST_FANOUT: usize = 15;
 const SUSPENSION_STRIKE_THRESHOLD: i32 = 3;
+
+// Shared by the directory, candidate lookup and final instant offer acceptance.
+const ELIGIBLE_WORKER: &str = r#"w."isActive" AND w."verificationStatus" = 'VERIFIED'
+    AND w."strikeCount" < $1 AND u."approvalStatus" = 'APPROVED'"#;
+
+pub(crate) async fn require_instant_eligibility(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    uid: Uuid,
+) -> AppResult<()> {
+    // The booking transaction already holds the user row lock. Review
+    // decisions lock users and profiles in the same order.
+    let worker = sqlx::query(&format!(
+        r#"SELECT w.id FROM worker_profiles w JOIN users u ON u.id=w."userId"
+           WHERE {ELIGIBLE_WORKER} AND w."userId"=$2 FOR UPDATE OF w"#,
+    ))
+    .bind(SUSPENSION_STRIKE_THRESHOLD)
+    .bind(uid)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if worker.is_none() {
+        return Err(AppError::Forbidden(
+            "You must be approved and online to accept this job.".into(),
+        ));
+    }
+    Ok(())
+}
 pub const REBROADCAST_RADIUS_STRETCH: f64 = 1.3;
 
 pub struct DispatchWorker {
@@ -44,8 +72,16 @@ pub fn routes() -> Router<AppState> {
         .route("/me/service-radius", patch(set_service_radius))
         .route("/me/active-skills", patch(set_active_skills))
         .route("/me/pay-period-fee", post(pay_period_fee))
-        .route("/me/strikes", get(get_my_strikes))
-        .route("/me/strikes/{strike_id}/appeal", post(appeal_strike))
+        .route("/me/strikes", get(strikes::get_my_strikes))
+        .route(
+            "/me/strikes/{strike_id}/appeal",
+            post(strikes::appeal_strike),
+        )
+        .route("/admin/strikes", get(strikes::list_strikes))
+        .route(
+            "/admin/strikes/{strike_id}/resolve",
+            patch(strikes::resolve_strike),
+        )
         .route("/admin/verification-queue", get(verification_queue))
         .route("/admin/{user_id}/verification", patch(set_verification))
         .route("/{id}/packages", get(get_packages))
@@ -90,7 +126,9 @@ fn profile_can_go_online(profile: &sqlx::postgres::PgRow, credits: i32) -> bool 
     if !profile_is_registered_pro(profile) {
         return false;
     }
-    if profile.get::<String, _>("verificationStatus") != "VERIFIED" {
+    if profile.get::<String, _>("verificationStatus") != "VERIFIED"
+        || !profile.get::<bool, _>("accountApproved")
+    {
         return false;
     }
     let languages = parse_skills(
@@ -124,7 +162,10 @@ fn ist_today() -> String {
 
 async fn load_profile(state: &AppState, user_id: Uuid) -> AppResult<Option<sqlx::postgres::PgRow>> {
     sqlx::query(&format!(
-        r#"SELECT {WORKER_PROFILE_COLS} FROM worker_profiles WHERE "userId" = $1"#
+        r#"SELECT {WORKER_PROFILE_COLS},
+                  EXISTS (SELECT 1 FROM users WHERE id=$1 AND "approvalStatus"='APPROVED')
+                    AS "accountApproved"
+           FROM worker_profiles WHERE "userId" = $1"#
     ))
     .bind(user_id)
     .fetch_optional(&state.db)
@@ -187,26 +228,18 @@ async fn job_credits(state: &AppState, user_id: Uuid) -> AppResult<i32> {
 
 async fn get_all(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         r#"SELECT w.id, w."userId", w.skills, w."hourlyRate", w."isActive", w.rating, w."completedJobs",
                   w."reviewCount", w.bio, w.title, u.name, u."profileImageUrl"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
-           WHERE w."isActive" = true AND u."approvalStatus"::text = 'APPROVED'"#,
-    )
+           WHERE {ELIGIBLE_WORKER} AND w."userId" <> $2"#,
+    ))
+    .bind(SUSPENSION_STRIKE_THRESHOLD)
+    .bind(uid)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(
-        rows.iter()
-            .filter_map(|r| {
-                let worker_uid = r.try_get::<Uuid, _>("userId").ok();
-                if worker_uid == Some(uid) {
-                    return None;
-                }
-                Some(worker_list_json(r))
-            })
-            .collect(),
-    ))
+    Ok(Json(rows.iter().map(worker_list_json).collect()))
 }
 
 #[derive(Deserialize)]
@@ -256,122 +289,107 @@ fn dispatchable_skills(all_skills: &[String], active_skills: &[String]) -> Vec<S
     }
 }
 
-fn skill_matches(profile_skills: &[String], skill: &str) -> bool {
-    let needle = skill.to_lowercase();
-    profile_skills
-        .iter()
-        .any(|s| s.to_lowercase().contains(&needle) || needle.contains(&s.to_lowercase()))
+struct LiveWorker {
+    candidate: DispatchWorker,
+    skills: Vec<String>,
 }
 
-async fn skill_worker_ids_from_db(state: &AppState, skill: &str) -> AppResult<Vec<String>> {
-    let rows = sqlx::query(
-        r#"SELECT w."userId", w.skills, w."activeSkills"
-           FROM worker_profiles w
-           JOIN users u ON u.id = w."userId"
-           WHERE w."isActive" = true
-             AND u."approvalStatus"::text = 'APPROVED'"#,
+// Ask for local IDs first. An empty radius on a healthy index is final.
+// For a missing GEO index only, use an indexed bounding box and still
+// require a fresh Redis heartbeat and exact distance below.
+async fn nearby_ids(state: &AppState, lat: f64, lng: f64) -> AppResult<Vec<Uuid>> {
+    if let Some(ids) = state
+        .redis
+        .search_nearby_worker_ids(lat, lng, MAX_DISPATCH_RADIUS_KM)
+        .await?
+    {
+        return Ok(ids
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect());
+    }
+    let lat_span = MAX_DISPATCH_RADIUS_KM / 110.0;
+    let edge_lat = (lat.abs() + lat_span).min(90.0);
+    let lng_span = (lat_span / edge_lat.to_radians().cos()).min(180.0);
+    let rows = sqlx::query_scalar(
+        r#"SELECT "userId" FROM worker_profiles WHERE "isActive"
+           AND "lastLat" BETWEEN $1::float8::numeric AND $2::float8::numeric
+           AND ("lastLng" BETWEEN $3::float8::numeric AND $4::float8::numeric
+                OR "lastLng" <= $4::float8::numeric - 360
+                OR "lastLng" >= $3::float8::numeric + 360)"#,
     )
+    .bind(lat - lat_span)
+    .bind(lat + lat_span)
+    .bind(lng - lng_span)
+    .bind(lng + lng_span)
     .fetch_all(&state.db)
     .await?;
-    Ok(rows
-        .iter()
-        .filter_map(|r| {
-            let all = parse_skills(r.try_get::<Option<String>, _>("skills").ok().flatten());
-            let active = parse_skills(
-                r.try_get::<Option<String>, _>("activeSkills")
-                    .ok()
-                    .flatten(),
-            );
-            let dispatch = dispatchable_skills(&all, &active);
-            if dispatch.iter().any(|s| s.eq_ignore_ascii_case(skill)) || skill_matches(&all, skill)
-            {
-                r.try_get::<Uuid, _>("userId").ok().map(|u| u.to_string())
-            } else {
-                None
-            }
-        })
-        .collect())
+    Ok(rows)
 }
 
-async fn load_nearby_for_dispatch(
+async fn live_workers(
     state: &AppState,
-    requester_id: &str,
-    skill: &str,
     lat: f64,
     lng: f64,
     radius_stretch: f64,
-) -> AppResult<Vec<DispatchWorker>> {
-    let skill = skill.trim();
-    if skill.is_empty() {
-        return Ok(vec![]);
-    }
-
-    let mut skill_ids = state.redis.get_worker_ids_by_skill(skill).await?;
-    if skill_ids.is_empty() {
-        skill_ids = skill_worker_ids_from_db(state, skill).await?;
-    }
-    if skill_ids.is_empty() {
-        return Ok(vec![]);
-    }
-
-    let rejected: HashSet<String> = state
-        .redis
-        .get_rejected_workers_for_job(requester_id, skill)
-        .await?
-        .into_iter()
-        .collect();
-
-    let nearby_ids = state
-        .redis
-        .search_nearby_worker_ids(lat, lng, MAX_DISPATCH_RADIUS_KM)
-        .await?;
-    if let Some(ids) = nearby_ids {
-        if !ids.is_empty() {
-            let near_set: HashSet<String> = ids.into_iter().collect();
-            let narrowed = skill_ids
-                .iter()
-                .filter(|id| near_set.contains(*id))
-                .cloned()
-                .collect::<Vec<_>>();
-            if !narrowed.is_empty() {
-                skill_ids = narrowed;
-            }
-        }
-    }
-
-    skill_ids.retain(|id| id != requester_id && !rejected.contains(id));
-    if skill_ids.is_empty() {
-        return Ok(vec![]);
-    }
-
-    let uuids: Vec<Uuid> = skill_ids
-        .iter()
-        .filter_map(|id| Uuid::parse_str(id).ok())
-        .collect();
+    request: Option<(&str, &str)>,
+) -> AppResult<Vec<LiveWorker>> {
+    let mut uuids = nearby_ids(state, lat, lng).await?;
     if uuids.is_empty() {
         return Ok(vec![]);
     }
 
-    let rows = sqlx::query(
+    if let Some((requester_id, skill)) = request {
+        let rejected: HashSet<String> = state
+            .redis
+            .get_rejected_workers_for_job(requester_id, skill)
+            .await?
+            .into_iter()
+            .collect();
+        uuids.retain(|id| {
+            let id = id.to_string();
+            id != requester_id && !rejected.contains(&id)
+        });
+        if uuids.is_empty() {
+            return Ok(vec![]);
+        }
+    }
+
+    let rows = sqlx::query(&format!(
         r#"SELECT w."userId", w.skills, w."activeSkills", w.languages, w.rating,
                   w."serviceRadiusKm"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
-           WHERE w."userId" = ANY($1)
-             AND w."isActive" = true
-             AND w."verificationStatus"::text = 'VERIFIED'
-             AND u."approvalStatus"::text = 'APPROVED'"#,
-    )
+           WHERE {ELIGIBLE_WORKER} AND w."userId" = ANY($2)"#,
+    ))
+    .bind(SUSPENSION_STRIKE_THRESHOLD)
     .bind(&uuids)
     .fetch_all(&state.db)
     .await?;
+    // Both clients select the same trade labels. Re-read active skills here
+    // so stale or missing skill indexes cannot offer disabled services.
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter_map(|row| {
+            let all = parse_skills(row.get("skills"));
+            let active = parse_skills(row.get("activeSkills"));
+            let skills = dispatchable_skills(&all, &active);
+            if request
+                .is_some_and(|(_, skill)| !skills.iter().any(|s| s.eq_ignore_ascii_case(skill)))
+            {
+                return None;
+            }
+            Some((row, skills))
+        })
+        .collect();
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
 
     // Bound Redis fan-out: one MGET for status + one MGET for locations.
     const REDIS_BATCH: usize = 64;
-    let worker_ids: Vec<String> = rows
-        .iter()
-        .map(|r| r.get::<Uuid, _>("userId").to_string())
-        .collect();
+    let matched_ids: Vec<Uuid> = rows.iter().map(|(r, _)| r.get("userId")).collect();
+    let worker_ids: Vec<String> = matched_ids.iter().map(Uuid::to_string).collect();
     let mut status_by_id = std::collections::HashMap::new();
     let mut location_by_id = std::collections::HashMap::new();
     for chunk in worker_ids.chunks(REDIS_BATCH) {
@@ -380,11 +398,11 @@ async fn load_nearby_for_dispatch(
         let locs = state.redis.mget_worker_locations(chunk).await?;
         location_by_id.extend(locs);
     }
-    let busy_db = busy_operator_ids(state, &uuids).await?;
+    let busy_db = busy_operator_ids(state, &matched_ids).await?;
 
     let stretch = radius_stretch.max(1.0);
     let mut in_radius = Vec::new();
-    for row in &rows {
+    for (row, skills) in rows {
         let worker_uuid = row.get::<Uuid, _>("userId");
         let worker_id = worker_uuid.to_string();
         if busy_db.contains(&worker_uuid) {
@@ -416,21 +434,37 @@ async fn load_nearby_for_dispatch(
             .map(decimal_f64)
             .unwrap_or(0.0);
         let languages = parse_skills(row.try_get::<Option<String>, _>("languages").ok().flatten());
-        in_radius.push(DispatchWorker {
-            id: worker_id,
-            distance_km: (distance * 10.0).round() / 10.0,
-            rating,
-            languages,
+        in_radius.push(LiveWorker {
+            skills,
+            candidate: DispatchWorker {
+                id: worker_id,
+                distance_km: (distance * 10.0).round() / 10.0,
+                rating,
+                languages,
+            },
         });
     }
+    Ok(in_radius)
+}
 
-    in_radius.sort_by(|a, b| {
-        a.distance_km
-            .partial_cmp(&b.distance_km)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    in_radius.truncate(MAX_NEARBY_CANDIDATES);
-
+async fn load_nearby_for_dispatch(
+    state: &AppState,
+    requester_id: &str,
+    skill: &str,
+    lat: f64,
+    lng: f64,
+    radius_stretch: f64,
+) -> AppResult<Vec<DispatchWorker>> {
+    let skill = skill.trim();
+    if skill.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut in_radius: Vec<_> =
+        live_workers(state, lat, lng, radius_stretch, Some((requester_id, skill)))
+            .await?
+            .into_iter()
+            .map(|w| w.candidate)
+            .collect();
     in_radius.sort_by(|a, b| {
         let dist = a
             .distance_km
@@ -444,6 +478,7 @@ async fn load_nearby_for_dispatch(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
+    in_radius.truncate(MAX_NEARBY_CANDIDATES);
     Ok(in_radius)
 }
 
@@ -550,13 +585,14 @@ async fn get_nearby(
         .iter()
         .filter_map(|w| Uuid::parse_str(&w.id).ok())
         .collect();
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         r#"SELECT w."userId", w.skills, w."hourlyRate", w."isActive", w.rating, w."completedJobs",
                   w."reviewCount", w.bio, w.title, u.name, u."profileImageUrl"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
-           WHERE w."userId" = ANY($1)"#,
-    )
+           WHERE {ELIGIBLE_WORKER} AND w."userId" = ANY($2)"#,
+    ))
+    .bind(SUSPENSION_STRIKE_THRESHOLD)
     .bind(&ids)
     .fetch_all(&state.db)
     .await?;
@@ -575,11 +611,13 @@ async fn get_nearby(
     for row in &rows {
         let worker_id = row.get::<Uuid, _>("userId").to_string();
         let distance = distance_by_id.get(&worker_id).copied().unwrap_or(0.0);
-        let status = status_by_id
-            .get(&worker_id)
-            .cloned()
-            .unwrap_or_else(|| "available".into());
-        result.push(worker_nearby_json(row, distance, &status));
+        let Some(status) = status_by_id.get(&worker_id) else {
+            continue;
+        };
+        if status != "available" {
+            continue;
+        }
+        result.push(worker_nearby_json(row, distance, status));
     }
 
     result.sort_by(|a, b| {
@@ -607,7 +645,7 @@ async fn get_nearby_counts(
     Query(q): Query<CountsQuery>,
 ) -> AppResult<Json<Value>> {
     let (lat, lng) = parse_coords(&q.lat, &q.lng)?;
-    let cache_key = format!("nearby:counts:{:.2}:{:.2}", lat, lng);
+    let cache_key = format!("nearby:counts:v2:{:.2}:{:.2}", lat, lng);
     if let Some(cached) = state.redis.get(&cache_key).await? {
         if let Ok(v) = serde_json::from_str::<Value>(&cached) {
             return Ok(Json(v));
@@ -631,24 +669,21 @@ async fn get_nearby_counts(
         return Ok(Json(json!({})));
     }
 
-    let nearby_ids = state
-        .redis
-        .search_nearby_worker_ids(lat, lng, MAX_DISPATCH_RADIUS_KM)
-        .await?;
-    let near_set = nearby_ids.map(|ids| ids.into_iter().collect::<HashSet<_>>());
-
+    let mut by_skill = std::collections::HashMap::new();
+    for worker in live_workers(&state, lat, lng, 1.0, None).await? {
+        for skill in worker
+            .skills
+            .iter()
+            .map(|s| s.to_lowercase())
+            .collect::<HashSet<_>>()
+        {
+            *by_skill.entry(skill).or_insert(0usize) += 1;
+        }
+    }
     let mut counts = serde_json::Map::new();
-    for label in &labels {
-        let ids = state
-            .redis
-            .get_worker_ids_by_skill(label)
-            .await
-            .unwrap_or_default();
-        let count = match &near_set {
-            None => ids.len(),
-            Some(set) => ids.iter().filter(|id| set.contains(*id)).count(),
-        };
-        counts.insert(label.clone(), json!(count));
+    for label in labels {
+        let count = by_skill.get(&label.to_lowercase()).copied().unwrap_or(0);
+        counts.insert(label, json!(count));
     }
 
     let payload = Value::Object(counts);
@@ -739,6 +774,7 @@ async fn get_my_dashboard(State(state): State<AppState>, user: AuthUser) -> AppR
         "skills": skills,
         "activeSkills": active_skills,
         "isActive": is_active,
+        "accountApproved": profile.get::<bool, _>("accountApproved"),
         "verificationStatus": verification,
         "rating": rating,
         "serviceRadiusKm": service_radius,
@@ -888,6 +924,11 @@ async fn live_toggle(
                     "Your profile is not verified yet. Please complete the verification process to go live.".into(),
                 ));
             }
+            if !profile.get::<bool, _>("accountApproved") {
+                return Err(AppError::Forbidden(
+                    "Your account needs approval before going live. Please contact support.".into(),
+                ));
+            }
             let languages = parse_skills(
                 profile
                     .try_get::<Option<String>, _>("languages")
@@ -935,14 +976,19 @@ async fn live_toggle(
         count += 1;
     }
 
-    sqlx::query(
+    // A rejection or a third strike can arrive while the client is
+    // going online. Recheck at the write, not just on the earlier read.
+    let changed = sqlx::query(
         r#"UPDATE worker_profiles
            SET "isActive" = $1,
                "lastLat" = COALESCE($2, "lastLat"),
                "lastLng" = COALESCE($3, "lastLng"),
                "goLiveToggleDate" = $4::date,
                "goLiveToggleCountToday" = $5
-           WHERE "userId" = $6"#,
+           WHERE "userId" = $6 AND (NOT $1 OR (
+               "verificationStatus"='VERIFIED' AND "strikeCount" < $7
+               AND EXISTS (SELECT 1 FROM users WHERE id=$6 AND "approvalStatus"='APPROVED')
+           ))"#,
     )
     .bind(target)
     .bind(body.lat)
@@ -950,8 +996,14 @@ async fn live_toggle(
     .bind(&today)
     .bind(count)
     .bind(uid)
+    .bind(SUSPENSION_STRIKE_THRESHOLD)
     .execute(&state.db)
     .await?;
+    if changed.rows_affected() == 0 {
+        return Err(AppError::Conflict(
+            "Your worker status has changed. Refresh before going online.".into(),
+        ));
+    }
 
     let all_skills = parse_skills(
         profile
@@ -1091,33 +1143,6 @@ async fn pay_period_fee(State(_state): State<AppState>, _user: AuthUser) -> AppR
     ))
 }
 
-async fn get_my_strikes(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
-    let uid = Uuid::parse_str(&user.user_id)?;
-    let count = sqlx::query_scalar::<_, i32>(
-        r#"SELECT COUNT(*)::int FROM worker_strikes WHERE "userId" = $1"#,
-    )
-    .bind(uid)
-    .fetch_one(&state.db)
-    .await?;
-    Ok(Json(
-        json!({ "strikeCount": count, "suspended": false, "threshold": 3, "strikes": [] }),
-    ))
-}
-
-#[derive(Deserialize)]
-struct AppealBody {
-    message: String,
-}
-
-async fn appeal_strike(
-    State(_state): State<AppState>,
-    _user: AuthUser,
-    Path(_strike_id): Path<String>,
-    Json(_body): Json<AppealBody>,
-) -> AppResult<Json<Value>> {
-    Ok(Json(json!({ "message": "Appeal submitted" })))
-}
-
 async fn get_packages(
     State(_state): State<AppState>,
     Path(_id): Path<String>,
@@ -1212,27 +1237,36 @@ async fn set_verification(
             "status must be VERIFIED or REJECTED".into(),
         ));
     }
-    let updated = sqlx::query(
-        r#"UPDATE worker_profiles SET "verificationStatus" = $1::worker_profiles_verificationstatus_enum, "updatedAt" = NOW()
-           WHERE "userId" = $2"#,
+    let approved = status == "VERIFIED";
+    let mut tx = state.db.begin().await?;
+    // Lock user before profile, matching the accept transaction.
+    sqlx::query(
+        r#"UPDATE users SET "isVerified" = $1, "hasWorkerProfile" = true,
+              "approvalStatus" = (CASE WHEN $1 THEN 'APPROVED' ELSE 'REJECTED' END)::users_approvalstatus_enum,
+              "updatedAt" = NOW() WHERE id = $2"#,
+    )
+    .bind(approved)
+    .bind(uid)
+    .execute(&mut *tx)
+    .await?;
+    let row = sqlx::query(
+        r#"UPDATE worker_profiles SET "verificationStatus" = $1::text::worker_profiles_verificationstatus_enum,
+             "isActive" = "isActive" AND $3 AND "verificationStatus"='VERIFIED' AND "strikeCount" < $4,
+             "updatedAt" = NOW()
+           WHERE "userId" = $2 RETURNING skills, "isActive""#,
     )
     .bind(&status)
     .bind(uid)
-    .execute(&state.db)
+    .bind(approved)
+    .bind(SUSPENSION_STRIKE_THRESHOLD)
+    .fetch_optional(&mut *tx)
     .await?
-    .rows_affected();
-    if updated == 0 {
-        return Err(AppError::NotFound("Worker profile not found".into()));
-    }
-    if status == "VERIFIED" {
-        sqlx::query(
-            r#"UPDATE users SET "isVerified" = true, "hasWorkerProfile" = true,
-                   "approvalStatus" = 'APPROVED'::users_approvalstatus_enum, "updatedAt" = NOW()
-               WHERE id = $1"#,
-        )
-        .bind(uid)
-        .execute(&state.db)
-        .await?;
+    .ok_or_else(|| AppError::NotFound("Worker profile not found".into()))?;
+    tx.commit().await?;
+    if !row.get::<bool, _>("isActive") {
+        clear_presence(&state, uid, row.get("skills")).await;
+    } else {
+        refresh_worker_snapshot(&state, &user_id).await?;
     }
     Ok(Json(json!({
         "userId": uid.to_string(),
@@ -1250,13 +1284,24 @@ async fn get_by_id(
         r#"SELECT {cols}, u.name, u."profileImageUrl"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
-           WHERE w."userId" = $1"#
+           WHERE w."userId" = $1 AND w."verificationStatus" = 'VERIFIED'
+             AND w."strikeCount" < $2 AND u."approvalStatus" = 'APPROVED'"#
     ))
     .bind(uid)
+    .bind(SUSPENSION_STRIKE_THRESHOLD)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Worker not found".into()))?;
-    Ok(Json(worker_json(&row)))
+    // Preserve the original public detail keys alongside the directory
+    // model used by saved profiles. Private review data stays admin-only.
+    let mut details = worker_list_json(&row);
+    details["userId"] = json!(uid);
+    details["verificationStatus"] = json!("VERIFIED");
+    details["isActive"] = json!(row.get::<bool, _>("isActive"));
+    details["languages"] = json!(parse_skills(row.get("languages")));
+    details["hourlyRate"] = details["hourly_rate"].clone();
+    details["photoUrl"] = details["image_url"].clone();
+    Ok(Json(details))
 }
 
 fn my_profile_json(row: &sqlx::postgres::PgRow) -> Value {
@@ -1316,7 +1361,7 @@ fn worker_list_json(row: &sqlx::postgres::PgRow) -> Value {
         "name": row.try_get::<Option<String>, _>("name").ok().flatten().unwrap_or_default(),
         "title": row.try_get::<Option<String>, _>("title").ok().flatten().unwrap_or_default(),
         "bio": row.try_get::<Option<String>, _>("bio").ok().flatten().unwrap_or_default(),
-        "image_url": row.try_get::<Option<String>, _>("profileImageUrl").ok().flatten().unwrap_or_else(|| "https://i.pravatar.cc/150".into()),
+        "image_url": row.try_get::<Option<String>, _>("profileImageUrl").ok().flatten().unwrap_or_default(),
         "rating": rating,
         "completed_jobs": row.try_get::<i32, _>("completedJobs").ok().unwrap_or(0),
         "review_count": row.try_get::<i32, _>("reviewCount").ok().unwrap_or(0),
@@ -1341,34 +1386,32 @@ fn worker_nearby_json(row: &sqlx::postgres::PgRow, distance_km: f64, status: &st
     dto
 }
 
+pub(crate) async fn clear_presence(state: &AppState, uid: Uuid, skills: Option<String>) {
+    if !matches!(
+        tokio::time::timeout(
+            crate::redis::OPTIONAL_REDIS_TIMEOUT,
+            state
+                .redis
+                .clear_worker_live_state(&uid.to_string(), &parse_skills(skills)),
+        )
+        .await,
+        Ok(Ok(()))
+    ) {
+        tracing::warn!(%uid, "Worker is offline but live presence cleanup failed");
+    }
+}
+
 pub async fn force_offline(state: &AppState, user_id: &str) -> AppResult<()> {
     let uid = Uuid::parse_str(user_id)?;
-    let profile = load_profile(state, uid).await?;
-    if profile.is_none() {
-        return Ok(());
-    }
-    let profile = profile.unwrap();
-    if !profile.get::<bool, _>("isActive") {
-        return Ok(());
-    }
-
-    let all_skills = parse_skills(
-        profile
-            .try_get::<Option<String>, _>("skills")
-            .ok()
-            .flatten(),
-    );
-
-    sqlx::query(r#"UPDATE worker_profiles SET "isActive" = false WHERE "userId" = $1"#)
-        .bind(uid)
-        .execute(&state.db)
-        .await?;
-
-    let _ = tokio::time::timeout(
-        crate::redis::OPTIONAL_REDIS_TIMEOUT,
-        state.redis.clear_worker_live_state(user_id, &all_skills),
+    let row = sqlx::query(
+        r#"UPDATE worker_profiles SET "isActive" = false WHERE "userId" = $1 RETURNING skills"#,
     )
-    .await;
+    .bind(uid)
+    .fetch_optional(&state.db)
+    .await?;
+    if let Some(row) = row {
+        clear_presence(state, uid, row.get("skills")).await;
+    }
     Ok(())
 }
 
@@ -1378,13 +1421,14 @@ pub async fn sync_worker_availability(state: &AppState, user_id: &str) {
     };
     let update = async {
         let token = state.redis.begin_worker_status_update(user_id).await?;
-        let status: Option<String> = sqlx::query_scalar(
-            r#"SELECT CASE WHEN NOT w."isActive" THEN 'offline'
-                       WHEN EXISTS (SELECT 1 FROM bookings WHERE "operatorId"=$1
+        let status: Option<String> = sqlx::query_scalar(&format!(
+            r#"SELECT CASE WHEN NOT ({ELIGIBLE_WORKER}) THEN 'offline'
+                       WHEN EXISTS (SELECT 1 FROM bookings WHERE "operatorId"=$2
                            AND status IN ('ACCEPTED','ARRIVED','ACTIVE')) THEN 'busy'
                        ELSE 'available' END
-               FROM worker_profiles w WHERE w."userId"=$1"#,
-        )
+               FROM worker_profiles w JOIN users u ON u.id=w."userId" WHERE w."userId"=$2"#
+        ))
+        .bind(SUSPENSION_STRIKE_THRESHOLD)
         .bind(uid)
         .fetch_optional(&state.db)
         .await?;
@@ -1489,7 +1533,7 @@ pub async fn record_strike(
 
     sqlx::query(
         r#"INSERT INTO worker_strikes (id, "workerUserId", "bookingId", type, reason, status)
-           VALUES ($1, $2, $3, $4::worker_strikes_type_enum, $5, 'ACTIVE')"#,
+           VALUES ($1, $2, $3, $4::text::worker_strikes_type_enum, $5, 'ACTIVE')"#,
     )
     .bind(Uuid::new_v4())
     .bind(user_id)
@@ -1499,21 +1543,9 @@ pub async fn record_strike(
     .execute(&mut *tx)
     .await?;
 
-    let strike_count: i32 = sqlx::query_scalar(
-        r#"UPDATE worker_profiles SET "strikeCount" = COALESCE("strikeCount", 0) + 1
-           WHERE "userId" = $1 RETURNING "strikeCount""#,
-    )
-    .bind(uid)
-    .fetch_one(&mut *tx)
-    .await?;
+    let strike_count = strikes::recount(&mut tx, uid).await?;
 
     let suspended = strike_count >= SUSPENSION_STRIKE_THRESHOLD;
-    if suspended {
-        sqlx::query(r#"UPDATE worker_profiles SET "isActive" = false WHERE "userId" = $1"#)
-            .bind(uid)
-            .execute(&mut *tx)
-            .await?;
-    }
 
     let (title, body) = if suspended {
         (

@@ -70,16 +70,6 @@ pub(super) struct Specification {
 pub const DEFAULT_RENTAL_RADIUS_KM: f64 = 25.0;
 pub const MAX_RENTAL_RADIUS_KM: f64 = 50.0;
 
-pub fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
-    let r = 6371.0;
-    let d_lat = (lat2 - lat1).to_radians();
-    let d_lng = (lng2 - lng1).to_radians();
-    let a = (d_lat / 2.0).sin().powi(2)
-        + lat1.to_radians().cos() * lat2.to_radians().cos() * (d_lng / 2.0).sin().powi(2);
-    let c = 2.0 * a.sqrt().atan2((1.0 - a).sqrt());
-    r * c
-}
-
 pub fn parse_pin(
     lat: Option<f64>,
     lng: Option<f64>,
@@ -98,37 +88,6 @@ pub fn parse_pin(
             "Pickup location is invalid".into(),
         )),
     }
-}
-
-/// Visible when the listing is in the customer's city, or the pickup pin is
-/// within [radius_km] of their GPS (cross-city spillover).
-pub fn is_nearby(
-    user_lat: f64,
-    user_lng: f64,
-    user_city: Option<uuid::Uuid>,
-    pin: Option<(f64, f64)>,
-    item_city: Option<uuid::Uuid>,
-    radius_km: f64,
-) -> bool {
-    if user_city.is_some() && user_city == item_city {
-        return true;
-    }
-    match pin {
-        Some((plat, plng)) => haversine_km(user_lat, user_lng, plat, plng) <= radius_km,
-        None => false,
-    }
-}
-
-pub fn catalog_bbox(lat: f64, lng: f64, radius_km: f64) -> (f64, f64, f64, f64) {
-    let lat_delta = radius_km / 111.0;
-    let cos_lat = lat.to_radians().cos().abs().max(0.01);
-    let lng_delta = radius_km / (111.0 * cos_lat);
-    (
-        (lat - lat_delta).clamp(-90.0, 90.0),
-        (lat + lat_delta).clamp(-90.0, 90.0),
-        (lng - lng_delta).clamp(-180.0, 180.0),
-        (lng + lng_delta).clamp(-180.0, 180.0),
-    )
 }
 
 pub fn parse_radius_km(raw: Option<&str>) -> f64 {
@@ -448,59 +407,6 @@ mod tests {
         let listing = Listing::parse(&body).unwrap();
         assert_eq!(listing.advance_amount, 150.5);
         assert_eq!(listing.advance().to_string(), "150.50");
-    }
-
-    #[test]
-    fn same_city_is_nearby_even_when_the_pin_is_far() {
-        let city = uuid::Uuid::nil();
-        assert!(super::is_nearby(
-            17.4,
-            78.5,
-            Some(city),
-            Some((18.5, 79.5)),
-            Some(city),
-            25.0
-        ));
-    }
-
-    #[test]
-    fn other_city_counts_when_the_pin_is_within_radius() {
-        let user_city = uuid::Uuid::nil();
-        let other = uuid::Uuid::from_u128(1);
-        // ~11 km north of 17.4, 78.5
-        assert!(super::is_nearby(
-            17.4,
-            78.5,
-            Some(user_city),
-            Some((17.5, 78.5)),
-            Some(other),
-            25.0
-        ));
-        assert!(!super::is_nearby(
-            17.4,
-            78.5,
-            Some(user_city),
-            Some((18.1, 78.5)),
-            Some(other),
-            25.0
-        ));
-    }
-
-    #[test]
-    fn listings_without_city_or_pin_stay_hidden() {
-        assert!(!super::is_nearby(17.4, 78.5, None, None, None, 25.0));
-    }
-
-    #[test]
-    fn pickup_pin_finds_a_store_that_has_no_city() {
-        assert!(super::is_nearby(
-            8.576,
-            76.926,
-            None,
-            Some((8.577, 76.926)),
-            None,
-            25.0
-        ));
     }
 
     #[test]

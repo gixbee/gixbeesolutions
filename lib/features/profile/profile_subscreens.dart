@@ -8,6 +8,7 @@ import '../../repositories/booking_repository.dart';
 import '../../repositories/worker_repository.dart';
 import '../../repositories/favourites_repository.dart';
 import '../../shared/models/worker.dart';
+import '../../shared/widgets/gx_profile_avatar.dart';
 import '../../theme.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../services/notification_service.dart';
@@ -707,16 +708,10 @@ class _SavedWorkerCard extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  image: DecorationImage(
-                    image: NetworkImage(worker.imageUrl),
-                    fit: BoxFit.cover,
-                  ),
-                ),
+              GxProfileAvatar(
+                imageUrl: worker.imageUrl,
+                name: worker.name,
+                size: 52,
               ),
               SizedBox(width: 12),
               Expanded(
@@ -1187,9 +1182,9 @@ class HelpFaqScreen extends StatelessWidget {
           'until you cover your pro\'s travel.'
     ),
     (
-      'Is my data safe?',
-      'Yes. Pro identity is verified with Aadhaar OTP (eKYC). Gixbee does not '
-          'store your full Aadhaar number — only a verification status.'
+      'How are professionals reviewed?',
+      'Gixbee reviews professional profiles and submitted documents '
+          'before a pro can go live.'
     ),
   ];
 

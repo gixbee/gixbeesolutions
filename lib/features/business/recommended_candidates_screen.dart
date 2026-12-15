@@ -8,7 +8,15 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../jobs/match_explanation.dart';
 import '../messages/chat_thread_screen.dart';
-import 'hiring_location_pay.dart' show workScheduleLabels;
+import 'hiring_location_pay.dart'
+    show hiringSalaryUnitLabel, workScheduleLabels;
+
+// Keep candidates and their invite target tied to the same job, even if a
+// different selection fails or a previous lookup finishes late.
+final _recommendations = FutureProvider.autoDispose
+    .family<List<CandidateMatch>, String>((ref, jobId) {
+  return ref.watch(hiringRepositoryProvider).recommendedCandidates(jobId);
+});
 
 class RecommendedCandidatesScreen extends ConsumerStatefulWidget {
   final String? businessId;
@@ -23,7 +31,6 @@ class _RecommendedCandidatesScreenState
     extends ConsumerState<RecommendedCandidatesScreen> {
   List<JobPost> _jobs = [];
   String? _jobId;
-  List<CandidateMatch> _people = [];
   bool _loading = true;
 
   @override
@@ -43,7 +50,6 @@ class _RecommendedCandidatesScreenState
         _jobId = _jobs.isEmpty ? null : _jobs.first.id;
         _loading = false;
       });
-      if (_jobId != null) await _loadPeople(_jobId!);
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -51,29 +57,21 @@ class _RecommendedCandidatesScreenState
     }
   }
 
-  Future<void> _loadPeople(String jobId) async {
-    setState(() => _loading = true);
-    try {
-      final people =
-          await ref.read(hiringRepositoryProvider).recommendedCandidates(jobId);
-      if (!mounted) return;
-      setState(() {
-        _people = people;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      showGxSnack(context, 'Could not load candidates: $e',
-          type: GxSnackType.error);
-    }
+  @override
+  Widget build(BuildContext context) {
+    final jobId = _jobId;
+    final candidates =
+        jobId == null ? null : ref.watch(_recommendations(jobId));
+    return BusinessWorkspace(
+      builder: (context) => _buildWorkspace(context, jobId, candidates),
+    );
   }
 
-  @override
-  Widget build(BuildContext context) =>
-      BusinessWorkspace(builder: _buildWorkspace);
-
-  Widget _buildWorkspace(BuildContext context) {
+  Widget _buildWorkspace(
+    BuildContext context,
+    String? jobId,
+    AsyncValue<List<CandidateMatch>>? candidates,
+  ) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       backgroundColor: cs.surface,
@@ -88,7 +86,7 @@ class _RecommendedCandidatesScreenState
                 else
                   DropdownButton<String>(
                     isExpanded: true,
-                    value: _jobId,
+                    value: jobId,
                     items: [
                       for (final job in _jobs)
                         DropdownMenuItem(
@@ -96,7 +94,8 @@ class _RecommendedCandidatesScreenState
                           child: Text(
                             [
                               job.title,
-                              if (workScheduleLabels[job.workSchedule] case final String schedule)
+                              if (workScheduleLabels[job.workSchedule]
+                                  case final String schedule)
                                 schedule,
                             ].join(' · '),
                             overflow: TextOverflow.ellipsis,
@@ -106,18 +105,36 @@ class _RecommendedCandidatesScreenState
                     onChanged: (id) {
                       if (id == null) return;
                       setState(() => _jobId = id);
-                      _loadPeople(id);
                     },
                   ),
                 const SizedBox(height: 12),
-                for (final person in _people) _card(context, person),
+                if (jobId != null && candidates != null)
+                  ...candidates.when<List<Widget>>(
+                    skipLoadingOnRefresh: false,
+                    loading: () => const [LinearProgressIndicator()],
+                    error: (_, __) => [
+                      const Text('Could not load candidates for this job.'),
+                      TextButton(
+                        onPressed: () =>
+                            ref.invalidate(_recommendations(jobId)),
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                    data: (people) => [
+                      if (people.isEmpty)
+                        const Text('No matching candidates for this job yet.'),
+                      for (final person in people)
+                        _card(context, jobId, person),
+                    ],
+                  ),
               ],
             ),
     );
   }
 
-  Widget _card(BuildContext context, CandidateMatch person) {
+  Widget _card(BuildContext context, String jobId, CandidateMatch person) {
     final role = person.roles.isEmpty ? 'Candidate' : person.roles.first;
+    final period = hiringSalaryUnitLabel(person.expectedSalaryPeriod);
     final km = person.distanceKm == null
         ? ''
         : '${person.distanceKm!.toStringAsFixed(1)} km away';
@@ -126,17 +143,24 @@ class _RecommendedCandidatesScreenState
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.3)),
+        border: Border.all(
+            color: Theme.of(context)
+                .colorScheme
+                .outlineVariant
+                .withValues(alpha: 0.3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(person.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          Text(person.name,
+              style:
+                  const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           Text(role),
           Text('${person.experienceYears.toStringAsFixed(0)} years experience'),
           if (km.isNotEmpty) Text(km),
           if (person.expectedSalary != null && person.expectedSalary! > 0)
-            Text('Expected ₹${person.expectedSalary!.toInt()}/month'),
+            Text(
+                'Expected ₹${person.expectedSalary!.toInt()}${period.isEmpty ? '' : '/$period'}'),
           const SizedBox(height: 8),
           MatchExplanationBlock(
             score: person.matchScore,
@@ -178,30 +202,29 @@ class _RecommendedCandidatesScreenState
                   accent: GixbeeTheme.accentBlue,
                   gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
                   height: 42,
-                  onTap: _jobId == null
-                      ? null
-                      : () async {
-                          try {
-                            await ref.read(hiringRepositoryProvider).inviteCandidate(
-                                  _jobId!,
-                                  person.candidateId,
-                                );
-                            if (!context.mounted) return;
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => ChatThreadScreen(
-                                  otherUserId: person.candidateId,
-                                  otherUserName: person.name,
-                                ),
-                              ),
-                            );
-                          } catch (e) {
-                            if (!context.mounted) return;
-                            showGxSnack(context, 'Could not invite: $e',
-                                type: GxSnackType.error);
-                          }
-                        },
+                  onTap: () async {
+                    if (_jobId != jobId) return;
+                    try {
+                      await ref.read(hiringRepositoryProvider).inviteCandidate(
+                            jobId,
+                            person.candidateId,
+                          );
+                      if (!context.mounted || _jobId != jobId) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ChatThreadScreen(
+                            otherUserId: person.candidateId,
+                            otherUserName: person.name,
+                          ),
+                        ),
+                      );
+                    } catch (e) {
+                      if (!context.mounted || _jobId != jobId) return;
+                      showGxSnack(context, 'Could not invite: $e',
+                          type: GxSnackType.error);
+                    }
+                  },
                 ),
               ),
             ],

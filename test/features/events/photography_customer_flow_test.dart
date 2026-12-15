@@ -53,7 +53,7 @@ void main() {
       vendor:studio,
       cityId:'44444444-4444-4444-8444-444444444444',
       eventType:need=='wedding'?'Wedding':'Portrait',
-      date:DateTime(2026,12,15),
+      date:DateTime.now().add(const Duration(days: 7)),
       guests:100,location:'Thrissur',
       need:need,community:'All',level:'All',
       minBudget:0,maxBudget:10000000,

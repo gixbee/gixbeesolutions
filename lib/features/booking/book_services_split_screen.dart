@@ -6,22 +6,33 @@ import '../events/event_plans_screen.dart';
 import '../events/event_service_browser.dart';
 import '../../repositories/events_repository.dart';
 import '../../shared/widgets/dribbble_background.dart';
-import '../../shared/widgets/gx_glass_card.dart';
+import '../../shared/widgets/gx_action_grid.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_calendar.dart';
 import '../home/offer_categories.dart';
 import '../home/shop_directory_screen.dart';
 import '../home/todays_offers_screen.dart';
 
-/// Plan an Event module — matches the mockup's "pa" (Plan Ahead) sub-app.
-/// Pick an event type, select the services you need (hall, catering, decor,
-/// photography…), set date + guest count, then find pros for each service.
+/// Both the Home shortcuts and the event form must offer the same choices.
+const eventTypes = [
+  (label: 'Wedding', icon: Icons.favorite_rounded),
+  (label: 'Birthday', icon: Icons.cake_rounded),
+  (label: 'Corporate', icon: Icons.business_center_rounded),
+  (label: 'Housewarming', icon: Icons.home_rounded),
+  (label: 'Engagement', icon: Icons.diamond_rounded),
+  (label: 'Baptism', icon: Icons.water_drop_outlined),
+  (label: 'Memorial', icon: Icons.local_florist_outlined),
+  (label: 'Other', icon: Icons.celebration_rounded),
+];
+
 class BookServicesSplitScreen extends StatefulWidget {
-  const BookServicesSplitScreen({super.key, this.initialEventType});
+  const BookServicesSplitScreen(
+      {super.key, this.initialEventType, this.initialService});
 
   /// Optional event-type label (e.g. 'Wedding') to pre-select — used by the
   /// home screen's Popular Events strip.
   final String? initialEventType;
+  final String? initialService;
 
   @override
   State<BookServicesSplitScreen> createState() =>
@@ -34,33 +45,53 @@ class _BookServicesSplitScreenState extends State<BookServicesSplitScreen> {
   @override
   void initState() {
     super.initState();
+    final service = widget.initialService;
+    if (service != null && _services.any((s) => s.label == service)) {
+      _selectedServices.add(service);
+    }
     final initial = widget.initialEventType;
     if (initial != null) {
-      final i = _eventTypes.indexWhere((e) => e.label == initial);
+      final i = eventTypes.indexWhere((e) => e.label == initial);
       if (i >= 0) _eventTypeIndex = i;
     }
   }
+
   final Set<String> _selectedServices = {};
   DateTime? _eventDate;
   int _guests = 100;
 
-  static const _eventTypes = [
-    (label: 'Wedding', icon: Icons.favorite_rounded),
-    (label: 'Birthday', icon: Icons.cake_rounded),
-    (label: 'Corporate', icon: Icons.business_center_rounded),
-    (label: 'Housewarming', icon: Icons.home_rounded),
-    (label: 'Engagement', icon: Icons.diamond_rounded),
-    (label: 'Other', icon: Icons.celebration_rounded),
-  ];
-
   static const _services = [
-    (label: 'Hall', icon: Icons.location_city_rounded, color: Color(0xFF8B5CF6)),
-    (label: 'Catering', icon: Icons.restaurant_rounded, color: Color(0xFFFF8C00)),
-    (label: 'Decor', icon: Icons.auto_awesome_rounded, color: Color(0xFFEC4899)),
-    (label: 'Photography', icon: Icons.photo_camera_rounded, color: Color(0xFF3B82F6)),
-    (label: 'Music / DJ', icon: Icons.music_note_rounded, color: Color(0xFF10B981)),
+    (
+      label: 'Hall',
+      icon: Icons.location_city_rounded,
+      color: Color(0xFF8B5CF6)
+    ),
+    (
+      label: 'Catering',
+      icon: Icons.restaurant_rounded,
+      color: Color(0xFFFF8C00)
+    ),
+    (
+      label: 'Decor',
+      icon: Icons.auto_awesome_rounded,
+      color: Color(0xFFEC4899)
+    ),
+    (
+      label: 'Photography',
+      icon: Icons.photo_camera_rounded,
+      color: Color(0xFF3B82F6)
+    ),
+    (
+      label: 'Music / DJ',
+      icon: Icons.music_note_rounded,
+      color: Color(0xFF10B981)
+    ),
     (label: 'Makeup', icon: Icons.brush_rounded, color: Color(0xFFF59E0B)),
-    (label: 'Mehendi', icon: Icons.front_hand_rounded, color: Color(0xFFE8173A)),
+    (
+      label: 'Mehendi',
+      icon: Icons.front_hand_rounded,
+      color: Color(0xFFE8173A)
+    ),
     (label: 'Invitations', icon: Icons.mail_rounded, color: Color(0xFF6366F1)),
   ];
 
@@ -95,26 +126,28 @@ class _BookServicesSplitScreenState extends State<BookServicesSplitScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => const ['HALL', 'PHOTOGRAPHY', 'CATERING'].contains(service)
-          ? EventServiceBrowser(
-            service: service!, eventType: _eventTypes[_eventTypeIndex].label,
-            date: _eventDate!, guests: _guests,
-          )
-          : EventPlanCreateScreen(
-          eventType: _eventTypes[_eventTypeIndex].label,
-          date: _eventDate!, guests: _guests,
-          services: services,
-        ),
+        builder: (_) =>
+            const ['HALL', 'PHOTOGRAPHY', 'CATERING'].contains(service)
+                ? EventServiceBrowser(
+                    service: service!,
+                    eventType: eventTypes[_eventTypeIndex].label,
+                    date: _eventDate!,
+                    guests: _guests,
+                  )
+                : EventPlanCreateScreen(
+                    eventType: eventTypes[_eventTypeIndex].label,
+                    date: _eventDate!,
+                    guests: _guests,
+                    services: services,
+                  ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return Scaffold(
-      backgroundColor: colorScheme.surface,
+      backgroundColor: context.gx.bg,
       body: DribbbleBackground(
         child: SafeArea(
           child: Column(
@@ -123,14 +156,18 @@ class _BookServicesSplitScreenState extends State<BookServicesSplitScreen> {
                 child: CustomScrollView(
                   slivers: [
                     SliverToBoxAdapter(child: _hero(context)),
-                    SliverToBoxAdapter(child: _sectionTitle(context, 'What are you celebrating?')),
+                    SliverToBoxAdapter(
+                        child: _sectionTitle(context, 'Event type')),
                     SliverToBoxAdapter(child: _eventTypeChips(context)),
-                    SliverToBoxAdapter(child: _sectionTitle(context, 'Services you need')),
+                    SliverToBoxAdapter(
+                        child: _sectionTitle(context, 'Services you need')),
                     SliverToBoxAdapter(child: _serviceGrid(context)),
-                    SliverToBoxAdapter(child: _sectionTitle(context, 'Shops & services')),
-                    SliverToBoxAdapter(child: _shopGrid(context)),
-                    SliverToBoxAdapter(child: _sectionTitle(context, 'Event details')),
+                    SliverToBoxAdapter(
+                        child: _sectionTitle(context, 'Event details')),
                     SliverToBoxAdapter(child: _detailsCard(context)),
+                    SliverToBoxAdapter(
+                        child: _sectionTitle(context, 'Shops & services')),
+                    SliverToBoxAdapter(child: _shopGrid(context)),
                     const SliverToBoxAdapter(child: SizedBox(height: 16)),
                   ],
                 ),
@@ -144,411 +181,237 @@ class _BookServicesSplitScreenState extends State<BookServicesSplitScreen> {
   }
 
   Widget _shopGrid(BuildContext context) {
-    return SizedBox(
-      height: 92,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: offerCategories.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final category = offerCategories[index];
-          return GxPressable(
-            onTap: () {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(spacing: 8, children: [
+        for (final category in offerCategories)
+          ActionChip(
+            label: Text(category.id),
+            backgroundColor: context.gx.card,
+            onPressed: () {
               final screen = category.isDirectory
                   ? ShopDirectoryScreen(category: category)
                   : TodaysOffersScreen(initialCategory: category.id);
               Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => screen),
-              );
+                  context, MaterialPageRoute(builder: (_) => screen));
             },
-            child: Container(
-              width: 84,
-              alignment: Alignment.center,
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: context.gx.card,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: context.gx.border),
-              ),
-              child: Text(category.chip,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w700)),
-            ),
-          );
-        },
-      ),
+          ),
+      ]),
     );
   }
 
-  // ── Neutral bento hero header (surgical orange: gradient lives on the
-  // bottom CTA only) ───────────────────────────────────────────────────────
   Widget _hero(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: context.gx.card2,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: context.gx.ink.withValues(alpha: 0.06)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              GxPressable(
-                onTap: () => Navigator.pop(context),
-                child: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: context.gx.ink.withValues(alpha: 0.06),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                        color: context.gx.ink.withValues(alpha: 0.10)),
-                  ),
-                  child: Icon(Icons.arrow_back_rounded,
-                      color: context.gx.ink, size: 18),
-                ),
-              ),
-              const Spacer(),
-              TextButton(onPressed: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => const EventPlansScreen())), child: const Text('My events')),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: GixbeeTheme.accentPink.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                      color: GixbeeTheme.accentPink.withValues(alpha: 0.3)),
-                ),
-                child: Text('PLAN AHEAD',
-                    style: TextStyle(
-                        color: GixbeeTheme.accentPink,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.8)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: GixbeeTheme.accentPink.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Icon(Icons.celebration_rounded,
-                color: GixbeeTheme.accentPink, size: 28),
-          ),
-          const SizedBox(height: 12),
-          Text('Plan an Event',
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 12, 2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          const BackButton(),
+          Flexible(
+              child: TextButton.icon(
+            onPressed: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const EventPlansScreen())),
+            icon: const Icon(Icons.calendar_month_outlined, size: 20),
+            label: const Text('My events'),
+          )),
+        ]),
+        Padding(
+          padding: const EdgeInsets.only(left: 10),
+          child: Text('Plan an Event',
               style: TextStyle(
                   color: context.gx.ink,
                   fontSize: 24,
                   fontWeight: FontWeight.w900)),
-          const SizedBox(height: 4),
-          Text('Hall, catering, decor & photography —\nbook every pro in one place',
-              style: TextStyle(
-                  color: colorScheme.onSurfaceVariant,
-                  fontSize: 12,
-                  height: 1.4)),
-        ],
-      ),
+        ),
+      ]),
     );
   }
 
   Widget _sectionTitle(BuildContext context, String title) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
-      child: Text(title,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-              )),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 10),
+      child: Semantics(
+          header: true,
+          child: Text(title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ))),
     );
   }
 
-  // ── Event type chips ─────────────────────────────────────────────────────
   Widget _eventTypeChips(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
+      child: Wrap(spacing: 8, runSpacing: 4, children: [
+        for (int i = 0; i < eventTypes.length; i++)
+          ChoiceChip(
+            selected: _eventTypeIndex == i,
+            showCheckmark: false,
+            avatar: Icon(
+                _eventTypeIndex == i ? Icons.check : eventTypes[i].icon,
+                size: 16,
+                color: _eventTypeIndex == i
+                    ? context.gxAccentInk
+                    : context.gxMutedInk),
+            label: Text(eventTypes[i].label),
+            selectedColor: context.gxAccentInk.withValues(alpha: 0.12),
+            labelStyle: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: _eventTypeIndex == i
+                    ? context.gxAccentInk
+                    : context.gx.ink),
+            onSelected: (_) => setState(() => _eventTypeIndex = i),
+          ),
+      ]),
+    );
+  }
+
+  Widget _serviceGrid(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: GxActionGrid(
+        minTileWidth: 120,
+        maxColumns: 4,
         children: [
-          for (var i = 0; i < _eventTypes.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: GxPressable(
-                onTap: () => setState(() => _eventTypeIndex = i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 9),
-                  decoration: BoxDecoration(
-                    color: _eventTypeIndex == i
-                        ? GixbeeTheme.accentPink.withValues(alpha: 0.15)
-                        : colorScheme.surfaceContainerHighest
-                            .withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: _eventTypeIndex == i
-                          ? GixbeeTheme.accentPink
-                          : colorScheme.outlineVariant.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(_eventTypes[i].icon,
-                          size: 15,
-                          color: _eventTypeIndex == i
-                              ? GixbeeTheme.accentPink
-                              : colorScheme.onSurfaceVariant),
-                      const SizedBox(width: 6),
-                      Text(_eventTypes[i].label,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: _eventTypeIndex == i
-                                ? GixbeeTheme.accentPink
-                                : colorScheme.onSurfaceVariant,
-                          )),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          for (final service in _services) _serviceCard(context, service)
         ],
       ),
     );
   }
 
-  // ── Service multi-select grid ────────────────────────────────────────────
-  Widget _serviceGrid(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 4,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 0.82,
-        ),
-        itemCount: _services.length,
-        itemBuilder: (context, i) {
-          final s = _services[i];
-          final selected = _selectedServices.contains(s.label);
-          return GxPressable(
-            onTap: () => setState(() {
-              selected
-                  ? _selectedServices.remove(s.label)
-                  : _selectedServices.add(s.label);
-            }),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: selected
-                    ? s.color.withValues(alpha: 0.18)
-                    : colorScheme.surfaceContainerHighest
-                        .withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: selected
-                      ? s.color
-                      : colorScheme.outlineVariant.withValues(alpha: 0.35),
-                  width: selected ? 1.6 : 1,
-                ),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Container(
-                        width: 38,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          color: s.color.withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(s.icon, color: s.color, size: 19),
-                      ),
-                      if (selected)
-                        Positioned(
-                          right: -5,
-                          top: -5,
-                          child: Container(
-                            padding: const EdgeInsets.all(2),
-                            decoration: BoxDecoration(
-                              color: s.color,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                  color: colorScheme.surface, width: 1.5),
-                            ),
-                            child: Icon(Icons.check,
-                                size: 9, color: context.gx.onAccent),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 7),
-                  Text(s.label,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight:
-                            selected ? FontWeight.w800 : FontWeight.w600,
-                        color: selected
-                            ? colorScheme.onSurface
-                            : colorScheme.onSurfaceVariant,
-                      )),
-                ],
-              ),
+  Widget _serviceCard(BuildContext context,
+      ({String label, IconData icon, Color color}) service) {
+    final selected = _selectedServices.contains(service.label);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GxPressable(
+        onTap: () => setState(() {
+          if (selected) {
+            _selectedServices.remove(service.label);
+          } else {
+            _selectedServices.add(service.label);
+          }
+        }),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          decoration: BoxDecoration(
+            color: selected
+                ? Color.alphaBlend(context.gxAccentInk.withValues(alpha: 0.08),
+                    context.gx.card)
+                : context.gx.card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected ? context.gxAccentInk : context.gx.border,
+              width: 1.5,
             ),
-          );
-        },
+          ),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Stack(alignment: Alignment.center, children: [
+              Center(child: Icon(service.icon, size: 23, color: service.color)),
+              if (selected)
+                Align(
+                    alignment: Alignment.centerRight,
+                    child: Icon(Icons.check_circle_rounded,
+                        size: 18, color: context.gxAccentInk)),
+            ]),
+            const SizedBox(height: 7),
+            Text(service.label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? context.gxAccentInk : context.gx.ink)),
+          ]),
+        ),
       ),
     );
   }
 
-  // ── Date + guests card ───────────────────────────────────────────────────
   Widget _detailsCard(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final dateLabel = _eventDate == null
-        ? 'Pick a date'
-        : '${_eventDate!.day}/${_eventDate!.month}/${_eventDate!.year}';
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: GxGlassCard(
-        padding: const EdgeInsets.all(14),
-        radius: 16,
-        child: Row(
-        children: [
-          // Date picker
-          Expanded(
-            child: GestureDetector(
-              onTap: _pickDate,
-              behavior: HitTestBehavior.opaque,
-              child: Row(
-                children: [
-                  Icon(Icons.event_rounded,
-                      color: GixbeeTheme.accentPink, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Event date',
-                            style: TextStyle(
-                                fontSize: 10,
-                                color: colorScheme.onSurfaceVariant)),
-                        Text(dateLabel,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w800)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Container(
-              width: 1,
-              height: 32,
-              color: colorScheme.outlineVariant.withValues(alpha: 0.4)),
-          const SizedBox(width: 12),
-          // Guest stepper
-          Icon(Icons.groups_rounded, color: GixbeeTheme.accentPink, size: 20),
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final date = _eventDate;
+    return Card(
+      color: context.gx.card,
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: context.gx.border)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: [
+        ListTile(
+          onTap: _pickDate,
+          leading:
+              Icon(Icons.calendar_month_outlined, color: context.gxAccentInk),
+          title: const Text('Event date'),
+          subtitle: Text(
+              date == null
+                  ? 'Pick a date'
+                  : MaterialLocalizations.of(context).formatFullDate(date),
+              style: TextStyle(color: context.gxMutedInk)),
+          trailing: const Icon(Icons.chevron_right_rounded),
+        ),
+        Divider(height: 1, color: context.gx.border),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
             children: [
-              Text('Guests',
-                  style: TextStyle(
-                      fontSize: 10, color: colorScheme.onSurfaceVariant)),
-              Row(
-                children: [
-                  _stepBtn(context, Icons.remove_rounded,
-                      () => setState(() => _guests = (_guests - 50).clamp(10, 5000).toInt())),
-                  SizedBox(
-                    width: 44,
-                    child: Text('$_guests',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w800)),
-                  ),
-                  _stepBtn(context, Icons.add_rounded,
-                      () => setState(() => _guests = (_guests + 50).clamp(10, 5000).toInt())),
-                ],
-              ),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.groups_outlined, color: context.gxAccentInk),
+                const SizedBox(width: 16),
+                const Flexible(child: Text('Guests')),
+              ]),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                _stepBtn(Icons.remove_rounded, 'Fewer guests', -50),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text('$_guests',
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w800)),
+                ),
+                _stepBtn(Icons.add_rounded, 'More guests', 50),
+              ]),
             ],
           ),
-          ],
         ),
-      ),
+      ]),
     );
   }
 
-  Widget _stepBtn(BuildContext context, IconData icon, VoidCallback onTap) {
-    return GxPressable(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: GixbeeTheme.accentPink.withValues(alpha: 0.15),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(icon, size: 14, color: GixbeeTheme.accentPink),
-      ),
+  Widget _stepBtn(IconData icon, String label, int delta) {
+    final next = (_guests + delta).clamp(10, 5000).toInt();
+    return IconButton(
+      tooltip: label,
+      icon: Icon(icon),
+      color: context.gxAccentInk,
+      onPressed: next == _guests ? null : () => setState(() => _guests = next),
     );
   }
 
-  // ── Bottom CTA ───────────────────────────────────────────────────────────
   Widget _bottomCta(BuildContext context) {
     final count = _selectedServices.length;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-      child: GxPressable(
-        onTap: _findPros,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 15),
-          decoration: BoxDecoration(
-            // v106: Plan an Event uses the pink accent (home quad colour-coding).
-            gradient: const LinearGradient(
-                colors: [GixbeeTheme.accentPink, Color(0xFFBE185D)]),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.search_rounded, color: context.gx.onAccent, size: 19),
-              const SizedBox(width: 8),
-              Text(
-                count == 0
-                    ? 'Review my event'
-                    : 'Review event · $count service${count == 1 ? '' : 's'} selected',
-                style: TextStyle(
-                    color: context.gx.onAccent,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800),
-              ),
-            ],
-          ),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: FilledButton(
+        onPressed: _findPros,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(52),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         ),
+        child: Text(
+            count == 0
+                ? 'Review my event'
+                : 'Review event · $count service${count == 1 ? '' : 's'} selected',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
       ),
     );
   }

@@ -3,8 +3,9 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -273,15 +274,16 @@ async fn create(
     get_one(State(state), user, Path(id.to_string())).await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct OnSiteContact {
     name: String,
     relation: String,
     phone: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct InstantBody {
+    clientRequestId: Option<Uuid>,
     skill: String,
     serviceLocation: String,
     serviceLat: f64,
@@ -294,6 +296,38 @@ struct InstantBody {
     onSiteContact: Option<OnSiteContact>,
 }
 
+// Never replay another customer's booking, or silently reuse a key after an edit.
+async fn existing_instant(
+    state: &AppState,
+    user: &AuthUser,
+    request: Uuid,
+    fingerprint: &str,
+) -> AppResult<Option<Json<Value>>> {
+    let existing = sqlx::query(
+        r#"SELECT id, "requestFingerprint", "initialRecipientCount" FROM bookings
+           WHERE "customerId"=$1 AND "clientRequestId"=$2"#,
+    )
+    .bind(Uuid::parse_str(&user.user_id)?)
+    .bind(request)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(row) = existing else { return Ok(None) };
+    if row
+        .get::<Option<String>, _>("requestFingerprint")
+        .as_deref()
+        != Some(fingerprint)
+    {
+        return Err(AppError::Conflict(
+            "The request details changed. Review your booking.".into(),
+        ));
+    }
+    let id = row.get::<Uuid, _>("id");
+    let booking = get_one_inner(state, &id.to_string(), &user.user_id).await?;
+    Ok(Some(Json(json!({
+        "booking": booking, "notified": row.get::<Option<i32>, _>("initialRecipientCount")
+    }))))
+}
+
 fn generate_otp() -> String {
     format!("{:04}", rand::random::<u16>() % 9000 + 1000)
 }
@@ -304,6 +338,14 @@ async fn create_instant(
     Json(body): Json<InstantBody>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
+    let fingerprint = hex::encode(Sha256::digest(
+        serde_json::to_vec(&body).map_err(|e| AppError::BadRequest(e.to_string()))?,
+    ));
+    if let Some(key) = body.clientRequestId {
+        if let Some(result) = existing_instant(&state, &user, key, &fingerprint).await? {
+            return Ok(result);
+        }
+    }
     let blocked = sqlx::query_scalar::<_, bool>(
         r#"SELECT COALESCE("instantHelpBlocked", false) FROM users WHERE id = $1"#,
     )
@@ -342,14 +384,16 @@ async fn create_instant(
     let notified_at = chrono::Utc::now().to_rfc3339();
 
     let mut tx = state.db.begin().await?;
-    sqlx::query(
+    let inserted = sqlx::query(
         r#"
         INSERT INTO bookings (
             id, "customerId", skill, "serviceLocation", "serviceLat", "serviceLng",
             amount, type, status, description, "paymentMethod", "addressId",
-            "arrivalOtp", "completionOtp", "preferredLanguages", "onSiteContact", "scheduledAt"
+            "arrivalOtp", "completionOtp", "preferredLanguages", "onSiteContact", "scheduledAt",
+            "clientRequestId", "requestFingerprint", "initialRecipientCount"
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 'INSTANT', 'REQUESTED', $8, $9, $10, $11, $12, $13, $14, NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'INSTANT', 'REQUESTED', $8, $9, $10, $11, $12, $13, $14, NOW(), $15, $16, $17)
+        ON CONFLICT ("customerId", "clientRequestId") WHERE "clientRequestId" IS NOT NULL DO NOTHING
         "#,
     )
     .bind(id)
@@ -370,8 +414,23 @@ async fn create_instant(
             .as_ref()
             .map(|c| json!({ "name": c.name, "relation": c.relation, "phone": c.phone })),
     )
+    .bind(body.clientRequestId)
+    .bind(&fingerprint)
+    .bind(notified_worker_ids.len() as i32)
     .execute(&mut *tx)
     .await?;
+
+    if inserted.rows_affected() == 0 {
+        tx.rollback().await?;
+        if let Some(key) = body.clientRequestId {
+            if let Some(result) = existing_instant(&state, &user, key, &fingerprint).await? {
+                return Ok(result);
+            }
+        }
+        return Err(AppError::Conflict(
+            "Could not recover your booking. Please retry.".into(),
+        ));
+    }
 
     let outbox_payload = json!({
         "bookingId": id.to_string(),
@@ -499,7 +558,7 @@ const MY_BOOKING_COLS: &str = r#"
     b."isPaid", b."workerPaidConfirmed", b."customerPaidConfirmed",
     b."paymentCollectionMethod", b."workerHonestyCheck", b."customerSafetyCheck",
     b."billingHours", b."workedMinutes", b."petrolDistanceKm", b."petrolRatePerKm", b."petrolAmount",
-    b."scheduledAt", b."createdAt", b."completedAt", b."acceptedAt", b."startedAt", b."arrivalOtp", b."completionOtp",
+    b."scheduledAt", b."createdAt", b."updatedAt", b."completedAt", b."acceptedAt", b."startedAt", b."arrivalOtp", b."completionOtp",
     cu.name AS "customerName", cu."profileImageUrl" AS "customerProfileImageUrl",
     op.name AS "operatorName", op."profileImageUrl" AS "operatorProfileImageUrl"
 "#;
@@ -686,42 +745,56 @@ async fn late_cancel_quote(
         .map(Json)
 }
 
+#[derive(Deserialize)]
+struct AdminBookingsQuery {
+    page: Option<i64>,
+    limit: Option<i64>,
+    status: Option<String>,
+}
+
 async fn admin_list(
     State(state): State<AppState>,
     user: AuthUser,
-    Query(q): Query<Value>,
+    Query(q): Query<AdminBookingsQuery>,
 ) -> AppResult<Json<Value>> {
     require_admin_page(&user, "bookings")?;
-    let status = q.get("status").and_then(|v| v.as_str());
-    let rows = if let Some(s) = status {
-        let statuses: Vec<String> = s
-            .split(',')
-            .map(|part| part.trim().to_uppercase())
-            .filter(|part| !part.is_empty())
-            .collect();
-        if statuses.is_empty() {
-            sqlx::query(&format!(
-                r#"SELECT {BOOKING_COLS} FROM bookings ORDER BY "createdAt" DESC LIMIT 50"#
-            ))
-            .fetch_all(&state.db)
-            .await?
-        } else {
-            sqlx::query(&format!(
-                r#"SELECT {BOOKING_COLS} FROM bookings WHERE status::text = ANY($1) ORDER BY "createdAt" DESC LIMIT 50"#
-            ))
-            .bind(&statuses)
-            .fetch_all(&state.db)
-            .await?
-        }
-    } else {
-        sqlx::query(&format!(
-            r#"SELECT {BOOKING_COLS} FROM bookings ORDER BY "createdAt" DESC LIMIT 50"#
-        ))
-        .fetch_all(&state.db)
-        .await?
-    };
+    let page = q.page.unwrap_or(1).max(1);
+    let limit = q.limit.unwrap_or(50).clamp(1, 100);
+    let statuses: Vec<_> = q
+        .status
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .map(|part| part.trim().to_uppercase())
+        .filter(|part| !part.is_empty())
+        .collect();
+    // Project only the fields the monitor needs. Never include booking OTPs.
+    let mut rows = sqlx::query_scalar::<_, Value>(
+        r#"SELECT jsonb_build_object(
+                'id', b.id, 'skill', b.skill, 'status', b.status, 'type', b.type,
+                'serviceLocation', b."serviceLocation", 'description', b.description,
+                'amount', b.amount, 'totalAmount', b."totalAmount",
+                'isPaid', b."isPaid", 'paymentMethod', b."paymentMethod",
+                'createdAt', b."createdAt", 'scheduledAt', b."scheduledAt",
+                'disputedAt', b."disputedAt", 'disputeResolvedAt', b."disputeResolvedAt",
+                'customer', jsonb_build_object('id', b."customerId", 'name', cu.name),
+                'operator', CASE WHEN b."operatorId" IS NOT NULL
+                    THEN jsonb_build_object('id', b."operatorId", 'name', op.name) END)
+           FROM bookings b
+           LEFT JOIN users cu ON cu.id = b."customerId"
+           LEFT JOIN users op ON op.id = b."operatorId"
+           WHERE cardinality($1::text[]) = 0 OR b.status::text = ANY($1)
+           ORDER BY b."createdAt" DESC, b.id DESC LIMIT $2 OFFSET $3"#,
+    )
+    .bind(statuses)
+    .bind(limit + 1)
+    .bind((page - 1).saturating_mul(limit))
+    .fetch_all(&state.db)
+    .await?;
+    let has_more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
     Ok(Json(
-        json!({ "data": rows.iter().map(booking_json).collect::<Vec<_>>() }),
+        json!({ "data": rows, "page": page, "limit": limit, "hasMore": has_more }),
     ))
 }
 
@@ -780,9 +853,10 @@ async fn get_one_inner(state: &AppState, id: &str, viewer_id: &str) -> AppResult
            FROM bookings b
            LEFT JOIN users cu ON cu.id = b."customerId"
            LEFT JOIN users op ON op.id = b."operatorId"
-           WHERE b.id = $1"#
+           WHERE b.id = $1 AND (b."customerId" = $2 OR b."operatorId" = $2)"#
     ))
     .bind(bid)
+    .bind(Uuid::parse_str(viewer_id)?)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
@@ -986,6 +1060,11 @@ async fn accept(
         return Err(AppError::BadRequest(
             "You are not assigned to this booking.".into(),
         ));
+    }
+
+    // Review or suspension may have changed since the offer was sent.
+    if locked.get::<String, _>("type") == "INSTANT" {
+        workers::require_instant_eligibility(&mut tx, worker_id).await?;
     }
 
     let already_assigned: bool = sqlx::query_scalar(
@@ -1552,13 +1631,14 @@ async fn get_status(
 
 fn my_booking_json(row: &sqlx::postgres::PgRow, viewer_id: &str) -> Value {
     let mut value = booking_json(row);
+    value["updatedAt"] = crate::common::pg::date_json(row, "updatedAt");
     let customer_id = row.get::<Uuid, _>("customerId").to_string();
     let operator_id = row
         .try_get::<Option<Uuid>, _>("operatorId")
         .ok()
         .flatten()
         .map(|u| u.to_string());
-    let is_operator = operator_id.as_deref() == Some(viewer_id);
+    let is_customer = customer_id == viewer_id;
     let customer_name = row
         .try_get::<Option<String>, _>("customerName")
         .ok()
@@ -1595,13 +1675,13 @@ fn my_booking_json(row: &sqlx::postgres::PgRow, viewer_id: &str) -> Value {
                 }),
             );
         }
-        if is_operator {
+        if !is_customer {
             obj.insert("arrivalOtp".into(), Value::Null);
         } else if let Ok(otp) = row.try_get::<Option<String>, _>("arrivalOtp") {
             obj.insert("arrivalOtp".into(), json!(otp));
         }
         // Completion OTP is the customer's to share; the operator never sees it.
-        if is_operator {
+        if !is_customer {
             obj.insert("completionOtp".into(), Value::Null);
         } else if let Ok(otp) = row.try_get::<Option<String>, _>("completionOtp") {
             obj.insert("completionOtp".into(), json!(otp));

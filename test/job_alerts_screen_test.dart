@@ -49,6 +49,11 @@ class _FakeHiringRepo extends HiringRepository {
     int page = 1,
     int limit = 20,
     String? workSchedule,
+    String? category,
+    String? sort,
+    int? payMin,
+    int? payMax,
+    String? experience,
   }) async {
     requests.add((page, workSchedule));
     final items = await _getMatchingJobs();
@@ -97,7 +102,7 @@ JobPost _job(
 /// `GixbeeTheme`) so `Theme.of(context)` resolves without google_fonts' runtime
 /// font fetch.
 Widget _host(Future<List<JobPost>> Function() getMatchingJobs,
-        {HiringRepository? repository}) =>
+        {HiringRepository? repository, double textScale = 1}) =>
     ProviderScope(
       overrides: [
         hiringRepositoryProvider
@@ -105,12 +110,74 @@ Widget _host(Future<List<JobPost>> Function() getMatchingJobs,
       ],
       child: MaterialApp(
         theme: ThemeData(brightness: Brightness.dark),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
         home: const Scaffold(body: JobAlertsScreen()),
       ),
     );
 
 void main() {
   group('JobAlertsScreen', () {
+    testWidgets(
+        'narrow job cards keep salary and actions readable at large text',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(_host(
+        () async => [
+          _job('1', 'Control & Automation Engineer',
+              salaryMin: 45000,
+              salaryMax: 120000,
+              jobType: 'Electrical installation',
+              experience: '3 to 5 years',
+              workSchedule: 'SHIFT'),
+        ],
+        textScale: 1.6,
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final action = find.text('View Job');
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      expect(action.hitTestable(), findsOneWidget);
+      expect(find.text('₹45000–₹120000').hitTestable(), findsOneWidget);
+      expect(find.byIcon(Icons.bookmark_outline_rounded).hitTestable(),
+          findsOneWidget);
+      expect(find.byIcon(Icons.close_rounded).hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('empty board and filters are scrollable with enlarged text',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 568));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(_host(() async => [], textScale: 1.6));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text('Edit Profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Profile').hitTestable(), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.tune_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Day-Time Job'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Apply'), 200,
+          scrollable: find
+              .descendant(
+                of: find.byType(BottomSheet),
+                matching: find.byType(Scrollable),
+              )
+              .first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(find.text('Work schedule: Day-Time Job'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('schedule filters exclude other and legacy jobs until reset',
         (tester) async {
       final repository = _FakeHiringRepo(() async => [
@@ -118,12 +185,14 @@ void main() {
             _job('2', 'Night role', workSchedule: 'NIGHT'),
             _job('3', 'Day role', workSchedule: 'DAY'),
           ]);
-      await tester.pumpWidget(_host(repository.getMatchingJobs, repository: repository));
+      await tester.pumpWidget(
+          _host(repository.getMatchingJobs, repository: repository));
       await tester.pumpAndSettle();
       expect(find.text('Old listing'), findsOneWidget);
       await tester.tap(find.byIcon(Icons.tune_rounded));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(ChoiceChip, 'Shift-Based Job'), findsOneWidget);
+      expect(
+          find.widgetWithText(ChoiceChip, 'Shift-Based Job'), findsOneWidget);
       await tester.tap(find.widgetWithText(ChoiceChip, 'Night-Time Job'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Apply'));
@@ -142,6 +211,50 @@ void main() {
       await tester.pumpAndSettle();
       expect(repository.requests.last, (1, null));
       expect(find.text('Old listing'), findsOneWidget);
+    });
+
+    testWidgets(
+        'category and order reload the board and persist on later pages',
+        (tester) async {
+      final requests = <Map<String, dynamic>>[];
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        final params = options.queryParameters;
+        requests.add(params);
+        handler.resolve(Response(
+          requestOptions: options,
+          data: {
+            'total': 2,
+            'items': [
+              {
+                'id': '${params['page']}',
+                'title': 'Tech role ${params['page']}'
+              },
+            ],
+          },
+        ));
+      }));
+      final repository = HiringRepository(dio);
+      await tester.pumpWidget(
+          _host(repository.getMatchingJobs, repository: repository));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tech'));
+      await tester.pumpAndSettle();
+      expect(requests.last['category'], 'Tech');
+      await tester.tap(find.text('Nearby'));
+      await tester.pumpAndSettle();
+      expect(requests.last['sort'], 'nearby');
+      await tester.ensureVisible(find.text('Load more'));
+      await tester.tap(find.text('Load more'));
+      await tester.pumpAndSettle();
+      expect(requests.last, containsPair('page', 2));
+      expect(requests.last, containsPair('category', 'Tech'));
+      expect(requests.last, containsPair('sort', 'nearby'));
+      await tester.tap(find.text('New'));
+      await tester.pumpAndSettle();
+      expect(requests.last['sort'], 'new');
+      expect(requests.last['page'], 1);
+      expect(find.text('Tech role 2'), findsNothing);
     });
 
     testWidgets('selected schedule is sent on every page of board results',
@@ -278,7 +391,8 @@ void main() {
       expect(find.byType(GxSkeleton), findsNothing);
     });
 
-    testWidgets('header shows title and the open-gigs subtitle', (tester) async {
+    testWidgets('header shows title and the open-gigs subtitle',
+        (tester) async {
       await tester.pumpWidget(_host(() async => [
             _job('1', 'Plumber for Apartments', jobType: 'Plumbing'),
           ]));

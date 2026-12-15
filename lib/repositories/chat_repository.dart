@@ -1,5 +1,4 @@
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'auth_repository.dart'; // dioProvider
 
@@ -83,29 +82,17 @@ class ChatRepository {
   ChatRepository(this._dio);
 
   Future<List<ChatConversation>> getConversations() async {
-    try {
-      final response = await _dio.get('/messages/conversations');
-      final data = response.data as List;
-      return data
-          .map((e) => ChatConversation.fromMap(Map<String, dynamic>.from(e)))
-          .toList();
-    } catch (e) {
-      debugPrint('GetConversations failed: $e');
-      return [];
-    }
+    final response = await _dio.get('/messages/conversations');
+    return (response.data as List)
+        .map((e) => ChatConversation.fromMap(Map<String, dynamic>.from(e)))
+        .toList();
   }
 
   Future<List<ChatMessage>> getThread(String userId) async {
-    try {
-      final response = await _dio.get('/messages/thread/$userId');
-      final data = response.data as List;
-      return data
-          .map((e) => ChatMessage.fromMap(Map<String, dynamic>.from(e)))
-          .toList();
-    } catch (e) {
-      debugPrint('GetThread failed: $e');
-      return [];
-    }
+    final response = await _dio.get('/messages/thread/$userId');
+    return (response.data as List)
+        .map((e) => ChatMessage.fromMap(Map<String, dynamic>.from(e)))
+        .toList();
   }
 
   Future<ChatMessage> sendMessage({

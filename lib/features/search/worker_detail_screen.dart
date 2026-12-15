@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme.dart';
 import '../../shared/models/worker.dart';
+import '../../shared/media/profile_photo.dart';
 import '../../shared/widgets/glass_container.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_button.dart';
@@ -32,6 +33,11 @@ class WorkerDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final photo = resolveProfileImageUrl(worker.imageUrl);
+    final placeholder = ColoredBox(
+      color: colorScheme.surfaceContainerHighest,
+      child: const Center(child: Icon(Icons.person, size: 64)),
+    );
 
     return Scaffold(
       body: CustomScrollView(
@@ -43,16 +49,14 @@ class WorkerDetailScreen extends StatelessWidget {
             flexibleSpace: FlexibleSpaceBar(
               background: Hero(
                 tag: 'worker-${worker.id}',
-                child: Image.network(
-                  worker.imageUrl,
-                  fit: BoxFit.cover,
-                  cacheWidth: 800,
-                  errorBuilder: (_, __, ___) => Container(
-                    color: colorScheme.surfaceContainerHighest,
-                    alignment: Alignment.center,
-                    child: const Icon(Icons.person, size: 64),
-                  ),
-                ),
+                child: photo == null
+                    ? placeholder
+                    : Image.network(
+                        photo,
+                        fit: BoxFit.cover,
+                        cacheWidth: 800,
+                        errorBuilder: (_, __, ___) => placeholder,
+                      ),
               ),
             ),
             actions: [

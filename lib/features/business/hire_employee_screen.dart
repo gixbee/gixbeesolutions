@@ -702,49 +702,52 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   Widget _header(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 6, 12, 4),
-      child: Row(
-        children: [
-          Semantics(
-            label: 'Go back',
-            button: true,
-            child: IconButton(
-              icon: Icon(Icons.arrow_back, color: context.gx.ink),
-              onPressed: _onBack,
-            ),
+    void showRequests() => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => HiringRequestsScreen(businessId: widget.businessId),
           ),
-          Expanded(
-            child: Text(
-              'Hire Employee',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w900,
-                color: context.gx.ink,
+        );
+    return LayoutBuilder(builder: (context, constraints) {
+      final compact = constraints.maxWidth <
+          360 * MediaQuery.textScalerOf(context).scale(17) / 17;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(4, 6, 12, 4),
+        child: Row(
+          children: [
+            Semantics(
+              label: 'Go back',
+              button: true,
+              child: IconButton(
+                icon: Icon(Icons.arrow_back, color: context.gx.ink),
+                onPressed: _onBack,
               ),
             ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) =>
-                    HiringRequestsScreen(businessId: widget.businessId),
+            Expanded(
+              child: Text(
+                'Hire Employee',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w900,
+                  color: context.gx.ink,
+                ),
               ),
             ),
-            child: const Text('My requests'),
-          ),
-          Text(
-            _step < 5 ? '${_step + 1}/5' : 'Checkout',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: context.gxMutedInk,
-            ),
-          ),
-        ],
-      ),
-    );
+            if (compact)
+              IconButton(
+                tooltip: 'My requests',
+                onPressed: showRequests,
+                icon: const Icon(Icons.assignment_outlined),
+              )
+            else
+              TextButton(
+                onPressed: showRequests,
+                child: const Text('My requests'),
+              ),
+          ],
+        ),
+      );
+    });
   }
 
   Widget _progress(BuildContext context) {
@@ -777,7 +780,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           const SizedBox(height: 6),
           Text(
             _step < 5
-                ? _stepLabels[_step].toUpperCase()
+                ? 'Step ${_step + 1} of 5 · ${_stepLabels[_step]}'
                 : _step == 5
                     ? 'PACKAGE'
                     : 'PAYMENT',
@@ -943,8 +946,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionTitle('Position',
-            'Search the shared catalogue. The same id is used for candidates.'),
+        _sectionTitle('Choose a position',
+            'Select the role you want to fill in this sector.'),
         HiringPositionSearch(
           sectorId: _sectorId,
           selectedId: _positionId,
@@ -1426,74 +1429,78 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             ),
             const SizedBox(height: 24),
             if (_workMode != 'REMOTE') ...[
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: context.gx.card,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: context.gx.border),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.location_on_outlined,
-                          color: context.gxAccentInk, size: 22),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Job location',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w800, color: context.gx.ink),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: context.gx.card,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: context.gx.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.location_on_outlined,
+                            color: context.gxAccentInk, size: 22),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Job location',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: context.gx.ink),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    HiringLocationSearch(
+                      embedded: true,
+                      enableGps: !kIsWeb,
+                      selectedLabel: _locationLabel,
+                      selectedId: _locationId,
+                      onSelectionCleared: () {
+                        setState(() {
+                          _locationId = null;
+                          _locationLabel = null;
+                        });
+                        _scheduleEstimate();
+                      },
+                      onPick: (pick) {
+                        setState(() {
+                          _locationId = pick.id;
+                          _locationLabel = pick.label;
+                        });
+                        _scheduleEstimate();
+                      },
+                    ),
+                    if (_locationId == null && _locationLabel == null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          'Choose a location from search results',
+                          style: TextStyle(
+                              fontSize: 12, color: context.gxMutedInk),
+                        ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  HiringLocationSearch(
-                    embedded: true,
-                    enableGps: !kIsWeb,
-                    selectedLabel: _locationLabel,
-                    selectedId: _locationId,
-                    onSelectionCleared: () {
-                      setState(() {
-                        _locationId = null;
-                        _locationLabel = null;
-                      });
-                      _scheduleEstimate();
-                    },
-                    onPick: (pick) {
-                      setState(() {
-                        _locationId = pick.id;
-                        _locationLabel = pick.label;
-                      });
-                      _scheduleEstimate();
-                    },
-                  ),
-                  if (_locationId == null && _locationLabel == null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        'Choose a location from search results',
-                        style:
-                            TextStyle(fontSize: 12, color: context.gxMutedInk),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _locationCtrl,
+                      decoration: const InputDecoration(
+                        hintText: 'Street address (optional)',
+                        prefixIcon: Icon(Icons.home_outlined),
+                        border: OutlineInputBorder(
+                            borderRadius:
+                                BorderRadius.all(Radius.circular(12))),
+                        filled: true,
                       ),
                     ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _locationCtrl,
-                    decoration: const InputDecoration(
-                      hintText: 'Street address (optional)',
-                      prefixIcon: Icon(Icons.home_outlined),
-                      border: OutlineInputBorder(
-                          borderRadius: BorderRadius.all(Radius.circular(12))),
-                      filled: true,
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 24),
+              const SizedBox(height: 24),
             ],
             if (_isIntern)
               SegmentedButton<bool>(
@@ -1677,12 +1684,13 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             const SizedBox(height: 8),
             Row(
               children: [
-                Text(
-                  'Vacancies',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w800, color: context.gx.ink),
+                Expanded(
+                  child: Text(
+                    'Vacancies',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800, color: context.gx.ink),
+                  ),
                 ),
-                const Spacer(),
                 IconButton(
                   onPressed: _vacancies > 1
                       ? () {
@@ -1712,11 +1720,13 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 children: [
                   const HiringCoinIcon(size: 18),
                   const SizedBox(width: 6),
-                  Text(
-                    'Hiring Coins available: $_creditBalance',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: context.gxSuccessInk,
+                  Expanded(
+                    child: Text(
+                      'Hiring Coins available: $_creditBalance',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: context.gxSuccessInk,
+                      ),
                     ),
                   ),
                 ],

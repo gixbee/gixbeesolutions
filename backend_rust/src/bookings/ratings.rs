@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
+use crate::common::pg::date_json;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use crate::workers;
@@ -149,6 +150,23 @@ pub async fn rate_customer(
     Ok(json!({ "message": "Customer rating submitted" }))
 }
 
+// A booking stores one report and one resolution. Serialize both transitions
+// on that row so a competing submission cannot replace either decision.
+async fn lock_dispute(
+    tx: &mut Transaction<'_, Postgres>,
+    booking_id: Uuid,
+) -> AppResult<sqlx::postgres::PgRow> {
+    sqlx::query(
+        r#"SELECT "customerId", "operatorId", "disputedAt" IS NOT NULL AS reported,
+                  "disputeResolvedAt" IS NOT NULL AS resolved
+           FROM bookings WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(booking_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Booking not found".into()))
+}
+
 pub async fn report_dispute(
     state: &AppState,
     booking_id: &str,
@@ -163,11 +181,8 @@ pub async fn report_dispute(
     let bid = Uuid::parse_str(booking_id)?;
     let uid = Uuid::parse_str(user_id)?;
 
-    let row = sqlx::query(r#"SELECT "customerId", "operatorId" FROM bookings WHERE id = $1"#)
-        .bind(bid)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
+    let mut tx = state.db.begin().await?;
+    let row = lock_dispute(&mut tx, bid).await?;
 
     let customer_id = row.get::<Uuid, _>("customerId");
     let operator_id = row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();
@@ -176,6 +191,18 @@ pub async fn report_dispute(
     if !is_customer && !is_operator {
         return Err(AppError::BadRequest(
             "Only participants of this booking can report it".into(),
+        ));
+    }
+    if row.get::<bool, _>("resolved") {
+        return Err(AppError::Conflict(
+            "The report for this booking was already resolved. Contact support for further help."
+                .into(),
+        ));
+    }
+    if row.get::<bool, _>("reported") {
+        return Err(AppError::Conflict(
+            "A report for this booking is already under review. Contact support to add details."
+                .into(),
         ));
     }
 
@@ -190,8 +217,9 @@ pub async fn report_dispute(
     .bind(trimmed)
     .bind(reporter_role)
     .bind(bid)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     Ok(json!({
         "success": true,
@@ -263,22 +291,16 @@ pub async fn resolve_dispute(
     }
 
     let bid = Uuid::parse_str(booking_id)?;
-    let row = sqlx::query(
-        r#"SELECT "disputedAt", "customerId", "operatorId" FROM bookings WHERE id = $1"#,
-    )
-    .bind(bid)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
-
-    if row
-        .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("disputedAt")
-        .ok()
-        .flatten()
-        .is_none()
-    {
+    let mut tx = state.db.begin().await?;
+    let row = lock_dispute(&mut tx, bid).await?;
+    if !row.get::<bool, _>("reported") {
         return Err(AppError::BadRequest(
             "This booking has no dispute to resolve".into(),
+        ));
+    }
+    if row.get::<bool, _>("resolved") {
+        return Err(AppError::Conflict(
+            "This report was already resolved. Refresh to see the resolution.".into(),
         ));
     }
 
@@ -287,8 +309,9 @@ pub async fn resolve_dispute(
     )
     .bind(trimmed)
     .bind(bid)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let customer_id = row.get::<Uuid, _>("customerId").to_string();
     let operator_id = row
@@ -339,9 +362,9 @@ fn dispute_json(row: &sqlx::postgres::PgRow) -> Value {
         "serviceLocation": row.get::<Option<String>, _>("serviceLocation"),
         "disputeReason": row.get::<Option<String>, _>("disputeReason"),
         "disputeReporterRole": row.get::<Option<String>, _>("disputeReporterRole"),
-        "disputedAt": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("disputedAt").ok().flatten(),
+        "disputedAt": date_json(row, "disputedAt"),
         "disputeResolution": row.get::<Option<String>, _>("disputeResolution"),
-        "disputeResolvedAt": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("disputeResolvedAt").ok().flatten(),
+        "disputeResolvedAt": date_json(row, "disputeResolvedAt"),
         "customerId": row.get::<Uuid, _>("customerId").to_string(),
         "operatorId": row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten().map(|u| u.to_string()),
         "customer": {
@@ -352,6 +375,6 @@ fn dispute_json(row: &sqlx::postgres::PgRow) -> Value {
             "id": op.to_string(),
             "name": row.get::<Option<String>, _>("operatorName"),
         })),
-        "createdAt": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("createdAt").ok().flatten(),
+        "createdAt": date_json(row, "createdAt"),
     })
 }

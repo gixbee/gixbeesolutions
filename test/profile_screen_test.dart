@@ -118,6 +118,9 @@ class _FakeAuthTokenService extends AuthTokenService {
   _FakeAuthTokenService({bool hasToken = true}) : _hasToken = hasToken;
 
   @override
+  Future<String?> getToken() async => _hasToken ? 'test-access' : null;
+
+  @override
   Future<bool> hasToken() async => _hasToken;
 
   @override
@@ -374,6 +377,8 @@ void main() {
       await tester.pump();
       await tester.tap(signOut);
       await tester.pump();
+      // Allow bounded device deregistration before navigating to Welcome.
+      await tester.pump(const Duration(seconds: 4));
       await tester.pump();
 
       expect(tokenService.deleted, isTrue);

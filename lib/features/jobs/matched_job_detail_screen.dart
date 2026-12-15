@@ -6,7 +6,7 @@ import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
-import '../business/hiring_location_pay.dart' show workScheduleLabels;
+import '../business/hiring_location_pay.dart' show hiringSalaryUnitLabel, workScheduleLabels;
 import 'match_explanation.dart';
 
 class MatchedJobDetailScreen extends ConsumerWidget {
@@ -115,18 +115,10 @@ class MatchedJobDetailScreen extends ConsumerWidget {
   }
 
   String _pay(JobPost job) {
-    final period = switch (job.salaryPeriod) {
-      'HOURLY' => 'hour',
-      'DAILY' => 'day',
-      'WEEKLY' => 'week',
-      'PER_JOB' => 'job',
-      _ => 'month',
-    };
-    if (job.salaryMin != null && job.salaryMax != null && job.salaryMin != job.salaryMax) {
-      return '₹${job.salaryMin!.toInt()} – ₹${job.salaryMax!.toInt()} / $period';
-    }
-    if (job.salaryMin != null) return '₹${job.salaryMin!.toInt()} / $period';
-    return 'Pay not listed';
+    final label = job.payLabel;
+    if (label == null) return 'Pay not listed';
+    final unit = hiringSalaryUnitLabel(job.salaryPeriod);
+    return unit.isEmpty ? label : '$label / $unit';
   }
 
   String _mode(String mode) => switch (mode) {

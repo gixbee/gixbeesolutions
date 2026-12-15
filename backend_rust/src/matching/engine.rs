@@ -372,6 +372,8 @@ fn split_ids(value: String) -> Vec<String> {
         .collect()
 }
 
+// Compare the cosine of the central angle against the allowed radius
+// (same 6371 km sphere as the board). This also works without PostGIS.
 const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
         SELECT DISTINCT ON (p."userId")
           p.id,
@@ -424,11 +426,10 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
              OR (p."seekerDetails"->>'travelRadiusKm' IS NULL AND req."districtId" IS NOT NULL AND req."districtId" = cand."districtId")
              OR (req.lat IS NOT NULL AND req.lng IS NOT NULL
                  AND cand.lat IS NOT NULL AND cand.lng IS NOT NULL
-                 AND ST_DWithin(
-                   ST_SetSRID(ST_MakePoint(req.lng, req.lat), 4326)::geography,
-                   ST_SetSRID(ST_MakePoint(cand.lng, cand.lat), 4326)::geography,
-                   COALESCE((p."seekerDetails"->>'travelRadiusKm')::integer, t."travelRadiusKm", 25) * 1000
-                 ))
+                 AND sin(radians(req.lat)) * sin(radians(cand.lat))
+                     + cos(radians(req.lat)) * cos(radians(cand.lat)) * cos(radians(req.lng - cand.lng))
+                     >= cos(least(pi(), COALESCE((p."seekerDetails"->>'travelRadiusKm')::integer,
+                                                t."travelRadiusKm", 25) / 6371.0)))
         ) ranked ON true
         WHERE p."isActive" = true
           AND jsonb_typeof(candidate."jobMatchingDetails"->'consentAt') = 'string'
@@ -530,11 +531,9 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
                   JOIN hiring_locations cand ON cand.id = COALESCE(p."locationId", t."locationId")
                   WHERE req.id = $12 AND req.lat IS NOT NULL AND req.lng IS NOT NULL
                     AND cand.lat IS NOT NULL AND cand.lng IS NOT NULL
-                    AND ST_DWithin(
-                      ST_SetSRID(ST_MakePoint(req.lng, req.lat), 4326)::geography,
-                      ST_SetSRID(ST_MakePoint(cand.lng, cand.lat), 4326)::geography,
-                      COALESCE(t."travelRadiusKm", 25) * 1000
-                    )
+                    AND sin(radians(req.lat)) * sin(radians(cand.lat))
+                        + cos(radians(req.lat)) * cos(radians(cand.lat)) * cos(radians(req.lng - cand.lng))
+                        >= cos(least(pi(), COALESCE(t."travelRadiusKm", 25) / 6371.0))
                 )
                 OR (
                   COALESCE(NULLIF(p."locationId", ''), NULLIF(t."locationId", '')) IS NULL
@@ -542,11 +541,9 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
                   AND EXISTS (
                     SELECT 1 FROM hiring_locations req
                     WHERE req.id = $12 AND req.lat IS NOT NULL AND req.lng IS NOT NULL
-                      AND ST_DWithin(
-                        ST_SetSRID(ST_MakePoint(req.lng, req.lat), 4326)::geography,
-                        ST_SetSRID(ST_MakePoint(t.lng, t.lat), 4326)::geography,
-                        COALESCE(t."travelRadiusKm", 25) * 1000
-                      )
+                      AND sin(radians(req.lat)) * sin(radians(t.lat))
+                          + cos(radians(req.lat)) * cos(radians(t.lat)) * cos(radians(req.lng - t.lng))
+                          >= cos(least(pi(), COALESCE(t."travelRadiusKm", 25) / 6371.0))
                   )
                 )
               )

@@ -10,7 +10,7 @@ pub fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
     let dlat = lat2 - lat1;
     let dlng = lng2 - lng1;
     let a = (dlat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (dlng / 2.0).sin().powi(2);
-    EARTH_KM * 2.0 * a.sqrt().asin()
+    EARTH_KM * 2.0 * a.clamp(0.0, 1.0).sqrt().asin()
 }
 
 /// 1.0 at the pin, falling toward 0.45 at the travel radius. `None` means the

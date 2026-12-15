@@ -118,7 +118,7 @@ void syncWorkerLiveFromDashboardWidget(
   _applyDashboardToLiveState(ref, dash);
 }
 
-void clearWorkerAvailabilitySessionState(Ref ref) {
+void clearWorkerAvailabilitySessionState(ProviderContainer ref) {
   _clearAvailabilitySession(ref);
 }
 

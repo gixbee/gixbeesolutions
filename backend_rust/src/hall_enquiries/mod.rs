@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::businesses::{OFFERS_CATERING, OFFERS_HALL};
 use crate::error::{AppError, AppResult};
 use crate::halls::audit::{bump_hall_caches, write_audit};
 use crate::halls::availability::{
@@ -43,21 +44,31 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-async fn require_owner(db: &sqlx::PgPool, business_id: Uuid, uid: Uuid) -> AppResult<()> {
-    let owner: Option<Uuid> = sqlx::query_scalar(
-        r#"SELECT "ownerId" FROM businesses
-           WHERE id = $1 AND type = 'SERVICE' AND "serviceType"::text = 'HALL'"#,
-    )
+async fn hall_owner<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    business_id: Uuid,
+) -> AppResult<Uuid> {
+    sqlx::query_scalar(&format!(
+        r#"SELECT "ownerId" FROM businesses b
+           WHERE id = $1 AND {OFFERS_HALL} AND (status='VERIFIED' OR NOT {OFFERS_CATERING})"#,
+    ))
     .bind(business_id)
     .fetch_optional(db)
-    .await?;
-    match owner {
-        Some(o) if o == uid => Ok(()),
-        Some(_) => Err(AppError::Forbidden(
+    .await?
+    .ok_or_else(|| AppError::NotFound("Hall business not found".into()))
+}
+
+async fn require_owner<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    business_id: Uuid,
+    uid: Uuid,
+) -> AppResult<()> {
+    if hall_owner(db, business_id).await? != uid {
+        return Err(AppError::Forbidden(
             "Only the business owner may manage enquiries".into(),
-        )),
-        None => Err(AppError::NotFound("Hall business not found".into())),
+        ));
     }
+    Ok(())
 }
 
 /// Owner check after `businesses` is locked. The unlocked `require_owner` call
@@ -67,20 +78,7 @@ async fn recheck_locked_owner(
     business_id: Uuid,
     uid: Uuid,
 ) -> AppResult<()> {
-    let owner: Option<Uuid> = sqlx::query_scalar(
-        r#"SELECT "ownerId" FROM businesses
-           WHERE id = $1 AND type = 'SERVICE' AND "serviceType"::text = 'HALL'"#,
-    )
-    .bind(business_id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    match owner {
-        Some(owner) if owner == uid => Ok(()),
-        Some(_) => Err(AppError::Forbidden(
-            "Only the business owner may manage enquiries".into(),
-        )),
-        None => Err(AppError::NotFound("Hall business not found".into())),
-    }
+    require_owner(&mut **tx, business_id, uid).await
 }
 
 /// Create hall enquiries for eligible HALL businesses (idempotent UNIQUE plan+business).
@@ -95,16 +93,15 @@ pub async fn ensure_enquiries_for_plan(
     if !services.iter().any(|s| s == "HALL") {
         return Ok(0);
     }
-    let businesses = sqlx::query(
-        r#"SELECT id, "ownerId" FROM businesses
-           WHERE type = 'SERVICE' AND status = 'VERIFIED'
-             AND "serviceType"::text = 'HALL'
+    let businesses = sqlx::query(&format!(
+        r#"SELECT id, "ownerId" FROM businesses b
+           WHERE {OFFERS_HALL} AND status = 'VERIFIED'
              AND "ownerId" <> $1
              AND ($2::uuid IS NULL OR "cityId" = $2)
              AND ($3::uuid IS NULL OR id = $3)
            ORDER BY id
            LIMIT 200"#,
-    )
+    ))
     .bind(customer_id)
     .bind(city_id)
     .bind(target_business)
@@ -193,13 +190,7 @@ async fn list_hall_enquiries(
     Path((business_id, hall_id)): Path<(Uuid, Uuid)>,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let owner: Option<Uuid> = sqlx::query_scalar(
-        r#"SELECT "ownerId" FROM businesses WHERE id = $1 AND "serviceType"::text = 'HALL'"#,
-    )
-    .bind(business_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let is_owner = owner == Some(uid);
+    let is_owner = hall_owner(&state.db, business_id).await? == uid;
     let is_op: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(
             SELECT 1 FROM business_hall_operators

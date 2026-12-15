@@ -93,99 +93,99 @@ class HiringSectorGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gx = context.gx;
     return LayoutBuilder(
-      builder: (context, c) {
-        final cols = c.maxWidth >= 280 ? 3 : 2;
-        return GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: cols,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: cols == 3 ? 0.82 : 0.88,
-          ),
-          itemCount: sectors.length,
-          itemBuilder: (_, i) {
-            final s = sectors[i];
-            final id = '${s['id']}';
-            final selected = selectedId == id;
-            final colorHex = '${s['color'] ?? '#12B76A'}';
-            Color tint;
-            try {
-              tint = Color(int.parse(colorHex.replaceFirst('#', '0xFF')));
-            } catch (_) {
-              tint = gx.accent;
-            }
-            final icon = hiringSectorIcon(s);
-            return Material(
-              color: selected ? context.gxSuccessSurface : gx.card,
-              borderRadius: BorderRadius.circular(16),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(16),
-                onTap: () => onSelect(s),
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: selected ? context.gxSuccessInk : gx.border,
-                      width: selected ? 2 : 1,
-                    ),
-                  ),
-                  padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      if (selected)
-                        Positioned(
-                          top: -6,
-                          right: -4,
-                          child: Container(
-                            width: 20,
-                            height: 20,
-                            decoration: const BoxDecoration(
-                              color: GixbeeTheme.greenAction,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.check, size: 12, color: Colors.white),
-                          ),
-                        ),
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.start,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          _SectorIconBadge(tint: tint, icon: icon),
-                          const SizedBox(height: 8),
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.topCenter,
-                              child: Text(
-                                '${s['label']}',
-                                textAlign: TextAlign.center,
-                                maxLines: 4,
-                                softWrap: true,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  height: 1.15,
-                                  color: selected
-                                      ? context.gxSuccessInk
-                                      : gx.ink,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+      builder: (context, constraints) {
+        // Match the employment cards above. Equalize only the cards in each
+        // row so that longer sector names can grow at the user's text size.
+        final minimumWidth =
+            88 * MediaQuery.textScalerOf(context).scale(12) / 12;
+        final columns = ((constraints.maxWidth + 10) / (minimumWidth + 10))
+            .floor()
+            .clamp(1, 3)
+            .toInt();
+        return Column(
+          spacing: 10,
+          children: [
+            for (var start = 0; start < sectors.length; start += columns)
+              IntrinsicHeight(
+                child: Row(
+                  spacing: 10,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var offset = 0; offset < columns; offset++)
+                      Expanded(
+                        child: start + offset < sectors.length
+                            ? _tile(context, sectors[start + offset])
+                            : const SizedBox.shrink(),
                       ),
-                    ],
-                  ),
+                  ],
                 ),
               ),
-            );
-          },
+          ],
         );
       },
+    );
+  }
+
+  Widget _tile(BuildContext context, Map<String, dynamic> sector) {
+    final gx = context.gx;
+    final selected = selectedId == '${sector['id']}';
+    final colorHex = '${sector['color'] ?? '#12B76A'}';
+    final color = int.tryParse(colorHex.replaceFirst('#', '0xFF'));
+    return Semantics(
+      button: true,
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      child: Material(
+        color: selected ? context.gxSuccessSurface : gx.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: selected ? context.gxSuccessInk : gx.border,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => onSelect(sector),
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 12, 6, 10),
+                child: Column(
+                  children: [
+                    _SectorIconBadge(
+                        tint: color == null ? gx.accent : Color(color),
+                        icon: hiringSectorIcon(sector)),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${sector['label']}',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        height: 1.25,
+                        color: selected ? context.gxSuccessInk : gx.ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (selected)
+                const PositionedDirectional(
+                  top: 5,
+                  end: 5,
+                  child: CircleAvatar(
+                    radius: 9,
+                    backgroundColor: GixbeeTheme.greenAction,
+                    child: Icon(Icons.check, size: 12, color: Colors.white),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

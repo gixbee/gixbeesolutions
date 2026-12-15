@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
+import '../../repositories/events_repository.dart';
+import '../../theme.dart';
+import '../../shared/widgets/gx_action_grid.dart';
 import 'catering_price_math.dart';
+import 'catering_text_field.dart';
 import 'catering_module_picker_screen.dart';
 
 /// Categories from the Catering Owner HTML flow. Stored as stable IDs so
@@ -144,9 +148,6 @@ class _PriceTier {
 
 class _CateringPackageWizardScreenState
     extends State<CateringPackageWizardScreen> {
-  static const _navy = Color(0xFF1B2559);
-  static const _green = Color(0xFF12B76A);
-  static const _pink = Color(0xFFBE185D);
   final _name = TextEditingController();
   final _description = TextEditingController();
   final _search = TextEditingController();
@@ -195,10 +196,13 @@ class _CateringPackageWizardScreenState
         .toSet();
     return [
       for (final dish in individual)
-        if (!savedShared.contains(key(dish)) || saved.contains(dish['id'])) dish,
+        if (!savedShared.contains(key(dish)) || saved.contains(dish['id']))
+          dish,
       for (final dish in widget.packageDishes)
-        if (dish['id'] is String && dish['active'] != false &&
-            (!ownKeys.contains(key(dish)) || saved.contains(dish['id']))) dish,
+        if (dish['id'] is String &&
+            dish['active'] != false &&
+            (!ownKeys.contains(key(dish)) || saved.contains(dish['id'])))
+          dish,
     ];
   }
 
@@ -214,17 +218,18 @@ class _CateringPackageWizardScreenState
     _description.text = existing?['description']?.toString() ?? '';
     final category = existing?['category']?.toString();
     _eventCategory = category == 'Other Functions' || category == 'other'
-        ? 'Other Functions' : 'Wedding & Related Functions';
+        ? 'Other Functions'
+        : 'Wedding & Related Functions';
     final level = existing?['packageLevel']?.toString();
     _level = const ['Basic', 'Standard', 'Premium'].contains(level)
-        ? level! : 'Basic';
+        ? level!
+        : 'Basic';
     _diet = existing?['diet']?.toString() == 'veg' ? 'veg' : 'mixed';
     final serve = existing?['serveStyle']?.toString();
     if (const ['table', 'buffet', 'both'].contains(serve)) _serve = serve!;
     _active = existing?['active'] != false;
-    final saved = (existing?['dishIds'] as List? ?? const [])
-        .whereType<String>()
-        .toSet();
+    final saved =
+        (existing?['dishIds'] as List? ?? const []).whereType<String>().toSet();
     _dishes = _packageChoices(saved);
     _dishIds.addAll(_dishes
         .where(_allowed)
@@ -291,7 +296,8 @@ class _CateringPackageWizardScreenState
     return CateringPriceMath.validateBaseTiers(raw);
   }
 
-  int get _discountPct => _offer ? (int.tryParse(_discount.text.trim()) ?? -1) : 0;
+  int get _discountPct =>
+      _offer ? (int.tryParse(_discount.text.trim()) ?? -1) : 0;
 
   List<Map<String, int>>? _pricedTiers() {
     try {
@@ -306,12 +312,9 @@ class _CateringPackageWizardScreenState
       case 0:
         return _eventCategory.isNotEmpty;
       case 1:
-        if (_name.text.trim().isEmpty || _name.text.trim().length > 150) {
-          _notice('Enter a package name (up to 150 characters).');
-          return false;
-        }
-        if (_description.text.trim().length > 3000) {
-          _notice('Description is too long.');
+        final error = CateringTextField.validate(_name.text, _description.text);
+        if (error != null) {
+          _notice(error);
           return false;
         }
         return true;
@@ -389,12 +392,11 @@ class _CateringPackageWizardScreenState
       if (saved) {
         Navigator.of(context).pop();
       } else {
-        setState(() => _saveError =
-            'Package not saved. Check the error and retry.');
+        setState(() => _saveError = 'Unable to save package. Please retry.');
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
-        setState(() => _saveError = 'Unable to save package. Please try again.');
+        setState(() => _saveError = eventError(error));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -410,63 +412,49 @@ class _CateringPackageWizardScreenState
       'Set Guest Count Pricing',
       'Preview Package'
     ];
+    final large = MediaQuery.textScalerOf(context).scale(14) > 17;
+    final narrow = MediaQuery.sizeOf(context).width < 370;
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: context.gx.bg,
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        foregroundColor: _navy,
-        title: Row(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Gixbee',
-              style: TextStyle(
-                  color: _green, fontSize: 15, fontWeight: FontWeight.w900)),
-          const Text('  |  ',
-              style: TextStyle(fontSize: 15, color: Colors.blueGrey)),
-          Flexible(
-              child: Text(titles[_step],
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w800))),
-        ]),
+        backgroundColor: context.gx.card,
+        foregroundColor: context.gx.ink,
+        centerTitle: true,
+        title: Text(titles[_step],
+            maxLines: 2,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                fontSize: 16, fontWeight: FontWeight.w800, height: 1.15)),
+        toolbarHeight: large ? 88 : 56,
       ),
       body: SafeArea(
         child: Column(children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(22, 8, 22, 10),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: Column(children: [
-              Row(children: [
-                for (var index = 0; index < 5; index++) ...[
-                  if (index > 0)
-                    Expanded(
-                        child: Container(
-                            height: 2,
-                            color: index <= _step
-                                ? _green
-                                : const Color(0xFFE5E7EB))),
-                  Container(
-                    width: 17,
-                    height: 17,
+              Row(spacing: 6, children: [
+                for (int i = 0; i < titles.length; i++)
+                  Expanded(
+                      child: Container(
+                    height: 5,
                     decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: index < _step
-                            ? _green
-                            : index == _step
-                                ? _pink
-                                : Colors.white,
-                        border: Border.all(
-                            color: index <= _step
-                                ? Colors.transparent
-                                : const Color(0xFFE5E7EB),
-                            width: 2.5)),
-                  ),
-                ]
+                        color: i <= _step
+                            ? context.gxAccentInk
+                            : context.gx.border,
+                        borderRadius: BorderRadius.circular(8)),
+                  )),
               ]),
               const SizedBox(height: 7),
-              Text('Step ${_step + 1} of 5',
-                  style: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w700, color: _navy)),
+              Text('Step ${_step + 1} of ${titles.length}',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: context.gxMutedInk)),
             ]),
           ),
           Expanded(
               child: ListView(
+            key: ValueKey(_step),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             children: [
@@ -480,41 +468,49 @@ class _CateringPackageWizardScreenState
           if (_saveError != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: Text(_saveError!, textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Color(0xFFB91C1C), fontWeight: FontWeight.w700,
+              child: Text(_saveError!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontWeight: FontWeight.w700,
                   )),
             ),
           Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFE5E7EB))),
+            decoration: BoxDecoration(
+              color: context.gx.card,
+              border: Border(top: BorderSide(color: context.gx.border)),
             ),
             child: Row(children: [
               if (_step > 0)
                 OutlinedButton(
-                  onPressed: () => setState(() => _step--),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(64, 50),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  onPressed: _saving ? null : () => setState(() => _step--),
                   child: const Text('← Back'),
                 ),
               if (_step > 0) const SizedBox(width: 10),
               Expanded(
                   child: FilledButton(
                 style: FilledButton.styleFrom(
-                  backgroundColor:
-                      _step == 4 ? const Color(0xFF2563EB) : _green,
+                  minimumSize: const Size(64, 50),
                   padding: const EdgeInsets.symmetric(vertical: 15),
                 ),
                 onPressed: _saving ? null : _next,
                 child: _saving
                     ? const SizedBox(
-                        height: 18, width: 18,
+                        height: 18,
+                        width: 18,
                         child: CircularProgressIndicator(strokeWidth: 2))
-                    : Text(_step == 4
-                    ? 'Save Package'
-                    : _step == 2
-                        ? 'Next: Set Guest Count Pricing →'
-                        : 'Next →'),
+                    : Text(
+                        _step == 4
+                            ? 'Save Package'
+                            : _step == 2 && !large && !narrow
+                                ? 'Next: Set Guest Count Pricing →'
+                                : 'Next →',
+                        textAlign: TextAlign.center),
               )),
             ]),
           ),
@@ -527,14 +523,15 @@ class _CateringPackageWizardScreenState
         padding: const EdgeInsets.fromLTRB(0, 8, 0, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title,
-              style: const TextStyle(
-                  fontWeight: FontWeight.w900, color: _navy, fontSize: 16)),
+              style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: context.gx.ink,
+                  fontSize: 16)),
           if (hint != null)
             Padding(
                 padding: const EdgeInsets.only(top: 5),
                 child: Text(hint,
-                    style:
-                        const TextStyle(color: Colors.blueGrey, fontSize: 12))),
+                    style: TextStyle(color: context.gxMutedInk, fontSize: 12))),
         ]),
       );
 
@@ -543,66 +540,72 @@ class _CateringPackageWizardScreenState
       (
         'Wedding & Related Functions',
         'Wedding, engagement, reception and anniversary',
-        '💍',
+        Icons.favorite_outline_rounded,
       ),
       (
         'Other Functions',
         'Birthday, baptism, housewarming, and more',
-        '📅',
+        Icons.event_outlined,
       ),
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _heading('Select Package Category *',
           hint: 'Choose the category that best describes this package.'),
-      LayoutBuilder(builder: (context, constraints) {
-        final cardWidth = (constraints.maxWidth - 10) / 2;
-        return Wrap(spacing: 10, runSpacing: 10, children: [
-          for (final (name, sub, emoji) in categories)
-            SizedBox(width: cardWidth, height: 178,
-              child: Card(
-                margin: EdgeInsets.zero,
-                color: _eventCategory == name
-                    ? const Color(0xFFECFDF3) : Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: BorderSide(
-                    color: _eventCategory == name
-                        ? _green : const Color(0xFFE2E8F0),
-                    width: _eventCategory == name ? 2 : 1,
-                  ),
+      GxActionGrid(minTileWidth: 155, children: [
+        for (final (name, sub, icon) in categories)
+          Semantics(
+            button: true,
+            selected: _eventCategory == name,
+            child: Card(
+              margin: EdgeInsets.zero,
+              elevation: 0,
+              color: _eventCategory == name
+                  ? context.gxSuccessSurface
+                  : context.gx.card,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: _eventCategory == name
+                      ? context.gxAccentInk
+                      : context.gx.border,
+                  width: 1.5,
                 ),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => setState(() => _eventCategory = name),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => setState(() => _eventCategory = name),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(children: [
-                          Text(emoji, style: const TextStyle(fontSize: 33)),
+                          Icon(icon, color: context.gxAccentInk, size: 28),
                           const Spacer(),
-                          if (_eventCategory == name)
-                            const Icon(Icons.check_circle, color: _green),
+                          Icon(
+                              _eventCategory == name
+                                  ? Icons.check_circle
+                                  : Icons.radio_button_unchecked,
+                              color: _eventCategory == name
+                                  ? context.gxAccentInk
+                                  : context.gxMutedInk),
                         ]),
                         const SizedBox(height: 10),
-                        Text(name, maxLines: 2,
-                            style: const TextStyle(
-                              fontSize: 13, color: _navy,
-                              fontWeight: FontWeight.w900)),
+                        Text(name,
+                            style: TextStyle(
+                                fontSize: 15,
+                                color: context.gx.ink,
+                                fontWeight: FontWeight.w800)),
                         const SizedBox(height: 5),
-                        Expanded(child: Text(sub,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Color(0xFF64748B), fontSize: 11))),
-                      ],
-                    ),
-                  ),
+                        Text(sub,
+                            style: TextStyle(
+                                color: context.gxMutedInk, fontSize: 13)),
+                      ]),
                 ),
               ),
             ),
-        ]);
-      }),
+          ),
+      ]),
     ]);
   }
 
@@ -612,28 +615,31 @@ class _CateringPackageWizardScreenState
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
             decoration: BoxDecoration(
-              color: const Color(0xFFF0FDF4),
-              border: Border.all(color: const Color(0xFFBBF7D0)),
-              borderRadius: BorderRadius.circular(12)),
-            child: Row(children: [
-              const Text('📅  '),
-              Expanded(child: Text(_eventCategory, style: const TextStyle(
-                fontWeight: FontWeight.w800, color: _navy))),
-              TextButton(
-                onPressed: () => setState(() => _step = 0),
-                child: const Text('Change')),
-            ]),
+                color: context.gxSuccessSurface,
+                border: Border.all(color: context.gx.border),
+                borderRadius: BorderRadius.circular(12)),
+            child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  Text(_eventCategory,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w800, color: context.gx.ink)),
+                  TextButton(
+                      onPressed: () => setState(() => _step = 0),
+                      child: const Text('Change')),
+                ]),
           ),
           _heading('Package Type *'),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'Basic', label: Text('Basic')),
-              ButtonSegment(value: 'Standard', label: Text('Standard')),
-              ButtonSegment(value: 'Premium', label: Text('Premium')),
-            ],
-            selected: {_level},
-            onSelectionChanged: (value) => setState(() => _level = value.first),
-          ),
+          Wrap(spacing: 8, children: [
+            for (final level in const ['Basic', 'Standard', 'Premium'])
+              ChoiceChip(
+                label: Text(level),
+                selected: _level == level,
+                onSelected: (_) => setState(() => _level = level),
+              ),
+          ]),
           _heading('Food Preference *'),
           Wrap(spacing: 8, children: [
             ChoiceChip(
@@ -641,7 +647,8 @@ class _CateringPackageWizardScreenState
                 selected: _diet == 'veg',
                 onSelected: (_) => setState(() {
                       _diet = 'veg';
-                      _dishIds.retainAll(_dishes.where(_allowed).map((d) => d['id']));
+                      _dishIds.retainAll(
+                          _dishes.where(_allowed).map((d) => d['id']));
                     })),
             ChoiceChip(
                 label: const Text('🟢🟠 Veg + Non-vegetarian'),
@@ -672,36 +679,32 @@ class _CateringPackageWizardScreenState
               ],
             ),
           ),
-          TextField(
+          const SizedBox(height: 12),
+          CateringTextField(
               controller: _name,
               onChanged: (_) => setState(() {}),
-              maxLength: 150,
-              decoration: const InputDecoration(
-                  labelText: 'Package Name *',
-                  hintText: 'Wedding Feast',
-                  border: OutlineInputBorder())),
+              label: 'Package Name *',
+              hint: 'Wedding Feast'),
           const SizedBox(height: 10),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: context.gx.card2,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(color: context.gx.border),
             ),
             child: Text(
               'Customer preview: $_previewTitle',
-              style: const TextStyle(color: _navy, fontWeight: FontWeight.w800),
+              style:
+                  TextStyle(color: context.gx.ink, fontWeight: FontWeight.w800),
             ),
           ),
           const SizedBox(height: 14),
-          TextField(
+          CateringTextField(
               controller: _description,
               maxLines: 3,
-              maxLength: 3000,
-              decoration: const InputDecoration(
-                  labelText: 'Description (optional)',
-                  border: OutlineInputBorder())),
+              label: 'Description (optional)'),
         ],
       );
 
@@ -725,63 +728,46 @@ class _CateringPackageWizardScreenState
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Container(
+        width: double.infinity,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-            color: const Color(0xFFF8FAFC),
-            border: Border.all(color: const Color(0xFFE2E8F0)),
-            borderRadius: BorderRadius.circular(14)),
-        child: Column(children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-                color: const Color(0xFFF0FDF4),
-                border: Border.all(color: const Color(0xFFBBF7D0)),
-                borderRadius: BorderRadius.circular(13)),
-            child: Row(children: [
-              Expanded(
-                  child: Text(
-                      _diet == 'veg'
-                          ? '🟢  Vegetarian only'
-                          : '🟢🟠  Veg + Non-vegetarian',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w800, fontSize: 12))),
-              Text(
-                  _serve == 'buffet'
-                      ? '🍽 Buffet Service'
-                      : _serve == 'table'
-                          ? '🍽 Table Service'
-                          : '🍽 Both',
-                  style: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w800)),
-            ]),
-          ),
-          const SizedBox(height: 14),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(15),
-            decoration: BoxDecoration(
-                color: const Color(0xFFFFF1F5),
-                borderRadius: BorderRadius.circular(14)),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                const Expanded(
-                    child: Text('🍴  Your Selected Menu',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w900, color: _navy))),
-                Text('${selected.length} Dishes',
-                    style: const TextStyle(
-                        fontSize: 11,
-                        color: _pink,
+          color: context.gx.card,
+          border: Border.all(color: context.gx.border),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Your Selected Menu',
+              style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: context.gx.ink,
+                  fontSize: 16)),
+          const SizedBox(height: 6),
+          Text(
+              [
+                _diet == 'veg' ? 'Vegetarian only' : 'Veg + Non-vegetarian',
+                _serve == 'buffet'
+                    ? 'Buffet Service'
+                    : _serve == 'table'
+                        ? 'Table Service'
+                        : 'Table and buffet service',
+              ].join(' · '),
+              style: TextStyle(fontSize: 13, color: context.gxMutedInk)),
+          const SizedBox(height: 8),
+          Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                    selected.length == 1
+                        ? '1 Dish'
+                        : '${selected.length} Dishes',
+                    style: TextStyle(
+                        fontSize: 14,
+                        color: context.gxAccentInk,
                         fontWeight: FontWeight.w800)),
+                Text('Veg: $veg · Non-veg: $nonVeg',
+                    style: TextStyle(fontSize: 13, color: context.gxMutedInk)),
               ]),
-              const SizedBox(height: 7),
-              Text(
-                  'Veg: $veg · Non-veg: $nonVeg\nSelect dishes from the categories below.',
-                  style:
-                      const TextStyle(fontSize: 12, color: Color(0xFF49668C))),
-            ]),
-          ),
         ]),
       ),
       const SizedBox(height: 12),
@@ -789,8 +775,8 @@ class _CateringPackageWizardScreenState
         controller: _search,
         onChanged: (_) => setState(() {}),
         decoration: InputDecoration(
-            hintText: 'Search dish groups or dishes...',
-            prefixIcon: const Icon(Icons.search, color: Color(0xFF60A5FA)),
+            hintText: 'Search dishes or groups',
+            prefixIcon: Icon(Icons.search, color: context.gxAccentInk),
             suffixIcon: term.isEmpty
                 ? null
                 : IconButton(
@@ -839,12 +825,13 @@ class _CateringPackageWizardScreenState
 
   Widget _groupCard(
       CateringMenuGroup group, List<Map<String, dynamic>> dishes) {
-    final selected = dishes.where((dish) => _dishIds.contains(dish['id'])).length;
+    final selected =
+        dishes.where((dish) => _dishIds.contains(dish['id'])).length;
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
-      color: Colors.white,
+      color: context.gx.card,
       shape: RoundedRectangleBorder(
-        side: const BorderSide(color: Color(0xFFE2E8F0)),
+        side: BorderSide(color: context.gx.border),
         borderRadius: BorderRadius.circular(15),
       ),
       child: InkWell(
@@ -854,32 +841,37 @@ class _CateringPackageWizardScreenState
           padding: const EdgeInsets.all(12),
           child: Row(children: [
             Container(
-              height: 52, width: 52, alignment: Alignment.center,
+              height: 44,
+              width: 44,
+              alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: group.color,
-                borderRadius: BorderRadius.circular(12)),
-              child: Text(group.emoji, style: const TextStyle(fontSize: 27)),
+                  color: group.color, borderRadius: BorderRadius.circular(12)),
+              child: ExcludeSemantics(
+                  child: Text(group.emoji,
+                      textScaler: TextScaler.noScaling,
+                      style: const TextStyle(fontSize: 24))),
             ),
-            const SizedBox(width: 10),
-            Expanded(child: Column(
+            const SizedBox(width: 12),
+            Expanded(
+                child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(group.title, style: const TextStyle(
-                  fontSize: 13, color: _navy, fontWeight: FontWeight.w900)),
-                Text(group.hint, style: const TextStyle(
-                  fontSize: 10, color: Color(0xFF64748B))),
+                Text(group.title,
+                    style: TextStyle(
+                        fontSize: 14,
+                        color: context.gx.ink,
+                        fontWeight: FontWeight.w800)),
+                Text(group.hint,
+                    style: TextStyle(fontSize: 12, color: context.gxMutedInk)),
+                const SizedBox(height: 4),
+                Text('$selected / ${dishes.length} selected',
+                    style: TextStyle(
+                        color: context.gxAccentInk,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12)),
               ],
             )),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 9, vertical: 6),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(30),
-                color: const Color(0xFFFFF1F5)),
-              child: Text('$selected / ${dishes.length} selected', style: const TextStyle(
-                color: _pink, fontWeight: FontWeight.w900, fontSize: 10)),
-            ),
-            const Icon(Icons.chevron_right, color: Color(0xFFCBD5E1)),
+            Icon(Icons.chevron_right, color: context.gxMutedInk),
           ]),
         ),
       ),
@@ -896,28 +888,38 @@ class _CateringPackageWizardScreenState
     });
   }
 
-  Widget _offerPriceRow(String range, int original, int discounted) =>
-      Padding(
+  Widget _offerPriceRow(String range, int original, int discounted) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(children: [
-          Expanded(flex: 3, child: Text(range,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12))),
-          Expanded(flex: 3, child: Text('₹$original',
-              textAlign: TextAlign.right,
-              style: const TextStyle(fontWeight: FontWeight.w700))),
-          Expanded(flex: 4, child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (_offer)
-                Text('₹$original', style: const TextStyle(
-                    decoration: TextDecoration.lineThrough,
-                    color: Color(0xFF94A3B8), fontSize: 11)),
-              Text('₹$discounted', textAlign: TextAlign.right,
-                  style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      color: _offer ? const Color(0xFF047857) : _navy)),
-            ],
-          )),
+          Expanded(
+              flex: 3,
+              child: Text(range,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w600, fontSize: 12))),
+          Expanded(
+              flex: 3,
+              child: Text('₹$original',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(fontWeight: FontWeight.w700))),
+          Expanded(
+              flex: 4,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (_offer)
+                    Text('₹$original',
+                        style: TextStyle(
+                            decoration: TextDecoration.lineThrough,
+                            color: context.gxMutedInk,
+                            fontSize: 11)),
+                  Text('₹$discounted',
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          color:
+                              _offer ? context.gxSuccessInk : context.gx.ink)),
+                ],
+              )),
         ]),
       );
 
@@ -926,7 +928,8 @@ class _CateringPackageWizardScreenState
     if (priced == null) {
       return const Padding(
         padding: EdgeInsets.all(12),
-        child: Text('Enter valid guest ranges, prices and discount to preview.'),
+        child:
+            Text('Enter valid guest ranges, prices and discount to preview.'),
       );
     }
     final base = _baseTiers();
@@ -936,36 +939,46 @@ class _CateringPackageWizardScreenState
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        color: context.gx.card2,
+        border: Border.all(color: context.gx.border),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Expanded(child: Text('Guest Pricing',
-              style: TextStyle(color: _navy, fontWeight: FontWeight.w900))),
+          Expanded(
+              child: Text('Guest Pricing',
+                  style: TextStyle(
+                      color: context.gx.ink, fontWeight: FontWeight.w900))),
           if (_offer)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               decoration: BoxDecoration(
-                color: const Color(0xFFFCE7F3),
+                color: context.gxSuccessSurface,
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text('$_discountPct% off',
-                  style: const TextStyle(fontSize: 11,
-                      fontWeight: FontWeight.w900, color: _pink)),
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      color: context.gxAccentInk)),
             ),
         ]),
         const SizedBox(height: 10),
         const Row(children: [
-          Expanded(flex: 3, child: Text('Guest Count',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
-          Expanded(flex: 3, child: Text('Price / Plate',
-              textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
-          Expanded(flex: 4, child: Text('Offer Price',
-              textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+          Expanded(
+              flex: 3,
+              child: Text('Guest Count',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+          Expanded(
+              flex: 3,
+              child: Text('Price / Plate',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+          Expanded(
+              flex: 4,
+              child: Text('Offer Price',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
         ]),
         const Divider(),
         for (var i = 0; i < priced.length; i++) ...[
@@ -980,10 +993,13 @@ class _CateringPackageWizardScreenState
         ],
         if (!compact && examplePrice != null) ...[
           const Divider(),
-          Text('Example: $exampleGuests guests × ₹${priced.first['price']} '
+          Text(
+              'Example: $exampleGuests guests × ₹${priced.first['price']} '
               '= ₹$examplePrice',
-              style: const TextStyle(fontSize: 12,
-                  color: _navy, fontWeight: FontWeight.w800)),
+              style: TextStyle(
+                  fontSize: 12,
+                  color: context.gx.ink,
+                  fontWeight: FontWeight.w800)),
         ],
       ]),
     );
@@ -991,11 +1007,14 @@ class _CateringPackageWizardScreenState
 
   Widget _pricingStep() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _heading('Set Guest Count Pricing', hint:
-          'The base plate price stays as entered. Offer prices are calculated separately.'),
+      _heading('Set Guest Count Pricing',
+          hint:
+              'The base plate price stays as entered. Offer prices are calculated separately.'),
       RadioGroup<bool>(
         groupValue: _flat,
-        onChanged: (v) { if (v != null) _toggleRate(v); },
+        onChanged: (v) {
+          if (v != null) _toggleRate(v);
+        },
         child: const Column(children: [
           RadioListTile<bool>(
             title: Text('Rate reduces as guest count increases'),
@@ -1010,10 +1029,10 @@ class _CateringPackageWizardScreenState
         ]),
       ),
       Card(
-        color: _offer ? const Color(0xFFFFF1F5) : Colors.white,
+        color: _offer ? context.gxSuccessSurface : context.gx.card,
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(13),
-            side: const BorderSide(color: Color(0xFFE2E8F0))),
+            side: BorderSide(color: context.gx.border)),
         child: Padding(
           padding: const EdgeInsets.all(10),
           child: Column(children: [
@@ -1042,7 +1061,8 @@ class _CateringPackageWizardScreenState
                   }),
                   icon: const Icon(Icons.remove_circle_outline),
                 ),
-                Expanded(child: TextField(
+                Expanded(
+                    child: TextField(
                   controller: _discount,
                   onChanged: (_) => setState(() {}),
                   keyboardType: TextInputType.number,
@@ -1061,10 +1081,11 @@ class _CateringPackageWizardScreenState
                   icon: const Icon(Icons.add_circle_outline),
                 ),
               ]),
-              const Padding(
-                padding: EdgeInsets.only(top: 7, bottom: 4),
-                child: Text('Type 1 to 90% off. Each plate price updates on its own.',
-                    style: TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+              Padding(
+                padding: const EdgeInsets.only(top: 7, bottom: 4),
+                child: Text(
+                    'Type 1 to 90% off. Each plate price updates on its own.',
+                    style: TextStyle(color: context.gxMutedInk, fontSize: 12)),
               ),
             ],
           ]),
@@ -1082,8 +1103,8 @@ class _CateringPackageWizardScreenState
           ),
         ),
         const SizedBox(height: 7),
-        const Text('One rate for every guest count.',
-            style: TextStyle(color: Colors.blueGrey, fontSize: 12)),
+        Text('One rate for every guest count.',
+            style: TextStyle(color: context.gxMutedInk, fontSize: 12)),
       ] else ...[
         for (final (index, tier) in _tiers.indexed)
           Card(
@@ -1093,57 +1114,65 @@ class _CateringPackageWizardScreenState
               padding: const EdgeInsets.all(12),
               child: Column(children: [
                 Row(children: [
-                  Expanded(child: Text('Guest slab ${index + 1}',
-                      style: const TextStyle(fontWeight: FontWeight.w800))),
+                  Expanded(
+                      child: Text('Guest slab ${index + 1}',
+                          style: const TextStyle(fontWeight: FontWeight.w800))),
                   if (_tiers.length > 1)
                     IconButton(
                       tooltip: 'Remove slab',
                       onPressed: () => setState(() {
                         _tiers.removeAt(index);
-                        WidgetsBinding.instance.addPostFrameCallback((_) =>
-                            tier.dispose());
+                        WidgetsBinding.instance
+                            .addPostFrameCallback((_) => tier.dispose());
                       }),
                       icon: const Icon(Icons.remove_circle_outline),
                     ),
                 ]),
-                Row(children: [
-                  for (final (label, controller) in [
-                    ('From', tier.minGuests),
-                    ('To', tier.maxGuests),
-                    ('₹ / plate', tier.pricePerPlate),
-                  ])
-                    Expanded(child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: TextField(
-                        controller: controller,
-                        onChanged: (_) => setState(() {}),
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: label,
-                          border: const OutlineInputBorder(),
+                GxActionGrid(
+                    maxColumns: 3,
+                    minTileWidth: 102,
+                    gap: 14,
+                    children: [
+                      for (final (label, controller) in [
+                        ('From', tier.minGuests),
+                        ('To', tier.maxGuests),
+                        ('₹ / plate', tier.pricePerPlate),
+                      ])
+                        TextField(
+                          controller: controller,
+                          onChanged: (_) => setState(() {}),
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: label,
+                            border: const OutlineInputBorder(),
+                          ),
                         ),
-                      ),
-                    )),
-                ]),
+                    ]),
               ]),
             ),
           ),
         TextButton.icon(
-          onPressed: _tiers.length >= 20 ? null : () => setState(() {
-            final last = int.tryParse(_tiers.last.maxGuests.text) ?? 0;
-            if (last >= CateringPriceMath.maxGuests) {
-              _notice('Maximum supported guest count reached.');
-              return;
-            }
-            final start = last + 1;
-            final previousPrice =
-                int.tryParse(_tiers.last.pricePerPlate.text) ?? 500;
-            _tiers.add(_PriceTier(
-              min: start,
-              max: (start + 24).clamp(start, CateringPriceMath.maxGuests).toInt(),
-              price: (previousPrice - 50).clamp(1, CateringPriceMath.maxPlatePrice).toInt(),
-            ));
-          }),
+          onPressed: _tiers.length >= 20
+              ? null
+              : () => setState(() {
+                    final last = int.tryParse(_tiers.last.maxGuests.text) ?? 0;
+                    if (last >= CateringPriceMath.maxGuests) {
+                      _notice('Maximum supported guest count reached.');
+                      return;
+                    }
+                    final start = last + 1;
+                    final previousPrice =
+                        int.tryParse(_tiers.last.pricePerPlate.text) ?? 500;
+                    _tiers.add(_PriceTier(
+                      min: start,
+                      max: (start + 24)
+                          .clamp(start, CateringPriceMath.maxGuests)
+                          .toInt(),
+                      price: (previousPrice - 50)
+                          .clamp(1, CateringPriceMath.maxPlatePrice)
+                          .toInt(),
+                    ));
+                  }),
           icon: const Icon(Icons.add),
           label: const Text('Add Another Slab'),
         ),
@@ -1154,32 +1183,38 @@ class _CateringPackageWizardScreenState
   }
 
   Widget _previewStep() {
-    final selected = _dishes
-        .where((dish) => _dishIds.contains(dish['id']))
-        .toList();
+    final selected =
+        _dishes.where((dish) => _dishIds.contains(dish['id'])).toList();
     final count = selected.length;
     final veg = selected.where(_allowedByDiet).length;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: const Color(0xFFF0FDF4),
+          color: context.gxSuccessSurface,
           borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: const Color(0xFFBBF7D0)),
+          border: Border.all(color: context.gx.border),
         ),
         child: Row(children: [
-          const Text('🍛  ', style: TextStyle(fontSize: 31)),
-          Expanded(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.restaurant_menu, size: 26, color: context.gxAccentInk),
+          const SizedBox(width: 12),
+          Expanded(
+              child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(_previewTitle,
-                  style: const TextStyle(color: _navy, fontSize: 17,
+                  style: TextStyle(
+                      color: context.gx.ink,
+                      fontSize: 17,
                       fontWeight: FontWeight.w900)),
               Text(_diet == 'veg' ? 'Vegetarian only' : 'Veg + Non-vegetarian'),
-              Text(_serve == 'buffet' ? 'Buffet Service'
+              Text(_serve == 'buffet'
+                  ? 'Buffet Service'
                   : _serve == 'table'
-                    ? 'Traditional Table Service' : 'Both'),
+                      ? 'Traditional Table Service'
+                      : 'Both'),
               Text(_eventCategory,
-                  style: const TextStyle(color: Colors.blueGrey, fontSize: 12)),
+                  style: TextStyle(color: context.gxMutedInk, fontSize: 12)),
             ],
           )),
         ]),
@@ -1189,17 +1224,19 @@ class _CateringPackageWizardScreenState
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Text(_description.text.trim()),
         ),
-      _heading('🍴  Menu Summary', hint:
-        'Total: $count dishes · $veg veg · ${count - veg} non-veg'),
+      _heading('🍴  Menu Summary',
+          hint: 'Total: $count dishes · $veg veg · ${count - veg} non-veg'),
       for (final group in CateringMenuGroups.all)
-        if (selected.any((dish) =>
-            CateringMenuGroups.classify(dish) == group.id))
+        if (selected
+            .any((dish) => CateringMenuGroups.classify(dish) == group.id))
           Card(
-            color: Colors.white,
+            color: context.gx.card,
             margin: const EdgeInsets.only(bottom: 8),
             child: ExpansionTile(
               leading: Container(
-                height: 40, width: 40, alignment: Alignment.center,
+                height: 40,
+                width: 40,
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: group.color,
                   borderRadius: BorderRadius.circular(9),
@@ -1207,21 +1244,23 @@ class _CateringPackageWizardScreenState
                 child: Text(group.emoji, style: const TextStyle(fontSize: 23)),
               ),
               title: Text(group.title,
-                  style: const TextStyle(color: _navy,
-                      fontWeight: FontWeight.w800)),
-              trailing: Text(
+                  style: TextStyle(
+                      color: context.gx.ink, fontWeight: FontWeight.w800)),
+              subtitle: Text(
                 '${selected.where((dish) => CateringMenuGroups.classify(dish) == group.id).length} dishes',
-                style: const TextStyle(color: _pink,
-                    fontWeight: FontWeight.w800, fontSize: 12),
+                style: TextStyle(
+                    color: context.gxAccentInk,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12),
               ),
               children: [
-                for (final dish in selected.where((dish) =>
-                    CateringMenuGroups.classify(dish) == group.id))
+                for (final dish in selected.where(
+                    (dish) => CateringMenuGroups.classify(dish) == group.id))
                   ListTile(
                     dense: true,
                     title: Text(dish['name'].toString()),
-                    subtitle: Text(_allowedByDiet(dish)
-                        ? 'Vegetarian' : 'Non-vegetarian'),
+                    subtitle: Text(
+                        _allowedByDiet(dish) ? 'Vegetarian' : 'Non-vegetarian'),
                   ),
               ],
             ),
@@ -1250,5 +1289,4 @@ class _CateringPackageWizardScreenState
       ),
     ]);
   }
-
 }

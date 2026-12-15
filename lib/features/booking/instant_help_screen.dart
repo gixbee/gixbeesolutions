@@ -6,6 +6,7 @@ import '../../repositories/auth_repository.dart';
 import '../../repositories/worker_repository.dart'; // nearbyCountsProvider
 import '../../shared/widgets/dribbble_background.dart';
 import '../../shared/widgets/gx_pressable.dart';
+import '../../shared/widgets/gx_action_grid.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../jobs/pro_skill_provider.dart';
 import '../jobs/pro_skill_taxonomy.dart';
@@ -24,122 +25,64 @@ class InstantHelpScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tradesAsync = ref.watch(proTradesProvider);
     final address = ref.watch(currentAddressProvider);
-    // Approximate live counts per trade ("~8 live nearby"). Empty until the
-    // location is picked / while loading — cards just omit the line then.
-    final counts = ref.watch(nearbyCountsProvider).value ?? const <String, int>{};
+    final counts = ref.watch(nearbyCountsProvider);
 
     return Scaffold(
       backgroundColor: context.gx.bg,
+      appBar: AppBar(
+        title: const Text('Instant Help'),
+        backgroundColor: context.gx.bg,
+        foregroundColor: context.gx.ink,
+      ),
       body: DribbbleBackground(
         child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 16, 0),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: Icon(Icons.arrow_back, color: context.gx.ink),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                    Expanded(
-                      child: Text('Instant Help',
-                          style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w900,
-                              color: context.gx.ink)),
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-                child: Text('What do you need help with?',
-                    style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w900,
-                        color: context.gx.ink)),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                child: Row(
-                  children: [
-                    Icon(Icons.location_on_outlined,
-                        size: 14, color: context.gx.accentSoft),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        address,
-                        maxLines: 1,
+              Text('What do you need help with?',
+                  style: TextStyle(
+                      fontSize: 23,
+                      fontWeight: FontWeight.w900,
+                      height: 1.2,
+                      color: context.gx.ink)),
+              const SizedBox(height: 8),
+              Row(children: [
+                Icon(Icons.location_on_outlined,
+                    size: 17, color: context.gxAccentInk),
+                const SizedBox(width: 5),
+                Expanded(
+                    child: Text(address,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: 12.5,
-                            color: context.gx.ink.withValues(alpha: 0.55)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: tradesAsync.when(
-                  loading: () => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Explicit cue (client bug: skeletons alone read as a
-                      // blank screen during slow loads — "how does the user
-                      // know it is loading?"). Spinner + label is unambiguous
-                      // even in a still glance / screenshot.
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: context.gx.accentSoft,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Loading services…',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color:
-                                    context.gx.ink.withValues(alpha: 0.55),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child: GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 2,
-                                  mainAxisSpacing: 12,
-                                  crossAxisSpacing: 12,
-                                  childAspectRatio: 1.55),
-                          itemCount: 6,
-                          itemBuilder: (_, __) => const GxSkeleton(
+                            fontSize: 13, color: context.gxMutedInk))),
+              ]),
+              const SizedBox(height: 20),
+              tradesAsync.when(
+                loading: () => Column(children: [
+                  Row(children: [
+                    SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: context.gxAccentInk)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Text('Loading services…',
+                            style: TextStyle(color: context.gxMutedInk))),
+                  ]),
+                  const SizedBox(height: 12),
+                  GxActionGrid(
+                      maxColumns: 4,
+                      children: List.generate(
+                          6,
+                          (_) => const GxSkeleton(
                               width: double.infinity,
-                              height: double.infinity,
-                              radius: 18),
-                        ),
-                      ),
-                    ],
-                  ),
-                  error: (_, __) => _grid(context, ref, kProTrades, counts),
-                  data: (trades) => _grid(
-                      context,
-                      ref,
-                      trades.isEmpty ? kProTrades : trades,
-                      counts),
-                ),
+                              height: 120,
+                              radius: 16))),
+                ]),
+                error: (_, __) => _grid(context, ref, kProTrades, counts),
+                data: (trades) => _grid(
+                    context, ref, trades.isEmpty ? kProTrades : trades, counts),
               ),
             ],
           ),
@@ -149,110 +92,95 @@ class InstantHelpScreen extends ConsumerWidget {
   }
 
   Widget _grid(BuildContext context, WidgetRef ref, List<ProTrade> trades,
-      Map<String, int> counts) {
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        childAspectRatio: 1.55,
-      ),
-      itemCount: trades.length,
-      itemBuilder: (context, i) {
-        final t = trades[i];
-        final count = counts[t.name];
-        return GxPressable(
-          onTap: () async {
-            final user = ref.read(currentUserProvider).value;
-            if (user?.instantHelpBlocked == true) {
-              await openInstantHelpUnblockScreen(context);
-              return;
-            }
-            if (!context.mounted) return;
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => InstantRequestScreen(
-                  skill: t.name,
-                  issueOptions: t.subSkills,
-                ),
+      AsyncValue<Map<String, int>> counts) {
+    final checking = counts.isLoading && !counts.hasError;
+    return GxActionGrid(
+      maxColumns: 4,
+      children: [
+        for (final trade in trades)
+          _trade(context, ref, trade, checking,
+              checking || counts.hasError ? null : counts.value?[trade.name]),
+      ],
+    );
+  }
+
+  Widget _trade(BuildContext context, WidgetRef ref, ProTrade t, bool checking,
+      int? count) {
+    final live = count != null && count > 0;
+    final availability = checking
+        ? 'Checking availability…'
+        : live
+            ? '~$count live nearby'
+            : count == 0
+                ? 'No live pros nearby'
+                : 'Availability unknown';
+    return Semantics(
+      button: true,
+      child: GxPressable(
+        onTap: () async {
+          final user = ref.read(currentUserProvider).value;
+          if (user?.instantHelpBlocked == true) {
+            await openInstantHelpUnblockScreen(context);
+            return;
+          }
+          if (!context.mounted) return;
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => InstantRequestScreen(
+                skill: t.name,
+                issueOptions: t.subSkills,
               ),
-            );
-          },
-          child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: context.gx.card,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: context.gx.border, width: 1.5),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: context.gx.accentSoft.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(t.icon,
-                      color: context.gx.accentSoft, size: 20),
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(t.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: context.gx.ink)),
-                    const SizedBox(height: 2),
-                    // Live availability: "~N live nearby" when pros are on.
-                    // Counts are server-side upper bounds ("~" by design);
-                    // zero/unknown gets neutral copy — never a red "None",
-                    // which both advertises supply gaps and kills conversion.
-                    if (count != null && count > 0)
-                      Row(
-                        children: [
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: const BoxDecoration(
-                              color: GixbeeTheme.accentGreen,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text('~$count live nearby',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: GixbeeTheme.accentGreen)),
-                          ),
-                        ],
-                      )
-                    else
-                      Text('At your door in 15–45 min',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 10.5,
-                              color: context.gx.ink.withValues(alpha: 0.45))),
-                  ],
-                ),
-              ],
-            ),
+          );
+        },
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: context.gx.card,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: context.gx.border),
           ),
-        );
-      },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: context.gxAccentInk.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(t.icon, color: context.gxAccentInk, size: 21),
+              ),
+              const SizedBox(height: 12),
+              Text(t.name,
+                  style: TextStyle(
+                      fontSize: 15,
+                      height: 1.2,
+                      fontWeight: FontWeight.w800,
+                      color: context.gx.ink)),
+              const SizedBox(height: 4),
+              Row(children: [
+                if (live) ...[
+                  Icon(Icons.circle, size: 7, color: context.gxSuccessInk),
+                  const SizedBox(width: 5),
+                ],
+                Flexible(
+                    child: Text(availability,
+                        style: TextStyle(
+                            fontSize: 12,
+                            height: 1.3,
+                            fontWeight:
+                                live ? FontWeight.w700 : FontWeight.w500,
+                            color: live
+                                ? context.gxSuccessInk
+                                : context.gxMutedInk))),
+              ]),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -1,8 +1,10 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AdminOpsService, WorkerVerification } from '../../core/services/admin-ops.service';
 import { adminMediaUrl } from '../../core/media/admin-media-url';
+import { ReviewDialogDirective } from '../../core/components/review-dialog.directive';
 
 /// Worker verification queue: pros register via the Earn Hourly wizard and sit
 /// at PENDING until approved here. Approve also flips the user's verified
@@ -10,81 +12,97 @@ import { adminMediaUrl } from '../../core/media/admin-media-url';
 @Component({
   selector: 'app-verifications',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ReviewDialogDirective],
   template: `
-    <div class="gx-page-title">Worker Verifications</div>
+    <h1 class="gx-page-title">Worker Verifications</h1>
     <div class="gx-page-sub">Review pro registrations and their uploaded documents.</div>
 
     <div class="card">
-      <div class="card-header d-flex justify-content-between align-items-center py-3">
-        <select class="form-select" style="width: 180px" [(ngModel)]="filter" (change)="load()">
+      <div class="card-header gx-toolbar">
+        <select class="form-select" aria-label="Verification status" [(ngModel)]="filter" (change)="load()">
           <option value="PENDING">Pending</option>
           <option value="VERIFIED">Verified</option>
           <option value="REJECTED">Rejected</option>
           <option value="">All</option>
         </select>
-        <button class="btn btn-sm btn-outline-primary" (click)="load()">
+        <button class="btn btn-sm btn-outline-primary" [disabled]="loading || saving" (click)="load()">
           <i class="bi bi-arrow-clockwise me-1"></i>Refresh
         </button>
       </div>
-      <div class="table-responsive">
+      @if (decisionFailed) {
+        <div class="alert alert-danger m-3" role="alert">
+          Could not confirm the verification decision. Refresh to check the latest status.
+        </div>
+      }
+      @if (loading) {
+        <div class="p-3" role="status">Loading verifications…</div>
+      } @else if (failed) {
+        <div class="alert alert-danger m-3" role="alert">
+          Could not load verifications. Refresh to try again.
+        </div>
+      }
+      <div class="table-responsive gx-records">
         <table class="table table-hover align-middle">
           <thead>
             <tr>
-              <th>Pro</th>
-              <th>Skills</th>
-              <th>Rate</th>
-              <th>Languages</th>
-              <th>Documents</th>
-              <th>Status</th>
-              <th class="text-end">Actions</th>
+              <th scope="col">Pro</th>
+              <th scope="col">Skills</th>
+              <th scope="col">Rate</th>
+              <th scope="col">Languages</th>
+              <th scope="col">Documents</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="text-end">Actions</th>
             </tr>
           </thead>
           <tbody>
             @for (w of queue; track w.userId) {
               <tr>
-                <td>
+                <td class="gx-record-title">
                   <div class="fw-bold">{{ w.name || 'Unnamed' }}</div>
                   <div class="text-muted" style="font-size: 12px">{{ w.phone }}</div>
                 </td>
-                <td style="max-width: 220px">{{ w.skills.join(', ') || '—' }}</td>
-                <td>₹{{ w.hourlyRate }}/hr</td>
-                <td style="max-width: 160px">{{ w.languages.join(', ') || '—' }}</td>
-                <td>
-                  @if (w.certificates.length || w.photoUrl) {
-                    <div class="d-flex gap-1 flex-wrap">
-                      @if (mediaUrl(w.photoUrl); as url) {
-                        <img class="gx-doc-thumb" [src]="url" (click)="preview(url)" referrerpolicy="no-referrer" alt="photo">
+                <td data-label="Skills">{{ w.skills.join(', ') || '—' }}</td>
+                <td data-label="Rate" class="gx-money">₹{{ w.hourlyRate }}/hr</td>
+                <td data-label="Languages">{{ w.languages.join(', ') || '—' }}</td>
+                <td data-label="Documents">
+                  <div class="d-flex gap-2 flex-wrap">
+                    @for (doc of w.documents; track doc.label) {
+                      @if (doc.url && !failedImages.has(doc.url)) {
+                        <button type="button" class="gx-doc-thumb" [attr.aria-label]="'Preview ' + doc.label + ' for ' + w.name"
+                                (click)="previewUrl = doc.url">
+                          <img [src]="doc.url" loading="lazy" [alt]="doc.label" referrerpolicy="no-referrer"
+                               (error)="failedImages.add(doc.url)">
+                        </button>
+                      } @else {
+                        <span class="text-danger small">{{ doc.label }} unavailable</span>
                       }
-                      @for (c of w.certificates; track c) {
-                        @if (mediaUrl(c); as url) {
-                          <img class="gx-doc-thumb" [src]="url" (click)="preview(url)" referrerpolicy="no-referrer" alt="certificate">
-                        }
-                      }
-                    </div>
-                  } @else {
-                    <span class="text-muted">No documents</span>
-                  }
+                    } @empty {
+                      <span class="text-muted">No documents</span>
+                    }
+                  </div>
                 </td>
-                <td>
+                <td data-label="Status">
                   <span class="badge" [ngClass]="{
                     'bg-warning': w.verificationStatus === 'PENDING',
                     'bg-success': w.verificationStatus === 'VERIFIED',
                     'bg-danger': w.verificationStatus === 'REJECTED'
                   }">{{ w.verificationStatus }}</span>
                 </td>
-                <td class="text-end" style="white-space: nowrap">
-                  @if (w.verificationStatus !== 'VERIFIED') {
-                    <button class="btn btn-sm btn-primary me-2" (click)="decide(w, 'VERIFIED')">
-                      <i class="bi bi-check-lg me-1"></i>Approve
-                    </button>
-                  }
-                  @if (w.verificationStatus !== 'REJECTED') {
-                    <button class="btn btn-sm btn-outline-danger" (click)="decide(w, 'REJECTED')">Reject</button>
-                  }
+                <td class="gx-record-actions text-end">
+                  <div class="gx-actions">
+                    @if (w.verificationStatus !== 'VERIFIED') {
+                      <button class="btn btn-sm btn-primary" [disabled]="loading || failed || saving" (click)="decide(w, 'VERIFIED')">
+                        <i class="bi bi-check-lg me-1"></i>Approve
+                      </button>
+                    }
+                    @if (w.verificationStatus !== 'REJECTED') {
+                      <button class="btn btn-sm btn-outline-danger" [disabled]="loading || failed || saving" (click)="decide(w, 'REJECTED')">Reject</button>
+                    }
+                  </div>
                 </td>
               </tr>
-            } @empty {
+            }
+            @if (!loading && !failed && !queue.length) {
               <tr>
                 <td colspan="7">
                   <div class="gx-empty">
@@ -101,21 +119,38 @@ import { adminMediaUrl } from '../../core/media/admin-media-url';
 
     <!-- Document preview -->
     @if (previewUrl) {
-      <div class="modal fade show" style="display:block; background: rgba(15,23,42,.6)" (click)="previewUrl = null">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
-          <div class="modal-content">
-            <img [src]="previewUrl" referrerpolicy="no-referrer" style="width:100%; border-radius: 14px" alt="document preview">
-          </div>
+      <dialog gxReviewDialog class="gx-dialog gx-doc-preview" aria-labelledby="preview-title" (cancel)="previewUrl = null"
+              (click)="dismissBackdrop($event)">
+        <div class="modal-header">
+          <h2 id="preview-title" class="modal-title">Document preview</h2>
+          <button type="button" class="btn-close" (click)="previewUrl = null" aria-label="Close preview"></button>
         </div>
-      </div>
+        @if (failedImages.has(previewUrl)) {
+          <p class="p-3" role="alert">This document could not be loaded.</p>
+        } @else {
+          <img [src]="previewUrl" referrerpolicy="no-referrer" alt="Document preview" (error)="failedImages.add(previewUrl)">
+        }
+      </dialog>
     }
   `
 })
-export class VerificationsComponent implements OnInit {
-  readonly mediaUrl = adminMediaUrl;
+export class VerificationsComponent implements OnInit, OnDestroy {
+  readonly failedImages = new Set<string>();
   private ops = inject(AdminOpsService);
+  private request?: Subscription;
+  private decision?: Subscription;
+  private loadedFilter?: string;
+  loading = false;
+  failed = false;
+  saving = false;
+  decisionFailed = false;
 
-  queue: WorkerVerification[] = [];
+  ngOnDestroy() {
+    this.request?.unsubscribe();
+    this.decision?.unsubscribe();
+  }
+
+  queue: (WorkerVerification & { documents: { label: string; url: string | null }[] })[] = [];
   filter = 'PENDING';
   previewUrl: string | null = null;
 
@@ -124,16 +159,48 @@ export class VerificationsComponent implements OnInit {
   }
 
   load() {
-    this.ops.getVerificationQueue(this.filter || undefined).subscribe(res => {
-      this.queue = res;
+    this.request?.unsubscribe();
+    this.decisionFailed = false;
+    this.failed = false;
+    this.loading = true;
+    if (this.filter !== this.loadedFilter) this.queue = [];
+    this.request = this.ops.getVerificationQueue(this.filter || undefined).subscribe({
+      next: rows => {
+        this.failedImages.clear();
+        this.queue = rows.map(row => ({
+          ...row,
+          documents: [
+            ...(row.photoUrl ? [{ label: 'Photo', url: adminMediaUrl(row.photoUrl) }] : []),
+            ...row.certificates.map((file, index) => ({ label: 'Certificate ' + (index + 1), url: adminMediaUrl(file) })),
+          ],
+        }));
+        this.loadedFilter = this.filter;
+        this.loading = false;
+      },
+      error: () => {
+        this.failed = true;
+        this.loading = false;
+      },
     });
   }
 
-  preview(url: string) {
-    this.previewUrl = url;
+  dismissBackdrop(event: MouseEvent) {
+    if (event.target === event.currentTarget) this.previewUrl = null;
   }
 
   decide(w: WorkerVerification, status: 'VERIFIED' | 'REJECTED') {
-    this.ops.setWorkerVerification(w.userId, status).subscribe(() => this.load());
+    if (this.saving) return;
+    this.saving = true;
+    this.decisionFailed = false;
+    this.decision = this.ops.setWorkerVerification(w.userId, status).subscribe({
+      next: () => {
+        this.saving = false;
+        this.load();
+      },
+      error: () => {
+        this.saving = false;
+        this.decisionFailed = true;
+      },
+    });
   }
 }

@@ -1,6 +1,8 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/booking_repository.dart';
+import '../../shared/utils/api_error_message.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -25,6 +27,7 @@ Future<void> showReportIssueSheet(
           'Other',
         ]
       : const [
+          'Worker did not show up',
           'Work quality concern',
           'Worker behaviour',
           'Overcharging / billing',
@@ -34,8 +37,10 @@ Future<void> showReportIssueSheet(
         ];
 
   String? selected;
-  final detailsCtrl = TextEditingController();
+  var details = '';
   bool submitting = false;
+  bool alreadyReported = false;
+  String? error;
 
   return showGxSheet<void>(
     context,
@@ -43,33 +48,44 @@ Future<void> showReportIssueSheet(
     child: StatefulBuilder(
       builder: (ctx, setSheetState) {
         Future<void> submit() async {
+          if (submitting || alreadyReported) return;
           if (selected == null) {
-            showGxSnack(ctx, 'Please pick a reason', type: GxSnackType.error);
+            setSheetState(() => error = 'Please pick a reason.');
             return;
           }
-          setSheetState(() => submitting = true);
-          final details = detailsCtrl.text.trim();
-          final reason =
-              details.isEmpty ? selected! : '$selected — $details';
+          setSheetState(() {
+            submitting = true;
+            error = null;
+          });
+          final reason = details.isEmpty ? selected! : '$selected — $details';
+          FocusScope.of(ctx).unfocus();
           try {
             await ref
                 .read(bookingRepositoryProvider)
                 .reportDispute(bookingId, reason);
-            if (ctx.mounted) {
-              Navigator.pop(ctx);
-              showGxSnack(context, 'Report submitted — our team will review it.',
+            if (ctx.mounted) Navigator.pop(ctx);
+            if (context.mounted) {
+              showGxSnack(
+                  context, 'Report submitted — our team will review it.',
                   type: GxSnackType.success);
             }
           } catch (e) {
             if (ctx.mounted) {
-              setSheetState(() => submitting = false);
-              showGxSnack(ctx, 'Could not submit: $e',
-                  type: GxSnackType.error);
+              setSheetState(() {
+                submitting = false;
+                alreadyReported =
+                    e is DioException && e.response?.statusCode == 409;
+                error = apiErrorMessage(e,
+                    fallback: alreadyReported
+                        ? 'A report already exists for this booking. Contact support for further help.'
+                        : 'Could not submit your report. Please try again.');
+              });
             }
           }
         }
 
-        return Column(
+        return SingleChildScrollView(
+            child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -96,7 +112,12 @@ Future<void> showReportIssueSheet(
                                 ? ctx.gx.onAccent
                                 : ctx.gx.ink.withValues(alpha: 0.75))),
                     selected: selected == r,
-                    onSelected: (_) => setSheetState(() => selected = r),
+                    onSelected: submitting || alreadyReported
+                        ? null
+                        : (_) => setSheetState(() {
+                              selected = r;
+                              error = null;
+                            }),
                     selectedColor: context.gx.accentSoft,
                     backgroundColor: ctx.gx.card2,
                     side: BorderSide(
@@ -108,13 +129,13 @@ Future<void> showReportIssueSheet(
             ),
             const SizedBox(height: 14),
             TextField(
-              controller: detailsCtrl,
+              onChanged: (value) => details = value.trim(),
+              readOnly: submitting || alreadyReported,
               maxLines: 3,
               style: TextStyle(color: ctx.gx.ink, fontSize: 14),
               decoration: InputDecoration(
                 hintText: 'Add details (optional)…',
-                hintStyle:
-                    TextStyle(color: ctx.gx.ink.withValues(alpha: 0.3)),
+                hintStyle: TextStyle(color: ctx.gx.ink.withValues(alpha: 0.3)),
                 filled: true,
                 fillColor: ctx.gx.card2,
                 border: OutlineInputBorder(
@@ -128,13 +149,29 @@ Future<void> showReportIssueSheet(
               ),
             ),
             const SizedBox(height: 16),
+            if (error != null) ...[
+              Semantics(
+                  liveRegion: true,
+                  child: Text(error!,
+                      style:
+                          TextStyle(color: Theme.of(ctx).colorScheme.error))),
+              const SizedBox(height: 12),
+            ],
             GxButton(
-              label: submitting ? 'Submitting…' : 'Submit report',
-              onTap: submitting ? null : submit,
+              label: alreadyReported
+                  ? 'Close'
+                  : submitting
+                      ? 'Submitting…'
+                      : 'Submit report',
+              onTap: alreadyReported
+                  ? () => Navigator.pop(ctx)
+                  : submitting
+                      ? null
+                      : submit,
             ),
             const SizedBox(height: 4),
           ],
-        );
+        ));
       },
     ),
   );

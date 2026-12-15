@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../shared/models/worker.dart';
+import '../../shared/widgets/gx_profile_avatar.dart';
 import '../../theme.dart';
 import '../search/worker_detail_screen.dart';
 
@@ -45,23 +46,10 @@ class WorkerProfileCard extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Avatar
-                Container(
-                  width: 60,
-                  height: 60,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    image: DecorationImage(
-                      image: NetworkImage(worker.imageUrl),
-                      fit: BoxFit.cover,
-                    ),
-                    border: Border.all(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.primary.withValues(alpha: 0.5),
-                      width: 2,
-                    ),
-                  ),
+                GxProfileAvatar(
+                  imageUrl: worker.imageUrl,
+                  name: worker.name,
+                  size: 60,
                 ),
                 const SizedBox(width: 16),
 

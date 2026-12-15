@@ -7,6 +7,7 @@ class JobPost {
   final double? salaryMax;
   final String jobType;
   final String experience;
+  final double? experienceMin;
   final String location;
   final bool isActive;
   final String employerId;
@@ -39,6 +40,7 @@ class JobPost {
     this.salaryMax,
     required this.jobType,
     required this.experience,
+    this.experienceMin,
     required this.location,
     required this.isActive,
     required this.employerId,
@@ -64,15 +66,19 @@ class JobPost {
   });
 
   factory JobPost.fromJson(Map<String, dynamic> json) {
+    // Older recommendation responses used zero for a missing pay bound.
+    final min = _num(json['salaryMin']);
+    final max = _num(json['salaryMax']);
     return JobPost(
       id: json['id']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
       requiredSkills: _stringList(json['requiredSkills']),
-      salaryMin: _num(json['salaryMin']),
-      salaryMax: _num(json['salaryMax']),
+      salaryMin: min != null && min > 0 ? min : null,
+      salaryMax: max != null && max > 0 ? max : null,
       jobType: json['jobType'] ?? 'Full Time',
       experience: json['experience'] ?? 'Fresher',
+      experienceMin: _num(json['experienceMin']),
       location: json['location'] ?? '',
       isActive: json['isActive'] ?? true,
       employerId: json['employer']?['id'] ?? json['employerId'] ?? '',
@@ -96,6 +102,16 @@ class JobPost {
       lat: (json['lat'] as num?)?.toDouble(),
       lng: (json['lng'] as num?)?.toDouble(),
     );
+  }
+
+  /// A single amount entered in Post a Job is stored as the lower bound.
+  String? get payLabel {
+    final low = salaryMin?.toInt();
+    final high = salaryMax?.toInt();
+    if (low == null || low <= 0) {
+      return high != null && high > 0 ? 'Up to ₹$high' : null;
+    }
+    return high != null && high > low ? '₹$low–₹$high' : '₹$low';
   }
 
   static List<String> _stringList(dynamic raw) {
@@ -145,6 +161,7 @@ class CandidateMatch {
   final List<String> roles;
   final double experienceYears;
   final double? expectedSalary;
+  final String expectedSalaryPeriod;
   final String availability;
   final double? distanceKm;
   final int? matchScore;
@@ -158,6 +175,7 @@ class CandidateMatch {
     this.roles = const [],
     this.experienceYears = 0,
     this.expectedSalary,
+    this.expectedSalaryPeriod = '',
     this.availability = '',
     this.distanceKm,
     this.matchScore,
@@ -173,6 +191,8 @@ class CandidateMatch {
       roles: JobPost._stringList(json['roles']),
       experienceYears: (json['experienceYears'] as num?)?.toDouble() ?? 0,
       expectedSalary: (json['expectedSalary'] as num?)?.toDouble(),
+      expectedSalaryPeriod:
+          json['expectedSalaryPeriod']?.toString().trim().toUpperCase() ?? '',
       availability: json['availability']?.toString() ?? '',
       distanceKm: (json['distanceKm'] as num?)?.toDouble(),
       matchScore: (json['matchScore'] as num?)?.toInt(),

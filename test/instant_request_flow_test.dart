@@ -11,6 +11,16 @@ import 'package:gixbee/repositories/worker_repository.dart';
 import 'package:gixbee/theme.dart';
 
 void main() {
+  test('a lost response reuses the request key, a changed or new form does not',
+      () {
+    final form = InstantRequestAttempt();
+    final request = {'skill': 'Mechanic', 'amount': 200};
+    final id = form.keyFor(request);
+    expect(form.keyFor({...request}), id);
+    expect(InstantRequestAttempt().keyFor(request), isNot(id));
+    expect(form.keyFor({...request, 'amount': 250}), isNot(id));
+  });
+
   testWidgets(
       'request is sent only after review and matches the reviewed details',
       (tester) async {
@@ -68,6 +78,7 @@ void main() {
     expect(sent, isEmpty);
     await tap('Confirm and find a professional');
     expect(sent, hasLength(1));
+    expect(sent.single['clientRequestId'], isNotEmpty);
     expect(sent.single, containsPair('serviceLat', 12.98));
     expect(sent.single, containsPair('serviceLng', 77.6));
     expect(sent.single, containsPair('amount', 250.0));

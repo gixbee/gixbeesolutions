@@ -46,40 +46,20 @@ async fn discover(
     Query(query): Query<Browse>,
 ) -> AppResult<Json<Vec<Value>>> {
     validate_service(&query.service_type)?;
-    let vendors = sqlx::query_scalar(
-        r#"SELECT jsonb_build_object('businessId', b.id, 'name', b.name,
+    let vendors = sqlx::query_scalar(concat!(
+        include_str!("covered_vendors.sql"),
+        r#"
+        SELECT jsonb_build_object('businessId', b.id, 'name', b.name,
                'location', b.location, 'catalogue', c.catalogue)
-           FROM event_service_catalogues c JOIN businesses b ON b.id=c."businessId"
-           WHERE c."serviceType"=$1 AND (
-             b."cityId"=$2::uuid
-             OR c.catalogue->'serviceCityIds' ? ($2::uuid)::text
-             OR EXISTS (
-               SELECT 1 FROM cities searched
-               WHERE searched.id = $2
-                 AND EXISTS (
-                   SELECT 1
-                   FROM jsonb_array_elements_text(
-                     COALESCE(c.catalogue->'serviceAreaIds', '[]'::jsonb)) picked(id)
-                   JOIN hiring_locations area
-                     ON area.id = picked.id AND area."isActive"
-                   WHERE (area.kind = 'STATE'
-                          AND lower(btrim(area.name)) = lower(btrim(searched.state)))
-                      OR (area.kind = 'DISTRICT'
-                          AND lower(btrim(area."stateName")) = lower(btrim(searched.state))
-                          AND lower(btrim(area.name)) = lower(btrim(searched.name)))
-                 )
-             ))
-             AND b.type='SERVICE'
-             AND b.status='VERIFIED'
-             AND (b."serviceType"::text=$1 OR b."eventServices" ? $1)
-             AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.catalogue->'items') item
+           FROM covered c JOIN businesses b ON b.id=c.id
+           WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(c.catalogue->'items') item
                          WHERE item->'active' IS DISTINCT FROM 'false'::jsonb
                             AND ($1 <> 'DECORATION' OR item->'addon' IS DISTINCT FROM 'true'::jsonb))
            ORDER BY COALESCE((SELECT MAX(CASE g.tier WHEN 'PRO' THEN 2 ELSE 1 END)
                     FROM platform_plan_grants g WHERE g.user_id=b."ownerId"
                       AND g.family='SERVICE' AND g.valid_until>NOW()),0) DESC,
                     b.name,b.id LIMIT 100"#,
-    )
+    ))
     .bind(query.service_type)
     .bind(query.city_id)
     .fetch_all(&state.db)
@@ -238,9 +218,18 @@ fn validate_catalogue(catalogue: &Value, service: &str) -> AppResult<()> {
     let items = catalogue["items"].as_array().ok_or_else(invalid)?;
     let photos = catalogue["photos"].as_array().ok_or_else(invalid)?;
     let mut ids = std::collections::HashSet::new();
+    // Keep the payload budget in bytes and count display fields in Unicode
+    // scalar values, matching Dart String.runes for Indic scripts and emoji.
+    if catalogue.to_string().len() > MAX_CATALOGUE_BYTES {
+        return Err(AppError::BadRequest("Catalogue is too large".into()));
+    }
+    if catalogue["about"].as_str().unwrap_or("").chars().count() > MAX_TEXT {
+        return Err(AppError::BadRequest(
+            "Keep the catalogue introduction to 3000 characters or fewer".into(),
+        ));
+    }
     if items.len() > 150
         || photos.len() > 24
-        || catalogue.to_string().len() > MAX_CATALOGUE_BYTES
         || catalogue
             .get("serviceCityIds")
             .is_some_and(|areas| areas.as_array().is_none_or(|a| a.len() > 30))
@@ -264,7 +253,6 @@ fn validate_catalogue(catalogue: &Value, service: &str) -> AppResult<()> {
                 n < 0 || n > 365 || n > catalogue["maxAdvanceDays"].as_i64().unwrap_or(730)
             })
         })
-        || catalogue["about"].as_str().unwrap_or("").len() > MAX_TEXT
         || photos.iter().any(|photo| {
             !photo.as_str().is_some_and(|url| {
                 url.len() <= 600 && (url.starts_with("/uploads/") || url.starts_with("https://"))
@@ -278,14 +266,21 @@ fn validate_catalogue(catalogue: &Value, service: &str) -> AppResult<()> {
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok())
             .ok_or_else(invalid)?;
+        let name = item["name"].as_str().unwrap_or("").trim();
+        if name.is_empty() || name.chars().count() > 150 {
+            return Err(AppError::BadRequest(
+                "Enter a catalogue item or package name of 1–150 characters".into(),
+            ));
+        }
+        if item["description"].as_str().unwrap_or("").chars().count() > MAX_TEXT {
+            return Err(AppError::BadRequest(
+                "Keep the item or package description to 3000 characters or fewer".into(),
+            ));
+        }
         if !ids.insert(id)
-            || !item["name"]
-                .as_str()
-                .is_some_and(|name| !name.trim().is_empty() && name.len() <= 150)
             || !matches!(item["kind"].as_str(), Some("PACKAGE" | "ITEM"))
             || item.get("active").is_some_and(|value| !value.is_boolean())
             || [
-                "description",
                 "includes",
                 "policy",
                 "category",
@@ -295,7 +290,7 @@ fn validate_catalogue(catalogue: &Value, service: &str) -> AppResult<()> {
                 "serveStyle",
             ]
             .iter()
-            .any(|key| item[*key].as_str().unwrap_or("").len() > MAX_TEXT)
+            .any(|key| item[*key].as_str().unwrap_or("").chars().count() > MAX_TEXT)
         {
             return Err(invalid());
         }
@@ -622,7 +617,7 @@ fn populate_menus(catalogue: &mut Value) -> AppResult<()> {
         package["menuItems"] = json!(menu);
         // Older clients display a text summary. Long menus use menuItems only.
         let summary = menu.join(", ");
-        package["includes"] = if summary.len() <= MAX_TEXT {
+        package["includes"] = if summary.chars().count() <= MAX_TEXT {
             json!(summary)
         } else {
             Value::Null
@@ -999,6 +994,27 @@ mod catalogue_metadata_tests {
             catalogue["items"][1]["dishIds"] = ids;
             assert!(populate_menus(&mut catalogue).is_err());
         }
+    }
+
+    #[test]
+    fn catering_name_and_description_limits_count_unicode_characters() {
+        let mut catalogue = json!({
+            "photos": [],
+            "items": [{
+                "kind": "PACKAGE", "id": "33333333-3333-4333-8333-333333333333",
+                "name": "കേരളത്തിന്റെ പരമ്പരാഗത വിവാഹ സദ്യ വിഭവങ്ങൾ ഉൾപ്പെടുത്തിയ പ്രത്യേക കുടുംബ പാക്കേജ്",
+                "description": "ക".repeat(3000),
+                "tiers": [{"minGuests":1,"maxGuests":25,"price":500}]
+            }]
+        });
+        assert!(validate_catalogue(&catalogue, "CATERING").is_ok());
+        catalogue["items"][0]["name"] = json!("🍲".repeat(150));
+        assert!(validate_catalogue(&catalogue, "CATERING").is_ok());
+        catalogue["items"][0]["description"] = json!("ക".repeat(3001));
+        assert!(validate_catalogue(&catalogue, "CATERING").is_err());
+        catalogue["items"][0]["description"] = json!("");
+        catalogue["items"][0]["name"] = json!("🍲".repeat(151));
+        assert!(validate_catalogue(&catalogue, "CATERING").is_err());
     }
 
     #[test]

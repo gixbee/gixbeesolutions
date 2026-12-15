@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/config/app_config.dart';
 import '../../repositories/booking_repository.dart';
 import '../../repositories/auth_repository.dart';
-import '../../repositories/worker_repository.dart';
+import '../worker/worker_live_presence.dart';
 import '../../repositories/job_credits_repository.dart';
 import '../../services/socket_service.dart';
 import '../../services/location_service.dart';
@@ -330,11 +330,8 @@ class _IncomingJobScreenState extends ConsumerState<IncomingJobScreen>
       // on this route. A permission dialog behind the processing overlay,
       // or a hung profile future, used to leave a black fullscreen hang.
       final userId = ref.read(currentUserProvider).value?.id;
-      final socket = ref.read(socketServiceProvider);
-      final locService = ref.read(locationServiceProvider);
-      final workerRepo = ref.read(workerRepositoryProvider);
       if (userId != null) {
-        socket.startLocationStream(userId, bookingId);
+        ref.read(workerLivePresenceProvider).startJob(userId, bookingId);
       }
 
       ref.invalidate(myBookingsProvider);
@@ -354,19 +351,6 @@ class _IncomingJobScreenState extends ConsumerState<IncomingJobScreen>
       // Backend auto-cancels all other pending bookings for this worker.
       Navigator.pop(context, {'accepted': true, 'bookingId': bookingId});
 
-      if (userId != null) {
-        unawaited(() async {
-          try {
-            final pos = await locService.getCurrentPosition();
-            if (pos != null) {
-              await workerRepo.updateMyLocation(
-                lat: pos.latitude,
-                lng: pos.longitude,
-              );
-            }
-          } catch (_) {}
-        }());
-      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _isProcessing = false);

@@ -622,7 +622,11 @@ class _ApplicationCard extends StatelessWidget {
             const SizedBox(height: 12),
 
             // Pay + date
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -632,9 +636,7 @@ class _ApplicationCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
-                    app.jobPost.salaryMin != null
-                        ? '₹${app.jobPost.salaryMin!.toInt()}'
-                        : 'Competitive',
+                    app.jobPost.payLabel ?? 'Pay not listed',
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       color: GixbeeTheme.accentGreen,
@@ -642,7 +644,6 @@ class _ApplicationCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const Spacer(),
                 Text(
                   'Applied ${app.createdAt != null ? DateFormat.yMMMd().format(app.createdAt!) : ''}',
                   style:

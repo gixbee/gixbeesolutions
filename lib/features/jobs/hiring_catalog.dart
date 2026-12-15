@@ -70,14 +70,19 @@ String formatOfferSalary(Map<String, dynamic> offer) {
     return 'Unpaid internship';
   }
   final min = (offer['salaryMin'] as num?)?.toInt();
-  final max = (offer['salaryMax'] as num?)?.toInt() ??
-      (offer['salaryOffered'] as num?)?.toInt();
+  final max = (offer['salaryMax'] as num?)?.toInt();
+  final offered = (offer['salaryOffered'] as num?)?.toInt();
+  final amount = max != null && max > 0
+      ? max
+      : offered != null && offered > 0
+          ? offered
+          : min;
   final negotiable = offer['salaryNegotiable'] == true;
-  if (max == null || max <= 0) return '';
+  if (amount == null || amount <= 0) return '';
   final period = _salaryPeriodSuffix(offer['salaryPeriod']?.toString());
-  final range = min != null && min > 0 && min < max
-      ? '₹$min–₹$max/$period'
-      : '₹$max/$period';
+  final range = min != null && min > 0 && min < amount
+      ? '₹$min–₹$amount/$period'
+      : '₹$amount/$period';
   return negotiable ? '$range · negotiable' : range;
 }
 

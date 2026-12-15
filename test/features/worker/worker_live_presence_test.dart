@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:gixbee/features/worker/worker_live_presence.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/repositories/booking_status_provider.dart';
 import 'package:gixbee/repositories/worker_repository.dart';
 import 'package:gixbee/services/location_service.dart';
 import 'package:gixbee/services/socket_service.dart';
@@ -13,6 +14,18 @@ import 'package:gixbee/shared/models/user.dart';
 
 class _Socket extends SocketService {
   final started = <String>[];
+  final jobs = <String>[];
+  final left = <String?>[];
+  int stops = 0;
+
+  @override
+  void connect(String token) {}
+
+  @override
+  void startLocationStream(String userId, String jobId) => jobs.add(jobId);
+
+  @override
+  void leaveJobRoom([String? jobId]) => left.add(jobId);
 
   @override
   void joinUserRoom(String userId) {}
@@ -21,7 +34,9 @@ class _Socket extends SocketService {
   void startLivePresenceStream(String userId) => started.add(userId);
 
   @override
-  void stopLocationStream() {}
+  void stopLocationStream() {
+    stops++;
+  }
 }
 
 class _Location implements LocationService {
@@ -65,6 +80,61 @@ Position _position(double latitude) => Position(
 
 void main() {
   final worker = User(id: 'worker', phone: '+910000000000');
+
+  testWidgets(
+      'job GPS takes priority, survives renewal and yields to live presence on completion',
+      (tester) async {
+    final socket = _Socket();
+    final location = _Location();
+    final updates = StreamController<Map<String, dynamic>>();
+    final repository = _Workers();
+    final container = ProviderContainer(overrides: [
+      currentUserProvider.overrideWith((ref) async => worker),
+      socketServiceProvider.overrideWithValue(socket),
+      locationServiceProvider.overrideWithValue(location),
+      workerRepositoryProvider.overrideWithValue(repository),
+      bookingStatusProvider('job').overrideWith((ref) => updates.stream),
+    ]);
+    addTearDown(container.dispose);
+    addTearDown(updates.close);
+    final presence = container.read(workerLivePresenceProvider);
+    await presence.start();
+    await presence.joinJob('job');
+    await presence.joinJob('job');
+    socket.reconnectWithToken('renewed');
+    expect(socket.stops, 0);
+    expect(socket.jobs, ['job']);
+    expect(location.fixes, hasLength(2));
+    location.fixes.first.complete(_position(8));
+    location.fixes.last.complete(_position(9));
+    await tester.pump();
+    expect(repository.sent, [9]);
+    updates.add({'status': 'COMPLETED'});
+    await tester.pump();
+    expect(socket.left, ['job']);
+    expect(socket.started, ['worker', 'worker']);
+    presence.leaveJob('job');
+    presence.stop();
+    await tester.pump(const Duration(seconds: 40));
+    expect(location.fixes, hasLength(3));
+  });
+
+  testWidgets('leaving the map invalidates a pending worker lookup',
+      (tester) async {
+    final account = Completer<User?>();
+    final socket = _Socket();
+    final container = ProviderContainer(overrides: [
+      currentUserProvider.overrideWith((ref) => account.future),
+      socketServiceProvider.overrideWithValue(socket),
+    ]);
+    addTearDown(container.dispose);
+    final presence = container.read(workerLivePresenceProvider);
+    final pending = presence.joinJob('job');
+    presence.leaveJob('job');
+    account.complete(worker);
+    await pending;
+    expect(socket.jobs, isEmpty);
+  });
 
   for (final dispose in [false, true]) {
     testWidgets(

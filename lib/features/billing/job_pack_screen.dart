@@ -12,6 +12,7 @@ import 'credit_history_screen.dart';
 
 final jobPackDetailsProvider =
     FutureProvider<({int balance, Map<String, dynamic> pack})>((ref) async {
+  ref.watch(currentUserProvider.select((user) => user.value?.id));
   final repo = ref.watch(jobCreditsRepositoryProvider);
   final balance = await repo.getBalanceInfo();
   final pack = await repo.getPackInfo();

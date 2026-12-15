@@ -13,7 +13,7 @@ import '../../shared/models/worker.dart';
 import '../../core/utils/api_datetime.dart';
 import '../../repositories/booking_repository.dart';
 import '../../repositories/booking_status_provider.dart';
-import '../../repositories/worker_repository.dart';
+import '../worker/worker_live_presence.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import 'arrival_otp_screen.dart';
 import 'completion_otp_screen.dart';
@@ -95,9 +95,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
   Duration _elapsed = Duration.zero;
   Timer? _jobTicker;
 
-  /// Worker-only: HTTP location heartbeat so Redis stays warm for the
-  /// customer's status-poll fallback even if the socket blips.
-  Timer? _workerHttpHeartbeat;
+  WorkerLivePresence? _workerPresence;
 
   // Directions API state
   List<LatLng> _routePoints = [];
@@ -122,7 +120,12 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
     // Join the Socket.IO room for this booking (queued if not connected yet;
     // re-emitted on every reconnect via SocketService).
     _socketService = ref.read(socketServiceProvider);
-    _socketService.joinJobRoom(widget.bookingId);
+    if (widget.isWorker) {
+      _workerPresence = ref.read(workerLivePresenceProvider);
+      unawaited(_workerPresence!.joinJob(widget.bookingId));
+    } else {
+      _socketService.joinJobRoom(widget.bookingId);
+    }
 
     // Listen for real-time location updates (customer sees the worker move).
     _socketService.onLocationUpdated((data) {
@@ -226,7 +229,6 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
   Future<void> _seedWorkerLocation() async {
     try {
       final pos = await ref.read(locationServiceProvider).getCurrentPosition();
-      final user = await ref.read(currentUserProvider.future);
       if (pos == null || !mounted) return;
       setState(() {
         _workerLocation = LatLng(pos.latitude, pos.longitude);
@@ -234,42 +236,8 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
       _syncMapAnnotations();
       _fitMapBounds();
       _fetchRoute();
-      if (user != null) {
-        _socketService.startLocationStream(user.id, widget.bookingId);
-        _socketService.updateLocation(
-          user.id,
-          pos.latitude,
-          pos.longitude,
-          jobId: widget.bookingId,
-        );
-        // Keep Redis warm for customer poll fallback.
-        unawaited(_pushWorkerHttpLocation(pos.latitude, pos.longitude));
-        _workerHttpHeartbeat?.cancel();
-        _workerHttpHeartbeat = Timer.periodic(
-          const Duration(seconds: 15),
-          (_) async {
-            try {
-              final p =
-                  await ref.read(locationServiceProvider).getCurrentPosition();
-              if (p == null) return;
-              await _pushWorkerHttpLocation(p.latitude, p.longitude);
-            } catch (_) {}
-          },
-        );
-      }
     } catch (e) {
       debugPrint('Seed worker location failed: $e');
-    }
-  }
-
-  Future<void> _pushWorkerHttpLocation(double lat, double lng) async {
-    try {
-      await ref.read(workerRepositoryProvider).updateMyLocation(
-            lat: lat,
-            lng: lng,
-          );
-    } catch (e) {
-      debugPrint('Worker HTTP location push failed: $e');
     }
   }
 
@@ -388,9 +356,12 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
   @override
   void dispose() {
     _jobTicker?.cancel();
-    _workerHttpHeartbeat?.cancel();
     _socketService.offLocationUpdated();
-    _socketService.leaveJobRoom(widget.bookingId);
+    if (widget.isWorker) {
+      _workerPresence?.leaveJob(widget.bookingId);
+    } else {
+      _socketService.leaveJobRoom(widget.bookingId);
+    }
     // Do NOT dispose MapLibreMapController here — disposing then recreating
     // the platform view on the next open often yields a full-screen blank.
     _mapController = null;

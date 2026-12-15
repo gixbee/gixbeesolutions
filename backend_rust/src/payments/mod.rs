@@ -23,7 +23,7 @@ use crate::error::{AppError, AppResult};
 use crate::matching::{
     create_preference_from_payment, create_request_from_payment, preference_count, quote_match_fee,
 };
-use crate::middleware::auth::{require_admin, AuthUser};
+use crate::middleware::auth::{require_super_admin, AuthUser};
 use crate::state::AppState;
 use crate::wallets::add_funds;
 use crate::workers::{mark_period_fee_paid, periodic_jobs_per_payment};
@@ -81,6 +81,10 @@ pub fn routes() -> Router<AppState> {
         .route("/orders/{id}", get(recovery::status))
         .route("/orders/{id}/verify", post(recovery::verify))
         .route("/admin/refund-failures", get(admin_refund_failures))
+        .route(
+            "/admin/refund-failures/{id}/retry",
+            post(recovery::retry_refund),
+        )
         .route("/admin/recovery", get(recovery::admin_recovery))
         .route("/admin/recovery/{id}/retry", post(recovery::admin_retry))
         .route("/webhook", post(webhook))
@@ -96,7 +100,7 @@ async fn admin_refund_failures(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> AppResult<Json<Value>> {
-    require_admin(&user)?;
+    require_super_admin(&user)?;
     let rows = sqlx::query(
         r#"SELECT id, "userId", amount, COALESCE("refundAmount", amount) AS "refundAmount", purpose::text AS purpose, status::text AS status,
                   "razorpayOrderId", "razorpayPaymentId", meta, "refundFailure",
@@ -104,7 +108,7 @@ async fn admin_refund_failures(
            FROM payment_orders
            WHERE status::text IN ('REFUND_REQUIRED','REFUND_PENDING')
               OR ("refundFailure" IS NOT NULL AND status::text <> 'REFUNDED')
-           ORDER BY "updatedAt" DESC
+           ORDER BY "updatedAt" DESC, id DESC
            LIMIT 100"#,
     )
     .fetch_all(&state.db)
@@ -121,7 +125,6 @@ async fn admin_refund_failures(
                 "status": r.get::<String, _>("status"),
                 "razorpayOrderId": r.try_get::<Option<String>, _>("razorpayOrderId").ok().flatten(),
                 "razorpayPaymentId": r.try_get::<Option<String>, _>("razorpayPaymentId").ok().flatten(),
-                "meta": r.try_get::<Option<Value>, _>("meta").ok().flatten(),
                 "refundFailure": r.try_get::<Option<String>, _>("refundFailure").ok().flatten(),
                 "razorpayRefundId": r.get::<Option<String>, _>("razorpayRefundId"),
                 "createdAt": crate::common::pg::date_json(r, "createdAt"),
@@ -297,10 +300,7 @@ async fn create_hiring_match_order(
         }))?,
     )
     .await?;
-    crate::matching::validate_expected_package_fee(
-        body.expectedPackageFee.map(i64::from),
-        fee,
-    )?;
+    crate::matching::validate_expected_package_fee(body.expectedPackageFee.map(i64::from), fee)?;
     if amount_due <= 0 {
         return Err(AppError::BadRequest(
             "No payment due — create the hiring request directly (credit covers the fee).".into(),
