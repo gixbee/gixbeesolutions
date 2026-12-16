@@ -287,8 +287,8 @@ async fn respond_offer(
     let interest = sqlx::query(
         r#"SELECT hi.id, hi.response::text AS response, hr.status::text AS request_status, hr."deadlineAt" > NOW() AS open,
                   hr."candidatePackage"
-           FROM hiring_interests hi
-           JOIN hiring_requests hr ON hr.id = hi."requestId"
+           FROM hiring_requests hr
+           JOIN hiring_interests hi ON hi."requestId" = hr.id
            WHERE hi."requestId" = $1 AND hi."candidateId" = $2 FOR UPDATE OF hr, hi"#,
     )
     .bind(rid)
@@ -625,8 +625,10 @@ async fn interest_decision(
             WHEN $1 = 'SHORTLISTED' THEN jsonb_build_object('stage', 'SHORTLISTED')
             WHEN $1 = 'REJECTED' THEN jsonb_build_object('stage', 'NOT_SELECTED')
             ELSE '{}'::jsonb END
-        FROM hiring_requests hr WHERE hi.id = $2 AND hr.id = hi."requestId" AND hr."employerId" = $3
-        AND hi.response::text = 'INTERESTED' AND hr.status::text IN ('COLLECTING', 'DELIVERED')
+        WHERE hi.id = $2 AND hi.response::text = 'INTERESTED' AND EXISTS (
+            SELECT 1 FROM hiring_requests hr WHERE hr.id = hi."requestId" AND hr."employerId" = $3
+            AND hr.status::text IN ('COLLECTING', 'DELIVERED') FOR SHARE
+        )
         AND (hi.decision::text = $1 OR hi.decision::text = 'PENDING' AND $1 IN ('SHORTLISTED','REJECTED')
              OR hi.decision::text = 'SHORTLISTED' AND $1 IN ('HIRED','REJECTED'))
         RETURNING hi."candidateId", hi."requestId""#)
@@ -764,6 +766,16 @@ pub async fn validate_seeker_checkout(state: &AppState, meta: &Value, uid: Uuid)
 }
 
 pub async fn resolve_business(state: &AppState, owner: &str, meta: &Value) -> AppResult<Uuid> {
+    let mut conn = state.db.acquire().await?;
+    lock_hiring_business(&mut conn, Uuid::parse_str(owner)?, meta).await
+}
+
+/// Writers must hold this shared lock through the insert so a transfer sees the new record.
+pub(crate) async fn lock_hiring_business(
+    db: &mut sqlx::PgConnection,
+    owner: Uuid,
+    meta: &Value,
+) -> AppResult<Uuid> {
     let chosen = meta
         .get("businessId")
         .and_then(Value::as_str)
@@ -771,11 +783,11 @@ pub async fn resolve_business(state: &AppState, owner: &str, meta: &Value) -> Ap
         .transpose()?;
     let ids = sqlx::query_scalar::<_, Uuid>(
         r#"SELECT id FROM businesses WHERE "ownerId"=$1 AND type='HIRING' AND status='VERIFIED'
-        AND ($2::uuid IS NULL OR id=$2) ORDER BY "createdAt" LIMIT 2"#,
+        AND ($2::uuid IS NULL OR id=$2) ORDER BY "createdAt", id LIMIT 2 FOR SHARE"#,
     )
-    .bind(Uuid::parse_str(owner)?)
+    .bind(owner)
     .bind(chosen)
-    .fetch_all(&state.db)
+    .fetch_all(db)
     .await?;
     if ids.len() != 1 {
         return Err(AppError::BadRequest(
@@ -1568,7 +1580,7 @@ async fn start_request(
             ));
         }
     }
-    let business = resolve_business(state, employer_id, meta).await?;
+    let business = lock_hiring_business(&mut tx, employer, meta).await?;
     if payment_order_id.is_none() {
         crate::plans::check_hiring_limit(&mut tx, employer, business, basic).await?;
     }

@@ -16,6 +16,12 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 mod booking_recovery;
+mod hall_operators;
+mod operator_access;
+mod operator_hiring;
+mod operator_rentals;
+mod ownership_transfer;
+mod transfer_records;
 mod worker_integrity;
 
 async fn fixture() -> (AppState, Router) {

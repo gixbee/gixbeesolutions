@@ -5,7 +5,9 @@ import 'package:intl/intl.dart';
 import '../../repositories/hall_repository.dart';
 import 'hall_month_grid.dart';
 import 'hall_booking_settings_screen.dart';
+import 'hall_enquiries_inbox_screen.dart';
 import '../../shared/models/business.dart';
+import '../../shared/utils/api_error_message.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -41,9 +43,11 @@ class HallCalendarScreen extends ConsumerStatefulWidget {
     super.key,
     required this.business,
     required this.hallId,
+    this.operatorHallName,
   });
   final Business business;
   final String hallId;
+  final String? operatorHallName;
 
   @override
   ConsumerState<HallCalendarScreen> createState() => _HallCalendarScreenState();
@@ -55,6 +59,11 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
   bool _loading = true;
   Object? _loadError;
   String _tz = 'Asia/Kolkata';
+  bool get _operatorView => widget.operatorHallName != null;
+
+  // Venue-wide blocks affect this hall but only the owner may release them.
+  bool _canRelease(Map block) =>
+      !_operatorView || block['hallId'] == widget.hallId;
 
   @override
   void initState() {
@@ -98,6 +107,7 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        _data = null;
         _loading = false;
         _loadError = e;
       });
@@ -199,7 +209,9 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
       await _createBlock(at(selection['hallFrom'] as String),
           at(selection['hallTo'] as String));
     } catch (error) {
-      if (mounted) showGxSnack(context, '$error', type: GxSnackType.error);
+      if (!mounted) return;
+      showGxSnack(context, apiErrorMessage(error), type: GxSnackType.error);
+      if (_operatorView) await _load();
     }
   }
 
@@ -215,10 +227,11 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
           'notes': 'Blocked from app',
         },
       );
-      _load();
+      if (mounted) await _load();
     } catch (e) {
       if (!mounted) return;
-      showGxSnack(context, '$e', type: GxSnackType.error);
+      showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
+      if (_operatorView) await _load();
     }
   }
 
@@ -238,10 +251,11 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
       await ref
           .read(hallRepositoryProvider)
           .releaseBlock(widget.business.id, blockId);
-      _load();
+      if (mounted) await _load();
     } catch (e) {
       if (!mounted) return;
-      showGxSnack(context, '$e', type: GxSnackType.error);
+      showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
+      if (_operatorView) await _load();
     }
   }
 
@@ -259,6 +273,7 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
     final blocks = (_data?['blocks'] as List?) ?? [];
     final ids = blocks
         .whereType<Map>()
+        .where(_canRelease)
         .where((b) => b['releasedAt'] == null)
         .where((b) {
           final start = DateTime.tryParse('${b['startAt'] ?? ''}')?.toUtc();
@@ -282,10 +297,10 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
       if (mounted) {
         showGxSnack(context, 'Released ${ids.length} block(s)');
       }
-      await _load();
+      if (mounted) await _load();
     } catch (e) {
       if (!mounted) return;
-      showGxSnack(context, '$e', type: GxSnackType.error);
+      showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
       _load();
     }
   }
@@ -316,16 +331,17 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
       appBar: AppBar(
         title: const Text('Hall calendar'),
         actions: [
-          IconButton(
-            tooltip: 'Booking settings',
-            icon: const Icon(Icons.tune),
-            onPressed: () async {
-              await Navigator.of(context).push<void>(MaterialPageRoute(
-                builder: (_) => HallBookingSettingsScreen(
-                  business: widget.business, hallId: widget.hallId)));
-              if (mounted) await _load();
-            },
-          ),
+          if (!_operatorView)
+            IconButton(
+              tooltip: 'Booking settings',
+              icon: const Icon(Icons.tune),
+              onPressed: () async {
+                await Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (_) => HallBookingSettingsScreen(
+                        business: widget.business, hallId: widget.hallId)));
+                if (mounted) await _load();
+              },
+            ),
           IconButton(
             tooltip: 'Refresh calendar',
             icon: const Icon(Icons.refresh),
@@ -343,9 +359,28 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
               children: [
                 BusinessSectionHeading(
                   icon: Icons.calendar_month_outlined,
-                  title: widget.business.name,
-                  subtitle: 'Availability and bookings',
+                  title: widget.operatorHallName ?? widget.business.name,
+                  subtitle: _operatorView
+                      ? widget.business.name
+                      : 'Availability and bookings',
                 ),
+                if (_operatorView)
+                  ListTile(
+                    leading: const Icon(Icons.inbox_outlined),
+                    title: const Text('Assigned booking requests'),
+                    subtitle: const Text('View only'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await Navigator.push<void>(context, MaterialPageRoute(
+                        builder: (_) => HallEnquiriesInboxScreen(
+                          business: widget.business,
+                          hallId: widget.hallId,
+                          operatorHallName: widget.operatorHallName,
+                        ),
+                      ));
+                      if (mounted) await _load();
+                    },
+                  ),
                 const SizedBox(height: 10),
                 Row(children: [
                   IconButton(
@@ -388,10 +423,15 @@ class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
                     title: Text(
                         '${_venueStamp(b['startAt'])} → ${_venueStamp(b['endAt'])}'),
                     subtitle: Text('${b['reason']} · ${b['notes'] ?? ''}'),
-                    trailing: TextButton(
-                      onPressed: () => _release(b['id'] as String),
-                      child: const Text('Release'),
-                    ),
+                    trailing: _canRelease(b)
+                        ? TextButton(
+                            onPressed: () => _release(b['id'] as String),
+                            child: const Text('Release'),
+                          )
+                        : const Tooltip(
+                            message: 'Venue block managed by the owner',
+                            child: Icon(Icons.lock_outline),
+                          ),
                   );
                 }),
                 const SizedBox(height: 12),

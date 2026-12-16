@@ -20,7 +20,7 @@ pub(crate) async fn create_razorpay_order(
     user_id: &str,
     purpose: &str,
     rupees: i32,
-    meta: Option<Value>,
+    mut meta: Option<Value>,
 ) -> AppResult<Json<Value>> {
     if !razorpay_configured(state) {
         return Err(AppError::BadRequest(
@@ -53,6 +53,17 @@ pub(crate) async fn create_razorpay_order(
         "SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE"
     };
     sqlx::query(lock_sql).bind(uid).fetch_one(&mut *tx).await?;
+    let hiring = if let Some(basic) = hiring_basic {
+        let details = meta
+            .as_mut()
+            .filter(|value| value.is_object())
+            .ok_or_else(|| AppError::BadRequest("Hiring business is required".into()))?;
+        let business = crate::matching::lock_hiring_business(&mut tx, uid, details).await?;
+        details["businessId"] = json!(business);
+        Some((business, basic))
+    } else {
+        None
+    };
 
     if [
         PURPOSE_HIRING_MATCH,
@@ -101,12 +112,8 @@ pub(crate) async fn create_razorpay_order(
             let saved_rupees = rust_decimal::prelude::ToPrimitive::to_i32(&due)
                 .filter(|amount| *amount > 0 && rust_decimal::Decimal::from(*amount) == due)
                 .ok_or_else(|| AppError::Conflict("Invalid saved payment amount".into()))?;
-            if let Some(basic) = hiring_basic {
-                let business = saved["businessId"]
-                    .as_str()
-                    .ok_or_else(|| AppError::BadRequest("Hiring business is required".into()))?;
-                crate::plans::check_hiring_limit(&mut tx, uid, Uuid::parse_str(business)?, basic)
-                    .await?;
+            if let Some((business, basic)) = hiring {
+                crate::plans::check_hiring_limit(&mut tx, uid, business, basic).await?;
                 let balance: rust_decimal::Decimal = sqlx::query_scalar(
                     r#"SELECT "hiringCreditBalance" FROM users WHERE id=$1 FOR UPDATE"#,
                 )
@@ -194,12 +201,8 @@ pub(crate) async fn create_razorpay_order(
         }
     }
 
-    if let Some(basic) = hiring_basic {
-        let business = meta
-            .as_ref()
-            .and_then(|m| m["businessId"].as_str())
-            .ok_or_else(|| AppError::BadRequest("Hiring business is required".into()))?;
-        crate::plans::check_hiring_limit(&mut tx, uid, Uuid::parse_str(business)?, basic).await?;
+    if let Some((business, basic)) = hiring {
+        crate::plans::check_hiring_limit(&mut tx, uid, business, basic).await?;
         let balance: rust_decimal::Decimal =
             sqlx::query_scalar(r#"SELECT "hiringCreditBalance" FROM users WHERE id=$1 FOR UPDATE"#)
                 .bind(uid)

@@ -6,6 +6,84 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Transaction};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Permission {
+    ViewSchedule,
+    ManageSchedule,
+    Redeem,
+    Hiring,
+    Rental,
+}
+
+/// Both the access list and the handlers use this policy. An unknown or
+/// legacy assignment never falls back to a more privileged role.
+fn permissions(kind: &str, role: &str) -> &'static [Permission] {
+    use Permission::*;
+    match (kind, role) {
+        ("SERVICE", "OPERATOR" | "MANAGER" | "RECEPTIONIST") => &[ViewSchedule, ManageSchedule],
+        ("SERVICE", "TRAINER") => &[ViewSchedule],
+        ("SHOP", "CASHIER" | "MANAGER") => &[Redeem],
+        ("HIRING", "OPERATOR" | "MANAGER") => &[Hiring],
+        ("RENTAL", "OPERATOR" | "MANAGER") => &[Rental],
+        _ => &[],
+    }
+}
+
+fn validate_role(kind: &str, role: &str) -> AppResult<()> {
+    if permissions(kind, role).is_empty() {
+        return Err(AppError::BadRequest(
+            "Choose a role available for this business".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn require_access(
+    conn: &mut sqlx::PgConnection,
+    business: Uuid,
+    uid: Uuid,
+    permission: Permission,
+    write: bool,
+) -> AppResult<()> {
+    // Role changes and revocations lock the business first. Follow that order
+    // and re-read membership after the lock, even for an already-open screen.
+    let lock = if write { "FOR UPDATE" } else { "FOR SHARE" };
+    let kind = sqlx::query_scalar::<_, String>(&format!(
+        "SELECT type::text FROM businesses WHERE id=$1 AND status='VERIFIED' {lock}"
+    ))
+    .bind(business)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(kind) = kind {
+        let role = active_role(conn, business, uid).await?;
+        if permissions(&kind, &role).contains(&permission) {
+            return Ok(());
+        }
+    }
+    Err(AppError::Forbidden(
+        "This action requires active operator access for this business".into(),
+    ))
+}
+
+async fn active_role(
+    conn: &mut sqlx::PgConnection,
+    business: Uuid,
+    uid: Uuid,
+) -> AppResult<String> {
+    Ok(sqlx::query_scalar::<_,String>(
+        r#"SELECT role FROM business_operators WHERE "businessId"=$1 AND "userId"=$2 AND status='ACTIVE'"#
+    ).bind(business).bind(uid).fetch_optional(conn).await?.unwrap_or_default())
+}
+
+pub(super) async fn schedule_permissions(
+    conn: &mut sqlx::PgConnection,
+    business: Uuid,
+    uid: Uuid,
+) -> AppResult<&'static [Permission]> {
+    let role = active_role(conn, business, uid).await?;
+    Ok(permissions("SERVICE", &role))
+}
+
 #[derive(Deserialize)]
 pub(super) struct Invitation {
     #[serde(rename = "userId")]
@@ -17,6 +95,54 @@ pub(super) struct Invitation {
 #[derive(Deserialize)]
 pub(super) struct Response {
     accept: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RoleUpdate {
+    role: String,
+}
+
+async fn owned_kind(
+    tx: &mut Transaction<'_, Postgres>,
+    business: Uuid,
+    owner: Uuid,
+) -> AppResult<String> {
+    let (kind, status, catering): (String, String, bool) = sqlx::query_as(&format!(
+        r#"SELECT b.type::text, status::text, {OFFERS_CATERING}
+           FROM businesses b WHERE id=$1 AND "ownerId"=$2 FOR UPDATE"#,
+    ))
+    .bind(business)
+    .bind(owner)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
+    require_catering_verification(&status, catering)?;
+    Ok(kind)
+}
+
+pub(super) async fn change_role(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((business, operator)): Path<(Uuid, Uuid)>,
+    Json(body): Json<RoleUpdate>,
+) -> AppResult<Json<Value>> {
+    let mut tx = state.db.begin().await?;
+    let kind = owned_kind(&mut tx, business, Uuid::parse_str(&user.user_id)?).await?;
+    let role = body.role.trim().to_ascii_uppercase();
+    validate_role(&kind, &role)?;
+    let status = sqlx::query_scalar::<_, String>(
+        r#"UPDATE business_operators SET role=$3,"updatedAt"=NOW()
+           WHERE "businessId"=$1 AND "userId"=$2 AND status IN ('INVITED','ACTIVE')
+           RETURNING status"#,
+    )
+    .bind(business)
+    .bind(operator)
+    .bind(&role)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Operator or invitation no longer available".into()))?;
+    tx.commit().await?;
+    Ok(Json(json!({"role": role, "status": status})))
 }
 
 async fn lock_owned(
@@ -42,28 +168,19 @@ pub(super) async fn invite(
     Json(body): Json<Invitation>,
 ) -> AppResult<Json<Value>> {
     let owner = Uuid::parse_str(&user.user_id)?;
+    let mut tx = state.db.begin().await?;
+    let kind = owned_kind(&mut tx, business, owner).await?;
     let role = body
         .role
         .as_deref()
-        .unwrap_or("OPERATOR")
+        .unwrap_or(if kind == "SHOP" {
+            "CASHIER"
+        } else {
+            "OPERATOR"
+        })
+        .trim()
         .to_ascii_uppercase();
-    if !matches!(
-        role.as_str(),
-        "OPERATOR" | "MANAGER" | "CASHIER" | "RECEPTIONIST" | "TRAINER"
-    ) {
-        return Err(AppError::BadRequest("Choose a valid operator role".into()));
-    }
-    let mut tx = state.db.begin().await?;
-    let (status, catering): (String, bool) = sqlx::query_as(&format!(
-        r#"SELECT status::text, {OFFERS_CATERING}
-           FROM businesses b WHERE id=$1 AND "ownerId"=$2 FOR UPDATE"#,
-    ))
-    .bind(business)
-    .bind(owner)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
-    require_catering_verification(&status, catering)?;
+    validate_role(&kind, &role)?;
     let user_id = match (body.user_id, body.phone.as_deref()) {
         (Some(id), None) => sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE id=$1")
             .bind(id)
@@ -187,11 +304,8 @@ pub(super) async fn my_access(
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(
-        r#"SELECT o."businessId",o.role,o.status,b.name,
-                  (b.type::text='SHOP' AND b.status::text='VERIFIED' AND o.status='ACTIVE'
-                     AND o.role IN ('MANAGER','CASHIER')) AS "canRedeem",
-                  (b.type::text='SERVICE' AND b.status::text='VERIFIED' AND o.status='ACTIVE'
-                     AND o.role IN ('OPERATOR','MANAGER','RECEPTIONIST')) AS "canManageSchedule"
+        r#"SELECT o."businessId",o.role,o.status,b.name,b.type::text AS kind,
+                  b.status='VERIFIED' AS verified
            FROM business_operators o JOIN businesses b ON b.id=o."businessId"
            WHERE o."userId"=$1 AND o.status IN ('ACTIVE','INVITED')
            ORDER BY o."updatedAt" DESC"#,
@@ -199,20 +313,38 @@ pub(super) async fn my_access(
     .bind(uid)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(
-        rows.iter()
-            .map(|row| {
-                json!({
-                    "businessId": row.get::<Uuid, _>("businessId"),
-                    "role": row.get::<String, _>("role"),
-                    "status": row.get::<String, _>("status"),
-                    "businessName": row.get::<String, _>("name"),
-                    "canRedeem": row.get::<bool, _>("canRedeem"),
-                    "canManageSchedule": row.get::<bool, _>("canManageSchedule"),
-                })
+    let mut grants: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let role: &str = row.get("role");
+            let status: &str = row.get("status");
+            let kind: &str = row.get("kind");
+            let verified: bool = row.get("verified");
+            let allowed = if verified && status == "ACTIVE" {
+                permissions(kind, role)
+            } else {
+                &[]
+            };
+            json!({
+                "businessId": row.get::<Uuid, _>("businessId"),
+                "role": role, "status": status, "businessType": kind, "verified": verified,
+                "businessName": row.get::<String, _>("name"),
+                "canRedeem": allowed.contains(&Permission::Redeem),
+                "canViewSchedule": allowed.contains(&Permission::ViewSchedule),
+                "canManageSchedule": allowed.contains(&Permission::ManageSchedule),
+                "canManageHiring": allowed.contains(&Permission::Hiring),
+                "canManageRentals": allowed.contains(&Permission::Rental),
             })
-            .collect(),
-    ))
+        })
+        .collect();
+    for mut assignment in crate::halls::operator_assignments(&state.db, uid).await? {
+        assignment["role"] = json!("HALL_OPERATOR");
+        assignment["status"] = json!("ACTIVE");
+        assignment["businessType"] = json!("SERVICE");
+        assignment["verified"] = json!(true);
+        grants.push(assignment);
+    }
+    Ok(Json(grants))
 }
 
 pub(super) async fn respond(
@@ -284,4 +416,42 @@ async fn sync_legacy_ids(
            FROM business_operators WHERE "businessId"=b.id AND status='ACTIVE') WHERE b.id=$1"#,
     ).bind(business).execute(&mut **tx).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operator_permissions_are_specific_to_the_business_and_role() {
+        use Permission::*;
+        for kind in ["SERVICE", "HIRING", "RENTAL", "SHOP", "UNKNOWN"] {
+            for role in [
+                "OPERATOR",
+                "MANAGER",
+                "RECEPTIONIST",
+                "TRAINER",
+                "CASHIER",
+                "ADMIN",
+            ] {
+                let actual = permissions(kind, role);
+                let general = matches!(role, "MANAGER" | "OPERATOR");
+                assert_eq!(actual.contains(&Hiring), kind == "HIRING" && general);
+                assert_eq!(actual.contains(&Rental), kind == "RENTAL" && general);
+                assert_eq!(
+                    actual.contains(&Redeem),
+                    kind == "SHOP" && matches!(role, "MANAGER" | "CASHIER")
+                );
+                assert_eq!(
+                    actual.contains(&ManageSchedule),
+                    kind == "SERVICE" && (general || role == "RECEPTIONIST")
+                );
+                assert_eq!(
+                    actual.contains(&ViewSchedule),
+                    kind == "SERVICE" && (general || matches!(role, "RECEPTIONIST" | "TRAINER"))
+                );
+                assert_eq!(validate_role(kind, role).is_ok(), !actual.is_empty());
+            }
+        }
+    }
 }

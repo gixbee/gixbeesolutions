@@ -34,16 +34,12 @@ import 'recommended_candidates_screen.dart';
 import 'list_business_type_screen.dart';
 import 'shop_offers_screen.dart';
 import 'business_operators_screen.dart';
+import 'business_transfer_screen.dart';
 import '../../repositories/matching_repository.dart';
 import '../hall_owner/hall_entry.dart';
 import '../hall_owner/hall_enquiries_inbox_screen.dart';
 
-/// The signed-in owner's businesses. autoDispose so it re-fetches on each visit
-/// and after add-operator / mark-offline mutations invalidate it.
-final myBusinessesProvider =
-    FutureProvider.autoDispose<List<Business>>((ref) async {
-  return ref.watch(businessRepositoryProvider).getBusinessDashboard();
-});
+export '../../repositories/business_repository.dart' show myBusinessesProvider;
 
 class BusinessUnitDashboard extends ConsumerWidget {
   const BusinessUnitDashboard({super.key});
@@ -111,7 +107,11 @@ class BusinessUnitDashboard extends ConsumerWidget {
               child: CustomScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
-                  const SliverToBoxAdapter(child: _BusinessHero()),
+                  SliverToBoxAdapter(
+                    child: _BusinessHero(
+                      onTransfers: () => open(const BusinessTransferScreen()),
+                    ),
+                  ),
                   SliverPadding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
                     sliver: businesses.when(
@@ -188,7 +188,9 @@ class BusinessUnitDashboard extends ConsumerWidget {
 }
 
 class _BusinessHero extends StatelessWidget {
-  const _BusinessHero();
+  const _BusinessHero({required this.onTransfers});
+
+  final VoidCallback onTransfers;
 
   @override
   Widget build(BuildContext context) {
@@ -211,6 +213,14 @@ class _BusinessHero extends StatelessWidget {
                   const Text(
                       'Manage your businesses, hiring, and bookings in one place.'),
                 ],
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(vertical: 8)),
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 20),
+                  label: const Text('Ownership transfers'),
+                  onPressed: onTransfers,
+                ),
               ],
             ),
           ),
@@ -486,9 +496,15 @@ class _BusinessCard extends ConsumerWidget {
     final operators = _action(Icons.group_outlined, 'Operators',
         () => open(BusinessOperatorsScreen(business: business)));
     final menu = <_Action>[
-      if (_verified)
+      if (_verified) ...[
         _action(Icons.workspace_premium_outlined, 'Plans & billing',
             () => open(PlatformPlansScreen(family: business.type))),
+        _action(
+          Icons.swap_horiz_rounded,
+          'Transfer ownership',
+          () => open(BusinessTransferScreen(business: business)),
+        ),
+      ],
     ];
     final manage = _action(
         Icons.settings_outlined, 'Manage', () => _showMenu(context, menu));

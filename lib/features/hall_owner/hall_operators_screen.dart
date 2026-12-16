@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/business_repository.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
+import '../../shared/utils/api_error_message.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
 
@@ -26,6 +27,7 @@ class _HallOperatorsScreenState extends ConsumerState<HallOperatorsScreen> {
   final _search = TextEditingController();
   List<UserLookupResult> _hits = [];
   bool _loading = true;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -52,15 +54,45 @@ class _HallOperatorsScreenState extends ConsumerState<HallOperatorsScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showGxSnack(context, '$e', type: GxSnackType.error);
+      showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
     }
   }
 
   Future<void> _searchUsers(String q) async {
-    final hits =
-        await ref.read(businessRepositoryProvider).searchUsers(q, limit: 15);
-    if (!mounted) return;
-    setState(() => _hits = hits);
+    if (_hits.isNotEmpty) setState(() => _hits = []);
+    if (q.trim().length < 3) return;
+    try {
+      final hits =
+          await ref.read(businessRepositoryProvider).searchUsers(q, limit: 15);
+      if (!mounted || _search.text != q) return;
+      final assigned = {
+        widget.business.ownerId,
+        for (final o in _ops) o['userId']
+      };
+      setState(
+          () => _hits = hits.where((u) => !assigned.contains(u.id)).toList());
+    } catch (e) {
+      if (!mounted || _search.text != q) return;
+      showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
+    }
+  }
+
+  Future<void> _setAccess(String userId, {required bool grant}) async {
+    setState(() => _saving = true);
+    try {
+      final repo = ref.read(hallRepositoryProvider);
+      final update = grant ? repo.addOperator : repo.removeOperator;
+      await update(widget.business.id, widget.hallId, userId);
+      if (!mounted) return;
+      _search.clear();
+      setState(() => _hits = []);
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -76,8 +108,10 @@ class _HallOperatorsScreenState extends ConsumerState<HallOperatorsScreen> {
               padding: const EdgeInsets.all(16),
               children: [
                 const Text(
-                  'Operators can manage calendar and view assigned requests for this hall only. They cannot approve enquiries or edit packages.',
+                  'Operators can manage this hall’s calendar and view assigned requests. Only owners can approve enquiries or edit packages.',
                 ),
+                if (widget.business.status != 'VERIFIED')
+                  const Text('Access starts when the business is verified.'),
                 const SizedBox(height: 12),
                 ..._ops.map((o) {
                   return ListTile(
@@ -86,14 +120,11 @@ class _HallOperatorsScreenState extends ConsumerState<HallOperatorsScreen> {
                     subtitle: Text((o['phoneNumber'] as String?) ?? ''),
                     trailing: IconButton(
                       icon: const Icon(Icons.remove_circle_outline),
-                      onPressed: () async {
-                        await ref.read(hallRepositoryProvider).removeOperator(
-                              widget.business.id,
-                              widget.hallId,
-                              o['userId'] as String,
-                            );
-                        _load();
-                      },
+                      tooltip: 'Remove hall operator',
+                      onPressed: _saving
+                          ? null
+                          : () =>
+                              _setAccess(o['userId'] as String, grant: false),
                     ),
                   );
                 }),
@@ -101,31 +132,17 @@ class _HallOperatorsScreenState extends ConsumerState<HallOperatorsScreen> {
                 GxTextField(
                   controller: _search,
                   label: 'Search users to add',
-                  onChanged: (v) {
-                    if (v.trim().length >= 2) _searchUsers(v);
-                  },
+                  hint: 'Enter at least 3 characters',
+                  onChanged: _searchUsers,
                 ),
                 ..._hits.map((u) {
                   return ListTile(
                     title: Text(u.name),
                     subtitle: Text(u.phoneNumber ?? u.id),
                     trailing: TextButton(
+                      onPressed:
+                          _saving ? null : () => _setAccess(u.id, grant: true),
                       child: const Text('Add'),
-                      onPressed: () async {
-                        try {
-                          await ref.read(hallRepositoryProvider).addOperator(
-                                widget.business.id,
-                                widget.hallId,
-                                u.id,
-                              );
-                          _search.clear();
-                          setState(() => _hits = []);
-                          _load();
-                        } catch (e) {
-                          if (!context.mounted) return;
-                          showGxSnack(context, '$e', type: GxSnackType.error);
-                        }
-                      },
                     ),
                   );
                 }),

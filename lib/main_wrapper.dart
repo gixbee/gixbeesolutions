@@ -12,6 +12,7 @@ import 'features/home/home_screen.dart';
 import 'features/home/active_booking_card.dart';
 import 'features/messages/messages_list_screen.dart';
 import 'features/notifications/notifications_screen.dart';
+import 'features/business/business_transfer_screen.dart';
 import 'features/business/business_unit_dashboard.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/jobs/booking_detail_screen.dart';
@@ -405,6 +406,16 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     ref.invalidate(notificationsProvider);
     final type = data['type'];
     final bookingId = data['bookingId'];
+
+    if (type == 'business_transfer') {
+      await handleBusinessTransferNotification(
+        context,
+        ref,
+        fromUserGesture: fromUserGesture,
+        businessId: data['businessId'],
+      );
+      return;
+    }
 
     if (type == 'business_status') {
       ref.invalidate(myBusinessesProvider);

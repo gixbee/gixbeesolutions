@@ -119,7 +119,6 @@ async fn create_job(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let id = Uuid::new_v4();
-    let business = crate::matching::resolve_business(&state, &user.user_id, &body).await?;
     let schedule = match body.get("workSchedule") {
         None | Some(Value::Null) => None,
         Some(Value::String(code)) => checked_schedule(Some(code))?,
@@ -164,6 +163,8 @@ async fn create_job(
                 .collect()
         })
         .unwrap_or_default();
+    let mut tx = state.db.begin().await?;
+    let business = crate::matching::lock_hiring_business(&mut tx, uid, &body).await?;
     sqlx::query(
         r#"INSERT INTO job_posts (id, "employerId", title, description, "requiredSkills", "jobType", experience, location, "salaryMin", "salaryMax", "isActive","businessId","workMode","salaryPeriod",lat,lng,"experienceMin",status,openings,
               "sectorId","positionId","specializationIds","skillIds","qualificationId","qualificationRequired","locationId","addressText","locationMatchStatus","workSchedule")
@@ -199,8 +200,9 @@ async fn create_job(
     .bind(body.get("locationId").and_then(|v| v.as_str()))
     .bind(body.get("addressText").and_then(|v| v.as_str()))
     .bind(schedule)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     crate::match_engine::persist::sync_job_skills(&state, id, &skills).await;
     crate::match_engine::persist::save_job_embedding(
         &state,
@@ -481,7 +483,9 @@ async fn update_application_status(
     let mut tx = state.db.begin().await?;
     let changed = sqlx::query(
         r#"UPDATE job_applications a SET status=$1::job_applications_status_enum,"updatedAt"=NOW()
-        FROM job_posts j WHERE a.id=$2 AND j.id=a."jobPostId" AND j."employerId"=$3
+        WHERE a.id=$2 AND EXISTS (
+            SELECT 1 FROM job_posts j WHERE j.id=a."jobPostId" AND j."employerId"=$3 FOR SHARE
+        )
         AND (a.status::text=$1 OR (a.status='APPLIED' AND $1 IN ('INTERVIEW','REJECTED'))
             OR (a.status='INTERVIEW' AND $1 IN ('SELECTED','REJECTED')))
         RETURNING a."applicantId",a."jobPostId""#,

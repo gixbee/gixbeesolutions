@@ -14,7 +14,12 @@ use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
 mod hiring_admin;
+mod operator_hiring;
+mod operator_rentals;
 mod operators;
+mod ownership_transfer;
+mod transfer_otp;
+mod transfer_records;
 
 mod service_schedule;
 mod shop_claims;
@@ -50,6 +55,9 @@ pub(crate) fn require_catering_verification(status: &str, offers_catering: bool)
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(operator_hiring::routes())
+        .merge(ownership_transfer::routes())
+        .merge(operator_rentals::routes())
         .route("/", post(create))
         .route("/my", get(list))
         .route("/{id}/admin-hiring", get(hiring_admin::list))
@@ -72,7 +80,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/{id}/operators/{user_id}",
-            axum::routing::delete(operators::remove),
+            patch(operators::change_role).delete(operators::remove),
         )
         .route("/{id}/operator-invitation", patch(operators::respond))
         .route(
@@ -1191,21 +1199,32 @@ fn shop_category_ok(category: &str) -> bool {
     SHOP_CATEGORIES.contains(&category)
 }
 
-async fn owned_shop(state: &AppState, user: &AuthUser, id: &str) -> AppResult<Uuid> {
+struct OwnedShop {
+    id: Uuid,
+    category: Option<String>,
+}
+
+// Hold the owner check through the protected query so a transfer cannot split them.
+async fn owned_shop(db: &mut sqlx::PgConnection, uid: Uuid, id: &str) -> AppResult<OwnedShop> {
     let bid = Uuid::parse_str(id)?;
-    let uid = Uuid::parse_str(&user.user_id)?;
-    let row = sqlx::query(r#"SELECT "ownerId", type::text AS type FROM businesses WHERE id = $1"#)
-        .bind(bid)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Business not found".into()))?;
+    let row = sqlx::query(
+        r#"SELECT "ownerId", type::text AS type, "hiringProfile"->>'shopCategory' AS category
+           FROM businesses WHERE id = $1 FOR SHARE"#,
+    )
+    .bind(bid)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Business not found".into()))?;
     if row.get::<Uuid, _>("ownerId") != uid {
         return Err(AppError::Forbidden("Not your business".into()));
     }
     if row.get::<String, _>("type") != "SHOP" {
         return Err(AppError::BadRequest("Offers belong on a shop".into()));
     }
-    Ok(bid)
+    Ok(OwnedShop {
+        id: bid,
+        category: row.get("category"),
+    })
 }
 
 async fn shop_directory(
@@ -1296,14 +1315,16 @@ async fn list_own_offers(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Vec<Value>>> {
-    let bid = owned_shop(&state, &user, &id).await?;
+    let mut tx = state.db.begin().await?;
+    let shop = owned_shop(&mut tx, Uuid::parse_str(&user.user_id)?, &id).await?;
     let rows = sqlx::query(
         r#"SELECT id, title, code, discount, category, kind, "endsAt", "isActive", "claimMode", "claimLimit"
            FROM shop_offers WHERE "businessId" = $1 ORDER BY "createdAt" DESC"#,
     )
-    .bind(bid)
-    .fetch_all(&state.db)
+    .bind(shop.id)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     let items = rows
         .iter()
         .map(|row| {
@@ -1330,7 +1351,6 @@ async fn create_shop_offer(
     Path(id): Path<String>,
     Json(body): Json<ShopOfferBody>,
 ) -> AppResult<Json<Value>> {
-    let bid = owned_shop(&state, &user, &id).await?;
     let kind = body.kind.trim().to_uppercase();
     if !["FLASH", "NORMAL", "PACKAGE"].contains(&kind.as_str()) {
         return Err(AppError::BadRequest(
@@ -1355,25 +1375,6 @@ async fn create_shop_offer(
     {
         return Err(AppError::BadRequest("Add a title and a short code".into()));
     }
-    let profile: Value =
-        sqlx::query_scalar(r#"SELECT "hiringProfile" FROM businesses WHERE id = $1"#)
-            .bind(bid)
-            .fetch_one(&state.db)
-            .await?;
-    let category = body
-        .category
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            profile
-                .get("shopCategory")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-        });
-    if !shop_category_ok(category) {
-        return Err(AppError::BadRequest("Choose the shop category".into()));
-    }
     let ends_at = match body.endsAt.as_deref() {
         Some(raw) => Some(
             chrono::DateTime::parse_from_rfc3339(raw)
@@ -1386,6 +1387,17 @@ async fn create_shop_offer(
     let basic = crate::master_admin::plan_value(&state.db, "shop_basic_limit").await?;
     let mut tx = state.db.begin().await?;
     crate::plans::lock_account(&mut tx, uid).await?;
+    let shop = owned_shop(&mut tx, uid, &id).await?;
+    let category = body
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(shop.category.as_deref())
+        .unwrap_or("");
+    if !shop_category_ok(category) {
+        return Err(AppError::BadRequest("Choose the shop category".into()));
+    }
     let limit = crate::plans::capacity(&mut tx, uid, "SHOP")
         .await?
         .unwrap_or(basic);
@@ -1393,7 +1405,7 @@ async fn create_shop_offer(
         r#"SELECT COUNT(*) FROM shop_offers WHERE "businessId"=$1
            AND "isActive" AND ("endsAt" IS NULL OR "endsAt">NOW())"#,
     )
-    .bind(bid)
+    .bind(shop.id)
     .fetch_one(&mut *tx)
     .await?;
     crate::plans::check_limit(count, limit)?;
@@ -1403,7 +1415,7 @@ async fn create_shop_offer(
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"#,
     )
     .bind(offer_id)
-    .bind(bid)
+    .bind(shop.id)
     .bind(&kind)
     .bind(title)
     .bind(code)
@@ -1467,14 +1479,16 @@ async fn list_shop_enquiries(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Vec<Value>>> {
-    let bid = owned_shop(&state, &user, &id).await?;
+    let mut tx = state.db.begin().await?;
+    let shop = owned_shop(&mut tx, Uuid::parse_str(&user.user_id)?, &id).await?;
     let rows = sqlx::query(
         r#"SELECT id, "placeName", category, package, message, "createdAt"
            FROM shop_enquiries WHERE "businessId" = $1 ORDER BY "createdAt" DESC LIMIT 100"#,
     )
-    .bind(bid)
-    .fetch_all(&state.db)
+    .bind(shop.id)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     let items = rows
         .iter()
         .map(|row| {

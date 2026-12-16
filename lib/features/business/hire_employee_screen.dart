@@ -95,7 +95,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   int? get _fee => _packages[_candidatePackage];
   bool _paidInternship = true;
   bool get _unpaidInternship => _isIntern && !_paidInternship;
-  String _workSchedule = 'DAY';
+  String _workSchedule = defaultWorkSchedule;
   final _preferredGenders = {'MALE', 'FEMALE'};
   RangeValues _ageRange = const RangeValues(30, 50);
   bool _accommodation = false;
@@ -796,20 +796,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     );
   }
 
-  Widget _fieldCaption(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: context.gx.ink.withValues(alpha: 0.75),
-        ),
-      ),
-    );
-  }
-
   Widget _sectionTitle(String title, String sub) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1031,7 +1017,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 child: const Text('Show more')),
         ],
         const SizedBox(height: 16),
-        _fieldCaption('Qualification (required)'),
+        const HiringFieldCaption('Qualification (required)'),
         DropdownButtonFormField<String>(
           key: ValueKey(_qualificationId),
           initialValue: _qualificationId,
@@ -1551,7 +1537,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _fieldCaption('Min (₹/$salaryUnit) · required'),
+                        HiringFieldCaption('Min (₹/$salaryUnit) · required'),
                         TextField(
                           controller: _salaryMinCtrl,
                           keyboardType: const TextInputType.numberWithOptions(
@@ -1573,7 +1559,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _fieldCaption('Max (₹/$salaryUnit) · optional'),
+                        HiringFieldCaption('Max (₹/$salaryUnit) · optional'),
                         TextField(
                           controller: _salaryCtrl,
                           keyboardType: const TextInputType.numberWithOptions(
@@ -1604,7 +1590,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 ),
             ],
             const SizedBox(height: 16),
-            _fieldCaption('Preferred gender'),
+            const HiringFieldCaption('Preferred gender'),
             Wrap(
               spacing: 8,
               children: [
@@ -1631,7 +1617,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   ),
               ],
             ),
-            _fieldCaption(
+            HiringFieldCaption(
                 'Age range · ${_ageRange.start.round()}–${_ageRange.end.round()} years'),
             RangeSlider(
               values: _ageRange,
@@ -1645,7 +1631,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 _scheduleEstimate();
               },
             ),
-            _fieldCaption('Work schedule'),
+            const HiringFieldCaption('Work schedule'),
             WorkScheduleChoices(
               selected: _workSchedule,
               onSelect: (schedule) {
@@ -1830,7 +1816,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       children: [
         _sectionTitle('Review & publish',
             'Confirm the job details before choosing a package.'),
-        _fieldCaption('Employee benefits (optional)'),
+        const HiringFieldCaption('Employee benefits (optional)'),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Providing accommodation'),

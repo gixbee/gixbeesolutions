@@ -102,49 +102,66 @@ async fn require_hall_business(
     Ok((owner, owner == user_id))
 }
 
-async fn require_perm(
-    db: &sqlx::PgPool,
+/// A hall assignment is independent of a business-wide operator invitation.
+pub(crate) async fn operator_assignments(db: &sqlx::PgPool, uid: Uuid) -> AppResult<Vec<Value>> {
+    Ok(sqlx::query_scalar(&format!(
+        r#"SELECT jsonb_build_object('businessId', b.id, 'businessName', b.name,
+                                      'hallId', h.id, 'hallName', h.name)
+           FROM business_hall_operators o
+           JOIN business_halls h ON h.id = o."hallId"
+           JOIN businesses b ON b.id = h."businessId"
+           WHERE o."userId" = $1 AND h."archivedAt" IS NULL
+             AND b."ownerId" <> $1 AND b.status = 'VERIFIED' AND {OFFERS_HALL}
+           ORDER BY b.name, b.id, h."hallNumber""#,
+    ))
+    .bind(uid)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Returns true for owners. Check the hall and its parent together even for an
+/// owner, since some downstream queries are keyed by just the hall ID.
+async fn require_perm<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
     business_id: Uuid,
     hall_id: Option<Uuid>,
     user_id: Uuid,
     perm: Perm,
-) -> AppResult<()> {
-    let (owner, is_owner) = require_hall_business(db, business_id, user_id).await?;
-    if is_owner {
-        return Ok(());
+) -> AppResult<bool> {
+    let access = sqlx::query(&format!(
+        r#"SELECT b."ownerId" = $3 AS owner, b.status::text AS status,
+                  {OFFERS_CATERING} AS catering, o."userId" IS NOT NULL AS assigned
+           FROM businesses b
+           LEFT JOIN business_halls h ON h."businessId" = b.id
+                AND h.id = $2 AND h."archivedAt" IS NULL
+           LEFT JOIN business_hall_operators o ON o."hallId" = h.id AND o."userId" = $3
+           WHERE b.id = $1 AND {OFFERS_HALL} AND ($2::uuid IS NULL OR h.id IS NOT NULL)"#,
+    ))
+    .bind(business_id)
+    .bind(hall_id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Hall or venue not found".into()))?;
+    let status = access.get::<&str, _>("status");
+    crate::businesses::require_catering_verification(status, access.get("catering"))?;
+    let owner = access.get::<bool, _>("owner");
+    if !owner && (perm == Perm::Owner || status != "VERIFIED" || !access.get::<bool, _>("assigned"))
+    {
+        return Err(AppError::Forbidden(
+            "You cannot perform this action for this hall".into(),
+        ));
     }
-    match perm {
-        Perm::Owner => Err(AppError::Forbidden(
-            "Only the business owner may perform this action".into(),
-        )),
-        Perm::HallCalendar | Perm::HallPhotos | Perm::HallRead => {
-            let Some(hid) = hall_id else {
-                return Err(AppError::Forbidden(
-                    "Hall operator access requires a hall".into(),
-                ));
-            };
-            let ok: bool = sqlx::query_scalar(
-                r#"SELECT EXISTS(
-                    SELECT 1 FROM business_hall_operators o
-                    JOIN business_halls h ON h.id = o."hallId"
-                    WHERE o."hallId" = $1 AND o."userId" = $2
-                      AND h."businessId" = $3 AND h."archivedAt" IS NULL
-                )"#,
-            )
-            .bind(hid)
-            .bind(user_id)
-            .bind(business_id)
-            .fetch_one(db)
-            .await?;
-            if !ok {
-                return Err(AppError::Forbidden(
-                    "You are not an operator for this hall".into(),
-                ));
-            }
-            let _ = owner;
-            Ok(())
-        }
-    }
+    Ok(owner)
+}
+
+pub(crate) async fn require_hall_read(
+    db: &sqlx::PgPool,
+    business_id: Uuid,
+    hall_id: Uuid,
+    uid: Uuid,
+) -> AppResult<bool> {
+    require_perm(db, business_id, Some(hall_id), uid, Perm::HallRead).await
 }
 
 async fn get_venue(
@@ -261,6 +278,7 @@ async fn list_halls(
         sqlx::query(
             r#"SELECT to_jsonb(h) AS data FROM business_halls h
                JOIN business_hall_operators o ON o."hallId" = h.id
+               JOIN businesses b ON b.id = h."businessId" AND b.status = 'VERIFIED'
                WHERE h."businessId" = $1 AND h."archivedAt" IS NULL AND o."userId" = $2
                ORDER BY h."hallNumber""#,
         )
@@ -959,7 +977,7 @@ async fn get_calendar(
 
     let reservations = sqlx::query(
         r#"SELECT to_jsonb(r) AS data FROM hall_reservations r
-           WHERE r."hallId" = $1
+           WHERE r."hallId" = $1 AND r."businessId" = $4
              AND r.status IN ('HELD','CONFIRMED')
              AND (r.status = 'CONFIRMED' OR r."expiresAt" > NOW())
              AND r."startAt" < $3 AND r."endAt" > $2
@@ -968,6 +986,7 @@ async fn get_calendar(
     .bind(hall_id)
     .bind(from)
     .bind(to)
+    .bind(business_id)
     .fetch_all(&state.db)
     .await?;
 
@@ -1048,6 +1067,8 @@ async fn create_block_inner(
         None => None,
     };
     acquire_hall_scope_locks(&mut *tx, business_id, lock_ids.as_deref()).await?;
+    // Operator removal takes these same locks. Re-read membership after waiting.
+    require_perm(&mut *tx, business_id, hall_id, uid, Perm::HallCalendar).await?;
     availability_check(&mut *tx, business_id, hall_id, interval, None).await?;
     let id = Uuid::new_v4();
     sqlx::query(
@@ -1088,7 +1109,7 @@ async fn release_block(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let block = sqlx::query(
-        r#"SELECT "hallId", "releasedAt" FROM hall_calendar_blocks
+        r#"SELECT "hallId" FROM hall_calendar_blocks
            WHERE id = $1 AND "businessId" = $2"#,
     )
     .bind(block_id)
@@ -1096,30 +1117,32 @@ async fn release_block(
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Block not found".into()))?;
-    if block
-        .get::<Option<DateTime<Utc>>, _>("releasedAt")
-        .is_some()
-    {
-        return Err(AppError::Conflict("Block already released".into()));
-    }
     let hall_id: Option<Uuid> = block.get("hallId");
-    if let Some(hid) = hall_id {
-        require_perm(&state.db, business_id, Some(hid), uid, Perm::HallCalendar).await?;
+    let perm = if hall_id.is_some() {
+        Perm::HallCalendar
     } else {
-        require_perm(&state.db, business_id, None, uid, Perm::Owner).await?;
-    }
+        Perm::Owner
+    };
+    require_perm(&state.db, business_id, hall_id, uid, perm).await?;
     let mut tx = state.db.begin().await?;
     let lock = hall_id.map(|h| vec![h]);
     acquire_hall_scope_locks(&mut *tx, business_id, lock.as_deref()).await?;
-    sqlx::query(
+    require_perm(&mut *tx, business_id, hall_id, uid, perm).await?;
+    let result = sqlx::query(
         r#"UPDATE hall_calendar_blocks
            SET "releasedAt" = NOW(), "releasedBy" = $2
-           WHERE id = $1 AND "releasedAt" IS NULL"#,
+           WHERE id = $1 AND "releasedAt" IS NULL AND "businessId" = $3
+                 AND "hallId" IS NOT DISTINCT FROM $4"#,
     )
     .bind(block_id)
     .bind(uid)
+    .bind(business_id)
+    .bind(hall_id)
     .execute(&mut *tx)
     .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::Conflict("Block already released".into()));
+    }
     write_audit(
         &mut *tx,
         business_id,
@@ -1176,17 +1199,24 @@ async fn add_operator(
     let mut tx = state.db.begin().await?;
     // Business, then venue, then this hall, before the operator row and its audit foreign keys.
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[hall_id])).await?;
-    sqlx::query(
+    require_perm(&mut *tx, business_id, Some(hall_id), uid, Perm::Owner).await?;
+    if body.user_id == uid {
+        return Err(AppError::BadRequest("You already own this hall".into()));
+    }
+    let result = sqlx::query(
         r#"INSERT INTO business_hall_operators ("hallId", "userId")
-           SELECT $1, $2 FROM business_halls
-           WHERE id = $1 AND "businessId" = $3 AND "archivedAt" IS NULL
+           SELECT $1, id FROM users WHERE id = $2
            ON CONFLICT DO NOTHING"#,
     )
     .bind(hall_id)
     .bind(body.user_id)
-    .bind(business_id)
     .execute(&mut *tx)
     .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::Conflict(
+            "User unavailable or already assigned to this hall".into(),
+        ));
+    }
     write_audit(
         &mut *tx,
         business_id,
@@ -1212,7 +1242,8 @@ async fn remove_operator(
     require_perm(&state.db, business_id, Some(hall_id), uid, Perm::Owner).await?;
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[hall_id])).await?;
-    sqlx::query(
+    require_perm(&mut *tx, business_id, Some(hall_id), uid, Perm::Owner).await?;
+    let result = sqlx::query(
         r#"DELETE FROM business_hall_operators o
            USING business_halls h
            WHERE o."hallId" = h.id AND o."hallId" = $1 AND o."userId" = $2
@@ -1223,6 +1254,9 @@ async fn remove_operator(
     .bind(business_id)
     .execute(&mut *tx)
     .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound("Hall operator not found".into()));
+    }
     write_audit(
         &mut *tx,
         business_id,
@@ -1274,13 +1308,14 @@ async fn add_media(
     Json(body): Json<MediaBody>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    require_perm(&state.db, business_id, Some(hall_id), uid, Perm::HallPhotos).await?;
+    require_perm(&state.db, business_id, Some(hall_id), uid, Perm::Owner).await?;
     let url = body.url.trim();
     if url.is_empty() || url.len() > 2000 {
         return Err(AppError::BadRequest("Media URL is required".into()));
     }
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[hall_id])).await?;
+    require_perm(&mut *tx, business_id, Some(hall_id), uid, Perm::Owner).await?;
     let id = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO business_hall_media (id, "hallId", url, "sortOrder")
@@ -1316,9 +1351,10 @@ async fn remove_media(
     Path((business_id, hall_id, media_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    require_perm(&state.db, business_id, Some(hall_id), uid, Perm::HallPhotos).await?;
+    require_perm(&state.db, business_id, Some(hall_id), uid, Perm::Owner).await?;
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[hall_id])).await?;
+    require_perm(&mut *tx, business_id, Some(hall_id), uid, Perm::Owner).await?;
     sqlx::query(
         r#"DELETE FROM business_hall_media m
            USING business_halls h

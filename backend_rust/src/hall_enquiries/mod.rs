@@ -190,22 +190,7 @@ async fn list_hall_enquiries(
     Path((business_id, hall_id)): Path<(Uuid, Uuid)>,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let is_owner = hall_owner(&state.db, business_id).await? == uid;
-    let is_op: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(
-            SELECT 1 FROM business_hall_operators
-            WHERE "hallId" = $1 AND "userId" = $2
-        )"#,
-    )
-    .bind(hall_id)
-    .bind(uid)
-    .fetch_one(&state.db)
-    .await?;
-    if !is_owner && !is_op {
-        return Err(AppError::Forbidden(
-            "You cannot view enquiries for this hall".into(),
-        ));
-    }
+    let is_owner = crate::halls::require_hall_read(&state.db, business_id, hall_id, uid).await?;
     let rows = sqlx::query(
         r#"SELECT to_jsonb(e) || jsonb_build_object(
              'eventType', p."eventType",

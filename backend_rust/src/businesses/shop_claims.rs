@@ -10,14 +10,14 @@ pub(super) async fn claim(
 ) -> AppResult<Json<Value>> {
     let customer = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    // Lock the offer so the duplicate check and capacity check share one writer.
+    // Keep ownership stable while serializing duplicate and capacity checks on the offer.
     let offer = sqlx::query(
         r#"SELECT o."claimLimit",b."ownerId",
                   (o."isActive" AND b.status::text='VERIFIED'
                     AND (o."endsAt" IS NULL OR o."endsAt">NOW())) AS available
-           FROM shop_offers o JOIN businesses b ON b.id=o."businessId"
+           FROM businesses b JOIN shop_offers o ON o."businessId"=b.id
            WHERE o.id=$1 AND o."claimMode"='CLAIM' AND o.kind IN ('FLASH','NORMAL')
-           FOR UPDATE OF o"#,
+           FOR SHARE OF b FOR UPDATE OF o"#,
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -101,7 +101,7 @@ pub(super) async fn mine(
     let customer = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(
         r#"SELECT c.id,c.code,c."claimedAt",c."redeemedAt",o."endsAt",o.title,b.name,
-                  (o."isActive" AND b.status::text='VERIFIED'
+                  (c."customerId"<>b."ownerId" AND o."isActive" AND b.status::text='VERIFIED'
                     AND (o."endsAt" IS NULL OR o."endsAt">NOW())) AS available
            FROM shop_offer_claims c JOIN shop_offers o ON o.id=c."offerId"
            JOIN businesses b ON b.id=o."businessId" WHERE c."customerId"=$1
@@ -127,20 +127,23 @@ pub(super) async fn list(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Vec<Value>>> {
-    let business = owned_shop(&state, &user, &id).await?;
+    let mut tx = state.db.begin().await?;
+    let shop = owned_shop(&mut tx, Uuid::parse_str(&user.user_id)?, &id).await?;
     let rows = sqlx::query(
         r#"SELECT c.id,c.code,c."claimedAt",c."redeemedAt",o."endsAt",o.title,u.name,
-                  (o."isActive" AND b.status::text='VERIFIED'
+                  (c."customerId"<>b."ownerId" AND o."isActive" AND b.status::text='VERIFIED'
                     AND (o."endsAt" IS NULL OR o."endsAt">NOW())) AS available
            FROM shop_offers o JOIN businesses b ON b.id=o."businessId"
            JOIN shop_offer_claims c ON c."offerId"=o.id
            JOIN users u ON u.id=c."customerId" WHERE o."businessId"=$1
-           ORDER BY (c."redeemedAt" IS NULL AND o."isActive" AND b.status::text='VERIFIED'
+           ORDER BY (c."redeemedAt" IS NULL AND c."customerId"<>b."ownerId"
+             AND o."isActive" AND b.status::text='VERIFIED'
              AND (o."endsAt" IS NULL OR o."endsAt">NOW())) DESC, c."claimedAt" DESC"#,
     )
-    .bind(business)
-    .fetch_all(&state.db)
+    .bind(shop.id)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     let items = rows
         .iter()
         .map(|row| {
@@ -158,18 +161,20 @@ pub(super) async fn redeem(
     user: AuthUser,
     Path((id, claim_id)): Path<(String, Uuid)>,
 ) -> AppResult<Json<Value>> {
-    let business = owned_shop(&state, &user, &id).await?;
+    let owner = Uuid::parse_str(&user.user_id)?;
+    let mut tx = state.db.begin().await?;
+    let shop = owned_shop(&mut tx, owner, &id).await?;
     let redeemed = sqlx::query(
         r#"UPDATE shop_offer_claims c SET "redeemedAt"=NOW(),"redeemedBy"=$3
            FROM shop_offers o JOIN businesses b ON b.id=o."businessId"
            WHERE c.id=$1 AND o."businessId"=$2 AND o.id=c."offerId" AND c."redeemedAt" IS NULL
-             AND o."isActive" AND b.status::text='VERIFIED'
+             AND o."isActive" AND b."ownerId"=$3 AND c."customerId"<>b."ownerId" AND b.status::text='VERIFIED'
              AND (o."endsAt" IS NULL OR o."endsAt">NOW())"#,
     )
     .bind(claim_id)
-    .bind(business)
-    .bind(Uuid::parse_str(&user.user_id)?)
-    .execute(&state.db)
+    .bind(shop.id)
+    .bind(owner)
+    .execute(&mut *tx)
     .await?;
     if redeemed.rows_affected() == 0 {
         let already_redeemed: Option<bool> = sqlx::query_scalar(
@@ -177,8 +182,8 @@ pub(super) async fn redeem(
                JOIN shop_offers o ON o.id=c."offerId" WHERE c.id=$1 AND o."businessId"=$2"#,
         )
         .bind(claim_id)
-        .bind(business)
-        .fetch_optional(&state.db)
+        .bind(shop.id)
+        .fetch_optional(&mut *tx)
         .await?;
         match already_redeemed {
             Some(true) => {}
@@ -188,6 +193,7 @@ pub(super) async fn redeem(
             None => return Err(AppError::NotFound("Coupon not found".into())),
         }
     }
+    tx.commit().await?;
     Ok(Json(json!({"status": "REDEEMED"})))
 }
 
@@ -213,22 +219,19 @@ pub(super) async fn redeem_as_operator(
         ));
     }
     let mut tx = state.db.begin().await?;
-    let allowed = sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT o."userId" FROM business_operators o JOIN businesses b ON b.id=o."businessId"
-           WHERE o."businessId"=$1 AND o."userId"=$2 AND o.status='ACTIVE'
-             AND o.role IN ('MANAGER','CASHIER') AND b.type::text='SHOP' AND b.status::text='VERIFIED'
-           FOR SHARE OF o"#,
-    ).bind(business).bind(operator).fetch_optional(&mut *tx).await?;
-    if allowed.is_none() {
-        return Err(AppError::Forbidden(
-            "Coupon redemption requires active shop access".into(),
-        ));
-    }
+    super::operators::require_access(
+        &mut tx,
+        business,
+        operator,
+        super::operators::Permission::Redeem,
+        true,
+    )
+    .await?;
     let result = sqlx::query_scalar::<_, String>(
         r#"UPDATE shop_offer_claims c SET "redeemedAt"=NOW(),"redeemedBy"=$3
            FROM shop_offers o JOIN businesses b ON b.id=o."businessId"
            WHERE c.code=$1 AND o."businessId"=$2 AND o.id=c."offerId"
-             AND b.status::text='VERIFIED' AND c."redeemedAt" IS NULL
+             AND b.status::text='VERIFIED' AND c."redeemedAt" IS NULL AND c."customerId"<>b."ownerId"
              AND o."isActive" AND (o."endsAt" IS NULL OR o."endsAt">NOW())
            RETURNING o.title"#,
     )

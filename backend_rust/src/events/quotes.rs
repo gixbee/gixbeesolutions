@@ -551,7 +551,8 @@ pub(super) async fn action(
                     "Only the event customer can accept a quote".into(),
                 ));
             }
-            if status != "OFFERED"
+            if is_vendor
+                || status != "OFFERED"
                 || quote.get::<DateTime<Utc>, _>("expiresAt") <= Utc::now()
                 || plan
                     .get::<Option<DateTime<Utc>>, _>("cancelledAt")

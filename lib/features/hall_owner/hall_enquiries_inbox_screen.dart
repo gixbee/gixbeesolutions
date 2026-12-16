@@ -17,9 +17,11 @@ class HallEnquiriesInboxScreen extends ConsumerStatefulWidget {
     super.key,
     required this.business,
     this.hallId,
-  });
+    this.operatorHallName,
+  }) : assert(operatorHallName == null || hallId != null);
   final Business business;
   final String? hallId;
+  final String? operatorHallName;
 
   @override
   ConsumerState<HallEnquiriesInboxScreen> createState() =>
@@ -30,6 +32,7 @@ class _HallEnquiriesInboxScreenState
     extends ConsumerState<HallEnquiriesInboxScreen> {
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
+  int _loadId = 0;
 
   @override
   void initState() {
@@ -38,19 +41,28 @@ class _HallEnquiriesInboxScreenState
   }
 
   Future<void> _load() async {
+    final loadId = ++_loadId;
     try {
       final repo = ref.read(hallEnquiryRepositoryProvider);
       final items = widget.hallId == null
           ? await repo.listBusiness(widget.business.id)
           : await repo.listForHall(widget.business.id, widget.hallId!);
-      if (!mounted) return;
+      if (!mounted || loadId != _loadId) return;
       setState(() {
-        _items = items;
+        _items = widget.operatorHallName == null
+            ? items
+            : items
+                .where((row) => row['assignedHallId'] == widget.hallId &&
+                    row['businessId'] == widget.business.id)
+                .toList();
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
+      if (!mounted || loadId != _loadId) return;
+      setState(() {
+        _items = [];
+        _loading = false;
+      });
       showGxSnack(context, apiErrorMessage(e, fallback: 'Could not load hall enquiries.'),
           type: GxSnackType.error);
     }
@@ -174,7 +186,7 @@ class _HallEnquiriesInboxScreenState
 
   Widget _requestCard(BuildContext context, Map<String, dynamic> e, bool hallScoped) {
     final status = e['status']?.toString() ?? '';
-    final readOnly = e['readOnly'] == true;
+    final readOnly = widget.operatorHallName != null || e['readOnly'] == true;
     final unassigned = e['assignedHallId'] == null;
     final id = e['id'] as String;
     final planId = e['eventPlanId'] as String;
@@ -294,7 +306,7 @@ class _HallEnquiriesInboxScreenState
                 children: [
                   BusinessSectionHeading(
                     icon: Icons.inbox_outlined,
-                    title: widget.business.name,
+                    title: widget.operatorHallName ?? widget.business.name,
                     subtitle: '${_items.length} requests',
                   ),
                   const SizedBox(height: 16),

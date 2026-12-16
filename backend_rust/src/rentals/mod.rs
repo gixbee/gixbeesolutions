@@ -360,12 +360,12 @@ async fn create_item(
     let id = Uuid::new_v4();
     let input = listing::Listing::parse(&body)?;
     let basic = crate::master_admin::plan_value(&state.db, "rental_basic_limit").await?;
-    let mut tx = state.db.begin().await?;
-    validate_business(&mut tx, input.business_id, uid).await?;
     let business = input
         .business_id
         .ok_or_else(|| AppError::BadRequest("Select your verified rental business".into()))?;
+    let mut tx = state.db.begin().await?;
     crate::plans::lock_account(&mut tx, uid).await?;
+    validate_business(&mut tx, Some(business), uid, BusinessAccess::Link).await?;
     let limit = crate::plans::capacity(&mut tx, uid, "RENTAL")
         .await?
         .unwrap_or(basic);
@@ -461,7 +461,8 @@ async fn update_item(
                 "A listed item's business cannot be reassigned".into(),
             ));
         }
-        validate_business(&mut tx, input.business_id, uid).await?;
+        // This legacy item is still unlinked, so a transfer cannot already be waiting for it.
+        validate_business(&mut tx, input.business_id, uid, BusinessAccess::Link).await?;
     }
     if input.quantity < row.get::<i32, _>("quantity") {
         let booked:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM rental_reservations WHERE "itemId"=$1 AND status::text IN ('TEMP_HOLD','PAYMENT_PENDING','PENDING','PENDING_OWNER_CONFIRMATION','CONFIRMED','ACTIVE','RETURN_PENDING') AND (status::text NOT IN ('TEMP_HOLD','PAYMENT_PENDING') OR "holdExpiresAt" IS NULL OR "holdExpiresAt" > NOW())
@@ -545,7 +546,13 @@ async fn create_reservation(
     .ok_or_else(|| AppError::NotFound("Item not found".into()))?;
 
     let owner_id = item.get::<Uuid, _>("ownerId");
-    validate_business(&mut tx, item.get("businessId"), owner_id).await?;
+    validate_business(
+        &mut tx,
+        item.get("businessId"),
+        owner_id,
+        BusinessAccess::LockedItem,
+    )
+    .await?;
     if owner_id == uid {
         return Err(AppError::BadRequest(
             "You cannot reserve your own item.".into(),
@@ -868,7 +875,13 @@ async fn update_reservation_status(
     let refund_on_rejection =
         status == "REJECTED" && reservation.get::<String, _>("paymentStatus") == "ADVANCE_PAID";
     if status == "CONFIRMED" {
-        validate_business(&mut tx, item.get("businessId"), item.get("ownerId")).await?;
+        validate_business(
+            &mut tx,
+            item.get("businessId"),
+            item.get("ownerId"),
+            BusinessAccess::LockedItem,
+        )
+        .await?;
         if !item.get::<bool, _>("isAvailable") {
             return Err(AppError::Conflict(
                 "This item is no longer available".into(),
@@ -1151,15 +1164,32 @@ fn required_pickup_pin(pin: Option<(f64, f64)>) -> AppResult<(f64, f64)> {
         .ok_or_else(|| AppError::BadRequest("Pin the exact pickup location".into()))
 }
 
+enum BusinessAccess {
+    Link,
+    LockedItem,
+}
+
 async fn validate_business(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Option<Uuid>,
     owner: Uuid,
+    access: BusinessAccess,
 ) -> AppResult<()> {
     if let Some(id) = id {
-        let valid:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM businesses WHERE id=$1 AND "ownerId"=$2 AND type='RENTAL' AND status='VERIFIED')"#)
-            .bind(id).bind(owner).fetch_one(&mut **tx).await?;
-        if !valid {
+        // Transfers lock the business before its items. Never reverse that order on reservations.
+        let lock = match access {
+            BusinessAccess::Link => "FOR SHARE",
+            BusinessAccess::LockedItem => "",
+        };
+        let business = sqlx::query_scalar::<_, Uuid>(&format!(
+            r#"SELECT id FROM businesses WHERE id=$1 AND "ownerId"=$2
+               AND type='RENTAL' AND status='VERIFIED' {lock}"#
+        ))
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if business.is_none() {
             return Err(AppError::Forbidden(
                 "A verified rental business on your account is required".into(),
             ));

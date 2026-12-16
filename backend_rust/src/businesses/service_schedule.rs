@@ -1,3 +1,4 @@
+use super::operators::{schedule_permissions, Permission};
 use super::{
     overlay_offline_days, require_catering_verification, AppError, AppResult, AppState, AuthUser,
     Json, Path, Row, State, Uuid, OFFERS_CATERING,
@@ -10,6 +11,7 @@ pub(crate) struct ScheduleAccess {
     /// Mixed listings have a vendor calendar and dedicated hall calendars.
     pub is_hall: bool,
     pub outside_bookings: bool,
+    can_manage: bool,
 }
 
 pub(crate) async fn require_schedule_access(
@@ -17,6 +19,16 @@ pub(crate) async fn require_schedule_access(
     business: Uuid,
     actor: Uuid,
     lock: bool,
+) -> AppResult<ScheduleAccess> {
+    schedule_access(conn, business, actor, lock, Permission::ManageSchedule).await
+}
+
+async fn schedule_access(
+    conn: &mut PgConnection,
+    business: Uuid,
+    actor: Uuid,
+    lock: bool,
+    required: Permission,
 ) -> AppResult<ScheduleAccess> {
     // Operator removal also locks the business. For writes, take this lock
     // before reading membership so revocation and calendar changes are ordered.
@@ -36,24 +48,20 @@ pub(crate) async fn require_schedule_access(
     let unavailable = || AppError::NotFound("Service schedule not found on your account".into());
     let row = row.ok_or_else(unavailable)?;
     let status = row.get::<String, _>("status");
-    if row.get::<Uuid, _>("ownerId") != actor {
-        let active: bool = sqlx::query_scalar(
-            r#"SELECT EXISTS(SELECT 1 FROM business_operators
-               WHERE "businessId"=$1 AND "userId"=$2 AND status='ACTIVE'
-               AND role IN ('OPERATOR','MANAGER','RECEPTIONIST'))"#,
-        )
-        .bind(business)
-        .bind(actor)
-        .fetch_one(&mut *conn)
-        .await?;
-        if !active || status != "VERIFIED" {
+    let can_manage = if row.get::<Uuid, _>("ownerId") == actor {
+        true
+    } else {
+        let granted = schedule_permissions(conn, business, actor).await?;
+        if status != "VERIFIED" || !granted.contains(&required) {
             return Err(unavailable());
         }
-    }
+        granted.contains(&Permission::ManageSchedule)
+    };
     require_catering_verification(&status, row.get("catering"))?;
     Ok(ScheduleAccess {
         is_hall: row.get("hall"),
-        outside_bookings: row.get("outside"),
+        outside_bookings: can_manage && row.get("outside"),
+        can_manage,
     })
 }
 
@@ -64,7 +72,7 @@ pub(super) async fn get(
 ) -> AppResult<Json<Value>> {
     let actor = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    let access = require_schedule_access(&mut tx, business, actor, true).await?;
+    let access = schedule_access(&mut tx, business, actor, true, Permission::ViewSchedule).await?;
     let bookings: Vec<Value> = sqlx::query_scalar(
         r#"SELECT jsonb_build_object(
               'title',p."eventType",'service',q."serviceType",'status',q.status::text,
@@ -86,8 +94,9 @@ pub(super) async fn get(
     .bind(business)
     .fetch_all(&mut *tx)
     .await?;
-    let releasable_days: Vec<String> = sqlx::query_scalar(
-        r#"SELECT DISTINCT to_char("startAt" AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD')
+    let releasable_days: Vec<String> = if access.can_manage {
+        sqlx::query_scalar(
+            r#"SELECT DISTINCT to_char("startAt" AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD')
            FROM (
              SELECT "startAt","endAt" FROM hall_calendar_blocks
                WHERE $2 AND "businessId"=$1 AND "hallId" IS NULL AND "releasedAt" IS NULL
@@ -97,13 +106,17 @@ pub(super) async fn get(
            ) blocks
            WHERE ("startAt" AT TIME ZONE 'Asia/Kolkata')::time='00:00'
              AND "endAt"="startAt"+INTERVAL '24 hours'"#,
-    )
-    .bind(business)
-    .bind(access.is_hall)
-    .fetch_all(&mut *tx)
-    .await?;
+        )
+        .bind(business)
+        .bind(access.is_hall)
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        Vec::new()
+    };
     let mut result = json!({
         "id": business,
+        "canManageSchedule": access.can_manage,
         "outsideBookings": access.outside_bookings,
         "bookings": bookings,
         "releasableDays": releasable_days,

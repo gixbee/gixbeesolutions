@@ -45,3 +45,4 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 \ir ../../scripts/session_notifications.sql
 \ir ../../scripts/worker_integrity.sql
 \ir ../../scripts/private_business_documents.sql
+\ir ../../scripts/business_ownership_transfers.sql

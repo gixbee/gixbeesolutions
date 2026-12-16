@@ -142,7 +142,7 @@ async fn limit_otp(
     }
 }
 
-async fn send_msg91_otp(
+pub(crate) async fn send_msg91_otp(
     state: &AppState,
     phone: &str,
     otp: &str,

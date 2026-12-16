@@ -11,6 +11,7 @@ import '../../shared/widgets/gx_network_error.dart';
 import '../../repositories/booking_repository.dart';
 import '../../repositories/auth_repository.dart';
 import '../../theme.dart';
+import '../business/business_transfer_screen.dart';
 
 /// Simple in-app notification model
 class AppNotification {
@@ -386,7 +387,7 @@ class _InboxState extends ConsumerState<_Inbox> {
 
     // Merge title + time + body into one screen-reader node so each
     // notification reads as a single item rather than three swipe stops.
-    return MergeSemantics(
+    final tile = MergeSemantics(
       child: GlassContainer(
         padding: const EdgeInsets.all(14),
         child: Row(
@@ -440,10 +441,25 @@ class _InboxState extends ConsumerState<_Inbox> {
         ),
       ),
     );
+    if (notif.type != 'business_transfer' || widget.owner == null) return tile;
+    // The persistent inbox carries the event type but no business identifier.
+    return Semantics(
+      button: true,
+      child: GxPressable(
+        onTap: () => handleBusinessTransferNotification(
+          context,
+          ref,
+          fromUserGesture: true,
+        ),
+        child: tile,
+      ),
+    );
   }
 
   IconData _getIcon(String type) {
     switch (type) {
+      case 'business_transfer':
+        return Icons.swap_horiz_rounded;
       case 'business_status':
         return Icons.storefront_outlined;
       case 'board_application':

@@ -8,6 +8,12 @@ final businessRepositoryProvider = Provider<BusinessRepository>((ref) {
   return BusinessRepository(dio);
 });
 
+/// Shared by the dashboard and ownership updates received outside it.
+final myBusinessesProvider =
+    FutureProvider.autoDispose<List<Business>>((ref) async {
+  return ref.watch(businessRepositoryProvider).getBusinessDashboard();
+});
+
 class BusinessRepository {
   final Dio _dio;
 
@@ -104,6 +110,12 @@ class BusinessRepository {
     return (res.data as List)
         .map((row) => Map<String, dynamic>.from(row as Map))
         .toList();
+  }
+
+  Future<void> updateOperatorRole(
+      String businessId, String userId, String role) async {
+    await _dio.patch('/businesses/$businessId/operators/$userId',
+        data: {'role': role});
   }
 
   Future<void> removeOperator(String businessId, String userId) async {

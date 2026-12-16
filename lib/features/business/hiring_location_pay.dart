@@ -46,11 +46,33 @@ const _periodIcons = {
   'PER_JOB': Icons.work_outline,
 };
 
+const defaultWorkSchedule = 'DAY';
 const workScheduleLabels = {
   'DAY': 'Day-Time Job',
   'SHIFT': 'Shift-Based Job',
   'NIGHT': 'Night-Time Job',
 };
+
+class HiringFieldCaption extends StatelessWidget {
+  const HiringFieldCaption(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: context.gx.ink.withValues(alpha: 0.75),
+        ),
+      ),
+    );
+  }
+}
 
 class WorkScheduleChoices extends StatelessWidget {
   const WorkScheduleChoices({

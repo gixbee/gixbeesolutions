@@ -18,7 +18,7 @@
 
 **Out of scope (this module):** Find a Job seeker UX (`lib/features/jobs/`) — owned by Kelly; coordinate only on Smart Hiring ↔ Hire Employee matching contract (salary range, negotiable, taxonomy).
 
-**Intentionally deferred:** SHOP business type + flash offers (v147 `s1–s8`) — backend has SERVICE / HIRING / RENTAL only.
+The current Rust API also supports SHOP businesses. See the operator permissions below for the current staff workflows.
 
 ---
 
@@ -53,6 +53,45 @@
 | Rentals | `/rentals` | Catalog, items, reservations, overlap checks |
 | Smart Hiring (employer) | `/hiring/match` | `estimate`, `requests`, `interests`, `decision`, guarantee resolve |
 | Payments | `/payments/hiring-match/order` | Match fee ₹49–399 (`HIRING_MATCH_FEE`) |
+
+---
+
+## Operator access
+
+Owners open **Operators** on a business, choose a role, and invite a registered mobile number. Staff open **List My Business → Operator access** to accept or decline. Sharing an invitation over WhatsApp is optional. The owner can edit a pending or active role, cancel an invitation, or remove access. Staff actions require an active assignment on a verified business.
+
+| Business | Roles | Staff actions |
+|---|---|---|
+| Service | Operator, Manager, Receptionist | View bookings, block and release days, manage outside bookings where supported |
+| Service | Trainer | View the calendar and bookings |
+| Shop | Cashier, Manager | Redeem a customer coupon once for the assigned shop |
+| Hiring | Operator, Manager | Review openings and redacted applications, shortlist interested Smart Hiring candidates and undo staff shortlists before later stages |
+| Rental | Operator, Manager | View items and open requests, hide or restore eligible listings |
+| Hall | Hall operator | View assigned enquiries and manage calendar blocks for that hall |
+
+Hall owners assign staff directly from **Hall operators** on an individual hall. Each assignment appears separately in **Operator access**. Removing a business role leaves separate hall assignments intact and vice versa. Remove each applicable assignment to end all access.
+
+Owners retain final hiring decisions, reservation approvals, pricing, hall gallery edits, and billing. Unsupported legacy roles require an owner to select a supported replacement. The Rust API checks current permissions for each request. Reloading a workspace reflects any changed grants.
+
+The database already stores business and hall assignments in `business_operators` and `business_hall_operators`. The updated API should be deployed before the Flutter client. To verify the workflows, run the operator widget tests in `test/` and the ignored Rust `operator` tests against a disposable local database initialized with `backend_rust/tests/setup-database.cjs`.
+
+---
+
+## Ownership transfers
+
+1. On a verified Service, Shop, Rental or Hiring business, the owner opens **More actions → Transfer ownership** and enters the recipient's registered Indian mobile number. The owner checks the displayed recipient and verifies their own phone by OTP. The recipient cannot see unverified requests.
+2. The recipient taps the transfer notification or opens **List My Business → Ownership transfers**, even if they have no listings yet. They have 24 hours to accept or decline. Acceptance starts a 24-hour hold measured by the database. Ownership stays with the sender.
+3. The recipient returns after the hold, refreshes and chooses **Complete transfer** within seven days of accepting. The sender can cancel before completion. The recipient can also cancel after accepting. Expired, declined and cancelled transfers require a new request.
+
+Each business can have one open request. An owner can start three requests per hour. Verification must finish in 30 minutes. Each six-digit code lasts up to five minutes, with five attempts and at most three sends one minute apart. Codes are specific to the transfer and cannot be used to sign in.
+
+Completion checks the recipient's plan, current ownership and verification again. Active bookings, outstanding holds or refunds, unsettled hiring campaigns, inconsistent inventory ownership and conflicts with a recipient's active application can block the handover. If a service business has sent a live quote for the recipient's own event, the recipient must decline it or wait for it to expire. Resolve any conflicts and retry before the transfer expires.
+
+The database transaction moves inventory, active openings and delivered hiring requests, removes business and hall access including invitations, and records the change. Personal balances, plans, payments and closed hiring records stay with the original accounts. Shop coupons claimed by the new owner cannot be redeemed while they own the shop. Other customers keep their coupons.
+
+The previous owner's login number is removed if used as the business phone. A separate public business number stays in place. Verification documents are detached. Hiring businesses need the new owner's verification details. Other businesses with a detached document return to pending review. The new owner should check contact details and reassign staff.
+
+Deploy `scripts/business_ownership_transfers.sql` before the API and Flutter client. SMS delivery uses the existing MSG91 configuration. Missing credentials prevent a transfer from starting. The test-only OTP is available solely in the Rust test binary with explicit local fixture settings. Run the Rust marketplace contracts against a disposable PostgreSQL database initialized with `backend_rust/tests/setup-database.cjs` and the Flutter tests in `test/business_transfer_screen_test.dart`.
 
 ---
 

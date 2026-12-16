@@ -1,4 +1,3 @@
-import '../../shared/widgets/business_workspace.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +5,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../repositories/business_repository.dart';
 import '../../shared/models/business.dart';
+import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../hall_owner/hall_operator_workspace.dart';
+import 'operator_hiring_screen.dart';
+import 'operator_rental_screen.dart';
 import 'operator_schedule_screen.dart';
 
 const _roles = {
@@ -15,7 +18,69 @@ const _roles = {
   'CASHIER': 'Cashier',
   'RECEPTIONIST': 'Receptionist',
   'TRAINER': 'Trainer',
+  'HALL_OPERATOR': 'Hall operator',
 };
+
+const _businessRoles = {
+  'SERVICE': ['OPERATOR', 'MANAGER', 'RECEPTIONIST', 'TRAINER'],
+  'SHOP': ['CASHIER', 'MANAGER'],
+  'HIRING': ['OPERATOR', 'MANAGER'],
+  'RENTAL': ['OPERATOR', 'MANAGER'],
+};
+
+String _permissions(String type, String role) => switch (type) {
+      'SERVICE' when role == 'TRAINER' =>
+        'View the calendar and bookings without changing availability.',
+      'SERVICE' => 'View bookings and manage calendar availability.',
+      'SHOP' => 'Redeem customer coupons for this shop.',
+      'HIRING' => 'View job openings, review applicants and update shortlists.',
+      'RENTAL' =>
+        'View items and rental requests and update item availability.',
+      _ => 'Ask the owner to check your role.',
+    };
+
+String _operatorName(Map<String, dynamic> row) {
+  final name = (row['name'] as String?)?.trim();
+  return name == null || name.isEmpty ? 'Gixbee user' : name;
+}
+
+class _RolePicker extends StatelessWidget {
+  const _RolePicker({
+    required this.type,
+    required this.role,
+    required this.onChanged,
+  });
+
+  final String type;
+  final String? role;
+  final ValueChanged<String?>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: role,
+            isExpanded: true,
+            itemHeight: null,
+            decoration: const InputDecoration(labelText: 'Staff role'),
+            items: [
+              for (final code in _businessRoles[type]!)
+                DropdownMenuItem(value: code, child: Text(_roles[code]!)),
+            ],
+            onChanged: onChanged,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            role == null
+                ? 'Choose a replacement for the previous role.'
+                : _permissions(type, role!),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      );
+}
 
 final _operatorsProvider = FutureProvider.autoDispose
     .family<List<Map<String, dynamic>>, String?>((ref, businessId) {
@@ -48,7 +113,7 @@ class BusinessOperatorsScreen extends ConsumerStatefulWidget {
 class _BusinessOperatorsScreenState
     extends ConsumerState<BusinessOperatorsScreen> {
   final _phone = TextEditingController();
-  String _role = 'OPERATOR';
+  late String? _role = _businessRoles[widget.business.type]?.first;
   String? _invitedNumber;
   bool _busy = false;
 
@@ -59,6 +124,8 @@ class _BusinessOperatorsScreenState
   }
 
   Future<void> _invite() async {
+    final role = _role;
+    if (role == null || _busy) return;
     final digits = _phone.text.replaceAll(RegExp(r'[ +()\-]'), '');
     final national = digits.length == 12 && digits.startsWith('91')
         ? digits.substring(2)
@@ -72,7 +139,7 @@ class _BusinessOperatorsScreenState
     try {
       await ref
           .read(businessRepositoryProvider)
-          .inviteOperator(widget.business.id, national, _role);
+          .inviteOperator(widget.business.id, national, role);
       if (!mounted) return;
       _phone.clear();
       ref.invalidate(_operatorsProvider(widget.business.id));
@@ -100,6 +167,49 @@ class _BusinessOperatorsScreenState
         showGxSnack(context, 'Could not open WhatsApp',
             type: GxSnackType.error);
       }
+    }
+  }
+
+  Future<void> _editRole(Map<String, dynamic> row) async {
+    final type = widget.business.type;
+    final current = row['role'] as String?;
+    String? selected = _businessRoles[type]!.contains(current) ? current : null;
+    final role = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text('Edit role for ${_operatorName(row)}'),
+          scrollable: true,
+          content: _RolePicker(
+            type: type,
+            role: selected,
+            onChanged: (value) => update(() => selected = value),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: selected == null || selected == current
+                  ? null
+                  : () => Navigator.pop(context, selected),
+              child: const Text('Save changes'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || role == null) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(businessRepositoryProvider).updateOperatorRole(
+          widget.business.id, row['userId'] as String, role);
+      if (mounted) ref.invalidate(_operatorsProvider(widget.business.id));
+    } catch (error) {
+      if (mounted) _showError(context, error, 'Could not update the role');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -147,6 +257,8 @@ class _BusinessOperatorsScreenState
     final provider = _operatorsProvider(widget.business.id);
     final operators = ref.watch(provider);
     final number = _invitedNumber;
+    final type = widget.business.type;
+    final roles = _businessRoles[type];
     return Scaffold(
       appBar: AppBar(title: const Text('Operators')),
       body: RefreshIndicator(
@@ -161,42 +273,35 @@ class _BusinessOperatorsScreenState
               subtitle: 'Invite staff and manage their access.',
             ),
             const SizedBox(height: 16),
-            TextField(
-              controller: _phone,
-              keyboardType: TextInputType.phone,
-              decoration:
-                  const InputDecoration(labelText: 'Registered mobile number'),
-            ),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              initialValue: _role,
-              decoration: const InputDecoration(labelText: 'Staff role'),
-              items: [
-                for (final role in _roles.entries)
-                  DropdownMenuItem(value: role.key, child: Text(role.value)),
-              ],
-              onChanged: _busy
-                  ? null
-                  : (role) => setState(() => _role = role ?? 'OPERATOR'),
-            ),
-            if (widget.business.type == 'SHOP' &&
-                (_role == 'CASHIER' || _role == 'MANAGER'))
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(
-                    'This role can redeem coupons for this shop after accepting.'),
+            if (roles == null)
+              const Text('Staff roles are unavailable for this business type.')
+            else ...[
+              TextField(
+                controller: _phone,
+                enabled: !_busy,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                    labelText: 'Registered mobile number'),
               ),
-            if (widget.business.type == 'SERVICE' &&
-                const {'OPERATOR', 'MANAGER', 'RECEPTIONIST'}.contains(_role))
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(
-                    'After accepting, this role can manage the verified business calendar and see confirmed bookings.'),
+              const SizedBox(height: 12),
+              _RolePicker(
+                type: type,
+                role: _role,
+                onChanged:
+                    _busy ? null : (role) => setState(() => _role = role),
               ),
-            const SizedBox(height: 12),
-            FilledButton(
-                onPressed: _busy ? null : _invite,
-                child: const Text('Send in-app invitation')),
+              if (widget.business.status != 'VERIFIED')
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                      'Staff can start working once the business is verified.'),
+                ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: _busy || _role == null ? null : _invite,
+                child: const Text('Send in-app invitation'),
+              ),
+            ],
             if (number != null)
               ListTile(
                 title: const Text('Invitation pending'),
@@ -213,24 +318,48 @@ class _BusinessOperatorsScreenState
                       Text('Could not load operators. Pull down to refresh.')),
               data: (rows) => rows.isEmpty
                   ? const ListTile(title: Text('No operators yet'))
-                  : Column(children: [
-                      for (final row in rows)
-                        ListTile(
-                          title: Text(
-                              (row['name'] as String?)?.trim().isNotEmpty ==
-                                      true
-                                  ? row['name'] as String
-                                  : 'Gixbee user'),
-                          subtitle: Text(
-                              '${_roles[row['role']]} · ${row['status'] == 'INVITED' ? 'Invited' : 'Active'}'),
-                          trailing: TextButton(
-                            onPressed: _busy ? null : () => _remove(row),
-                            child: Text(row['status'] == 'INVITED'
-                                ? 'Cancel'
-                                : 'Remove'),
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final row in rows)
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(_operatorName(row),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium),
+                                  Text(
+                                    '${_roles[row['role']] ?? 'Previous role'} · ${row['status'] == 'INVITED' ? 'Invited' : 'Active'}',
+                                  ),
+                                  if (roles != null &&
+                                      !roles.contains(row['role']))
+                                    const Text(
+                                        'Edit this role to restore staff access.'),
+                                  Wrap(spacing: 8, children: [
+                                    if (roles != null)
+                                      TextButton(
+                                        onPressed:
+                                            _busy ? null : () => _editRole(row),
+                                        child: const Text('Edit role'),
+                                      ),
+                                    TextButton(
+                                      onPressed:
+                                          _busy ? null : () => _remove(row),
+                                      child: Text(row['status'] == 'INVITED'
+                                          ? 'Cancel'
+                                          : 'Remove'),
+                                    ),
+                                  ]),
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
-                    ]),
+                      ],
+                    ),
             ),
           ],
         ),
@@ -308,6 +437,101 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
     }
   }
 
+  Future<void> _open(Widget workspace) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => workspace),
+    );
+    if (mounted) ref.invalidate(_operatorsProvider(null));
+  }
+
+  Widget _accessActions(Map<String, dynamic> row) {
+    final id = row['businessId'] as String;
+    final name = row['businessName'] as String;
+    final role = row['role'] as String;
+    final type = row['businessType'] as String?;
+    final hallId = row['hallId'] as String?;
+    final verified = row['verified'] != false;
+    const pending = Text('Staff access starts once the business is verified.');
+    const unsupported = Text('Ask the owner to update your staff role.');
+    if (row['status'] == 'INVITED') {
+      final supported =
+          type == null || _businessRoles[type]?.contains(role) == true;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!supported)
+            unsupported
+          else if (type != null)
+            Text(_permissions(type, role)),
+          if (!verified) pending,
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: [
+            if (supported)
+              FilledButton(
+                onPressed: _busy ? null : () => _respond(id, true),
+                child: const Text('Accept'),
+              ),
+            TextButton(
+              onPressed: _busy ? null : () => _respond(id, false),
+              child: const Text('Decline'),
+            ),
+          ]),
+        ],
+      );
+    }
+    if (row['status'] != 'ACTIVE') return const SizedBox.shrink();
+    if (!verified) return pending;
+
+    Widget action(String label, VoidCallback onPressed) => FilledButton(
+          onPressed: _busy ? null : onPressed,
+          child: Text(label, textAlign: TextAlign.center),
+        );
+
+    if (role == 'HALL_OPERATOR' && hallId != null) {
+      return action(
+          'Hall calendar and enquiries',
+          () => _open(
+                HallOperatorWorkspace(
+                  businessId: id,
+                  businessName: name,
+                  hallId: hallId,
+                  hallName: row['hallName'] as String,
+                ),
+              ));
+    }
+    if (row['canRedeem'] == true) {
+      return action('Redeem coupon', () => _redeem(id, name));
+    }
+    if (row['canManageHiring'] == true) {
+      return action(
+          'Hiring requests',
+          () => _open(
+                OperatorHiringScreen(businessId: id, businessName: name),
+              ));
+    }
+    if (row['canManageRentals'] == true) {
+      return action(
+          'Rental items and requests',
+          () => _open(
+                OperatorRentalScreen(businessId: id, businessName: name),
+              ));
+    }
+    final canManage = row['canManageSchedule'] == true;
+    if (canManage || row['canViewSchedule'] == true) {
+      return action(
+          'Calendar and bookings',
+          () => _open(
+                OperatorScheduleScreen(
+                  businessId: id,
+                  businessName: name,
+                  canManage: canManage,
+                ),
+              ));
+    }
+    return unsupported;
+  }
+
   @override
   Widget build(BuildContext context) =>
       BusinessWorkspace(builder: _buildWorkspace);
@@ -332,55 +556,38 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
                       ? const ListTile(
                           title:
                               Text('No operator invitations or active access'))
-                      : Column(children: [
-                          for (final row in rows) ...[
-                            ListTile(
-                              title: Text(row['businessName'] as String),
-                              subtitle: Text(
-                                  '${_roles[row['role']]} · ${row['status'] == 'INVITED' ? 'Invitation pending' : 'Active'}'),
-                            ),
-                            if (row['status'] == 'INVITED')
-                              Wrap(spacing: 8, children: [
-                                FilledButton(
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _respond(
-                                          row['businessId'] as String, true),
-                                  child: const Text('Accept'),
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final row in rows)
+                              Card(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Text(row['businessName'] as String,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleMedium),
+                                      if (row['hallName']
+                                          case final String hallName)
+                                        Text(hallName),
+                                      Text(
+                                        '${_roles[row['role']] ?? 'Previous role'} · ${row['status'] == 'INVITED' ? 'Invitation pending' : 'Active'}',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                      const SizedBox(height: 12),
+                                      _accessActions(row),
+                                    ],
+                                  ),
                                 ),
-                                TextButton(
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _respond(
-                                          row['businessId'] as String, false),
-                                  child: const Text('Decline'),
-                                ),
-                              ]),
-                            if (row['canRedeem'] == true)
-                              FilledButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _redeem(row['businessId'] as String,
-                                        row['businessName'] as String),
-                                child: const Text('Redeem coupon'),
                               ),
-                            if (row['canManageSchedule'] == true)
-                              FilledButton(
-                                onPressed: () => Navigator.push<void>(
-                                  context,
-                                  MaterialPageRoute(
-                                      builder: (_) => OperatorScheduleScreen(
-                                            businessId:
-                                                row['businessId'] as String,
-                                            businessName:
-                                                row['businessName'] as String,
-                                          )),
-                                ),
-                                child: const Text('Calendar and bookings'),
-                              ),
-                            const Divider(),
                           ],
-                        ]),
+                        ),
                 ),
           ],
         ),

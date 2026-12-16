@@ -3,19 +3,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/business_repository.dart';
 import '../../repositories/events_repository.dart';
+import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../events/event_vendor_calendar_screen.dart';
+
+final _scheduleProvider = FutureProvider.autoDispose
+    .family<Map<String, dynamic>, String>((ref, businessId) =>
+        ref.watch(businessRepositoryProvider).operatorSchedule(businessId));
 
 class OperatorScheduleScreen extends ConsumerStatefulWidget {
   const OperatorScheduleScreen({
     super.key,
     required this.businessId,
     required this.businessName,
+    this.canManage = false,
   });
 
   final String businessId;
   final String businessName;
+  final bool canManage;
 
   @override
   ConsumerState<OperatorScheduleScreen> createState() =>
@@ -24,14 +31,12 @@ class OperatorScheduleScreen extends ConsumerStatefulWidget {
 
 class _OperatorScheduleScreenState
     extends ConsumerState<OperatorScheduleScreen> {
-  late Future<Map<String, dynamic>> _schedule = _load();
   bool _busy = false;
 
-  Future<Map<String, dynamic>> _load() =>
-      ref.read(businessRepositoryProvider).operatorSchedule(widget.businessId);
+  void _refresh() => ref.invalidate(_scheduleProvider(widget.businessId));
 
   Future<void> _changeDay(DateTime day, {required bool blocked}) async {
-    if (_busy) return;
+    if (_busy || !widget.canManage) return;
     setState(() => _busy = true);
     try {
       final repository = ref.read(businessRepositoryProvider);
@@ -40,13 +45,16 @@ class _OperatorScheduleScreenState
       } else {
         await repository.removeOfflineDay(widget.businessId, day);
       }
-      if (mounted) setState(() => _schedule = _load());
     } catch (error) {
       if (mounted) {
         showGxSnack(context, eventError(error), type: GxSnackType.error);
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      // Access may have changed while the calendar was open.
+      if (mounted) {
+        setState(() => _busy = false);
+        _refresh();
+      }
     }
   }
 
@@ -62,63 +70,79 @@ class _OperatorScheduleScreenState
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final schedule = ref.watch(_scheduleProvider(widget.businessId));
+    return BusinessWorkspace(
+        builder: (context) => _buildWorkspace(context, schedule));
+  }
+
+  Widget _buildWorkspace(
+          BuildContext context, AsyncValue<Map<String, dynamic>> result) =>
+      Scaffold(
         appBar: AppBar(
           title: Text(widget.businessName),
           actions: [
             IconButton(
               tooltip: 'Refresh schedule',
-              onPressed:
-                  _busy ? null : () => setState(() => _schedule = _load()),
+              onPressed: _busy || result.isLoading ? null : _refresh,
               icon: const Icon(Icons.refresh),
             ),
           ],
         ),
-        body: FutureBuilder<Map<String, dynamic>>(
-          future: _schedule,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snapshot.hasError) {
-              return GxNetworkError(
-                error: snapshot.error,
-                title: 'Schedule unavailable',
-                onRetry: () => setState(() => _schedule = _load()),
-              );
-            }
-            final schedule = snapshot.data!;
+        body: result.when(
+          skipLoadingOnRefresh: false,
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => GxNetworkError(
+            error: error,
+            title: 'Schedule unavailable',
+            onRetry: _refresh,
+          ),
+          data: (schedule) {
+            final canManage =
+                widget.canManage && schedule['canManageSchedule'] != false;
             final bookings = (schedule['bookings'] as List).cast<Map>();
             final offlineDays = (schedule['offlineDays'] as List)
                 .map((value) => DateTime.tryParse('$value'))
                 .whereType<DateTime>()
                 .where(
                     (day) => !day.isBefore(DateUtils.dateOnly(DateTime.now())));
-            final removable = (schedule['releasableDays'] as List).toSet();
+            final removable = canManage
+                ? (schedule['releasableDays'] as List).toSet()
+                : const <String>{};
             final dates = MaterialLocalizations.of(context);
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
                 Text('Calendar', style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    FilledButton(
-                        onPressed: _busy ? null : _blockDay,
-                        child: const Text('Block a day')),
-                    if (schedule['outsideBookings'] == true)
-                      OutlinedButton(
-                        onPressed: () => Navigator.push<void>(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => EventVendorCalendarScreen(
-                                  businessId: widget.businessId)),
+                if (!canManage)
+                  const Text('View only')
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton(
+                          onPressed: _busy ? null : _blockDay,
+                          child: const Text('Block a day')),
+                      if (schedule['outsideBookings'] == true)
+                        OutlinedButton(
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  await Navigator.push<void>(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            EventVendorCalendarScreen(
+                                                businessId: widget.businessId)),
+                                  );
+                                  if (mounted) _refresh();
+                                },
+                          child: const Text('Outside bookings'),
                         ),
-                        child: const Text('Outside bookings'),
-                      ),
-                  ],
-                ),
+                    ],
+                  ),
                 for (final day in offlineDays)
                   ListTile(
                     leading: const Icon(Icons.event_busy_outlined),

@@ -128,7 +128,10 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   void initState() {
     super.initState();
     final saved = widget.existing;
-    if (saved != null) {
+    if (saved == null) {
+      // Existing profiles without a schedule still match all shifts.
+      _workSchedule = defaultWorkSchedule;
+    } else {
       final details = saved['seekerDetails'] as Map? ?? {};
       _name.text = _text(details['profileName']) ?? '';
       _bio.text = _text(details['bio']) ?? '';
@@ -888,11 +891,10 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
           ),
           const SizedBox(height: 12),
         ],
-        _heading('Work schedule'),
+        const HiringFieldCaption('Work schedule'),
         WorkScheduleChoices(
-          includeAny: true,
           selected: _workSchedule ?? '',
-          onSelect: (value) => setState(() => _workSchedule = _text(value)),
+          onSelect: (value) => setState(() => _workSchedule = value),
         ),
         if (_isIntern) ...[
           _heading('Internship stipend'),
