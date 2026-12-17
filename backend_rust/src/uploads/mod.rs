@@ -158,7 +158,11 @@ pub(crate) async fn business_document(
         .ok_or_else(|| AppError::NotFound("Document not found".into()))?;
     let owner: Uuid = row.try_get("ownerId")?;
     if owner.to_string() != user.user_id {
-        crate::middleware::auth::require_admin_page(&user, "businesses")?;
+        if let Some(staff) = crate::businesses::verification::reviewer(&user)? {
+            crate::businesses::verification::require_assignment(
+                &mut *state.db.acquire().await?, staff, business,
+            ).await?;
+        }
     }
     let url = row
         .try_get::<Option<String>, _>("documentUrl")?

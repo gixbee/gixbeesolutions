@@ -1,0 +1,194 @@
+<header class="gx-page-heading">
+  <div>
+    <h1 class="gx-page-title">Earn Hourly (Instant Jobs)</h1>
+    <p class="gx-page-sub">Find people who have added at least one job to Earn Hourly.</p>
+  </div>
+  <button class="btn btn-outline-secondary gx-refresh" (click)="refresh()" [disabled]="loading || loadingTypes">
+    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Refresh
+  </button>
+</header>
+
+<form class="card filter-panel" (ngSubmit)="apply()" aria-label="Filter workers">
+  <div class="fields">
+    <label class="form-label">Name
+      <input class="form-control" type="search" name="name" maxlength="100"
+             [(ngModel)]="filters.name" placeholder="Search by name">
+    </label>
+    <label class="form-label">Job type
+      <select name="jobType" class="form-select" [(ngModel)]="filters.jobType" [disabled]="loadingTypes">
+        <option value="">{{ loadingTypes ? 'Loading job types…' : 'All job types' }}</option>
+        @if (filters.jobType && !jobTypes.includes(filters.jobType)) {
+          <option [value]="filters.jobType">{{ filters.jobType }}</option>
+        }
+        @for (type of jobTypes; track type) { <option [value]="type">{{ type }}</option> }
+      </select>
+    </label>
+    <div class="ages">
+      <label class="form-label">Age filter
+        <select name="ageMode" class="form-select" [(ngModel)]="ageMode" (ngModelChange)="validation = ''">
+          <option value="range">Age range</option>
+          <option value="exact">Exact age</option>
+        </select>
+      </label>
+      @if (ageMode === 'exact') {
+        <label class="form-label">Age
+          <input class="form-control" name="age" type="number" min="0" max="130" step="1"
+                 [(ngModel)]="filters.age" aria-describedby="age-help" placeholder="Any">
+        </label>
+      } @else {
+        <label class="form-label">Min age
+          <input class="form-control" name="minAge" type="number" min="0" max="130" step="1"
+                 [(ngModel)]="filters.minAge" aria-describedby="age-help" placeholder="Any">
+        </label>
+        <label class="form-label">Max age
+          <input class="form-control" name="maxAge" type="number" min="0" max="130" step="1"
+                 [(ngModel)]="filters.maxAge" aria-describedby="age-help" placeholder="Any">
+        </label>
+      }
+    </div>
+  </div>
+  @if (typesFailed) {
+    <p role="alert" class="text-danger mb-0">
+      Job types could not be refreshed.
+      <button type="button" class="btn btn-link btn-sm retry-types" (click)="retryTypes()">Retry</button>
+    </p>
+  }
+  @if (validation) { <p class="text-danger mb-0" role="alert">{{ validation }}</p> }
+  <div class="filter-actions">
+    <p class="form-text m-0" id="age-help">Age is shown only when a verified Aadhaar birth date is available.</p>
+    <div class="gx-actions">
+      <button class="btn btn-light" type="button" (click)="reset()">Reset</button>
+      <button class="btn btn-primary" type="submit">
+        <i class="bi bi-search me-1" aria-hidden="true"></i> Search
+      </button>
+    </div>
+  </div>
+</form>
+
+<ng-template #contact let-worker>
+  @if (canViewContact && worker.phoneNumber) {
+    <a class="phone" [href]="'tel:' + worker.phoneNumber">
+      <i class="bi bi-telephone" aria-hidden="true"></i> {{ worker.phoneNumber }}
+    </a>
+  } @else {
+    <span class="text-muted">{{ canViewContact ? 'Unavailable' : 'Restricted' }}</span>
+  }
+</ng-template>
+
+<section class="card gx-records" aria-labelledby="workers-title" [attr.aria-busy]="loading">
+  <header class="gx-section-header">
+    <h2 id="workers-title">Workers</h2>
+    <span class="small text-muted" role="status">
+      @if (loading) { Loading workers… }
+      @else if (items.length) { {{ first | number }}–{{ last | number }} of {{ total | number }} }
+    </span>
+  </header>
+  @if (failed) {
+    <div class="gx-empty" role="alert">
+      <p>Unable to load workers.</p>
+      <button class="btn btn-outline-primary retry-results" (click)="load(page)">Retry</button>
+    </div>
+  } @else if (!loading && !items.length) {
+    <div class="gx-empty" role="status">
+      <i class="bi bi-person-search" aria-hidden="true"></i>
+      No workers found. Try changing the filters.
+    </div>
+  } @else if (items.length) {
+    <table class="table table-hover align-middle">
+      <caption class="visually-hidden">Registered workers and jobs added to Earn Hourly</caption>
+      <thead>
+        <tr>
+          <th scope="col">Name</th>
+          <th scope="col">Age</th>
+          <th scope="col">Job types</th>
+          <th scope="col">Jobs added</th>
+          <th scope="col">Aadhaar</th>
+          @if (canViewContact) { <th scope="col">Contact</th> }
+          <th scope="col" class="text-end">Profile</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (worker of items; track worker.id) {
+          <tr>
+            <td class="gx-record-title">
+              @let avatar = mediaUrl(worker.profileImageUrl);
+              <div class="d-flex align-items-center gap-2">
+                @if (avatar && !failedAvatars.has(worker.id)) {
+                  <img class="gx-user-avatar" [src]="avatar" alt="" loading="lazy" referrerpolicy="no-referrer"
+                       (error)="failedAvatars.add(worker.id)">
+                } @else {
+                  <span class="gx-user-avatar" aria-hidden="true">{{ worker.name?.charAt(0) || '?' }}</span>
+                }
+                <strong>{{ worker.name || 'Unnamed worker' }}</strong>
+              </div>
+            </td>
+            <td data-label="Age">{{ worker.age ?? '—' }}</td>
+            <td data-label="Job types">{{ worker.jobTypes.join(', ') }}</td>
+            <td data-label="Jobs added">{{ worker.jobCount }}</td>
+            <td data-label="Aadhaar">
+              @if (worker.aadhaarStatus === 'VERIFIED') {
+                <span class="badge bg-success-subtle text-success-emphasis rounded-pill">
+                  <i class="bi bi-patch-check-fill me-1" aria-hidden="true"></i>Verified
+                </span>
+              } @else {
+                <span class="badge bg-secondary-subtle text-secondary-emphasis rounded-pill">Not verified</span>
+              }
+            </td>
+            @if (canViewContact) {
+              <td data-label="Contact"><ng-container *ngTemplateOutlet="contact; context: { $implicit: worker }" /></td>
+            }
+            <td class="gx-record-actions text-end">
+              <button class="btn btn-outline-primary btn-sm view-profile" (click)="selected = worker"
+                      aria-haspopup="dialog" [attr.aria-label]="'View profile for ' + (worker.name || 'unnamed worker')">
+                View profile
+              </button>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+    @if (total > limit) {
+      <nav class="gx-toolbar border-top" aria-label="Worker pages">
+        <button class="btn btn-outline-secondary" (click)="load(page - 1)" [disabled]="page === 1">Previous</button>
+        <span>Page {{ page }}</span>
+        <button class="btn btn-outline-secondary" (click)="load(page + 1)" [disabled]="last >= total">Next</button>
+      </nav>
+    }
+  }
+</section>
+
+@if (selected; as worker) {
+  <dialog gxReviewDialog class="gx-dialog" aria-labelledby="profile-title" (cancel)="selected = null">
+    <header class="modal-header">
+      <h2 class="modal-title fs-5" id="profile-title">{{ worker.name || 'Unnamed worker' }}</h2>
+      <button type="button" class="btn-close" aria-label="Close profile" (click)="selected = null"></button>
+    </header>
+    <div class="modal-body">
+      <dl class="profile-facts">
+        <div><dt>Age</dt><dd>{{ worker.age ?? '—' }}</dd></div>
+        <div><dt>Aadhaar</dt><dd>{{ worker.aadhaarStatus === 'VERIFIED' ? 'Verified' : 'Not verified' }}</dd></div>
+        <div>
+          <dt>Contact</dt>
+          <dd><ng-container *ngTemplateOutlet="contact; context: { $implicit: worker }" /></dd>
+        </div>
+      </dl>
+      <h3 class="fs-6 mb-3">Jobs added ({{ worker.jobCount }})</h3>
+      @for (job of worker.jobs; track $index) {
+        <article class="job border-top">
+          <div class="d-flex flex-wrap justify-content-between gap-2">
+            <h4 class="fs-6 m-0">{{ job.name }}</h4>
+            @if (job.hourlyRate !== null) {
+              <strong>{{ job.hourlyRate | currency:'INR':'symbol':'1.0-2' }}/hr</strong>
+            }
+          </div>
+          <small class="text-muted">Job review · {{ job.status | titlecase }}</small>
+          <div class="d-flex flex-wrap gap-2">
+            @for (skill of job.subSkillLabels; track $index) {
+              <span class="skill">{{ skill || 'Unavailable skill' }}</span>
+            }
+          </div>
+        </article>
+      }
+    </div>
+  </dialog>
+}

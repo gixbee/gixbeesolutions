@@ -207,3 +207,34 @@ ALTER TABLE hiring_requests
   ADD COLUMN IF NOT EXISTS "hiringTerms" jsonb,
   ADD COLUMN IF NOT EXISTS "candidatePackage" int CHECK ("candidatePackage" IN (5, 10, 15));
 ALTER TABLE hiring_position_skills ADD COLUMN IF NOT EXISTS "isActive" boolean NOT NULL DEFAULT true;
+
+-- Enforce new mappings without deleting or rewriting legacy rows. Existing
+-- deployments may already have equivalent constraints under different names.
+DO $$
+DECLARE
+  link record;
+BEGIN
+  FOR link IN SELECT * FROM (VALUES
+    ('hiring_sector_positions', 'sectorId', 'hiring_sectors'),
+    ('hiring_sector_positions', 'positionId', 'hiring_positions'),
+    ('hiring_position_skills', 'positionId', 'hiring_positions'),
+    ('hiring_position_skills', 'skillId', 'hiring_skills')
+  ) AS links(child_table, child_column, parent_table)
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND c.conkey = ARRAY[a.attnum]
+      WHERE c.contype = 'f' AND c.conrelid = link.child_table::regclass
+        AND c.confrelid = link.parent_table::regclass AND a.attname = link.child_column
+    ) THEN
+      EXECUTE format('ALTER TABLE %I ADD FOREIGN KEY (%I) REFERENCES %I(id) NOT VALID',
+                     link.child_table, link.child_column, link.parent_table);
+    END IF;
+  END LOOP;
+END $$;
+
+-- The composite primary keys already cover lookups in the opposite direction.
+CREATE INDEX IF NOT EXISTS hiring_sector_positions_by_position
+  ON hiring_sector_positions ("positionId", "sectorId");
+CREATE INDEX IF NOT EXISTS hiring_position_skills_by_skill
+  ON hiring_position_skills ("skillId", "positionId");

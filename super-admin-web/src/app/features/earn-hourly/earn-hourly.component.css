@@ -1,0 +1,29 @@
+:host { display: block; container: hourly / inline-size; overflow-wrap: anywhere; }
+.filter-panel { gap: 16px; padding: 20px; margin-bottom: 20px; }
+.fields { display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: 14px; }
+.form-label { display: grid; gap: 6px; margin: 0; min-width: 0; }
+.form-label > * { font-weight: 400; min-width: 0; }
+.ages, .filter-actions, .profile-facts { display: flex; flex-wrap: wrap; gap: 12px; }
+.ages > label { flex: 1 1 88px; }
+.ages > label:first-child { flex: 1.5 1 135px; }
+.filter-actions { justify-content: space-between; align-items: center; }
+.filter-actions .form-text { flex: 1 1 260px; }
+.gx-user-avatar { object-fit: cover; text-transform: uppercase; }
+.gx-record-title { min-width: 135px; }
+.phone { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font-variant-numeric: tabular-nums; }
+.phone:hover { text-decoration: underline; }
+.profile-facts { gap: 14px 28px; margin-bottom: 24px; }
+.profile-facts dt { color: var(--gx-text-muted); font-size: 12px; }
+.profile-facts dd { margin: 4px 0 0; }
+.job { padding-block: 16px 8px; display: grid; gap: 6px; }
+.skill { background: #edf4f0; color: var(--gx-primary-hover); padding: 4px 10px; border-radius: 8px; font-size: 13px; }
+@container hourly (max-width: 840px) {
+  .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ages { grid-column: 1 / -1; }
+}
+@container hourly (max-width: 500px) {
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .filter-panel { padding: 16px; }
+  .ages > label:first-child, .filter-actions .gx-actions { flex-basis: 100%; }
+  .filter-actions button { flex: 1; }
+}

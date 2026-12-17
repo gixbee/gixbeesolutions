@@ -1,0 +1,170 @@
+<header class="gx-page-heading">
+  <div>
+    <h1 class="gx-page-title">Service catalogue</h1>
+    <p class="gx-page-sub">Choose the skills customers can request and workers can offer in each service category.</p>
+  </div>
+  <button class="btn btn-outline-secondary gx-refresh" [disabled]="saving || loading" (click)="load()">
+    <i class="bi bi-arrow-clockwise"></i> Refresh
+  </button>
+</header>
+@if (error) { <p class="alert alert-danger" role="alert">{{ error }}</p> }
+@if (message) { <p class="alert alert-success py-2" role="status">{{ message }}</p> }
+
+<fieldset [disabled]="saving">
+  <div class="d-flex gap-2 mb-3 flex-wrap">
+    <select class="form-select w-auto" aria-label="Catalogue" [(ngModel)]="type" (change)="q = ''; message = ''; load()">
+      <option value="PRO_TRADE">Service categories and skills</option>
+      <option value="PRO_SUB_SKILL">All service skills</option>
+      <option value="CATEGORY">Categories</option>
+      <option value="SERVICE">Services</option>
+      <option value="ROLE">Roles</option>
+    </select>
+    <input class="form-control search" type="search" aria-label="Search entries" [(ngModel)]="q"
+           [placeholder]="type === 'PRO_TRADE' ? 'Search service categories' : 'Search by name or value'">
+  </div>
+
+  @if (type === 'PRO_TRADE') {
+    <div class="panels">
+      <section class="card">
+        <header class="gx-section-header">
+          <h2>Service categories</h2>
+          <button class="btn btn-outline-primary btn-sm" (click)="begin('PRO_TRADE')" [disabled]="loading">
+            <i class="bi bi-plus-lg"></i> Add category
+          </button>
+        </header>
+        <div class="categories">
+          @for (item of filtered; track item.id) {
+            <button class="category" [attr.aria-pressed]="trade?.id === item.id" (click)="message = ''; selectTrade(item)">
+              <span>{{ item.label }}</span>
+              @if (!item.isActive) { <span class="badge bg-secondary">Inactive</span> }
+              <i class="bi bi-chevron-right"></i>
+            </button>
+          } @empty {
+            <p class="text-muted text-center py-3">{{ loading ? 'Loading…' : q ? 'No matches.' : 'Add a category to start.' }}</p>
+          }
+        </div>
+      </section>
+
+      <section class="card">
+        @if (trade; as selected) {
+          <header class="gx-section-header border-bottom">
+            <div>
+              <h2>{{ selected.label }}</h2>
+              <p>{{ selected.isActive ? 'Active category' : 'Inactive category' }}</p>
+            </div>
+            <div class="gx-actions">
+              <button class="btn btn-sm btn-light" (click)="begin('PRO_TRADE', selected)">Edit category</button>
+              <button class="btn btn-sm btn-outline-secondary" (click)="toggle(selected)">{{ selected.isActive ? 'Deactivate' : 'Activate' }}</button>
+            </div>
+          </header>
+          @if (loadingSkills) {
+            <p role="status" class="p-3">Loading skills…</p>
+          } @else if (skillsUnavailable) {
+            <div class="p-3">
+              <p>Skills could not be loaded.</p>
+              <button class="btn btn-sm btn-outline-secondary" (click)="selectTrade(selected)">Retry</button>
+            </div>
+          } @else {
+            <header class="gx-section-header">
+              <h2>Skills <span class="badge bg-secondary ms-1">{{ activeCount }} / {{ limit }} active</span></h2>
+              <button class="btn btn-sm btn-primary" [disabled]="!selected.isActive || activeCount >= limit" (click)="begin('PRO_SUB_SKILL')">
+                <i class="bi bi-plus-lg"></i> Add skill
+              </button>
+            </header>
+            @if (!selected.isActive) {
+              <p class="alert alert-warning mx-3 py-2">Activate this category to make its skills available.</p>
+            } @else if (activeCount >= limit) {
+              <p class="alert alert-info mx-3 py-2">All six slots are in use. Deactivate a skill to make room for another.</p>
+            }
+            @for (skill of skills; track skill.id) {
+              <article>
+                <div>
+                  <strong>{{ skill.label }}</strong>
+                  @if (!skill.isActive) { <span class="badge bg-secondary ms-2">Inactive</span> }
+                  @if (skill.value) { <p class="text-muted mb-0 mt-1">{{ skill.value }}</p> }
+                </div>
+                <div class="gx-actions">
+                  <button class="btn btn-sm btn-light" [attr.aria-label]="'Edit ' + skill.label" (click)="begin('PRO_SUB_SKILL', skill)">
+                    <i class="bi bi-pencil"></i> Edit
+                  </button>
+                  <button class="btn btn-sm btn-outline-secondary" (click)="toggle(skill)"
+                          [disabled]="!skill.isActive && (!selected.isActive || activeCount >= limit)">
+                    {{ skill.isActive ? 'Deactivate' : 'Activate' }}
+                  </button>
+                </div>
+              </article>
+            } @empty {
+              <p class="text-muted px-4">No skills in this category yet.</p>
+            }
+            <footer class="small text-muted border-top p-3">
+              <i class="bi bi-info-circle"></i> Customers can also select <strong>Other</strong>. This does not use a skill slot.
+            </footer>
+          }
+        } @else {
+          <p class="text-center text-muted py-5">Select a category to manage its skills.</p>
+        }
+      </section>
+    </div>
+  } @else {
+    <section class="card gx-records">
+      <header class="gx-section-header">
+        <h2>Catalogue entries</h2>
+        <a routerLink="/master-entries">Manage in Master entries</a>
+      </header>
+      <table class="table">
+        <thead><tr><th>Label</th><th>Value</th><th>Category</th><th>Status</th></tr></thead>
+        <tbody>
+          @for (item of filtered; track item.id) {
+            <tr>
+              <td data-label="Label">{{ item.label }}</td>
+              <td data-label="Value">{{ item.value }}</td>
+              <td data-label="Category">
+                @if (item.type === 'PRO_SUB_SKILL' && item.category) {
+                  <button class="btn btn-link p-0" (click)="type = 'PRO_TRADE'; q = ''; load(item.category)">{{ item.category }}</button>
+                } @else {
+                  {{ item.category || '-' }}
+                }
+              </td>
+              <td data-label="Status">{{ item.isActive ? 'Active' : 'Inactive' }}</td>
+            </tr>
+          } @empty {
+            <tr><td colspan="4" class="text-center">{{ loading ? 'Loading…' : 'No matching entries.' }}</td></tr>
+          }
+        </tbody>
+      </table>
+    </section>
+  }
+</fieldset>
+
+<dialog #editor aria-labelledby="editorTitle" (cancel)="saving && $event.preventDefault()">
+  <form (ngSubmit)="submit()">
+    <div class="modal-header">
+      <h2 id="editorTitle" class="modal-title">{{ draft.id ? 'Edit' : 'Add' }} {{ kind === 'PRO_TRADE' ? 'category' : 'skill' }}</h2>
+      <button class="btn-close" type="button" aria-label="Close" [disabled]="saving" (click)="editor.close()"></button>
+    </div>
+    <fieldset class="modal-body" [disabled]="saving">
+      @if (kind === 'PRO_SUB_SKILL') {
+        <p class="text-muted">{{ trade?.label }}</p>
+      }
+      <label for="name" class="form-label">Name</label>
+      <input class="form-control" id="name" name="name" [(ngModel)]="draft.label" required autofocus>
+      @if (kind === 'PRO_SUB_SKILL') {
+        <label for="description" class="form-label mt-3">Description</label>
+        <textarea id="description" name="description" class="form-control" rows="3"
+                  placeholder="Describe what this skill covers" [(ngModel)]="draft.value"></textarea>
+        <small class="form-text">Customers see this text below the skill name.</small>
+      } @else if (draft.id) {
+        <p class="form-text">You can rename a category until a worker, skill or booking uses it.</p>
+      }
+      <label class="form-check form-switch mt-3">
+        <input class="form-check-input" type="checkbox" role="switch" name="active" [(ngModel)]="draft.isActive">
+        Active
+      </label>
+      @if (editorError) { <div role="alert" class="alert alert-danger mb-0 mt-3">{{ editorError }}</div> }
+    </fieldset>
+    <div class="modal-footer">
+      <button class="btn btn-light" type="button" (click)="editor.close()" [disabled]="saving">Cancel</button>
+      <button class="btn btn-primary" type="submit" [disabled]="saving || !draft.label.trim()">{{ saving ? 'Saving…' : 'Save' }}</button>
+    </div>
+  </form>
+</dialog>

@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme.dart';
+import '../../repositories/advertisement_repository.dart';
 import '../../repositories/cities_repository.dart'; // currentCityProvider
 import '../../repositories/business_repository.dart';
 import '../../repositories/master_entries_repository.dart';
@@ -17,6 +18,7 @@ import '../../shared/widgets/gx_skeleton.dart';
 import '../booking/book_services_split_screen.dart';
 import '../jobs/find_job_module.dart';
 import '../rentals/rentals_catalog_screen.dart';
+import 'advertisement_card.dart';
 
 void _push(BuildContext context, Widget screen) {
   Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
@@ -270,22 +272,32 @@ class DealsStrip extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final deals = ref.watch(dealsProvider);
     final myLoc = ref.watch(selectedLocationProvider);
-    return deals.when(
-      loading: () => const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16),
-        child: GxSkeleton(width: double.infinity, height: 196, radius: 18),
-      ),
-      error: (_, __) => const _OfferStatus('Could not load offers.'),
-      data: (feed) => feed.items.isEmpty
-          ? const _OfferStatus('No offers yet.')
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (feed.incomplete)
-                  const _OfferStatus('Some offers could not be loaded.'),
-                _OffersCarousel(deals: feed.items, myLoc: myLoc),
-              ],
-            ),
+    final ads = ref.watch(homeAdvertisementsProvider);
+    final items = deals.value?.items ?? const <DealEntry>[];
+    if (ads.isEmpty && items.isEmpty) {
+      if (deals.hasError) return const _OfferStatus('Could not load offers.');
+      if (!deals.isLoading) return const _OfferStatus('No offers yet.');
+      return const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: GxSkeleton(width: double.infinity, height: 196, radius: 18));
+    }
+    final events = ref.watch(advertisementEventsProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (deals.hasError || deals.value?.incomplete == true)
+          const _OfferStatus('Some offers could not be loaded.'),
+        _OffersCarousel(
+          key: ValueKey((ads.map((ad) => ad.id).join(','), items.length)),
+          posters: [
+            for (final ad in ads)
+              AdvertisementCard(
+                  key: ValueKey(ad.viewId), ad: ad, events: events),
+          ],
+          deals: items,
+          myLoc: myLoc,
+        ),
+      ],
     );
   }
 }
@@ -306,13 +318,12 @@ class _OfferStatus extends StatelessWidget {
   }
 }
 
-/// Auto-playing "Today's Offers" carousel (mockup parity): partner cards
-/// with image, discount badge, description and distance — driven entirely
-/// by the admin master (type DEAL, city-scoped). Auto-advances every ~3.5s;
-/// swiping still works and pauses the auto-play while touched.
+/// Targeted posters share Today's Offers with the original deal cards.
 class _OffersCarousel extends StatefulWidget {
-  const _OffersCarousel({required this.deals, this.myLoc});
+  const _OffersCarousel(
+      {super.key, required this.posters, required this.deals, this.myLoc});
 
+  final List<AdvertisementCard> posters;
   final List<DealEntry> deals;
   final ({double lat, double lng, String address})? myLoc;
 
@@ -343,16 +354,19 @@ class _OffersCarouselState extends State<_OffersCarousel> {
   @override
   Widget build(BuildContext context) {
     final deals = widget.deals;
+    final count = widget.posters.length + deals.length;
     final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+    final breakpoint = widget.posters.isEmpty ? 370 : 640;
     final single =
-        deals.length == 1 || MediaQuery.sizeOf(context).width < 370 * scale;
-    final scrolls = deals.length > (single ? 1 : 2);
+        count == 1 || MediaQuery.sizeOf(context).width < breakpoint * scale;
+    final scrolls = count > (single ? 1 : 2);
     return Column(
       children: [
         Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: CarouselSlider(
               items: [
+                ...widget.posters,
                 for (final d in deals)
                   _OfferCard(deal: d, distanceKm: _kmTo(d)),
               ],
@@ -360,7 +374,7 @@ class _OffersCarouselState extends State<_OffersCarousel> {
                 height: 116 + 94 * scale,
                 viewportFraction: single ? 1 : 0.5,
                 padEnds: false,
-                enableInfiniteScroll: deals.length > 2,
+                enableInfiniteScroll: count > 2,
                 autoPlay: scrolls && !MediaQuery.disableAnimationsOf(context),
                 autoPlayInterval: const Duration(milliseconds: 3500),
                 autoPlayAnimationDuration: const Duration(milliseconds: 650),
@@ -371,15 +385,14 @@ class _OffersCarouselState extends State<_OffersCarousel> {
             )),
         if (scrolls) ...[
           const SizedBox(height: 10),
-          if (deals.length > 8)
-            Text(
-                '${_current.clamp(0, deals.length - 1) + 1} of ${deals.length}',
+          if (count > 8)
+            Text('${_current.clamp(0, count - 1) + 1} of $count',
                 style: TextStyle(fontSize: 12, color: context.gxMutedInk))
           else
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                for (int i = 0; i < deals.length; i++)
+                for (int i = 0; i < count; i++)
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 250),
                     margin: const EdgeInsets.symmetric(horizontal: 2.5),

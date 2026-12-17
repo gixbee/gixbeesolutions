@@ -5,6 +5,7 @@ import { Observable } from 'rxjs';
 export interface ProfessionalSkill {
   id: string;
   name: string;
+  subSkillLabels?: string[];
   hourlyRate: number;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   updatedAt: string;

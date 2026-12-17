@@ -101,8 +101,8 @@ class BookingRepository {
   }
 
 
-  /// v126 broadcast dispatch: no worker chosen — the backend notifies every
-  /// nearby live pro for [skill]; the first to accept is assigned. Returns
+  /// Nearby professionals must cover every [subSkillIds] entry. An empty
+  /// list with [otherIssue] requests a category-wide match. Returns
   /// the raw payload: { booking: {...}, notified: n }. Callers should always
   /// open WaitingForWorkerScreen when a booking id is present (including
   /// notified == 0) so the customer sees the searching UX until accept or
@@ -110,6 +110,8 @@ class BookingRepository {
   Future<Map<String, dynamic>> sendBroadcastRequest({
     required InstantRequestAttempt attempt,
     required String skill,
+    required List<String> subSkillIds,
+    String? otherIssue,
     required String serviceLocation,
     required double lat,
     required double lng,
@@ -123,6 +125,8 @@ class BookingRepository {
     try {
       final data = <String, dynamic>{
         'skill': skill,
+        'subSkillIds': subSkillIds,
+        if (otherIssue != null) 'otherIssue': otherIssue,
         'serviceLocation': serviceLocation,
         'serviceLat': lat,
         'serviceLng': lng,

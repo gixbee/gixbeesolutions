@@ -16,11 +16,14 @@ const PAGE_LABELS: Record<string, string> = {
   disputes: 'Disputes',
   support: 'Support',
   businesses: 'Businesses',
+  'business-verification': 'Business verification (assigned only)',
   'master-entries': 'Master Entries',
   'pricing-policies': 'Pricing & policies',
   'operational-settings': 'Operational settings',
   cities: 'Cities',
+  advertisements: 'Advertisements',
   users: 'Users',
+  workers: 'Earn Hourly (Instant Jobs)',
   staff: 'Staff (admins)',
   logs: 'System Logs',
   monitoring: 'Monitoring',
@@ -142,6 +145,9 @@ const PAGE_LABELS: Record<string, string> = {
                     </label>
                   </div>
                 </div>
+                @if (form.allowedPages.includes('business-verification') && form.allowedPages.includes('businesses')) {
+                  <p class="form-text mb-0">Businesses grants access to all registrations. Clear it to limit business verification to assigned teams.</p>
+                }
               </div>
               <div class="col-12" *ngIf="editing">
                 <label class="form-check">

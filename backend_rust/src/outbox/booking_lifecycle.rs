@@ -106,15 +106,18 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
     .execute(&state.db)
     .await
     .map_err(|e| e.to_string())?;
-    let recipients = sqlx::query(
+    // A profile can change while the event is queued or awaiting a retry.
+    let matches = workers::matches_sub_skills("o.worker_id");
+    let recipients = sqlx::query(&format!(
         r#"SELECT o.worker_id,o.expires_at,
                   COALESCE(o.push_retry_at<=NOW(),true) AS due
            FROM booking_offer_recipients o
            JOIN bookings b ON b.id=o.booking_id
            WHERE o.booking_id=$1 AND o.worker_id=ANY($2) AND o.dismissed_at IS NULL
              AND o.expires_at>NOW() AND b.status='REQUESTED' AND b."operatorId" IS NULL
-             AND (o.push_status IS NULL OR o.push_status='RETRY')"#,
-    )
+             AND (o.push_status IS NULL OR o.push_status='RETRY')
+             AND {matches}"#,
+    ))
     .bind(booking_uuid)
     .bind(batch_ids)
     .fetch_all(&state.db)
@@ -150,9 +153,11 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
         .and_then(|v| v.as_str())
         .map(String::from)
         .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+    let sub_skill_ids = p.get("subSkillIds").cloned().unwrap_or(json!([]));
     let socket_payload = json!({
         "id": booking_id,
         "skill": p.get("skill").cloned().unwrap_or(Value::Null),
+        "subSkillIds": sub_skill_ids,
         "serviceLocation": p.get("serviceLocation").cloned().unwrap_or(Value::Null),
         "serviceLat": p.get("serviceLat").cloned().unwrap_or(Value::Null),
         "serviceLng": p.get("serviceLng").cloned().unwrap_or(Value::Null),
@@ -214,6 +219,7 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
         .get("preferredLanguages")
         .map(|v| v.to_string())
         .unwrap_or_else(|| "[]".to_string());
+    let sub_skill_ids = sub_skill_ids.to_string();
     let fcm_data = [
         (
             "eventId",
@@ -224,6 +230,7 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
         ("type", "new_booking"),
         ("bookingId", booking_id.as_str()),
         ("skill", skill),
+        ("subSkillIds", sub_skill_ids.as_str()),
         ("serviceLocation", service_location.as_str()),
         ("serviceLat", service_lat.as_str()),
         ("serviceLng", service_lng.as_str()),
@@ -249,19 +256,29 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
         })
         .collect();
     let mut needs_retry = false;
+    let token_query = format!(
+        r#"SELECT u."fcmToken" FROM users u
+           JOIN booking_offer_recipients o ON o.worker_id=u.id
+           JOIN bookings b ON b.id=o.booking_id
+           WHERE o.worker_id=$1 AND o.booking_id=$2 AND o.dismissed_at IS NULL
+             AND o.expires_at>NOW() AND b.status='REQUESTED' AND b."operatorId" IS NULL
+             AND {matches}"#
+    );
     for (worker_id, expires_at, due) in jobs {
         if !due {
             continue;
         }
-        // Other sends in this batch may have taken seconds. Resolve the
-        // current registration just before sending, after any account switch.
-        let token: Option<String> =
-            sqlx::query_scalar(r#"SELECT "fcmToken" FROM users WHERE id=$1"#)
-                .bind(worker_id)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(|error| error.to_string())?
-                .flatten();
+        // Other sends in this batch may have taken seconds. Recheck the
+        // offer and current device registration just before sending.
+        let Some(token) = sqlx::query_scalar::<_, Option<String>>(&token_query)
+            .bind(worker_id)
+            .bind(booking_uuid)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|error| error.to_string())?
+        else {
+            continue;
+        };
         let recipient = worker_id.to_string();
         let mut fields = fcm_data.to_vec();
         fields.push(("recipientId", &recipient));

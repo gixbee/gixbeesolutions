@@ -1,0 +1,127 @@
+<dialog gxReviewDialog class="gx-dialog" aria-labelledby="editor-title"
+        (cancel)="$event.preventDefault(); !saving && cancelled.emit()">
+  <form (ngSubmit)="submit()">
+    <header class="modal-header">
+      <h2 id="editor-title" class="h5 mb-0">{{ ad ? 'Edit advertisement' : 'New advertisement' }}</h2>
+      <button type="button" class="btn-close" aria-label="Close" [disabled]="saving" (click)="cancelled.emit()"></button>
+    </header>
+    <fieldset class="modal-body" [disabled]="saving">
+      <div class="creative">
+        <div>
+          <label class="form-label" for="ad-poster">Poster</label>
+          @for (url of preview ? [preview] : []; track url) {
+            <img class="preview" [src]="url" alt="Advertisement preview"
+                 (load)="posterChecked(url, true)" (error)="posterChecked(url, false)">
+          } @empty {
+            <label class="placeholder-frame" for="ad-poster">
+              <i class="bi bi-image" aria-hidden="true"></i> Choose a poster
+            </label>
+          }
+          <input id="ad-poster" #poster type="file" class="form-control form-control-sm mt-2"
+                 accept="image/jpeg,image/png,image/webp" (change)="choosePoster(poster)" aria-describedby="poster-hint">
+          <p id="poster-hint" class="form-text">JPEG, PNG or WebP up to 5 MB.</p>
+          @if (checkingPoster) { <p class="form-text" role="status">Checking poster…</p> }
+          @if (file || (fileError && ad && !existingPosterFailed)) {
+            <button type="button" class="btn btn-link btn-sm p-0" (click)="resetPoster(poster)">
+              {{ ad ? 'Keep existing poster' : 'Remove poster' }}
+            </button>
+          }
+          @if (fileError) { <p role="alert" class="text-danger mb-0">{{ fileError }}</p> }
+        </div>
+        <div class="fields">
+          <label class="form-label">Title
+            <input name="title" class="form-control" [(ngModel)]="title" maxlength="150" required autofocus>
+          </label>
+          <label class="form-label">Description
+            <textarea name="description" class="form-control" [(ngModel)]="description" maxlength="1500" rows="3"></textarea>
+          </label>
+          <label class="form-label">Redirect URL <span class="text-muted fw-normal">(optional)</span>
+            <input name="redirectUrl" type="url" class="form-control" [(ngModel)]="redirectUrl"
+                   maxlength="2048" placeholder="https://example.com">
+          </label>
+        </div>
+      </div>
+      <section aria-labelledby="schedule">
+        <h3 id="schedule">Schedule and order</h3>
+        <p class="form-text mt-0">Both dates are inclusive in India. Higher priority posters appear first.</p>
+        <div class="schedule">
+          <label class="form-label">Start date
+            <input name="startDate" class="form-control" type="date" [(ngModel)]="startDate" required>
+          </label>
+          <label class="form-label">End date
+            <input name="endDate" class="form-control" type="date" [(ngModel)]="endDate" [min]="startDate" required>
+          </label>
+          <label class="form-label">Priority
+            <input name="priority" class="form-control" type="number" min="0" max="9999" step="1" [(ngModel)]="priority" required>
+          </label>
+        </div>
+        <label class="form-check form-switch mt-3 mb-0">
+          <input name="enabled" type="checkbox" role="switch" class="form-check-input" [(ngModel)]="isActive">
+          Enabled during scheduled dates
+        </label>
+      </section>
+      <section aria-labelledby="locations">
+        <h3 id="locations">Target locations</h3>
+        <div class="d-flex flex-wrap gap-3">
+          <label class="form-check">
+            <input type="radio" name="audience" class="form-check-input" [value]="true" [(ngModel)]="allStates">
+            All states
+          </label>
+          <label class="form-check">
+            <input type="radio" name="audience" class="form-check-input" [value]="false" [(ngModel)]="allStates">
+            Selected states
+          </label>
+        </div>
+        @if (!allStates) {
+          <label class="form-label mt-2 w-100">Add state
+            <select class="form-select" #choice (change)="addState(choice.value); choice.value = ''" [disabled]="!availableStates.length">
+              <option value="">{{ availableStates.length ? 'Choose a state…' : 'No more states available' }}</option>
+              @for (state of availableStates; track state.id) { <option [value]="state.id">{{ state.name }}</option> }
+            </select>
+          </label>
+          @for (target of targets; track target.id; let i = $index) {
+            <section class="target" [attr.aria-labelledby]="'state-' + i">
+              <div class="d-flex justify-content-between align-items-center gap-2">
+                <h4 class="m-0" [id]="'state-' + i">{{ target.state?.name || 'Unavailable state ' + target.id }}</h4>
+                <button class="btn btn-sm btn-link text-danger" type="button" (click)="targets.splice(i, 1)"
+                        [attr.aria-label]="'Remove ' + (target.state?.name || target.id)">Remove</button>
+              </div>
+              @if (target.state; as state) {
+                <label class="form-check">
+                  <input type="checkbox" class="form-check-input" [name]="'all-' + target.id" [(ngModel)]="target.allDistricts">
+                  All districts in {{ state.name }}
+                </label>
+                @if (!target.allDistricts) {
+                  <p class="form-text" aria-live="polite">{{ target.selected.size }} selected. Choose at least one district.</p>
+                  @for (id of target.unavailable; track id) {
+                    @if (target.selected.has(id)) {
+                      <button type="button" class="btn btn-outline-danger btn-sm me-1 mb-1" (click)="setDistrict(target, id, false)">
+                        Remove unavailable district {{ id }}
+                      </button>
+                    }
+                  }
+                  <div class="districts">
+                    @for (d of state.districts; track d.id) {
+                      <label class="form-check">
+                        <input #district type="checkbox" class="form-check-input" [checked]="target.selected.has(d.id)"
+                               (change)="setDistrict(target, d.id, district.checked)">
+                        {{ d.name }}
+                      </label>
+                    } @empty { <span>No districts available.</span> }
+                  </div>
+                }
+              }
+            </section>
+          }
+        }
+      </section>
+    </fieldset>
+    <footer class="modal-footer">
+      @if (error) { <p class="text-danger me-auto" role="alert">{{ error }}</p> }
+      <button class="btn btn-light" type="button" [disabled]="saving" (click)="cancelled.emit()">Cancel</button>
+      <button class="btn btn-primary" type="submit" [disabled]="saving || checkingPoster || !!fileError">
+        {{ saving ? 'Saving…' : ad ? 'Save changes' : 'Create advertisement' }}
+      </button>
+    </footer>
+  </form>
+</dialog>

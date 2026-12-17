@@ -192,6 +192,8 @@ export class LayoutComponent {
         { page: 'disputes', path: '/strikes', label: 'Strike Appeals', icon: 'bi-hammer' },
         { page: 'support', path: '/support', label: 'Support', icon: 'bi-life-preserver' },
         { page: 'businesses', path: '/businesses', label: 'Businesses', icon: 'bi-shop' },
+        { page: 'business-verification', path: '/business-verification', label: 'Business verification', icon: 'bi-shop' },
+        { page: 'advertisements', path: '/advertisements', label: 'Advertisements', icon: 'bi-megaphone' },
       ],
     },
     {
@@ -214,6 +216,7 @@ export class LayoutComponent {
       title: 'People',
       items: [
         { page: 'users', path: '/users', label: 'Users', icon: 'bi-people' },
+        { page: 'workers', path: '/workers', label: 'Earn Hourly (Instant Jobs)', icon: 'bi-person-workspace' },
         { page: 'staff', path: '/staff', label: 'Admin staff', icon: 'bi-shield-lock' },
       ],
     },
@@ -229,7 +232,8 @@ export class LayoutComponent {
   readonly visibleSections = this.sections
     .map((s) => ({
       title: s.title,
-      items: s.items.filter((i) => this.authService.canAccess(i.page)),
+      items: s.items.filter((i) => this.authService.canAccess(i.page) &&
+        (i.page !== 'business-verification' || !this.authService.canAccess('businesses'))),
     }))
     .filter((s) => s.items.length > 0);
 

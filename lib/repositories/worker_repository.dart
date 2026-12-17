@@ -115,6 +115,7 @@ class WorkerRepository {
     required double lat,
     required double lng,
     String? skill,
+    List<String> subSkillIds = const [],
     bool fallbackToAll = true,
   }) async {
     try {
@@ -123,6 +124,7 @@ class WorkerRepository {
         'lng': lng.toString(),
       };
       if (skill != null) params['skill'] = skill;
+      if (subSkillIds.isNotEmpty) params['subSkillIds'] = subSkillIds.join(',');
       final response =
           await _dio.get('/workers/nearby', queryParameters: params);
       final data = response.data as List;
@@ -134,7 +136,7 @@ class WorkerRepository {
       // Directory screens can remain useful with the full list, but callers
       // displaying a nearby count must fail instead of presenting every pro
       // in the system as local.
-      if (fallbackToAll) return getWorkers();
+      if (fallbackToAll && subSkillIds.isEmpty) return getWorkers();
       rethrow;
     }
   }
@@ -280,18 +282,10 @@ class WorkerRepository {
     required double hourlyRate,
     String? bio,
   }) async {
-    try {
-      await _dio.post('/workers/register', data: {
-        'skills': skills,
-        'hourlyRate': hourlyRate,
-        'bio': bio,
-      });
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 400) {
-        // Ignored if profile already exists.
-        return;
-      }
-      rethrow;
-    }
+    await _dio.post('/workers/register', data: {
+      'skills': skills,
+      'hourlyRate': hourlyRate,
+      'bio': bio,
+    });
   }
 }

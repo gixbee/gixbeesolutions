@@ -1,4 +1,6 @@
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { Router, Routes } from '@angular/router';
+import { AuthService } from './core/services/auth.service';
 import { LayoutComponent } from './core/components/layout/layout.component';
 import { LoginComponent } from './features/auth/login/login.component';
 import { authGuard } from './core/guards/auth.guard';
@@ -20,6 +22,7 @@ export const routes: Routes = [
       // (reviewing worker conduct), so no staff-permission change needed.
       { path: 'strikes', loadComponent: () => import('./features/strikes/strikes.component').then(m => m.StrikesComponent), canActivate: [pageGuard], data: { page: 'disputes' } },
       { path: 'support', loadComponent: () => import('./features/support/support.component').then(m => m.SupportComponent), canActivate: [pageGuard], data: { page: 'support' } },
+      { path: 'advertisements', loadComponent: () => import('./features/advertisements/advertisements.component').then(m => m.AdvertisementsComponent), canActivate: [pageGuard], data: { page: 'advertisements' } },
       { path: 'master-entries', loadComponent: () => import('./features/master-entries/master-entries.component').then(m => m.MasterEntriesComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
       { path: 'cities', loadComponent: () => import('./features/cities/cities.component').then(m => m.CitiesComponent), canActivate: [pageGuard], data: { page: 'cities' } },
       { path: 'hiring-catalogue', loadComponent: () => import('./features/hiring-catalogue/hiring-catalogue.component').then(m => m.HiringCatalogueComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
@@ -31,8 +34,17 @@ export const routes: Routes = [
       { path: 'operational-settings', loadComponent: () => import('./features/operational-settings/operational-settings.component').then(m => m.OperationalSettingsComponent), canActivate: [pageGuard], data: { page: 'operational-settings' } },
       { path: 'content-reasons', loadComponent: () => import('./features/content-reasons/content-reasons.component').then(m => m.ContentReasonsComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
       { path: 'users', loadComponent: () => import('./features/users/users.component').then(m => m.UsersComponent), canActivate: [pageGuard], data: { page: 'users' } },
+      { path: 'workers', loadComponent: () => import('./features/earn-hourly/earn-hourly.component').then(m => m.EarnHourlyComponent), canActivate: [pageGuard], data: { page: 'workers' } },
       { path: 'businesses/:id/hiring', loadComponent: () => import('./features/businesses/business-hiring.component').then(m => m.BusinessHiringComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
       { path: 'businesses', loadComponent: () => import('./features/businesses/businesses.component').then(m => m.BusinessesComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
+      {
+        path: 'business-verification',
+        loadComponent: () => import('./features/businesses/businesses.component').then(m => m.BusinessesComponent),
+        // The first assigned page is also the landing URL. Keep full-access staff on Businesses.
+        canMatch: [() => inject(AuthService).canAccess('businesses') ? inject(Router).parseUrl('/businesses') : true],
+        canActivate: [pageGuard],
+        data: { page: 'business-verification' },
+      },
       { path: 'rentals-flow', loadComponent: () => import('./features/rentals-flow/rentals-flow.component').then(m => m.RentalsFlowComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
       { path: 'staff', loadComponent: () => import('./features/staff/staff.component').then(m => m.StaffComponent), canActivate: [pageGuard], data: { page: 'staff' } },
       { path: 'logs', loadComponent: () => import('./features/logs/logs.component').then(m => m.LogsComponent), canActivate: [pageGuard], data: { page: 'logs' } },

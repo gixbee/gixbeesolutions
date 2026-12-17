@@ -1,0 +1,23 @@
+:host { display: block; container: advertisements / inline-size; }
+.gx-stat .label { overflow-wrap: anywhere; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.filters input { flex: 2 1 175px; }
+.filters select { flex: 1 1 142px; }
+.poster-title { display: flex; gap: 12px; align-items: center; }
+.poster-title > div { min-width: 0; }
+.poster-title img { flex: none; object-fit: contain; background: #f3f6f5; border-radius: 7px; }
+.poster-title small { margin-top: 4px; }
+.badge { padding: 5px 10px; }
+.status-active { color: #17553a; background: #ddf5e5; }
+.status-scheduled { color: #264c8b; background: #e7eefc; }
+.status-disabled { color: #485668; background: #edf0f6; }
+.status-expired { color: #80460b; background: #fff0d9; }
+@container advertisements (max-width: 680px) {
+  .gx-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .gx-stat { padding: 14px; }
+  .gx-stat .value { font-size: clamp(18px, 6cqi, 28px); }
+}
+@container records (min-width: 901px) {
+  .gx-record-title { width: 30%; }
+  .gx-record-actions { width: 182px; }
+}

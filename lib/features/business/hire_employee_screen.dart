@@ -153,6 +153,28 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     super.initState();
     _loadCredit();
     _jobTypeCtrl.addListener(_scheduleEstimate);
+    ref.listenManual(hiringCatalogueSnapshotProvider, (previous, next) {
+      final data = next.asData?.value;
+      if (data == null ||
+          identical(previous?.value, data) ||
+          _sectorId == null ||
+          _submitting ||
+          _step == 6) {
+        return;
+      }
+      if (!activeHiringRows(data['sectors']).any((s) => s['id'] == _sectorId)) {
+        setState(() {
+          _sectorId = null;
+          _clearPosition();
+          _step = 0;
+        });
+        showGxSnack(context,
+            'This sector is no longer available. Choose another sector.',
+            type: GxSnackType.error);
+      } else if (_positionId != null) {
+        _loadPositionDetails(_positionId!);
+      }
+    });
   }
 
   @override
@@ -248,6 +270,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         location: _workMode == 'REMOTE' ? '' : _locationCtrl.text.trim(),
         experienceMin: int.tryParse(_expCtrl.text.trim()) ?? 0,
         skills: _skills.toList(),
+        sectorId: _sectorId,
         positionId: _positionId,
         specializationIds: _specializationIds,
         skillIds: _skillIds,
@@ -306,11 +329,14 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       'jobType': _resolvedJobType,
       if (widget.businessId != null) 'businessId': widget.businessId,
       'skills': _skills.toList(),
-      'location': _workMode == 'REMOTE' ? 'Remote' : [
-        if (_locationLabel != null && _locationLabel!.isNotEmpty)
-          _locationLabel!,
-        if (_locationCtrl.text.trim().isNotEmpty) _locationCtrl.text.trim(),
-      ].join(' · '),
+      'location': _workMode == 'REMOTE'
+          ? 'Remote'
+          : [
+              if (_locationLabel != null && _locationLabel!.isNotEmpty)
+                _locationLabel!,
+              if (_locationCtrl.text.trim().isNotEmpty)
+                _locationCtrl.text.trim(),
+            ].join(' · '),
       'workMode': _workMode,
       'salaryOffered': pay.max,
       'salaryMin': pay.min,
@@ -333,7 +359,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       'qualificationRequired': true,
       'minimumMarksBps': _minimumMarks,
       if (_isIntern) 'qualificationCourseStatus': _qualificationCourseStatus,
-      if (_workMode != 'REMOTE' && _locationId != null) 'locationId': _locationId,
+      if (_workMode != 'REMOTE' && _locationId != null)
+        'locationId': _locationId,
       if (_workMode != 'REMOTE' && _locationCtrl.text.trim().isNotEmpty)
         'addressText': _locationCtrl.text.trim(),
       if (_descriptionCtrl.text.trim().isNotEmpty)
@@ -466,8 +493,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     });
     await _loadPackages();
     if (mounted) {
-      showGxSnack(
-          context, 'The package price changed. Review the updated price before continuing.');
+      showGxSnack(context,
+          'The package price changed. Review the updated price before continuing.');
     }
     return true;
   }
@@ -607,11 +634,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   bool get _canContinue {
+    if (_positionLoading) return false;
     switch (_step) {
       case 0:
         return _employmentType != null && _sectorId != null;
       case 1:
-        return _positionId != null && !_positionLoading && !_positionLoadFailed;
+        return _positionId != null && !_positionLoadFailed;
       case 2:
         if (_languageIds.isEmpty || !_hasQualificationRequirement) return false;
         return true;
@@ -831,12 +859,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     final catalogue = ref.watch(hiringCatalogueSnapshotProvider);
     return catalogue.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) => Text('Unable to load sectors. $error'),
+      error: (error, _) => TextButton(
+        onPressed: () => ref.invalidate(hiringCatalogueSnapshotProvider),
+        child: const Text('Unable to load sectors. Retry'),
+      ),
       data: (data) {
-        final sectors = ((data['sectors'] as List?) ?? [])
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .where((s) => s['isActive'] != false)
-            .toList();
+        final sectors = activeHiringRows(data['sectors']);
         final types = ((data['employmentTypes'] as List?) ?? [])
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
@@ -868,19 +896,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 sectors: sectors,
                 selectedId: _sectorId,
                 onSelect: (sector) {
+                  if (_sectorId == sector['id']) return;
                   setState(() {
                     _sectorId = '${sector['id']}';
-                    _positionId = null;
-                    _positionLabel = null;
-                    _positionDetailGen++;
-                    _positionLoading = false;
-                    _positionLoadFailed = false;
-                    _specializationIds.clear();
-                    _skillIds.clear();
-                    _skills.clear();
-                    _specializationChoices = [];
-                    _skillChoices = [];
-                    _jobTypeCtrl.clear();
+                    _clearPosition();
                   });
                 },
               ),
@@ -888,6 +907,28 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         );
       },
     );
+  }
+
+  void _clearPosition() {
+    _positionId = _positionLabel = null;
+    _positionDetailGen++;
+    _positionLoading = _positionLoadFailed = _skillSheetShowAll = false;
+    _specializationIds.clear();
+    _skillIds.clear();
+    _skills.clear();
+    _specializationChoices = [];
+    _skillChoices = [];
+    _jobTypeCtrl.clear();
+  }
+
+  void _positionUnavailable() {
+    setState(() {
+      _clearPosition();
+      if (_step > 1) _step = 1;
+    });
+    showGxSnack(context,
+        'This position is no longer available in this sector. Choose another position.',
+        type: GxSnackType.error);
   }
 
   Future<void> _loadPositionDetails(String id) async {
@@ -902,26 +943,47 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       if (!mounted || _positionId != id || generation != _positionDetailGen) {
         return;
       }
-      final specializations = ((detail['specializations'] as List?) ?? [])
-          .map((row) => Map<String, dynamic>.from(row as Map))
-          .where((row) => row['isActive'] != false)
-          .toList();
-      final skills = ((detail['skills'] as List?) ?? [])
-          .map((row) => Map<String, dynamic>.from(row as Map))
-          .where((row) => row['isActive'] != false)
-          .toList();
+      if (!positionAvailableIn(detail, _sectorId)) {
+        _positionUnavailable();
+        return;
+      }
+      final specializations = activeHiringRows(detail['specializations']);
+      final skills = activeHiringRows(detail['skills']);
+      final selected = _skillIds.length + _specializationIds.length;
       setState(() {
+        _positionLabel = detail['label'] as String? ?? _positionLabel;
+        _jobTypeCtrl.text = _positionLabel!;
         _typeLabel = '${detail['typeLabel'] ?? 'Type'}';
         _fieldPattern = '${detail['fieldPattern'] ?? 'typeChips'}';
         _specializationChoices = specializations;
         _skillChoices = skills;
+        _specializationIds
+            .retainWhere(specializations.map((s) => s['id']).toSet().contains);
+        _skillIds.retainWhere(skills.map((s) => s['id']).toSet().contains);
+        _skills
+          ..clear()
+          ..addAll(_skillIds.map(_skillLabel));
+        if (_step > 2 &&
+            selected != _skillIds.length + _specializationIds.length) {
+          _step = 2;
+        }
         _positionLoading = false;
       });
-    } catch (_) {
+      if (selected != _skillIds.length + _specializationIds.length) {
+        showGxSnack(context,
+            'Some selections are no longer available. Review the job requirements.',
+            type: GxSnackType.error);
+      }
+    } catch (error) {
       if (!mounted || _positionId != id || generation != _positionDetailGen) {
         return;
       }
+      if (error is DioException && error.response?.statusCode == 404) {
+        _positionUnavailable();
+        return;
+      }
       setState(() {
+        if (_step > 1) _step = 1;
         _positionLoading = false;
         _positionLoadFailed = true;
       });
@@ -929,25 +991,24 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   Widget _stepPosition() {
+    final version =
+        ref.watch(hiringCatalogueSnapshotProvider).value?['cacheVersion'];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _sectionTitle('Choose a position',
             'Select the role you want to fill in this sector.'),
         HiringPositionSearch(
+          key: ValueKey((_sectorId, version)),
           sectorId: _sectorId,
           selectedId: _positionId,
           selectedLabel: _positionLabel,
           onPick: (pick) async {
+            if (_positionId == pick.id && !_positionLoadFailed) return;
             setState(() {
+              _clearPosition();
               _positionId = pick.id;
               _positionLabel = pick.label;
-              _jobTypeCtrl.text = pick.label;
-              _specializationIds.clear();
-              _skillIds.clear();
-              _skills.clear();
-              _specializationChoices = [];
-              _skillChoices = [];
             });
             await _loadPositionDetails(pick.id);
           },
@@ -1087,10 +1148,11 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         const SizedBox(height: 8),
         Row(
           children: [
-            Text('Minimum experience (years)',
-                style: TextStyle(
-                    fontWeight: FontWeight.w800, color: context.gx.ink)),
-            const Spacer(),
+            Expanded(
+              child: Text('Minimum experience (years)',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w800, color: context.gx.ink)),
+            ),
             IconButton(
               onPressed: _experienceYears > 0
                   ? () {
@@ -1192,7 +1254,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   Future<void> _openSkillsSheet() async {
     final draftIds = {..._skillIds};
     final qCtrl = TextEditingController();
-    var showAll = _skillSheetShowAll;
+    var showAll = _skillSheetShowAll ||
+        !_skillChoices.any((skill) => skill['tier'] != 'more');
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1266,6 +1329,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                       ),
                     ),
                     if (_skillChoices.any((s) => s['tier'] == 'more') &&
+                        _skillChoices.any((s) => s['tier'] != 'more') &&
                         q.isEmpty)
                       TextButton(
                         onPressed: () => setSheet(() => showAll = !showAll),
@@ -1281,7 +1345,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                             setState(() {
                               _skillIds
                                 ..clear()
-                                ..addAll(draftIds);
+                                ..addAll(draftIds.where(_skillChoices
+                                    .map((s) => s['id'])
+                                    .toSet()
+                                    .contains));
                               _skills
                                 ..clear()
                                 ..addAll(_skillIds.map(_skillLabel));
@@ -1368,7 +1435,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                         setState(() {
                           _specializationIds
                             ..clear()
-                            ..addAll(draft);
+                            ..addAll(draft.where(_specializationChoices
+                                .map((s) => s['id'])
+                                .toSet()
+                                .contains));
                         });
                         _scheduleEstimate();
                         Navigator.pop(ctx);
@@ -1779,10 +1849,13 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   // ── hj4: candidate-facing preview card ──────────────────────────────────
   Widget _hj4Preview(int? due, int creditApplied, HiringCatalog catalog) {
     final pay = _salaryRange;
-    final location = _workMode == 'REMOTE' ? 'Remote' : [
-      if (_locationLabel != null && _locationLabel!.isNotEmpty) _locationLabel!,
-      if (_locationCtrl.text.trim().isNotEmpty) _locationCtrl.text.trim(),
-    ].join(' · ');
+    final location = _workMode == 'REMOTE'
+        ? 'Remote'
+        : [
+            if (_locationLabel != null && _locationLabel!.isNotEmpty)
+              _locationLabel!,
+            if (_locationCtrl.text.trim().isNotEmpty) _locationCtrl.text.trim(),
+          ].join(' · ');
     final exp = _expCtrl.text.trim();
     final unit = hiringSalaryUnitLabel(_isIntern ? 'MONTHLY' : _salaryPeriod);
     final salaryLabel = _unpaidInternship

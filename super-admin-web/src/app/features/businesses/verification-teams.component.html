@@ -1,0 +1,87 @@
+<section class="card mb-3">
+  <button type="button" class="btn d-flex align-items-center gap-2 text-start py-3"
+          [attr.aria-expanded]="expanded" aria-controls="verification-teams" (click)="toggle()">
+    <i class="bi bi-people text-primary" aria-hidden="true"></i>
+    Verification teams
+    <i class="bi ms-auto" [class.bi-chevron-down]="!expanded" [class.bi-chevron-up]="expanded" aria-hidden="true"></i>
+  </button>
+  <div id="verification-teams" class="card-body border-top" [hidden]="!expanded">
+    @if (message) { <p role="status" class="text-success">{{ message }}</p> }
+    @let team = draft;
+    @if (loading) {
+      <span role="status" class="text-muted">Loading teams…</span>
+    } @else if (team) {
+      <form (ngSubmit)="save()">
+        <fieldset [disabled]="saving">
+          <legend class="fs-6 fw-bold">{{ team.id ? 'Edit team' : 'New team' }}</legend>
+          <div class="d-flex flex-wrap gap-3 align-items-end">
+            <label class="team-name form-label mb-0">Team name
+              <input name="name" class="form-control mt-1" required maxlength="100" [(ngModel)]="team.name">
+            </label>
+            <label class="form-check form-switch mb-2">
+              <input class="form-check-input" name="isActive" type="checkbox" role="switch" [(ngModel)]="team.isActive">
+              Active
+            </label>
+          </div>
+          <fieldset class="mt-3">
+            <legend class="form-label">Reviewers ({{ team.memberIds.size }} selected)</legend>
+            <p class="form-text mt-0">
+              In <a routerLink="/staff">Admin staff</a>, create an active operator and select only
+              <strong>Business verification (assigned only)</strong> for a limited reviewer.
+            </p>
+            @if (unavailable) {
+              <p role="status" class="alert alert-warning py-2">
+                Saving will remove {{ unavailable }} unavailable {{ unavailable === 1 ? 'reviewer' : 'reviewers' }}.
+              </p>
+            }
+            <div class="reviewers">
+              @for (member of members; track member.id) {
+                <label class="form-check">
+                  <input #box type="checkbox" class="form-check-input" [checked]="team.memberIds.has(member.id)"
+                         (change)="box.checked ? team.memberIds.add(member.id) : team.memberIds.delete(member.id)">
+                  {{ member.name }}
+                </label>
+              } @empty {
+                <span class="text-muted">No eligible reviewers.</span>
+              }
+            </div>
+            @if (team.isActive && !team.memberIds.size) {
+              <p class="form-text mb-0">Select at least one reviewer to activate this team.</p>
+            }
+          </fieldset>
+          @if (error) { <p role="alert" class="text-danger mt-2">{{ error }}</p> }
+          <div class="d-flex gap-2 mt-3">
+            <button class="btn btn-primary" type="submit" [disabled]="!canSave">
+              {{ saving ? 'Saving…' : 'Save team' }}
+            </button>
+            <button class="btn btn-light" type="button" (click)="draft = null; error = ''">Cancel</button>
+          </div>
+        </fieldset>
+      </form>
+    } @else if (error) {
+      <span role="alert" class="text-danger me-2">{{ error }}</span>
+      <button class="btn btn-outline-secondary btn-sm" type="button" (click)="load()">Retry</button>
+    } @else {
+      <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <span class="text-muted">{{ teams.length ? 'Manage team membership and availability.' : 'No verification teams yet.' }}</span>
+        <button class="btn btn-outline-primary btn-sm" type="button" (click)="edit()">
+          <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>New team
+        </button>
+      </div>
+      <div class="team-list">
+        @for (team of teams; track team.id) {
+          <div class="d-flex gap-2 align-items-center flex-wrap border-top pt-2 mt-2">
+            <strong class="flex-grow-1">{{ team.name }}</strong>
+            <span class="text-muted">{{ team.memberIds.length }} eligible</span>
+            @if (team.unavailable) { <span class="text-danger">{{ team.unavailable }} unavailable</span> }
+            <span class="badge" [class.bg-success]="team.isActive" [class.bg-secondary]="!team.isActive">
+              {{ team.isActive ? 'Active' : 'Disabled' }}
+            </span>
+            <button type="button" class="btn btn-light btn-sm" [attr.aria-label]="'Edit ' + team.name"
+                    (click)="edit(team)">Edit</button>
+          </div>
+        }
+      </div>
+    }
+  </div>
+</section>

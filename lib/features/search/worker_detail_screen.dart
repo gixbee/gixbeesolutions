@@ -9,7 +9,7 @@ import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../repositories/favourites_repository.dart';
-import '../booking/instant_request_screen.dart';
+import '../booking/instant_help_screen.dart';
 import '../messages/chat_thread_screen.dart';
 
 class WorkerDetailScreen extends StatelessWidget {
@@ -325,8 +325,8 @@ class WorkerDetailScreen extends StatelessWidget {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => InstantRequestScreen(
-          skill: worker.skills.isNotEmpty ? worker.skills.first : worker.title,
+        builder: (_) => InstantHelpScreen(
+          tradeHints: [...worker.skills, worker.title],
           suggestedRate: worker.hourlyRate,
         ),
       ),

@@ -155,14 +155,14 @@ class HomeScreen extends ConsumerWidget {
       MaterialPageRoute(builder: (_) => const HomeLocationPickerScreen()),
     );
     if (context.mounted && location != null) {
-      // Sets all three providers AND persists to secure storage so the pick
-      // survives app restarts (restored by ensureLocationInitialized).
+      // Preserve both the service city and the geographic master place.
       await applyLocation(
         ref,
         address: location.address,
         lat: location.lat,
         lng: location.lng,
         city: location.city,
+        locationId: location.locationId,
       );
     }
   }

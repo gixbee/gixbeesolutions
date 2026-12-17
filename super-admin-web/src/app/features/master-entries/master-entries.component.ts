@@ -1,6 +1,7 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { MasterEntriesService, MasterEntry } from '../../core/services/master-entries.service';
 import { CitiesService, City } from '../../core/services/cities.service';
 import { adminMediaUrl } from '../../core/media/admin-media-url';
@@ -8,8 +9,18 @@ import { adminMediaUrl } from '../../core/media/admin-media-url';
 @Component({
   selector: 'app-master-entries',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
+    <a class="gx-quick-action card flex-row mb-3" routerLink="/hiring-catalogue">
+      <span class="gx-quick-action-icon"><i class="bi bi-diagram-2"></i></span>
+      <span><strong>Hiring catalogue</strong><small>Manage sectors, job positions and skills for Find a Job and Hiring.</small></span>
+      <i class="bi bi-chevron-right"></i>
+    </a>
+    <a class="gx-quick-action card flex-row mb-3" routerLink="/service-catalogue">
+      <span class="gx-quick-action-icon"><i class="bi bi-tools"></i></span>
+      <span><strong>Service catalogue</strong><small>Manage service categories, skills and customer descriptions.</small></span>
+      <i class="bi bi-chevron-right"></i>
+    </a>
     <div class="card shadow-sm">
       <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
         <h4 class="mb-0">Master Entries</h4>
@@ -77,12 +88,19 @@ import { adminMediaUrl } from '../../core/media/admin-media-url';
                     </span>
                   </td>
                   <td class="text-end">
-                    <button class="btn btn-sm btn-outline-primary me-2" (click)="editEntry(entry)">Edit</button>
-                    <button class="btn btn-sm" 
-                            [ngClass]="entry.isActive ? 'btn-outline-danger' : 'btn-outline-success'"
-                            (click)="toggleStatus(entry)">
-                      {{ entry.isActive ? 'Disable' : 'Enable' }}
-                    </button>
+                    @if (entry.type === 'PRO_TRADE' || entry.type === 'PRO_SUB_SKILL') {
+                      <a class="btn btn-sm btn-outline-primary" routerLink="/service-catalogue"
+                         [queryParams]="{ trade: entry.type === 'PRO_TRADE' ? entry.label : entry.category }">
+                        Manage skills
+                      </a>
+                    } @else {
+                      <button class="btn btn-sm btn-outline-primary me-2" (click)="editEntry(entry)">Edit</button>
+                      <button class="btn btn-sm"
+                              [ngClass]="entry.isActive ? 'btn-outline-danger' : 'btn-outline-success'"
+                              (click)="toggleStatus(entry)">
+                        {{ entry.isActive ? 'Disable' : 'Enable' }}
+                      </button>
+                    }
                   </td>
                 </tr>
               } @empty {
@@ -131,8 +149,6 @@ import { adminMediaUrl } from '../../core/media/admin-media-url';
                     <option value="CONFIGURATION">Configuration</option>
                     <option value="BANNER">Home Carousel Banner</option>
                     <option value="DEAL">Deal</option>
-                    <option value="PRO_TRADE">Pro Trade</option>
-                    <option value="PRO_SUB_SKILL">Pro Sub-Skill</option>
                   </select>
                 </div>
                 <div class="mb-3">
@@ -154,9 +170,7 @@ import { adminMediaUrl } from '../../core/media/admin-media-url';
                   </div>
                 } @else {
                   <div class="mb-3">
-                    <label class="form-label">
-                      {{ currentEntry.type === 'PRO_TRADE' ? 'Sub-skills (Comma-separated)' : 'Value (Internal Key / Config)' }}
-                    </label>
+                    <label class="form-label">Value (Internal Key / Config)</label>
                     <input type="text" class="form-control" [(ngModel)]="currentEntry.value" name="value" required>
                   </div>
                 }

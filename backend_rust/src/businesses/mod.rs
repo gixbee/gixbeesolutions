@@ -20,6 +20,7 @@ mod operators;
 mod ownership_transfer;
 mod transfer_otp;
 mod transfer_records;
+pub(crate) mod verification;
 
 mod service_schedule;
 mod shop_claims;
@@ -58,6 +59,7 @@ pub fn routes() -> Router<AppState> {
         .merge(operator_hiring::routes())
         .merge(ownership_transfer::routes())
         .merge(operator_rentals::routes())
+        .merge(verification::routes())
         .route("/", post(create))
         .route("/my", get(list))
         .route("/{id}/admin-hiring", get(hiring_admin::list))
@@ -557,7 +559,7 @@ async fn admin_status(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> AppResult<Json<Value>> {
-    crate::middleware::auth::require_admin_page(&user, "businesses")?;
+    let reviewer = verification::reviewer(&user)?;
     let status = body.get("status").and_then(Value::as_str).unwrap_or("");
     if !["PENDING", "VERIFIED", "REJECTED", "NEEDS_CHANGES"].contains(&status) {
         return Err(AppError::BadRequest("Invalid moderation status".into()));
@@ -581,7 +583,14 @@ async fn admin_status(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Business not found".into()))?;
-    let status_changed = row.get::<String, _>("status") != status;
+    let previous = row.get::<String, _>("status");
+    if let Some(staff) = reviewer {
+        verification::require_assignment(&mut tx, staff, bid).await?;
+        if !matches!(previous.as_str(), "PENDING" | "NEEDS_CHANGES") || status == "PENDING" {
+            return Err(AppError::Forbidden("Only open assignments can be reviewed".into()));
+        }
+    }
+    let status_changed = previous != status;
     if status_changed {
         sqlx::query(r#"UPDATE businesses SET status=$1::businesses_status_enum,"updatedAt"=NOW() WHERE id=$2"#)
             .bind(status).bind(bid).execute(&mut *tx).await?;
@@ -617,6 +626,9 @@ async fn admin_status(
             .await?;
     }
     tx.commit().await?;
+    if reviewer.is_some() {
+        return Ok(Json(json!({"id": bid, "status": status})));
+    }
     get_one(State(state), user, Path(id)).await
 }
 

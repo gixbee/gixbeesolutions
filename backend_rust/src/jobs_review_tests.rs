@@ -2,6 +2,106 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "Requires the isolated board, matching and hiring PostgreSQL schema"]
+async fn catalogue_links_are_enforced_on_jobs_estimates_and_saved_preferences() {
+    let (state, app) = fixture().await;
+    let (owner_id, owner) = user(&state).await;
+    let (_, seeker) = user(&state).await;
+    sqlx::query(
+        r#"INSERT INTO businesses ("ownerId",name,location,type,status)
+           VALUES ($1,'Catalogue employer','Kochi','HIRING','VERIFIED')"#,
+    )
+    .bind(owner_id)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let role = Uuid::new_v4().to_string();
+    let other = Uuid::new_v4().to_string();
+    for sql in [
+        "INSERT INTO hiring_sectors (id,label) VALUES ($1,$1),($2,$2)",
+        "INSERT INTO hiring_positions (id,label) VALUES ($1,$1),($2,$2)",
+        r#"INSERT INTO hiring_sector_positions ("sectorId","positionId") VALUES ($1,$1),($2,$2)"#,
+        "INSERT INTO hiring_skills (id,label) VALUES ($1,$1),($2,$2)",
+        r#"INSERT INTO hiring_position_skills ("positionId","skillId") VALUES ($1,$1),($2,$2)"#,
+    ] {
+        sqlx::query(sql)
+            .bind(&role)
+            .bind(&other)
+            .execute(&state.db)
+            .await
+            .unwrap();
+    }
+    let post = json!({
+        "title":role,"description":"Test listing","sectorId":role,"positionId":role,
+        "skillIds":[role],"requiredSkills":[role,"Custom skill"],"workMode":"REMOTE"
+    });
+    let jobs = "/hiring/jobs";
+    for (key, invalid) in [
+        ("sectorId", json!(other)),
+        ("positionId", Value::Null),
+        ("skillIds", json!([other])),
+        ("skillIds", json!([42])),
+    ] {
+        let mut changed = post.clone();
+        changed[key] = invalid;
+        let (status, response) = api(&app, &owner, "POST", jobs, changed).await;
+        assert_eq!(status, 400, "{key}: {response}");
+    }
+    let (status, saved) = api(&app, &owner, "POST", jobs, post.clone()).await;
+    assert_eq!(status, 200, "{saved}");
+    for key in ["sectorId", "positionId", "skillIds", "requiredSkills"] {
+        assert_eq!(saved[key], post[key]);
+    }
+    let prefs = "/hiring/match/preferences";
+    let preference = json!({
+        "jobType":role,"sectorId":role,"positionId":role,
+        "skillIds":[role],"skills":[role],"expectedSalary":20000
+    });
+    let (status, profile) = api(&app, &seeker, "POST", prefs, preference).await;
+    assert_eq!(status, 200, "{profile}");
+    let path = format!("{prefs}/{}", profile["id"].as_str().unwrap());
+    let estimate =
+        format!("/hiring/match/estimate?sectorId={role}&positionId={role}&skillIds={role}");
+    assert_eq!(
+        api(&app, &owner, "GET", &estimate, Value::Null).await.0,
+        200
+    );
+    sqlx::query(r#"UPDATE hiring_position_skills SET "isActive"=false WHERE "positionId"=$1"#)
+        .bind(&role)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    // A cached count cannot hide a disabled link. Prior profiles must still be editable.
+    assert_eq!(
+        api(&app, &owner, "GET", &estimate, Value::Null).await.0,
+        400
+    );
+    assert_eq!(api(&app, &owner, "POST", jobs, post).await.0, 400);
+    let (status, updated) = api(
+        &app,
+        &seeker,
+        "PATCH",
+        &path,
+        json!({"expectedSalary":22000}),
+    )
+    .await;
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["skillIds"], json!([role]));
+    let (status, _) = api(&app, &seeker, "PATCH", &path, json!({"skillIds":[other]})).await;
+    assert_eq!(status, 400);
+    sqlx::query(r#"UPDATE hiring_sectors SET "isActive"=false WHERE id=$1"#)
+        .bind(&role)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let by_position = format!("/hiring/match/estimate?positionId={role}");
+    assert_eq!(
+        api(&app, &owner, "GET", &by_position, Value::Null).await.0,
+        400
+    );
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated board, matching and hiring PostgreSQL schema"]
 async fn board_uses_ranked_places_and_radius_before_paging_and_for_candidates() {
     let (state, app) = fixture().await;
     let (owner_id, owner) = user(&state).await;

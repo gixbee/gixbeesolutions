@@ -8,11 +8,11 @@ import 'package:gixbee/features/home/active_booking_card.dart';
 import 'package:gixbee/features/home/home_screen.dart';
 import 'package:gixbee/features/home/home_sections.dart';
 import 'package:gixbee/features/jobs/pro_skill_provider.dart';
-import 'package:gixbee/features/jobs/pro_skill_taxonomy.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/worker_repository.dart';
 import 'package:gixbee/services/location_service.dart';
 import 'package:gixbee/theme.dart';
+import 'pro_trade_fixtures.dart';
 
 Future<void> _pump(
   WidgetTester tester,

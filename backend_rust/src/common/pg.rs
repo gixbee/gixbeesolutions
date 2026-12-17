@@ -57,7 +57,7 @@ pub const JOB_POST_COLS: &str = r#"
 pub const JOB_APPLICATION_COLS: &str = r#"id, "jobPostId", "applicantId", status::text AS status, "coverLetter", "resumeUrl", "createdAt", "updatedAt""#;
 
 pub const BOOKING_COLS: &str = r#"
-    id, "customerId", "operatorId", skill, "serviceLocation", "serviceLat", "serviceLng",
+    id, "customerId", "operatorId", skill, "subSkillIds", "serviceLocation", "serviceLat", "serviceLng",
     amount, "totalAmount", type::text AS type, status::text AS status, "paymentMethod", description,
     "isPaid", "workerPaidConfirmed", "customerPaidConfirmed",
     "paymentCollectionMethod", "workerHonestyCheck", "customerSafetyCheck",
@@ -89,7 +89,18 @@ pub const RENTAL_RESERVATION_COLS: &str = r#"
     "createdAt", "updatedAt"
 "#;
 
-pub const PROFESSIONAL_SKILL_COLS: &str = r#"id, "talentProfileId", name, "hourlyRate", bio, "rateChart", status::text AS status, "createdAt", "updatedAt""#;
+// Keep labels in the worker's selection order, even when a mapping is retired.
+pub const PROFESSIONAL_SKILL_COLS: &str = r#"
+    id, "talentProfileId", name, "hourlyRate", bio, "rateChart", status::text AS status,
+    "createdAt", "updatedAt", "subSkillIds",
+    ARRAY(
+        SELECT COALESCE(m.label::text, '')
+        FROM unnest("subSkillIds") WITH ORDINALITY chosen(id, ord)
+        LEFT JOIN master_entries m ON m.id = chosen.id AND m.type = 'PRO_SUB_SKILL'
+            AND m.category = professional_skills.name AND m."isActive"
+        ORDER BY chosen.ord
+    ) AS "subSkillLabels"
+"#;
 
 pub const JOB_PREFERENCE_COLS: &str = r#"
     id, "userId", "jobType", skills, "preferredLocation", "expectedSalary", "salaryNegotiable",

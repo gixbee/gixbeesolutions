@@ -1,3 +1,4 @@
+mod management;
 use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
@@ -5,6 +6,7 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
+use management::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
@@ -29,16 +31,23 @@ pub fn routes() -> Router<AppState> {
         .route("/positions", get(search_positions))
         .route("/positions/{id}", get(position_detail))
         .route("/admin/import", post(import_bundled))
+        .route("/admin/snapshot", get(admin_snapshot))
+        .route(
+            "/admin/positions/{id}",
+            get(admin_position).patch(patch_position),
+        )
         .route("/admin/sectors", post(create_sector))
         .route("/admin/sectors/{id}", patch(patch_sector))
-        .route("/admin/positions", post(create_position))
-        .route("/admin/positions/{id}", patch(patch_position))
+        .route(
+            "/admin/positions",
+            get(admin_positions).post(create_position),
+        )
         .route("/admin/specializations", post(create_specialization))
         .route(
             "/admin/specializations/{id}",
             patch(patch_active_specialization),
         )
-        .route("/admin/skills", post(create_skill))
+        .route("/admin/skills", get(admin_skills).post(create_skill))
         .route("/admin/skills/{id}", patch(patch_skill))
         .route("/admin/position-skills", post(link_skill))
         .route("/admin/qualifications", post(create_qualification))
@@ -83,17 +92,8 @@ struct PageQuery {
     include_inactive: Option<bool>,
 }
 
-async fn snapshot(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(q): Query<PageQuery>,
-) -> AppResult<Response> {
-    let include_inactive = q.include_inactive.unwrap_or(false);
-    let suffix = if include_inactive {
-        "snapshot:inactive"
-    } else {
-        "snapshot:active"
-    };
+async fn snapshot(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    let suffix = "snapshot:active";
     let if_none = headers
         .get(axum::http::header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok());
@@ -108,7 +108,7 @@ async fn snapshot(
         if_none,
         || {
             let state = db_state.clone();
-            Box::pin(async move { load_hiring_snapshot(&state, include_inactive).await })
+            Box::pin(async move { load_hiring_snapshot(&state, false).await })
         },
     )
     .await?;
@@ -201,17 +201,11 @@ async fn search_positions(
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> AppResult<Response> {
-    let limit = q.limit.unwrap_or(30).clamp(1, 100);
-    let offset = q.offset.unwrap_or(0).max(0);
-    let term = q.q.unwrap_or_default().trim().to_string();
-    if term.chars().count() > 80 {
-        return Err(AppError::BadRequest("Search query is too long".into()));
-    }
+    let (term, limit, offset) = page(&q)?;
     let sector = q.sector_id.unwrap_or_default();
-    let include_inactive = q.include_inactive.unwrap_or(false);
     let suffix = format!(
-        "pos:{sector}:{include_inactive}:{}:{limit}:{offset}",
-        crate::cache::normalize_search_query(&term)
+        "pos:v2:{}:{limit}:{offset}",
+        crate::cache::cache_key_hash(&[&sector, &term])
     );
     let if_none = headers
         .get(axum::http::header::IF_NONE_MATCH)
@@ -231,7 +225,7 @@ async fn search_positions(
             let sector = sector_key.clone();
             let term = term_key.clone();
             Box::pin(async move {
-                load_position_search(&state, &sector, &term, limit, offset, include_inactive).await
+                load_position_search(&state, &sector, &term, limit, offset, false).await
             })
         },
     )
@@ -254,62 +248,31 @@ async fn load_position_search(
     offset: i64,
     include_inactive: bool,
 ) -> AppResult<Value> {
-    let rows = sqlx::query(
-        r#"SELECT p.id, p.label, p.subtitle, p."fieldPattern", p."typeLabel", p.shared, p."isActive"
-           FROM hiring_positions p
-           WHERE ($5::bool OR p."isActive")
-             AND ($1 = '' OR EXISTS (
-               SELECT 1 FROM hiring_sector_positions sp
-               WHERE sp."positionId" = p.id AND sp."sectorId" = $1
-             ))
-             AND ($2 = '' OR p.label ILIKE '%' || $2 || '%' OR p.subtitle ILIKE '%' || $2 || '%'
-               OR EXISTS (
-                 SELECT 1 FROM hiring_aliases a
-                 WHERE a."isActive" AND a."entityType" = 'position' AND a."entityId" = p.id
-                   AND a.alias ILIKE '%' || $2 || '%'
-               ))
-           ORDER BY p.label, p.id
-           LIMIT $3 OFFSET $4"#,
-    )
-    .bind(&sector)
-    .bind(&term)
-    .bind(limit)
-    .bind(offset)
-    .bind(include_inactive)
-    .fetch_all(&state.db)
-    .await?;
-    let total: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM hiring_positions p
-           WHERE ($3::bool OR p."isActive")
-             AND ($1 = '' OR EXISTS (
-               SELECT 1 FROM hiring_sector_positions sp
-               WHERE sp."positionId" = p.id AND sp."sectorId" = $1
-             ))
-             AND ($2 = '' OR p.label ILIKE '%' || $2 || '%' OR p.subtitle ILIKE '%' || $2 || '%')"#,
-    )
-    .bind(&sector)
-    .bind(&term)
-    .bind(include_inactive)
-    .fetch_one(&state.db)
-    .await?;
-    Ok(json!({
-        "items": rows.iter().map(position_summary).collect::<Vec<_>>(),
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }))
-}
-
-fn position_summary(row: &sqlx::postgres::PgRow) -> Value {
-    json!({
-        "id": row.get::<String,_>("id"),
-        "label": row.get::<String,_>("label"),
-        "subtitle": row.get::<String,_>("subtitle"),
-        "fieldPattern": row.get::<String,_>("fieldPattern"),
-        "typeLabel": row.get::<String,_>("typeLabel"),
-        "shared": row.get::<bool,_>("shared"),
-        "isActive": row.try_get::<bool,_>("isActive").unwrap_or(true),
-    })
+    // Count exactly the rows we page, including aliases. A public position
+    // must have an active path through the requested sector.
+    let result: Value = sqlx::query_scalar(r#"
+        WITH matches AS (
+          SELECT p.id,p.label,p.subtitle,p."fieldPattern",p."typeLabel",p.shared,p."isActive"
+          FROM hiring_positions p
+          WHERE ($5 OR p."isActive")
+            AND (($5 AND $1 = '') OR EXISTS (
+              SELECT 1 FROM hiring_sector_positions sp
+              JOIN hiring_sectors s ON s.id = sp."sectorId"
+              WHERE sp."positionId"=p.id AND ($1='' OR s.id=$1) AND ($5 OR s."isActive")
+            ))
+            AND ($2='' OR p.label ILIKE '%'||$2||'%' OR p.subtitle ILIKE '%'||$2||'%'
+              OR EXISTS (SELECT 1 FROM hiring_aliases a WHERE a."isActive"
+                 AND a."entityType"='position' AND a."entityId"=p.id AND a.alias ILIKE '%'||$2||'%'))
+        ), page AS (
+          SELECT * FROM matches ORDER BY label,id LIMIT $3 OFFSET $4
+        )
+        SELECT jsonb_build_object(
+          'items',COALESCE((SELECT jsonb_agg(page ORDER BY label,id) FROM page),'[]'::jsonb),
+          'total',(SELECT COUNT(*) FROM matches),'limit',$3::bigint,'offset',$4::bigint)
+    "#)
+    .bind(sector).bind(term).bind(limit).bind(offset).bind(include_inactive)
+    .fetch_one(&state.db).await?;
+    Ok(result)
 }
 
 async fn position_detail(
@@ -317,7 +280,7 @@ async fn position_detail(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> AppResult<Response> {
-    let suffix = format!("posdetail:{id}");
+    let suffix = format!("posdetail:v2:{id}");
     let if_none = headers
         .get(axum::http::header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok());
@@ -333,7 +296,7 @@ async fn position_detail(
         || {
             let state = db_state.clone();
             let pid = pid.clone();
-            Box::pin(async move { load_position_detail(&state, &pid).await })
+            Box::pin(async move { load_position_detail(&state, &pid, false).await })
         },
     )
     .await?;
@@ -347,51 +310,34 @@ async fn position_detail(
     ))
 }
 
-async fn load_position_detail(state: &AppState, id: &str) -> AppResult<Value> {
-    let row = sqlx::query(
-        r#"SELECT id, label, subtitle, "fieldPattern", "typeLabel", shared, "isActive"
-           FROM hiring_positions WHERE id = $1"#,
-    )
-    .bind(&id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Position not found".into()))?;
-    let sectors = sqlx::query(
-        r#"SELECT s.id, s.label FROM hiring_sectors s
-           JOIN hiring_sector_positions sp ON sp."sectorId" = s.id
-           WHERE sp."positionId" = $1 AND s."isActive" ORDER BY s."sortOrder""#,
-    )
-    .bind(&id)
-    .fetch_all(&state.db)
-    .await?;
-    let types = sqlx::query(
-        r#"SELECT id, label, "isActive" FROM hiring_specializations
-           WHERE "positionId" = $1 ORDER BY "sortOrder", label"#,
-    )
-    .bind(&id)
-    .fetch_all(&state.db)
-    .await?;
-    let skills = sqlx::query(
-        r#"SELECT s.id, s.label, ps.tier, (s."isActive" AND ps."isActive") AS "isActive" FROM hiring_skills s
-           JOIN hiring_position_skills ps ON ps."skillId" = s.id
-           WHERE ps."positionId" = $1
-           ORDER BY CASE ps.tier WHEN 'suggested' THEN 0 ELSE 1 END, ps."sortOrder", s.label"#,
-    )
-    .bind(&id)
-    .fetch_all(&state.db)
-    .await?;
-    Ok(json!({
-        "id": row.get::<String,_>("id"),
-        "label": row.get::<String,_>("label"),
-        "subtitle": row.get::<String,_>("subtitle"),
-        "fieldPattern": row.get::<String,_>("fieldPattern"),
-        "typeLabel": row.get::<String,_>("typeLabel"),
-        "shared": row.get::<bool,_>("shared"),
-        "isActive": row.get::<bool,_>("isActive"),
-        "sectors": sectors.iter().map(|r| json!({"id": r.get::<String,_>("id"), "label": r.get::<String,_>("label")})).collect::<Vec<_>>(),
-        "specializations": types.iter().map(|r| json!({"id": r.get::<String,_>("id"), "label": r.get::<String,_>("label"), "isActive": r.get::<bool,_>("isActive")})).collect::<Vec<_>>(),
-        "skills": skills.iter().map(|r| json!({"id": r.get::<String,_>("id"), "label": r.get::<String,_>("label"), "tier": r.get::<String,_>("tier"), "isActive": r.get::<bool,_>("isActive")})).collect::<Vec<_>>(),
-    }))
+async fn load_position_detail(state: &AppState, id: &str, admin: bool) -> AppResult<Value> {
+    // Return a single consistent view even if a master changes during the read.
+    let row: Option<Value> = sqlx::query_scalar(r#"
+        WITH sectors AS (
+          SELECT s.id,s.label,s."isActive",s."sortOrder" FROM hiring_sectors s
+          JOIN hiring_sector_positions sp ON sp."sectorId"=s.id
+          WHERE sp."positionId"=$1 AND ($2 OR s."isActive")
+        )
+        SELECT jsonb_build_object(
+          'id',p.id,'label',p.label,'subtitle',p.subtitle,'fieldPattern',p."fieldPattern",
+          'typeLabel',p."typeLabel",'shared',p.shared,'isActive',p."isActive",
+          'sectors',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+            'id',id,'label',label,'isActive',"isActive") ORDER BY "sortOrder",label,id)
+            FROM sectors),'[]'::jsonb),
+          'specializations',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+            'id',id,'label',label,'isActive',"isActive") ORDER BY "sortOrder",label,id)
+            FROM hiring_specializations WHERE "positionId"=p.id AND ($2 OR "isActive")),'[]'::jsonb),
+          'skills',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+            'id',s.id,'label',s.label,'tier',ps.tier,'isActive',s."isActive" AND ps."isActive",
+            'skillActive',s."isActive",'linkActive',ps."isActive")
+            ORDER BY (ps.tier='suggested') DESC,ps."sortOrder",s.label,s.id)
+            FROM hiring_position_skills ps JOIN hiring_skills s ON s.id=ps."skillId"
+            WHERE ps."positionId"=p.id AND ($2 OR (s."isActive" AND ps."isActive"))),'[]'::jsonb)
+        )
+        FROM hiring_positions p
+        WHERE p.id=$1 AND ($2 OR (p."isActive" AND EXISTS(SELECT 1 FROM sectors)))
+    "#).bind(id).bind(admin).fetch_optional(&state.db).await?;
+    row.ok_or_else(|| AppError::NotFound("Position not found".into()))
 }
 
 fn hiring_audit(
@@ -438,6 +384,7 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
     let catalog: Value = serde_json::from_str(BUNDLED)
         .map_err(|_| AppError::BadRequest("Bundled catalogue is invalid".into()))?;
     let mut tx = state.db.begin().await?;
+    lock_catalogue(&mut tx).await?;
     let mut sectors = 0i64;
     let mut positions = 0i64;
     let mut bundled_position_ids = std::collections::HashSet::new();
@@ -836,184 +783,6 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
-async fn create_sector(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<Value>,
-) -> AppResult<Json<Value>> {
-    crate::middleware::auth::require_admin_page(&user, "master-entries")?;
-    let id = text(&body, "id");
-    let label = text(&body, "label");
-    if id.is_empty() || label.is_empty() {
-        return Err(AppError::BadRequest(
-            "Sector id and label are required".into(),
-        ));
-    }
-    let mut tx = state.db.begin().await?;
-    sqlx::query(
-        r#"INSERT INTO hiring_sectors (id, label, subtitle, icon, color) VALUES ($1,$2,$3,$4,$5)"#,
-    )
-    .bind(&id)
-    .bind(&label)
-    .bind(text(&body, "subtitle"))
-    .bind(text(&body, "icon"))
-    .bind(text(&body, "color"))
-    .execute(&mut *tx)
-    .await?;
-    commit_hiring_cache_tx(
-        tx,
-        hiring_audit(
-            &user,
-            "hiring_catalogue",
-            "sector",
-            &id,
-            "create",
-            body.clone(),
-        ),
-    )
-    .await?;
-    Ok(Json(json!({"id": id})))
-}
-
-async fn patch_sector(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<String>,
-    Json(body): Json<Value>,
-) -> AppResult<Json<Value>> {
-    crate::middleware::auth::require_admin_page(&user, "master-entries")?;
-    let mut tx = state.db.begin().await?;
-    sqlx::query(
-        r#"UPDATE hiring_sectors SET
-             label = COALESCE($2, label),
-             subtitle = COALESCE($3, subtitle),
-             "isActive" = COALESCE($4, "isActive"),
-             "updatedAt" = NOW()
-           WHERE id = $1"#,
-    )
-    .bind(&id)
-    .bind(body.get("label").and_then(|v| v.as_str()))
-    .bind(body.get("subtitle").and_then(|v| v.as_str()))
-    .bind(body.get("isActive").and_then(|v| v.as_bool()))
-    .execute(&mut *tx)
-    .await?;
-
-    commit_hiring_cache_tx(
-        tx,
-        hiring_audit(
-            &user,
-            "hiring_catalogue",
-            "sector",
-            &id,
-            "update",
-            body.clone(),
-        ),
-    )
-    .await?;
-    Ok(Json(json!({"id": id})))
-}
-
-async fn create_position(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<Value>,
-) -> AppResult<Json<Value>> {
-    crate::middleware::auth::require_admin_page(&user, "master-entries")?;
-    let id = text(&body, "id");
-    let label = text(&body, "label");
-    if id.is_empty() || label.is_empty() {
-        return Err(AppError::BadRequest(
-            "Position id and label are required".into(),
-        ));
-    }
-    let mut tx = state.db.begin().await?;
-    sqlx::query(
-        r#"INSERT INTO hiring_positions (id, label, subtitle, "fieldPattern", "typeLabel", shared)
-           VALUES ($1,$2,$3,$4,$5,$6)"#,
-    )
-    .bind(&id)
-    .bind(&label)
-    .bind(text(&body, "subtitle"))
-    .bind(
-        body.get("fieldPattern")
-            .and_then(|v| v.as_str())
-            .unwrap_or("typeChips"),
-    )
-    .bind(
-        body.get("typeLabel")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Type"),
-    )
-    .bind(
-        body.get("shared")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-    )
-    .execute(&mut *tx)
-    .await?;
-    if let Some(sector_id) = body.get("sectorId").and_then(|v| v.as_str()) {
-        sqlx::query(
-            r#"INSERT INTO hiring_sector_positions ("sectorId","positionId") VALUES ($1,$2) ON CONFLICT DO NOTHING"#,
-        )
-        .bind(sector_id)
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    }
-
-    commit_hiring_cache_tx(
-        tx,
-        hiring_audit(
-            &user,
-            "hiring_catalogue",
-            "position",
-            &id,
-            "create",
-            body.clone(),
-        ),
-    )
-    .await?;
-    Ok(Json(json!({"id": id})))
-}
-
-async fn patch_position(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<String>,
-    Json(body): Json<Value>,
-) -> AppResult<Json<Value>> {
-    crate::middleware::auth::require_admin_page(&user, "master-entries")?;
-    let mut tx = state.db.begin().await?;
-    sqlx::query(
-        r#"UPDATE hiring_positions SET
-             label = COALESCE($2, label),
-             subtitle = COALESCE($3, subtitle),
-             "isActive" = COALESCE($4, "isActive"),
-             "updatedAt" = NOW()
-           WHERE id = $1"#,
-    )
-    .bind(&id)
-    .bind(body.get("label").and_then(|v| v.as_str()))
-    .bind(body.get("subtitle").and_then(|v| v.as_str()))
-    .bind(body.get("isActive").and_then(|v| v.as_bool()))
-    .execute(&mut *tx)
-    .await?;
-
-    commit_hiring_cache_tx(
-        tx,
-        hiring_audit(
-            &user,
-            "hiring_catalogue",
-            "position",
-            &id,
-            "update",
-            body.clone(),
-        ),
-    )
-    .await?;
-    Ok(Json(json!({"id": id})))
-}
-
 async fn create_specialization(
     State(state): State<AppState>,
     user: AuthUser,
@@ -1076,101 +845,6 @@ async fn patch_active_specialization(
     )
     .await?;
     Ok(Json(json!({"id": id})))
-}
-
-async fn create_skill(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<Value>,
-) -> AppResult<Json<Value>> {
-    crate::middleware::auth::require_admin_page(&user, "master-entries")?;
-    let id = text(&body, "id");
-    if id.is_empty() {
-        return Err(AppError::BadRequest("Skill id is required".into()));
-    }
-    let mut tx = state.db.begin().await?;
-    sqlx::query(r#"INSERT INTO hiring_skills (id, label) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label"#)
-        .bind(&id).bind(text(&body, "label")).execute(&mut *tx).await?;
-
-    commit_hiring_cache_tx(
-        tx,
-        hiring_audit(
-            &user,
-            "hiring_catalogue",
-            "skill",
-            &id,
-            "create",
-            body.clone(),
-        ),
-    )
-    .await?;
-    Ok(Json(json!({"id": id})))
-}
-
-async fn patch_skill(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<String>,
-    Json(body): Json<Value>,
-) -> AppResult<Json<Value>> {
-    crate::middleware::auth::require_admin_page(&user, "master-entries")?;
-    let mut tx = state.db.begin().await?;
-    sqlx::query(r#"UPDATE hiring_skills SET label = COALESCE($2, label), "isActive" = COALESCE($3, "isActive") WHERE id = $1"#)
-        .bind(&id)
-        .bind(body.get("label").and_then(|v| v.as_str()))
-        .bind(body.get("isActive").and_then(|v| v.as_bool()))
-        .execute(&mut *tx).await?;
-
-    commit_hiring_cache_tx(
-        tx,
-        hiring_audit(
-            &user,
-            "hiring_catalogue",
-            "skill",
-            &id,
-            "update",
-            body.clone(),
-        ),
-    )
-    .await?;
-    Ok(Json(json!({"id": id})))
-}
-
-async fn link_skill(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<Value>,
-) -> AppResult<Json<Value>> {
-    crate::middleware::auth::require_admin_page(&user, "master-entries")?;
-    let mut tx = state.db.begin().await?;
-    sqlx::query(
-        r#"INSERT INTO hiring_position_skills ("positionId","skillId",tier) VALUES ($1,$2,$3)
-           ON CONFLICT ("positionId","skillId") DO UPDATE SET tier=EXCLUDED.tier"#,
-    )
-    .bind(text(&body, "positionId"))
-    .bind(text(&body, "skillId"))
-    .bind(
-        body.get("tier")
-            .and_then(|v| v.as_str())
-            .unwrap_or("suggested"),
-    )
-    .execute(&mut *tx)
-    .await?;
-
-    let position_id = text(&body, "positionId");
-    commit_hiring_cache_tx(
-        tx,
-        hiring_audit(
-            &user,
-            "hiring_catalogue",
-            "position_skill",
-            &position_id,
-            "link",
-            body.clone(),
-        ),
-    )
-    .await?;
-    Ok(Json(json!({"linked": true})))
 }
 
 async fn create_qualification(

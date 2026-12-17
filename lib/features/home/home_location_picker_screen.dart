@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../services/location_bootstrap.dart';
 import '../../services/location_service.dart';
 import '../../repositories/cities_repository.dart';
 import '../../repositories/addresses_repository.dart';
@@ -19,12 +20,14 @@ class HomePickedLocation {
   /// direct pick from the list, or exact match for a GPS detect.
   /// Null when the location is outside every serviceable city.
   final CityEntry? city;
+  final String? locationId;
 
   const HomePickedLocation({
     required this.address,
     required this.lat,
     required this.lng,
     this.city,
+    this.locationId,
   });
 }
 
@@ -58,16 +61,8 @@ class _HomeLocationPickerScreenState
       if (!mounted) return;
 
       if (pos != null) {
-        final fix = await ref
-            .read(locationServiceProvider)
-            .describePosition(pos)
-            .timeout(const Duration(seconds: 8));
-        
-        if (!mounted) return;
-
-        // Match the GPS locality to an active service city (if any) so
-        // city-scoped content follows a "use current location" pick too.
-        final cities = ref.read(citiesProvider).value ?? const <CityEntry>[];
+        final fix = await resolveGpsLocation(ref, pos);
+        if (!mounted || fix == null) return;
 
         Navigator.pop(
           context,
@@ -75,7 +70,8 @@ class _HomeLocationPickerScreenState
             address: fix.address,
             lat: pos.latitude,
             lng: pos.longitude,
-            city: matchExactCity(cities, fix.cityLabel ?? ''),
+            city: fix.city,
+            locationId: fix.locationId,
           ),
         );
       } else {
@@ -138,6 +134,7 @@ class _HomeLocationPickerScreenState
         lat: saved.lat!,
         lng: saved.lng!,
         city: activeCityById(cities, saved.cityId),
+        locationId: saved.locationId,
       ),
     );
   }
@@ -162,6 +159,7 @@ class _HomeLocationPickerScreenState
                 lat: a.lat!,
                 lng: a.lng!,
                 city: activeCityById(cities, a.cityId),
+                locationId: a.locationId,
               ),
             ),
             child: Padding(

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 
 import '../../core/config/app_config.dart';
+import '../../providers/hiring_catalogue_provider.dart';
 import '../../repositories/auth_repository.dart';
 import '../../repositories/matching_repository.dart';
 import '../../shared/widgets/gx_button.dart';
@@ -173,7 +174,8 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       _skillIds.addAll(_strings(saved['skillIds']));
       _specializations.addAll(_strings(saved['specializationIds']));
       _languages = _strings(saved['languageIds']);
-      _legacySkills = _strings(saved['skills']);
+      // Legacy names are only a fallback for profiles without catalogue IDs.
+      if (_skillIds.isEmpty) _legacySkills = _strings(saved['skills']);
       for (final row in _rows(details['locations'])) {
         final id = _text(row['id']), label = _text(row['label']);
         if (id != null && label != null) _locations.add((id: id, label: label));
@@ -184,6 +186,16 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         if (id != null && label != null) _locations.add((id: id, label: label));
       }
     }
+    ref.listenManual(hiringCatalogueSnapshotProvider, (_, next) {
+      final data = next.asData?.value;
+      if (data != null &&
+          _catalogue != null &&
+          !identical(data, _catalogue) &&
+          !_saving &&
+          !_saved) {
+        _applyCatalogue(data);
+      }
+    });
     _loadCatalogue();
   }
 
@@ -204,10 +216,12 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   }
 
   Future<void> _loadCatalogue() async {
+    if (_loadError != null) ref.invalidate(hiringCatalogueSnapshotProvider);
     setState(() => _loadError = null);
     try {
       final repo = ref.read(matchingRepositoryProvider);
-      final data = await repo.hiringCatalogue();
+      final data = await ref.read(hiringCatalogueSnapshotProvider.future);
+      if (!mounted) return;
       var details = await repo.jobMatchingDetails();
       if (!mounted) return;
       if (details['ready'] != true) {
@@ -227,8 +241,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         details = saved;
       }
       _languages = _strings(details['languageIds']);
-      setState(() => _catalogue = data);
-      if (_positionId != null) await _loadPosition(_positionId!);
+      _applyCatalogue(ref.read(hiringCatalogueSnapshotProvider).value ?? data);
     } catch (_) {
       if (mounted) {
         setState(() => _loadError =
@@ -240,20 +253,49 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   List<Map<String, dynamic>> _catalogueRows(String key) =>
       _rows(_catalogue?[key]);
 
+  void _applyCatalogue(Map<String, dynamic> data) {
+    setState(() => _catalogue = data);
+    if (_sectorId != null &&
+        !activeHiringRows(data['sectors'])
+            .any((row) => row['id'] == _sectorId)) {
+      setState(() {
+        _step = 0;
+        _sectorId = null;
+        _clearPosition();
+      });
+      _message('This sector is no longer available. Choose another sector.');
+    } else if (_positionId != null) {
+      _loadPosition(_positionId!);
+    }
+  }
+
+  void _clearPosition() {
+    _positionId = _positionLabel = null;
+    _position = null;
+    _positionLoad++;
+    _positionLoading = false;
+    _positionError = null;
+    _specializations.clear();
+    _skillIds.clear();
+    _legacySkills = [];
+    _search.clear();
+  }
+
   void _chooseSector(String id) {
     if (_sectorId == id) return;
     setState(() {
       _sectorId = id;
-      _positionId = _positionLabel = null;
-      _position = null;
-      _positionLoad++;
-      _positionLoading = false;
-      _positionError = null;
-      _specializations.clear();
-      _skillIds.clear();
-      _legacySkills = [];
-      _search.clear();
+      _clearPosition();
     });
+  }
+
+  void _positionUnavailable() {
+    setState(() {
+      _clearPosition();
+      if (_step > 1) _step = 1;
+    });
+    _message(
+        'This position is no longer available in this sector. Choose another position.');
   }
 
   Future<void> _loadPosition(String id) async {
@@ -266,14 +308,36 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       final item =
           await ref.read(matchingRepositoryProvider).hiringPosition(id);
       if (!mounted || seq != _positionLoad) return;
+      if (!positionAvailableIn(item, _sectorId)) {
+        _positionUnavailable();
+        return;
+      }
+      final skills = activeHiringRows(item['skills']);
+      final specs = activeHiringRows(item['specializations']);
+      final selected = _skillIds.length + _specializations.length;
       setState(() {
-        _position = item;
+        _position = {...item, 'skills': skills, 'specializations': specs};
         _positionLabel = _text(item['label']) ?? _positionLabel;
+        _skillIds.retainAll(skills.map((s) => s['id']));
+        _specializations.retainAll(specs.map((s) => s['id']));
         _positionLoading = false;
+        if (_step > 2 &&
+            selected != _skillIds.length + _specializations.length) {
+          _step = 2;
+        }
       });
-    } catch (_) {
+      if (selected != _skillIds.length + _specializations.length) {
+        _message(
+            'Some selections are no longer available. Review your skills and specializations.');
+      }
+    } catch (error) {
       if (!mounted || seq != _positionLoad) return;
+      if (error is DioException && error.response?.statusCode == 404) {
+        _positionUnavailable();
+        return;
+      }
       setState(() {
+        if (_step > 1) _step = 1;
         _positionError = 'Could not load the position details.';
         _positionLoading = false;
       });
@@ -376,7 +440,8 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
               .any((row) => row['id'] == id && row['isActive'] != false))
             id,
       ],
-      'preferredLocation': _mode == 'REMOTE' ? 'Remote' : _locations.first.label,
+      'preferredLocation':
+          _mode == 'REMOTE' ? 'Remote' : _locations.first.label,
       'locationId': _mode == 'REMOTE' ? null : _locations.first.id,
       'addressText': _mode == 'REMOTE' ? null : _locations.first.label,
       'expectedSalary': _unpaidInternship ? 0 : num.parse(_salary.text.trim()),
@@ -393,9 +458,12 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         'internshipPay':
             _isIntern ? (_paidInternship ? 'PAID' : 'UNPAID') : null,
         if (_mode != 'REMOTE' && _radius != null) 'travelRadiusKm': _radius,
-        'locations': _mode == 'REMOTE' ? [] : [
-          for (final place in _locations) {'id': place.id, 'label': place.label}
-        ],
+        'locations': _mode == 'REMOTE'
+            ? []
+            : [
+                for (final place in _locations)
+                  {'id': place.id, 'label': place.label}
+              ],
         'availableOn':
             _notice == 'CUSTOM_DATE' ? _dateOnly(_availableOn!) : null,
         'resumeId': _resumeId,
@@ -629,10 +697,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         ),
         _heading('Sector / Category'),
         HiringSectorGrid(
-          sectors: _catalogueRows('sectors')
-              .where(
-                  (row) => row['isActive'] != false || row['id'] == _sectorId)
-              .toList(),
+          sectors: activeHiringRows(_catalogue?['sectors']),
           selectedId: _sectorId,
           onSelect: (row) => _chooseSector('${row['id']}'),
         ),
@@ -644,7 +709,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             'Select position'),
         const SizedBox(height: 12),
         HiringPositionSearch(
-          key: ValueKey(_sectorId),
+          key: ValueKey((_sectorId, _catalogue?['cacheVersion'])),
           sectorId: _sectorId,
           selectedId: _positionId,
           selectedLabel: _positionLabel,
@@ -660,13 +725,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   void _pickPosition(HiringPositionPick pick) {
     if (_positionId == pick.id) return;
     setState(() {
+      _clearPosition();
       _positionId = pick.id;
       _positionLabel = pick.label;
-      _position = null;
-      _specializations.clear();
-      _skillIds.clear();
-      _legacySkills = [];
-      _search.clear();
     });
     _loadPosition(pick.id);
   }
@@ -675,9 +736,8 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       {bool search = false}) {
     final query = _search.text.trim().toLowerCase();
     final choices = _rows(_position?[key])
-        .where((row) =>
-            (row['isActive'] != false || selected.contains(row['id'])) &&
-            (!search || '${row['label']}'.toLowerCase().contains(query)))
+        .where(
+            (row) => !search || '${row['label']}'.toLowerCase().contains(query))
         .toList();
     return Wrap(spacing: 8, runSpacing: 8, children: [
       for (final row in choices)
@@ -686,6 +746,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
           selected: selected.contains(row['id']),
           onSelected: (on) => setState(() {
             final id = '${row['id']}';
+            if (key == 'skills') _legacySkills = [];
             if (on) {
               selected.add(id);
             } else {
@@ -990,14 +1051,16 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         Text('Languages: ${_selectedLabels('languages', _languages)}'),
         if (_bio.text.trim().isNotEmpty) Text(_bio.text.trim()),
         _heading('Work preferences'),
-        if (_mode != 'REMOTE' && _radius != null) Text('Travel distance: $_radius km'),
+        if (_mode != 'REMOTE' && _radius != null)
+          Text('Travel distance: $_radius km'),
         for (var i = 0; _mode != 'REMOTE' && i < _locations.length; i++)
           Text('${i + 1}. ${_locations[i].label}'),
         Text(_unpaidInternship
             ? 'Unpaid internship'
             : '₹${_salary.text} · ${_isIntern ? "Monthly stipend" : _options('salaryPeriods', 'code', _period)[_period] ?? _period}${_negotiable ? ' · Negotiable' : ''}'),
         Text('Work mode: ${hiringWorkModeLabel(_mode)}'),
-        Text('Work schedule: ${workScheduleLabels[_workSchedule] ?? 'Any schedule'}'),
+        Text(
+            'Work schedule: ${workScheduleLabels[_workSchedule] ?? 'Any schedule'}'),
         Text(
             'Available: ${_notice == 'CUSTOM_DATE' && _availableOn != null ? _dateOnly(_availableOn!) : _joinChoices[_notice]}'),
         if (_resumeName != null) Text('Resume: $_resumeName'),

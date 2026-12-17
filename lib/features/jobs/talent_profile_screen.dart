@@ -8,6 +8,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_fade.dart';
 import '../../theme.dart';
+import 'pro_skill_taxonomy.dart';
 import 'register_pro_screen.dart';
 import 'job_types_screen.dart';
 
@@ -73,39 +74,22 @@ class _TalentProfileScreenState extends ConsumerState<TalentProfileScreen> {
     _fetchProfile();
   }
 
-  bool get _hasSkills =>
-      _skillEntries.isNotEmpty ||
-      (_profile?['skills'] as List?)?.isNotEmpty == true;
+  bool get _hasSkills => _skillEntries.isNotEmpty;
 
-  /// Prefer professional skills (with ids for delete); fall back to the
-  /// string `skills` list from seeker prefs.
-  List<({String label, String? id})> get _skillEntries {
+  /// Edit skills through the same workflow that also updates Go Live trades.
+  List<String> get _skillEntries {
     final pro = _profile?['professionalSkills'] as List? ?? const [];
-    if (pro.isNotEmpty) {
-      return [
-        for (final s in pro)
-          (
-            label: '${s['name'] ?? s}',
-            id: s['id']?.toString(),
-          ),
-      ];
+    if (pro.isEmpty) {
+      return [for (final s in _profile?['skills'] as List? ?? const []) '$s'];
     }
     return [
-      for (final s in (_profile?['skills'] as List? ?? const []))
-        (label: '$s', id: null),
+      for (final entry in pro)
+        [
+          tradeDisplayName('${entry['name']}'),
+          for (final label in entry['subSkillLabels'] as List? ?? const [])
+            if (label is String && label.isNotEmpty) label,
+        ].join(' · '),
     ];
-  }
-
-  Future<void> _removeSkill(String skillId) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await ref.read(talentRepositoryProvider).removeSkill(skillId);
-      await _fetchProfile();
-    } catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(
-          gxSnackBar('Could not remove skill: $e', type: GxSnackType.error));
-    }
   }
 
   String get _initial {
@@ -185,12 +169,8 @@ class _TalentProfileScreenState extends ConsumerState<TalentProfileScreen> {
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              ..._skillEntries.map((e) => _SkillChip(
-                                    label: e.label,
-                                    onDeleted: e.id == null
-                                        ? () => _openEditor()
-                                        : () => _removeSkill(e.id!),
-                                  )),
+                              for (final label in _skillEntries)
+                                _SkillChip(label: label, onEdit: _openEditor),
                               _AddSkillChip(onTap: _openEditor),
                             ],
                           ),
@@ -734,8 +714,8 @@ class _HintRow extends StatelessWidget {
 
 class _SkillChip extends StatelessWidget {
   final String label;
-  final VoidCallback? onDeleted;
-  const _SkillChip({required this.label, this.onDeleted});
+  final VoidCallback onEdit;
+  const _SkillChip({required this.label, required this.onEdit});
 
   @override
   Widget build(BuildContext context) {
@@ -748,8 +728,9 @@ class _SkillChip extends StatelessWidget {
           color: GixbeeTheme.accentGreen,
         ),
       ),
-      onDeleted: onDeleted,
-      deleteIconColor: GixbeeTheme.accentGreen,
+      onPressed: onEdit,
+      avatar: const Icon(Icons.edit_outlined,
+          size: 16, color: GixbeeTheme.accentGreen),
       backgroundColor: GixbeeTheme.accentGreen.withValues(alpha: 0.10),
       side: BorderSide(
           color: GixbeeTheme.accentGreen.withValues(alpha: 0.3)),

@@ -30,7 +30,7 @@ async fn live_worker_location(state: &AppState, worker: &str) -> Option<(f64, f6
 pub async fn rebroadcast_booking(state: &AppState, booking_id: &str) -> AppResult<(bool, usize)> {
     let bid = Uuid::parse_str(booking_id)?;
     let row = sqlx::query(
-        r#"SELECT "customerId", "operatorId", skill, "serviceLocation", "serviceLat", "serviceLng",
+        r#"SELECT "customerId", "operatorId", skill, "subSkillIds", "serviceLocation", "serviceLat", "serviceLng",
                   amount, type::text AS type, status::text AS status, description,
                   "arrivalOtp", "completionOtp", "preferredLanguages", "createdAt"
            FROM bookings WHERE id = $1"#,
@@ -53,6 +53,7 @@ pub async fn rebroadcast_booking(state: &AppState, booking_id: &str) -> AppResul
 
     let customer_id = row.get::<Uuid, _>("customerId").to_string();
     let skill = row.get::<String, _>("skill");
+    let ids = row.get::<Vec<Uuid>, _>("subSkillIds");
     let service_lat = row
         .try_get::<Option<rust_decimal::Decimal>, _>("serviceLat")
         .ok()
@@ -83,7 +84,10 @@ pub async fn rebroadcast_booking(state: &AppState, booking_id: &str) -> AppResul
     let nearby_ids = workers::find_broadcast_target_ids(
         state,
         &customer_id,
-        &skill,
+        DispatchSkills {
+            trade: &skill,
+            ids: &ids,
+        },
         service_lat,
         service_lng,
         &preferred_langs,
@@ -95,16 +99,8 @@ pub async fn rebroadcast_booking(state: &AppState, booking_id: &str) -> AppResul
         .filter(|id| !already_notified.contains(id))
         .collect();
 
-    let search_payload = json!({
-        "bookingId": booking_id,
-        "id": booking_id,
-        "newWorkersNotified": fresh_ids.len(),
-    });
-    state
-        .realtime
-        .emit_to_user(&customer_id, "booking_search_expanded", &search_payload)
-        .await;
     if fresh_ids.is_empty() {
+        notify_search_expanded(state, &customer_id, booking_id, 0).await;
         return Ok((true, 0));
     }
 
@@ -134,6 +130,7 @@ pub async fn rebroadcast_booking(state: &AppState, booking_id: &str) -> AppResul
         "customerId": customer_id,
         "customerName": customer_name,
         "skill": skill,
+        "subSkillIds": ids,
         "serviceLocation": row.get::<Option<String>, _>("serviceLocation"),
         "serviceLat": service_lat,
         "serviceLng": service_lng,
@@ -149,7 +146,6 @@ pub async fn rebroadcast_booking(state: &AppState, booking_id: &str) -> AppResul
         "notifiedAt": notified_at,
         "arrivalOtp": arrival_otp,
         "completionOtp": completion_otp,
-        "notifiedWorkerIds": fresh_ids,
         "attempt": 2,
     });
     let mut tx = state.db.begin().await?;
@@ -165,10 +161,23 @@ pub async fn rebroadcast_booking(state: &AppState, booking_id: &str) -> AppResul
     if still_open.is_none() {
         return Ok((false, 0));
     }
-    save_broadcast(&mut tx, bid, &fresh_ids, outbox_payload).await?;
+    let notified = save_broadcast(&mut tx, bid, &fresh_ids, outbox_payload).await?;
     tx.commit().await?;
 
-    Ok((true, fresh_ids.len()))
+    notify_search_expanded(state, &customer_id, booking_id, notified).await;
+    Ok((true, notified))
+}
+
+async fn notify_search_expanded(state: &AppState, customer: &str, booking: &str, notified: usize) {
+    let payload = json!({
+        "bookingId": booking,
+        "id": booking,
+        "newWorkersNotified": notified,
+    });
+    state
+        .realtime
+        .emit_to_user(customer, "booking_search_expanded", &payload)
+        .await;
 }
 
 fn parse_preferred_languages(raw: Option<String>) -> Vec<String> {
@@ -188,7 +197,7 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::{require_admin_page, AuthUser};
 use crate::redis::OPTIONAL_REDIS_TIMEOUT;
 use crate::state::AppState;
-use crate::workers;
+use crate::workers::{self, DispatchSkills};
 use cancel::{
     approve_cancel_request, assert_participant, cancel_booking, decline_cancel_request,
     request_cancel, withdraw_cancel_request, CancelOptions,
@@ -227,6 +236,66 @@ pub fn routes() -> Router<AppState> {
         .route("/{id}", get(get_one))
 }
 
+#[derive(Deserialize, Serialize)]
+struct SkillSelection {
+    // Omitted fields preserve existing clientRequestId fingerprints and
+    // category-only requests from versions before skill selection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subSkillIds: Option<Vec<Uuid>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    otherIssue: Option<String>,
+}
+
+impl SkillSelection {
+    fn specified(&self) -> bool {
+        self.subSkillIds.is_some() || self.otherIssue.is_some()
+    }
+
+    fn requested<'a>(&'a self, trade: &'a str) -> DispatchSkills<'a> {
+        DispatchSkills {
+            trade,
+            ids: self.subSkillIds.as_deref().unwrap_or_default(),
+        }
+    }
+
+    async fn description(
+        &self,
+        db: &sqlx::PgPool,
+        trade: &str,
+        notes: Option<String>,
+    ) -> AppResult<Option<String>> {
+        if !self.specified() {
+            return Ok(notes);
+        }
+        let ids = self.requested(trade).ids;
+        let issue = self.otherIssue.as_deref().map(str::trim);
+        match (ids.is_empty(), issue) {
+            (true, None | Some("")) => {
+                return Err(AppError::BadRequest(
+                    "Select a skill or describe the issue under Other.".into(),
+                ))
+            }
+            (false, Some(_)) => {
+                return Err(AppError::BadRequest(
+                    "Other cannot be combined with selected skills.".into(),
+                ))
+            }
+            _ => {}
+        }
+        let labels = crate::master_entries::validate_sub_skills(db, trade, ids).await?;
+        // Keep a readable snapshot for existing clients even if a label changes.
+        let mut description = match issue {
+            Some(issue) => format!("Other: {issue}"),
+            None => labels.join(", "),
+        };
+        if let Some(note) = notes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            description.push('\n');
+            description.push_str(note);
+        }
+        Ok(Some(description))
+    }
+}
+
 #[derive(Deserialize)]
 struct CreateBooking {
     workerId: Option<String>,
@@ -239,6 +308,9 @@ struct CreateBooking {
     r#type: Option<String>,
     addressId: Option<String>,
     paymentMethod: Option<String>,
+    description: Option<String>,
+    #[serde(flatten)]
+    selection: SkillSelection,
 }
 
 async fn create(
@@ -248,13 +320,35 @@ async fn create(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let id = Uuid::new_v4();
-    let operator_id = body.workerId.as_ref().and_then(|w| Uuid::parse_str(w).ok());
+    let operator_id = body.workerId.as_deref().map(Uuid::parse_str).transpose()?;
     let booking_type = body.r#type.as_deref().unwrap_or("CUSTOM");
+    let trade = body.skill.as_deref().unwrap_or_default();
+    if body.selection.specified() && booking_type != "INSTANT" {
+        return Err(AppError::BadRequest(
+            "Skill selection requires an instant booking.".into(),
+        ));
+    }
+    let description = body
+        .selection
+        .description(&state.db, trade, body.description)
+        .await?;
+    let requested = body.selection.requested(trade);
+    let mut tx = state.db.begin().await?;
+    if body.selection.specified() {
+        if let Some(worker) = operator_id {
+            sqlx::query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
+                .bind(worker)
+                .fetch_one(&mut *tx)
+                .await?;
+            workers::require_instant_eligibility(&mut tx, worker, requested).await?;
+        }
+    }
     sqlx::query(
         r#"
         INSERT INTO bookings (id, "customerId", "operatorId", skill, "serviceLocation", "serviceLat", "serviceLng",
-            amount, type, status, "paymentMethod", "addressId", "scheduledAt")
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'REQUESTED', $10, $11, COALESCE($12::timestamptz, NOW()))
+            amount, type, status, "paymentMethod", "addressId", "scheduledAt", description, "subSkillIds")
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::bookings_type_enum, 'REQUESTED',
+                $10, $11, COALESCE($12::timestamptz, NOW()), $13, $14)
         "#,
     )
     .bind(id)
@@ -269,8 +363,11 @@ async fn create(
     .bind(body.paymentMethod.as_deref().unwrap_or(DEFAULT_BOOKING_PAYMENT_METHOD))
     .bind(body.addressId.as_deref())
     .bind(body.scheduledAt.as_deref())
-    .execute(&state.db)
+    .bind(description)
+    .bind(requested.ids)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     get_one(State(state), user, Path(id.to_string())).await
 }
 
@@ -294,6 +391,8 @@ struct InstantBody {
     addressId: Option<String>,
     paymentMethod: Option<String>,
     onSiteContact: Option<OnSiteContact>,
+    #[serde(flatten)]
+    selection: SkillSelection,
 }
 
 // Never replay another customer's booking, or silently reuse a key after an edit.
@@ -359,11 +458,16 @@ async fn create_instant(
         ));
     }
 
+    let description = body
+        .selection
+        .description(&state.db, &body.skill, body.description)
+        .await?;
+    let requested = body.selection.requested(&body.skill);
     let preferred_langs = body.preferredLanguages.clone().unwrap_or_default();
     let notified_worker_ids = workers::find_broadcast_target_ids(
         &state,
         &user.user_id,
-        &body.skill,
+        requested,
         body.serviceLat,
         body.serviceLng,
         &preferred_langs,
@@ -390,9 +494,9 @@ async fn create_instant(
             id, "customerId", skill, "serviceLocation", "serviceLat", "serviceLng",
             amount, type, status, description, "paymentMethod", "addressId",
             "arrivalOtp", "completionOtp", "preferredLanguages", "onSiteContact", "scheduledAt",
-            "clientRequestId", "requestFingerprint", "initialRecipientCount"
+            "clientRequestId", "requestFingerprint", "initialRecipientCount", "subSkillIds"
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 'INSTANT', 'REQUESTED', $8, $9, $10, $11, $12, $13, $14, NOW(), $15, $16, $17)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'INSTANT', 'REQUESTED', $8, $9, $10, $11, $12, $13, $14, NOW(), $15, $16, $17, $18)
         ON CONFLICT ("customerId", "clientRequestId") WHERE "clientRequestId" IS NOT NULL DO NOTHING
         "#,
     )
@@ -403,7 +507,7 @@ async fn create_instant(
     .bind(body.serviceLat)
     .bind(body.serviceLng)
     .bind(body.amount)
-    .bind(body.description.as_deref())
+    .bind(description.as_deref())
     .bind(body.paymentMethod.as_deref().unwrap_or(DEFAULT_BOOKING_PAYMENT_METHOD))
     .bind(body.addressId.as_deref())
     .bind(&arrival_otp)
@@ -417,6 +521,7 @@ async fn create_instant(
     .bind(body.clientRequestId)
     .bind(&fingerprint)
     .bind(notified_worker_ids.len() as i32)
+    .bind(requested.ids)
     .execute(&mut *tx)
     .await?;
 
@@ -437,20 +542,27 @@ async fn create_instant(
         "customerId": user.user_id,
         "customerName": customer_name,
         "skill": body.skill,
+        "subSkillIds": requested.ids,
         "serviceLocation": body.serviceLocation,
         "serviceLat": body.serviceLat,
         "serviceLng": body.serviceLng,
         "amount": body.amount,
-        "description": body.description,
+        "description": description,
         "preferredLanguages": body.preferredLanguages.clone().unwrap_or_default(),
         "createdAt": notified_at,
         "notifiedAt": notified_at,
         "arrivalOtp": arrival_otp,
         "completionOtp": completion_otp,
-        "notifiedWorkerIds": notified_worker_ids,
         "attempt": 1,
     });
-    save_broadcast(&mut tx, id, &notified_worker_ids, outbox_payload).await?;
+    let notified = save_broadcast(&mut tx, id, &notified_worker_ids, outbox_payload).await?;
+    if notified != notified_worker_ids.len() {
+        sqlx::query(r#"UPDATE bookings SET "initialRecipientCount"=$2 WHERE id=$1"#)
+            .bind(id)
+            .bind(notified as i32)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
 
     let booking_id = id.to_string();
@@ -478,7 +590,7 @@ async fn create_instant(
     let booking = get_one_inner(&state, &id.to_string(), &user.user_id).await?;
     Ok(Json(json!({
         "booking": booking,
-        "notified": notified_worker_ids.len(),
+        "notified": notified,
     })))
 }
 
@@ -553,7 +665,7 @@ async fn list_my(
 }
 
 const MY_BOOKING_COLS: &str = r#"
-    b.id, b."customerId", b."operatorId", b.skill, b."serviceLocation", b."serviceLat", b."serviceLng",
+    b.id, b."customerId", b."operatorId", b.skill, b."subSkillIds", b."serviceLocation", b."serviceLat", b."serviceLng",
     b.amount, b."totalAmount", b.type::text AS type, b.status::text AS status, b."paymentMethod", b.description,
     b."isPaid", b."workerPaidConfirmed", b."customerPaidConfirmed",
     b."paymentCollectionMethod", b."workerHonestyCheck", b."customerSafetyCheck",
@@ -578,8 +690,9 @@ async fn list_pending(
                JOIN bookings offered ON offered.id=o.booking_id
                WHERE offered."operatorId" IS NULL AND o.worker_id=$1
                  AND o.dismissed_at IS NULL AND o.expires_at>NOW()
-           )
-           ORDER BY b."createdAt" DESC, b.id DESC"#
+           ) AND {}
+           ORDER BY b."createdAt" DESC, b.id DESC"#,
+        workers::matches_sub_skills("$1"),
     ))
     .bind(worker)
     .fetch_all(&state.db)
@@ -683,6 +796,10 @@ async fn update_status(
     Path(id): Path<String>,
     Json(body): Json<StatusBody>,
 ) -> AppResult<Json<Value>> {
+    // Legacy status updates must go through the same offer and credit checks.
+    if body.status.eq_ignore_ascii_case("ACCEPTED") {
+        return accept(State(state), user, Path(id)).await;
+    }
     let bid = Uuid::parse_str(&id)?;
     sqlx::query(r#"UPDATE bookings SET status = $1 WHERE id = $2"#)
         .bind(&body.status)
@@ -771,7 +888,7 @@ async fn admin_list(
     // Project only the fields the monitor needs. Never include booking OTPs.
     let mut rows = sqlx::query_scalar::<_, Value>(
         r#"SELECT jsonb_build_object(
-                'id', b.id, 'skill', b.skill, 'status', b.status, 'type', b.type,
+                'id', b.id, 'skill', b.skill, 'subSkillIds', b."subSkillIds", 'status', b.status, 'type', b.type,
                 'serviceLocation', b."serviceLocation", 'description', b.description,
                 'amount', b.amount, 'totalAmount', b."totalAmount",
                 'isPaid', b."isPaid", 'paymentMethod', b."paymentMethod",
@@ -867,23 +984,28 @@ async fn save_broadcast(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     booking: Uuid,
     recipients: &[String],
-    payload: Value,
-) -> AppResult<()> {
+    mut payload: Value,
+) -> AppResult<usize> {
     let recipients = recipients
         .iter()
         .map(|id| Uuid::parse_str(id))
         .collect::<Result<Vec<_>, _>>()?;
-    sqlx::query(
+    // Save only current matches. A concurrent profile edit or rebroadcast can
+    // change the final recipients after the nearby lookup.
+    let offered = sqlx::query_scalar::<_, Uuid>(&format!(
         r#"INSERT INTO booking_offer_recipients (booking_id, worker_id, expires_at)
-           SELECT b.id, recipient, b."createdAt" + INTERVAL '180 seconds'
-           FROM bookings b CROSS JOIN unnest($2::uuid[]) AS recipient
-           WHERE b.id=$1
-           ON CONFLICT (booking_id, worker_id) DO NOTHING"#,
-    )
+           SELECT b.id, r.worker_id, b."createdAt" + INTERVAL '180 seconds'
+           FROM bookings b CROSS JOIN unnest($2::uuid[]) AS r(worker_id)
+           WHERE b.id=$1 AND {}
+           ON CONFLICT (booking_id, worker_id) DO NOTHING
+           RETURNING worker_id"#,
+        workers::matches_sub_skills("r.worker_id"),
+    ))
     .bind(booking)
     .bind(recipients)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
+    payload["notifiedWorkerIds"] = json!(offered);
     sqlx::query(
         r#"INSERT INTO outbox_events (type, "aggregateId", payload, status, attempts)
            VALUES ('booking.broadcast_created', $1, $2, 'pending', 0)"#,
@@ -892,7 +1014,7 @@ async fn save_broadcast(
     .bind(payload)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(offered.len())
 }
 
 fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
@@ -974,6 +1096,8 @@ async fn accept_response(
             "id": bid.to_string(),
             "status": "ACCEPTED",
             "skill": row.get::<Option<String>, _>("skill"),
+            "subSkillIds": row.get::<Vec<Uuid>, _>("subSkillIds"),
+            "description": row.get::<Option<String>, _>("description"),
             "amount": row.get::<Option<rust_decimal::Decimal>, _>("amount"),
             "serviceLocation": row.get::<Option<String>, _>("serviceLocation"),
             "serviceLat": row.try_get::<Option<rust_decimal::Decimal>, _>("serviceLat").ok().flatten(),
@@ -1002,7 +1126,7 @@ async fn accept(
         .await?;
 
     let locked = sqlx::query(
-        r#"SELECT id, status::text AS status, "operatorId", "customerId", skill, amount,
+        r#"SELECT id, status::text AS status, "operatorId", "customerId", skill, "subSkillIds", amount,
                   "serviceLocation", "serviceLat", "serviceLng", "arrivalOtp", type::text AS type,
                   "createdAt"
            FROM bookings WHERE id = $1 FOR UPDATE"#,
@@ -1062,9 +1186,16 @@ async fn accept(
         ));
     }
 
-    // Review or suspension may have changed since the offer was sent.
+    // Review, enabled categories or selected skills may have changed since dispatch.
     if locked.get::<String, _>("type") == "INSTANT" {
-        workers::require_instant_eligibility(&mut tx, worker_id).await?;
+        let requested = DispatchSkills {
+            trade: locked
+                .get::<Option<&str>, _>("skill")
+                .unwrap_or_default()
+                .trim(),
+            ids: &locked.get::<Vec<Uuid>, _>("subSkillIds"),
+        };
+        workers::require_instant_eligibility(&mut tx, worker_id, requested).await?;
     }
 
     let already_assigned: bool = sqlx::query_scalar(
@@ -1533,7 +1664,7 @@ async fn get_status(
     let row = sqlx::query(
         r#"SELECT status::text AS status, "isPaid", "workerPaidConfirmed", "customerPaidConfirmed",
                   "customerId", "operatorId", "arrivalOtp", "cancelRequestedAt", "workerNoProgressAt",
-                  "startedAt", type::text AS type, skill, amount,
+                  "startedAt", type::text AS type, skill, "subSkillIds", description, amount,
                   "acceptDistanceKm", "petrolRatePerKm", "petrolAmount"
            FROM bookings WHERE id = $1"#,
     )
@@ -1580,6 +1711,14 @@ async fn get_status(
         );
         obj.insert("type".into(), json!(row.get::<String, _>("type")));
         obj.insert("skill".into(), json!(row.get::<Option<String>, _>("skill")));
+        obj.insert(
+            "subSkillIds".into(),
+            json!(row.get::<Vec<Uuid>, _>("subSkillIds")),
+        );
+        obj.insert(
+            "description".into(),
+            json!(row.get::<Option<String>, _>("description")),
+        );
         for (column, field) in [
             ("amount", "hourlyRate"),
             ("acceptDistanceKm", "acceptDistanceKm"),
@@ -1722,6 +1861,7 @@ fn booking_json(row: &sqlx::postgres::PgRow) -> Value {
         "customerId": row.get::<Uuid, _>("customerId").to_string(),
         "operatorId": row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten().map(|u| u.to_string()),
         "skill": row.get::<Option<String>, _>("skill"),
+        "subSkillIds": row.get::<Vec<Uuid>, _>("subSkillIds"),
         "serviceLocation": row.get::<Option<String>, _>("serviceLocation"),
         "serviceLat": row.try_get::<Option<rust_decimal::Decimal>, _>("serviceLat").ok().flatten().map(|d| d.to_string().parse::<f64>().unwrap_or(0.0)),
         "serviceLng": row.try_get::<Option<rust_decimal::Decimal>, _>("serviceLng").ok().flatten().map(|d| d.to_string().parse::<f64>().unwrap_or(0.0)),

@@ -15,8 +15,13 @@ use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+mod advertisements;
 mod booking_recovery;
+mod business_verification;
+mod catalogue;
+mod earn_hourly;
 mod hall_operators;
+mod instant_skills;
 mod operator_access;
 mod operator_hiring;
 mod operator_rentals;

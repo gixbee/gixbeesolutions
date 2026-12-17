@@ -10,6 +10,8 @@ final locationServiceProvider = Provider((ref) => LocationService());
 
 final currentAddressProvider =
     StateProvider<String>((ref) => 'Select Location');
+/// Confirmed PLACE in the location master, independent of service coverage.
+final currentPlaceIdProvider = StateProvider<String?>((ref) => null);
 final locationLoadingProvider = StateProvider<bool>((ref) => false);
 
 class LocationService {

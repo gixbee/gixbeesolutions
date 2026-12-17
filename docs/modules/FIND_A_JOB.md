@@ -1,7 +1,7 @@
 # Find a Job — Module Status
 
 > **Module PM:** Kelly (`kelly-mtg2wmci`)  
-> **Last updated:** 2026-08-30  
+> **Last updated:** 2026-12-16<br>
 > **Shipped truth:** [CURRENT_STATUS.md](../CURRENT_STATUS.md) · **v147 study:** [PROTOTYPE_v147_HIRING_FLOWS.md](../architecture/PROTOTYPE_v147_HIRING_FLOWS.md) · **Direction:** [ADR-008](../architecture/adr/008-v147-profiles-alerts-ux.md)
 
 ---
@@ -14,7 +14,7 @@
 |---|---|
 | **Flutter** | `lib/features/jobs/` (14 screens) |
 | **Repositories** | `matching_repository.dart` (Smart Hiring), `hiring_repository.dart` (classic board), `talent_repository.dart` (seeker profile + Register Pro) |
-| **Backend** | `backend/src/hiring/` (board + `matching/`), `backend/src/talent/` |
+| **Backend** | `backend_rust/src/hiring/` (board), `backend_rust/src/matching/`, `backend_rust/src/hiring_catalogue/`, `backend_rust/src/talent/` |
 
 **Out of scope (this module):** Employer Hire Employee UX (`lib/features/business/`) — owned by Jan; coordinate only on Smart Hiring ↔ Hire Employee matching contract (salary range, negotiable, shared taxonomy).
 
@@ -28,6 +28,18 @@
 Do not merge DB tables or repositories across paths ([PROTOTYPE §8](../architecture/PROTOTYPE_v147_HIRING_FLOWS.md)).
 
 ---
+
+### Managing sectors, positions and skills
+
+Staff with **Master entries** permission can open **Master data → Hiring catalogue** in the admin portal.
+
+1. Add a sector and select it. Add a job position and choose one or more sectors. The server assigns stable IDs.
+2. Select the position. Add a skill or link an existing skill. Choose whether it appears in the suggested list or under more skills.
+3. To remove a skill from this position only, unlink it. Deactivating the skill itself hides it from all linked positions. Renames apply to every linked position.
+
+Find a Job and Hire Employee load the same active catalogue. Each form checks for changes when opened, when the app resumes and every 15 minutes while open. A position shared between sectors remains available in its other active sectors when one sector is disabled. The classic job board also validates the selected sector, position and skills when posting.
+
+For rollout, apply `scripts/azure_hiring_migrations.sql` before the Rust API, then release the admin portal and Flutter client. The script protects new links with foreign keys and leaves any historical orphaned rows untouched. The admin client sends the position and skill together when creating a skill. Routine edits require no import or release.
 
 ## 2. Screen map
 

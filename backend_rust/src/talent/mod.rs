@@ -489,42 +489,65 @@ fn string_array(value: Option<&Value>) -> Option<Vec<String>> {
     })
 }
 
+async fn begin_skill_write(
+    state: &AppState,
+    uid: Uuid,
+) -> AppResult<sqlx::Transaction<'static, sqlx::Postgres>> {
+    // Share the worker lock with booking acceptance. It also serializes two
+    // saves of the same trade when there is no professional_skills row yet.
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(uid)
+        .fetch_one(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
 async fn add_skill(
     State(state): State<AppState>,
     user: AuthUser,
     Json(body): Json<Value>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let profile_id = ensure_talent_profile(&state, uid).await?;
     let skill_name = body.get("skillName").and_then(|v| v.as_str()).unwrap_or("");
+    // Older clients only sent a bio. An omitted list preserves the mapping,
+    // while an explicit empty list clears it. Never infer skills from prose.
+    let sub_skill_ids = body
+        .get("subSkillIds")
+        .map(|ids| serde_json::from_value::<Vec<Uuid>>(ids.clone()))
+        .transpose()
+        .map_err(|_| AppError::BadRequest("subSkillIds must be a list of UUIDs".into()))?;
+    if let Some(ids) = &sub_skill_ids {
+        crate::master_entries::validate_sub_skills(&state.db, skill_name, ids).await?;
+    }
+    let profile_id = ensure_talent_profile(&state, uid).await?;
     let rate = body.get("rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let bio = body.get("bio").and_then(|v| v.as_str()).unwrap_or("");
     let rate_chart = body.get("rateChart").cloned().unwrap_or(json!({}));
 
+    let mut tx = begin_skill_write(&state, uid).await?;
     let existing_id = sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT id FROM professional_skills WHERE "talentProfileId" = $1 AND name = $2"#,
+        r#"UPDATE professional_skills
+           SET "hourlyRate" = $3, bio = $4, "rateChart" = $5, status = 'PENDING',
+               "subSkillIds" = COALESCE($6::uuid[], "subSkillIds"), "updatedAt" = NOW()
+           WHERE "talentProfileId" = $1 AND name = $2 RETURNING id"#,
     )
     .bind(profile_id)
     .bind(skill_name)
-    .fetch_optional(&state.db)
+    .bind(rate)
+    .bind(bio)
+    .bind(&rate_chart)
+    .bind(sub_skill_ids.as_deref())
+    .fetch_optional(&mut *tx)
     .await?;
 
     let skill_id = if let Some(id) = existing_id {
-        sqlx::query(
-            r#"UPDATE professional_skills SET "hourlyRate" = $1, bio = $2, "rateChart" = $3, status = 'PENDING' WHERE id = $4"#,
-        )
-        .bind(rate)
-        .bind(bio)
-        .bind(rate_chart)
-        .bind(id)
-        .execute(&state.db)
-        .await?;
         id
     } else {
         let id = Uuid::new_v4();
         sqlx::query(
-            r#"INSERT INTO professional_skills (id, "talentProfileId", name, "hourlyRate", bio, "rateChart", status)
-               VALUES ($1, $2, $3, $4, $5, $6, 'PENDING')"#,
+            r#"INSERT INTO professional_skills (id, "talentProfileId", name, "hourlyRate", bio, "rateChart", status, "subSkillIds")
+               VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7)"#,
         )
         .bind(id)
         .bind(profile_id)
@@ -532,7 +555,8 @@ async fn add_skill(
         .bind(rate)
         .bind(bio)
         .bind(rate_chart)
-        .execute(&state.db)
+        .bind(sub_skill_ids.unwrap_or_default())
+        .execute(&mut *tx)
         .await?;
         id
     };
@@ -541,8 +565,9 @@ async fn add_skill(
         r#"SELECT {PROFESSIONAL_SKILL_COLS} FROM professional_skills WHERE id = $1"#
     ))
     .bind(skill_id)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(skill_json(&row)))
 }
 
@@ -559,11 +584,13 @@ async fn remove_skill(
     let uid = Uuid::parse_str(&user.user_id)?;
     let profile_id = ensure_talent_profile(&state, uid).await?;
     let sid = Uuid::parse_str(&body.skillId)?;
+    let mut tx = begin_skill_write(&state, uid).await?;
     sqlx::query(r#"DELETE FROM professional_skills WHERE id = $1 AND "talentProfileId" = $2"#)
         .bind(sid)
         .bind(profile_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(Json(json!({ "message": "Removed" })))
 }
 
@@ -664,6 +691,8 @@ fn skill_json(row: &sqlx::postgres::PgRow) -> Value {
     json!({
         "id": row.get::<Uuid, _>("id").to_string(),
         "name": row.get::<String, _>("name"),
+        "subSkillIds": row.get::<Vec<Uuid>, _>("subSkillIds"),
+        "subSkillLabels": row.get::<Vec<String>, _>("subSkillLabels"),
         "hourlyRate": row.try_get::<f64, _>("hourlyRate").ok(),
         "bio": row.get::<Option<String>, _>("bio"),
         "status": row.get::<String, _>("status"),

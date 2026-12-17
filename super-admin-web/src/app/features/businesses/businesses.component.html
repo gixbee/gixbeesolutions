@@ -1,0 +1,312 @@
+<header class="gx-page-heading">
+  <div>
+    <h1 class="gx-page-title">Business verification</h1>
+    <p class="gx-page-sub">Review registered businesses by location and category.</p>
+  </div>
+  <button class="btn btn-outline-secondary gx-refresh" [disabled]="loading || saving" (click)="refresh()">
+    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Refresh
+  </button>
+</header>
+
+@if (canManageTeams) {
+  <app-verification-teams (changed)="refresh()" />
+}
+
+<fieldset class="card filters" [disabled]="saving" aria-label="Filter registrations">
+  <div class="fields">
+    <label class="form-label">State
+      <select class="form-select" [ngModel]="stateId" (ngModelChange)="changeState($event)" [disabled]="!options">
+        <option value="">All states</option>
+        @for (state of options?.states; track state.id) { <option [value]="state.id">{{ state.name }}</option> }
+      </select>
+    </label>
+    <app-verification-place [stateId]="stateId" [selection]="district" (selectionChange)="changeDistrict($event)" />
+    <app-verification-place [city]="true" [stateId]="stateId" [districtId]="district?.id"
+      [selection]="city" (selectionChange)="city = $event; load(1)" />
+    @if (canAssign) {
+      <label class="form-label">Verification team
+        <select class="form-select" [(ngModel)]="teamId" (ngModelChange)="load(1)">
+          <option value="">All teams</option>
+          <option value="unassigned">Unassigned</option>
+          @for (team of options?.teams; track team.id) {
+            <option [value]="team.id">{{ team.name }}{{ team.canAssign === false ? ' (unavailable)' : '' }}</option>
+          }
+        </select>
+      </label>
+    }
+  </div>
+  @if (optionsFailed) {
+    <div class="alert alert-danger mb-0" role="alert">
+      Could not load filter options. Refresh to try again.
+    </div>
+  }
+  <div class="search-tools">
+    <input class="form-control" type="search" [ngModel]="query" (ngModelChange)="query = $event; load(1, true)"
+      maxlength="100" placeholder="Search by business name or ID" aria-label="Search businesses">
+    <button class="btn btn-light" (click)="reset()">Clear filters</button>
+  </div>
+  <details>
+    <summary>Business categories · {{ categoryIds.size ? categoryIds.size + ' selected' : 'All' }}</summary>
+    <input class="form-control mt-2 mb-2" type="search" [(ngModel)]="categoryQuery"
+      placeholder="Find a category" aria-label="Search business categories">
+    <div class="choices">
+      @for (category of categories; track category.id) {
+        <label>
+          <input class="form-check-input" type="checkbox" [checked]="categoryIds.has(category.id)"
+            (change)="toggleCategory(category.id)">
+          {{ category.name }}
+        </label>
+      } @empty {
+        <span class="form-text">No matching categories</span>
+      }
+    </div>
+  </details>
+  @if (categoryIds.size) {
+    <div class="chips">
+      @for (category of selectedCategories; track category.id) {
+        <button class="btn btn-light btn-sm" [attr.aria-label]="'Remove ' + category.name"
+          (click)="toggleCategory(category.id)">{{ category.name }} <i class="bi bi-x-lg ms-1" aria-hidden="true"></i></button>
+      }
+    </div>
+  }
+</fieldset>
+
+<div class="statuses" role="group" aria-label="Business status">
+  <button class="gx-stat" [disabled]="saving" [attr.aria-pressed]="!status" (click)="status = ''; load(1)">
+    <span class="label">All</span>
+    <strong class="value">{{ (allCount | number) ?? '—' }}</strong>
+  </button>
+  @for (key of statuses; track key) {
+    <button class="gx-stat" [disabled]="saving" [attr.aria-pressed]="status === key" (click)="status = key; load(1)">
+      <span class="label">{{ key.replaceAll('_', ' ') | titlecase }}</span>
+      <strong class="value">{{ (counts?.[key] | number) ?? '—' }}</strong>
+    </button>
+  }
+</div>
+
+@if (notice) {
+  <div class="alert alert-success" role="status">{{ notice }}</div>
+}
+<div class="card">
+  @if (loading) {
+    <p class="p-3 mb-0" role="status">Loading businesses.</p>
+  } @else if (failed) {
+    <div class="alert alert-danger m-3" role="alert">Could not load businesses. Refresh to try again.</div>
+  } @else if (canAssign && openCount) {
+    <div class="gx-toolbar card-header">
+      <span class="small text-muted">
+        @if (selected.size) {
+          {{ selected.size }} selected on this page
+        } @else if (targetCount) {
+          All matching open registrations across pages
+        } @else {
+          Select registrations or filter by state or category to assign a team.
+        }
+      </span>
+      <button class="btn btn-outline-primary" [disabled]="!targetCount || saving || !options || optionsFailed"
+        (click)="openAssignment()">
+        {{ selected.size ? 'Assign selected' : 'Assign matching' }} @if (targetCount) { ({{ targetCount | number }}) }
+      </button>
+    </div>
+  }
+  <div class="table-responsive gx-records">
+    <table class="table table-hover align-middle">
+      <thead>
+        <tr>
+          <th scope="col">Business</th>
+          <th scope="col">Type & categories</th>
+          <th scope="col">Owner</th>
+          <th scope="col">Location</th>
+          <th scope="col">Document</th>
+          <th scope="col">Status</th>
+          <th scope="col" class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (b of businesses; track b.id) {
+          <tr>
+            <td class="gx-record-title">
+              <div class="d-flex align-items-start gap-2">
+                @if (canAssign && isOpen(b.status)) {
+                  <input type="checkbox" class="form-check-input flex-shrink-0" [attr.aria-label]="'Select ' + b.name"
+                    [checked]="selected.has(b.id)" [disabled]="saving" #row
+                    (change)="row.checked ? selected.add(b.id) : selected.delete(b.id)">
+                }
+                <div class="fw-bold">{{ b.name }}</div>
+              </div>
+              <div class="text-muted small">{{ b.description || '' }}</div>
+              @if (canAssign && b.type === 'HIRING' && b.hiringProfile) {
+                <div class="text-muted mt-1 small">
+                  @if (profileStr(b, 'roleInBusiness')) {
+                    Role: {{ profileStr(b, 'roleInBusiness') }}<br>
+                  }
+                  @if (profileStr(b, 'registrationType')) {
+                    {{ profileStr(b, 'registrationType') }}
+                    @if (profileStr(b, 'registrationNumber')) {
+                      · {{ profileStr(b, 'registrationNumber') }}
+                    }
+                    <br>
+                  }
+                  @if (profileStr(b, 'workEmail')) {
+                    {{ profileStr(b, 'workEmail') }}<br>
+                  }
+                </div>
+              }
+              @if (profileStr(b, 'reviewNote')) {
+                <div class="text-warning-emphasis small mt-1">Review note · {{ profileStr(b, 'reviewNote') }}</div>
+              }
+            </td>
+            <td data-label="Type & categories">
+              <span class="badge bg-secondary">{{ b.type }}</span>
+              @for (category of b.categories; track category.id) {
+                <div class="small mt-1">{{ category.name }}</div>
+              }
+              @if (canAssign && b.type === 'HIRING' && b.hiringProfile?.['employerKind']) {
+                <div class="text-muted" style="font-size: 11px; max-width: 160px">
+                  {{ b.hiringProfile?.['employerKind'] }}
+                  @if (b.hiringProfile?.['industries']) {
+                    · {{ asList(b.hiringProfile?.['industries']).join(', ') }}
+                  }
+                </div>
+              }
+            </td>
+            <td data-label="Owner">
+              <div>{{ b.owner?.name || '-' }}</div>
+              @if (canAssign && b.owner?.phoneNumber) {
+                <div class="text-muted small">{{ b.owner?.phoneNumber }}</div>
+              }
+            </td>
+            <td data-label="Location">
+              @let place = location(b);
+              {{ place }}
+              @if (b.location && place !== b.location && b.cityName !== b.location) {
+                <div class="text-muted small">{{ b.location }}</div>
+              }
+            </td>
+            <td data-label="Document">
+              @if (b.documentUrl) {
+                <button type="button" class="btn btn-sm btn-outline-secondary"
+                  (click)="downloadDocument(b)">Download document</button>
+              } @else {
+                <span class="text-muted">None</span>
+              }
+              @if (documentErrorId === b.id) {
+                <div class="text-danger small mt-2" role="alert">Document download failed.</div>
+              }
+            </td>
+            <td data-label="Status">
+              <span class="badge" [ngClass]="{
+                'bg-warning': b.status === 'PENDING' || b.status === 'NEEDS_CHANGES',
+                'bg-success': b.status === 'VERIFIED',
+                'bg-danger': b.status === 'REJECTED'
+              }">{{ b.status.replaceAll('_', ' ') | titlecase }}</span>
+              @if (canAssign || b.team) {
+                <div class="text-muted small mt-1">{{ b.team?.name || 'Unassigned' }}</div>
+              }
+            </td>
+            <td class="gx-record-actions text-end">
+              @if (needsId === b.id) {
+                <div class="text-start gx-business-note">
+                  <label [for]="'reason-' + b.id">{{ reviewAction === 'REJECTED' ? 'Reason for rejection' : 'Changes needed' }}</label>
+                  <textarea class="form-control form-control-sm mb-2" rows="3" [id]="'reason-' + b.id" [disabled]="saving"
+                    [(ngModel)]="needsNote"
+                    placeholder="e.g. Business registration document is unclear."></textarea>
+                  <div class="gx-actions">
+                    <button class="btn btn-sm" [class]="reviewAction === 'REJECTED' ? 'btn-danger' : 'btn-primary'"
+                            [disabled]="saving || !needsNote.trim()" (click)="requestChanges(b)">
+                      {{ reviewAction === 'REJECTED' ? 'Confirm rejection' : 'Send' }}
+                    </button>
+                    <button class="btn btn-sm btn-outline-secondary" [disabled]="saving"
+                            (click)="needsId = decisionErrorId = null">Cancel</button>
+                  </div>
+                </div>
+              } @else {
+                <div class="gx-actions">
+                  @if (canAssign && b.type === 'HIRING') {
+                    <a class="btn btn-sm btn-outline-primary" [routerLink]="['/businesses', b.id, 'hiring']">Hiring requests</a>
+                  }
+                  @if ((canAssign || isOpen(b.status)) && b.status !== 'VERIFIED') {
+                    <button class="btn btn-sm btn-primary" [disabled]="saving" (click)="decide(b, 'VERIFIED')">
+                      <i class="bi bi-check-lg me-1"></i>Verify
+                    </button>
+                    <button class="btn btn-sm btn-outline-secondary" [disabled]="saving" (click)="openNeeds(b)">Needs changes</button>
+                  }
+                  @if ((canAssign || isOpen(b.status)) && b.status !== 'REJECTED') {
+                    <button class="btn btn-sm btn-outline-danger" [disabled]="saving" (click)="openNeeds(b, 'REJECTED')">Reject</button>
+                  }
+                </div>
+              }
+              @if (decisionErrorId === b.id) {
+                <div class="text-danger small mt-2" role="alert">Could not confirm this decision. Refresh to check its status.</div>
+              }
+            </td>
+          </tr>
+        }
+        @if (!loading && !failed && !businesses.length) {
+          <tr>
+            <td colspan="7">
+              <div class="gx-empty">
+                <i class="bi bi-shop"></i>
+                No businesses match this filter.
+              </div>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @if (!loading && !failed && total) {
+    <nav class="gx-toolbar border-top" aria-label="Business pages">
+      <span class="text-muted small" aria-live="polite">{{ first | number }}–{{ last | number }} of {{ total | number }} registrations</span>
+      <div class="gx-actions">
+        <button class="btn btn-outline-secondary" [disabled]="saving || page === 1" (click)="load(page - 1)">Previous</button>
+        <button class="btn btn-outline-secondary" [disabled]="saving || last >= total" (click)="load(page + 1)">Next</button>
+      </div>
+    </nav>
+  }
+</div>
+
+@if (assigning) {
+  <dialog gxReviewDialog class="gx-dialog" aria-labelledby="assign-title"
+    (cancel)="saving ? $event.preventDefault() : assigning = false">
+    <div class="modal-header">
+      <h2 id="assign-title" class="h5 mb-0">Assign verification team</h2>
+    </div>
+    <div class="modal-body">
+      <p>
+        <strong>{{ targetCount | number }} {{ selected.size ? 'selected' : 'matching' }} {{ targetCount === 1 ? 'registration' : 'registrations' }}</strong>
+        @if (!selected.size) {
+          across all pages ({{ status ? (status.replaceAll('_', ' ') | lowercase) : 'pending and needs changes' }})
+        }
+      </p>
+      <p class="text-muted small">{{ scope }}</p>
+      <label class="form-label">New assignment
+        <select class="form-select" [(ngModel)]="destination" [disabled]="saving">
+          <option value="" disabled>Choose a team</option>
+          @for (team of options?.teams; track team.id) {
+            @if (team.canAssign !== false) { <option [value]="team.id">{{ team.name }}</option> }
+          }
+          @if (teamId !== 'unassigned') { <option [ngValue]="null">Remove assignment</option> }
+        </select>
+      </label>
+      @if (destination !== '') {
+        <p class="mt-3 mb-0">
+          @if (destination === null) {
+            This will remove current assignments.
+          } @else {
+            This will replace current assignments with <strong>{{ destinationName }}</strong>.
+          }
+        </p>
+      }
+      @if (assignmentFailed) {
+        <div class="alert alert-danger mt-3 mb-0" role="alert">Could not confirm the assignment. Refresh to check it.</div>
+      }
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline-secondary" [disabled]="saving" (click)="assigning = false">Cancel</button>
+      <button class="btn btn-primary" [disabled]="saving || destination === ''" (click)="assign()">
+        {{ destination === null ? 'Confirm removal' : 'Confirm assignment' }}
+      </button>
+    </div>
+  </dialog>
+}

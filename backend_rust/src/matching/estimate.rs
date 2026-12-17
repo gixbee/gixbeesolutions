@@ -18,6 +18,7 @@ use super::{engine, profiles, terms, validate_marks_requirement};
 #[serde(rename_all = "camelCase")]
 pub(super) struct EstimateQuery {
     job_type: Option<String>,
+    sector_id: Option<String>,
     position_id: Option<String>,
     specialization_ids: Option<String>,
     skill_ids: Option<String>,
@@ -91,23 +92,31 @@ pub(super) async fn estimate(
         .map_err(|_| AppError::BadRequest("Invalid hiring preferences".into()))?
         .unwrap_or(Value::Null);
     let hiring_terms = terms::HiringTerms::parse(&terms, employment.as_deref())?;
-    let skills = q
-        .skills
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+    // Validate before consulting the estimate cache. An admin may have
+    // removed a mapping since this employer last requested a count.
+    super::validate_job_mapping(
+        &state,
+        &json!({
+            "sectorId":q.sector_id,
+            "positionId":q.position_id,
+            "specializationIds":q.specialization_ids,
+            "skillIds":q.skill_ids,
+        }),
+    )
+    .await?;
     let specialization_ids = split_csv(q.specialization_ids.as_deref());
     let skill_ids = if q.skill_ids.as_deref().unwrap_or("").is_empty() {
-        skills
+        split_csv(q.skills.as_deref())
     } else {
         split_csv(q.skill_ids.as_deref())
     };
     let language_ids = split_csv(q.language_ids.as_deref());
     let query = engine::MatchQuery {
-        position_id: q.position_id.as_deref(),
+        position_id: q
+            .position_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty()),
         job_type: q.job_type.as_deref().unwrap_or(""),
         specialization_ids: &specialization_ids,
         skill_ids: &skill_ids,

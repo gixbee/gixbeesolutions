@@ -35,7 +35,8 @@ import 'package:gixbee/shared/widgets/gx_text_field.dart';
 /// `hiringPosition` to exercise the skill-fetch failure fallback.
 class _FakeMatchingRepo extends MatchingRepository {
   _FakeMatchingRepo({this.failSkills = false}) : super(Dio());
-  final bool failSkills;
+  bool failSkills;
+  bool active = true;
 
   @override
   Future<List<Map<String, dynamic>>> searchHiringPositions({
@@ -44,6 +45,11 @@ class _FakeMatchingRepo extends MatchingRepository {
     int limit = 30,
     int offset = 0,
   }) async {
+    if (query == 'Dispatch' && sectorId == null) {
+      return [
+        {'id': 'pos-new', 'label': 'Dispatcher'},
+      ];
+    }
     return [
       {'id': 'pos-1', 'label': 'Welder', 'subtitle': 'Fabrication & welding'},
     ];
@@ -66,6 +72,21 @@ class _FakeMatchingRepo extends MatchingRepository {
   @override
   Future<Map<String, dynamic>> hiringPosition(String id) async {
     if (failSkills) throw 'boom';
+    if (id == 'pos-new') {
+      return {
+        'id': id,
+        'isActive': active,
+        'sectors': [
+          {'id': 'sec-old', 'label': 'Retired sector', 'isActive': false},
+          {'id': 'sec-2', 'label': 'Logistics'},
+          {'id': 'sec-new', 'label': 'Emergency response'},
+        ],
+        'skills': [
+          {'id': 'sk-new', 'label': 'Fleet tracking'},
+          {'id': 'sk-old', 'label': 'Retired skill', 'isActive': false},
+        ],
+      };
+    }
     return {
       'id': id,
       'sectors': [
@@ -186,16 +207,16 @@ Future<void> _fillForm(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// Searches for and picks the fake "Welder" position so catalogue skills load.
-Future<void> _pickPosition(WidgetTester tester) async {
+Future<void> _pickPosition(WidgetTester tester,
+    {String query = 'Weld', String label = 'Welder'}) async {
   final searchField = find.widgetWithText(TextField, 'Search position');
   await tester.ensureVisible(searchField);
-  await tester.enterText(searchField, 'Weld');
+  await tester.enterText(searchField, query);
   await tester.pump(const Duration(milliseconds: 350)); // debounce timer
   await tester.pump(); // resolve searchHiringPositions
 
-  await _tap(tester, find.text('Welder'));
-  await tester.pump(); // start _loadPositionSkills
+  await _tap(tester, find.text(label));
+  await tester.pump();
   await tester.pump(); // resolve hiringPosition
 }
 
@@ -229,24 +250,29 @@ void main() {
       expect(find.widgetWithText(FilterChip, 'Welding'), findsOneWidget);
     });
 
-    testWidgets('falls back to default skills when the fetch fails',
+    testWidgets('failed lookups can be retried or cleared to use custom skills',
         (tester) async {
+      final repo = _FakeMatchingRepo(failSkills: true);
       await tester.pumpWidget(_host([
-        matchingRepositoryProvider
-            .overrideWithValue(_FakeMatchingRepo(failSkills: true)),
+        matchingRepositoryProvider.overrideWithValue(repo),
       ]));
       await tester.pump();
 
       await _pickPosition(tester);
 
-      // When catalogue skill fetch fails, no catalogue chips are shown and the
-      // user is guided to add custom skills.
-      expect(
-        find.text(
-            'No catalogue skills for this role — add custom skills below.'),
-        findsOneWidget,
-      );
+      final submit = find.widgetWithText(GxButton, 'Post Job');
+      expect(find.textContaining('Could not load this position'), findsOneWidget);
+      expect(tester.widget<GxButton>(submit).onTap, isNull);
       expect(find.widgetWithText(FilterChip, 'Plumbing'), findsNothing);
+
+      repo.failSkills = false;
+      await _tap(tester, find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sector: Manufacturing'), findsOneWidget);
+      await _tap(tester, find.byTooltip('Clear position'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<GxButton>(submit).onTap, isNotNull);
+      expect(find.text('Sector: Manufacturing'), findsNothing);
 
       // Adding a custom skill still works.
       final customField = find.widgetWithText(TextField, 'Add another skill');
@@ -255,6 +281,57 @@ void main() {
       await _tap(tester, find.byIcon(Icons.add));
       await tester.pump();
       expect(find.widgetWithText(InputChip, 'TIG Welding'), findsOneWidget);
+    });
+
+    testWidgets('a position retired after search cannot be posted',
+        (tester) async {
+      await tester.pumpWidget(_host([
+        matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()..active = false),
+      ]));
+      await _pickPosition(tester, query: 'Dispatch', label: 'Dispatcher');
+      expect(find.textContaining('no longer available'), findsOneWidget);
+      expect(find.text('Fleet tracking'), findsNothing);
+      final submit = find.widgetWithText(GxButton, 'Post Job');
+      expect(tester.widget<GxButton>(submit).onTap, isNull);
+    });
+
+    testWidgets('switching to a shared role posts only its chosen sector and skills',
+        (tester) async {
+      final hiring = _FakeHiringRepo();
+      await tester.pumpWidget(_pushHost([
+        matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()),
+        businessRepositoryProvider
+            .overrideWithValue(_FakeBusinessRepo(businesses: [_biz('emp-9')])),
+        hiringRepositoryProvider.overrideWithValue(hiring),
+      ]));
+      await _tap(tester, find.text('open'));
+      await tester.pumpAndSettle();
+      await _pickPosition(tester);
+      await _tap(tester, find.widgetWithText(FilterChip, 'Plumbing'));
+      await tester.pump();
+      await _pickPosition(tester, query: 'Dispatch', label: 'Dispatcher');
+      expect(find.text('Sector: Manufacturing'), findsNothing);
+      expect(find.text('Plumbing'), findsNothing);
+      expect(find.text('Retired skill'), findsNothing);
+      await _fillForm(tester);
+      await _tap(tester, find.widgetWithText(FilterChip, 'Fleet tracking'));
+      await _tap(tester, find.widgetWithText(GxButton, 'Post Job'));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose a sector for this position'), findsOneWidget);
+      expect(hiring.posted, isNull);
+      await _tap(tester, find.widgetWithText(DropdownButtonFormField<String>, 'Sector'));
+      await tester.pumpAndSettle();
+      expect(find.text('Retired sector'), findsNothing);
+      await _tap(tester, find.text('Emergency response').last);
+      await tester.pumpAndSettle();
+      await _tap(tester, find.widgetWithText(GxButton, 'Post Job'));
+      await tester.pumpAndSettle();
+      expect(hiring.posted!.sectorId, 'sec-new');
+      expect(hiring.posted!.positionId, 'pos-new');
+      expect(hiring.posted!.skillIds, ['sk-new']);
+      expect(hiring.posted!.requiredSkills, ['Fleet tracking']);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('empty submit shows validation errors and no skill snack',
@@ -362,6 +439,9 @@ void main() {
       expect(hiring.posted!.jobType, 'Full Time');
       expect(hiring.posted!.workMode, 'HYBRID');
       final payload = hiring.posted!.toJson();
+      expect(payload['positionId'], 'pos-1');
+      expect(payload['sectorId'], 'sec-1');
+      expect(payload['skillIds'], ['sk-1']);
       expect(payload['workSchedule'], 'NIGHT');
       expect(JobPost.fromJson(payload).workSchedule, 'NIGHT');
       expect(hiring.posted!.experience, 'Fresher');

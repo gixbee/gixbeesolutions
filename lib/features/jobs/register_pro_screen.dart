@@ -52,19 +52,21 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
   String? _professionalStatus;
   String? _photoUrl;
   final List<String> _certificates = [];
-  List<dynamic> _professionalSkills = [];
+  bool _profileLoadFailed = false;
 
   final _bioCtrl = TextEditingController();
-  
+
   /// trade name -> specific hourly rate override
   final Map<String, TextEditingController> _tradeRateCtrls = {};
 
-  /// trade name -> selected sub-skills
-  final Map<String, Set<String>> _selected = {};
-  
+  /// Master IDs are independent of the current display label. A present key
+  /// with an empty map opts into general requests for an unmapped trade.
+  final Map<String, Map<String, ProSkill>> _selected = {};
+  final Set<String> _unmappedTrades = {};
+
   /// trade name -> is expanded
   final Set<String> _expandedTrades = {};
-  
+
   /// trade name -> skill ID (for previously saved skills so we can delete them)
   final Map<String, String> _savedSkillIds = {};
 
@@ -95,17 +97,33 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
   Future<void> _fetchProfile() async {
     try {
       final profile = await ref.read(talentRepositoryProvider).getProfile();
-      // Wait for dynamic trades to load so we can map existing skills
-      final trades = await ref.read(proTradesProvider.future);
-      
       if (!mounted) return;
-      
+      final trades = await ref.refresh(proTradesProvider.future);
+      if (!mounted) return;
+      final activeNames = trades.map((trade) => trade.name).toSet();
+      final saved = (profile['professionalSkills'] as List? ?? const [])
+          .whereType<Map>()
+          .where((entry) => activeNames.contains(entry['name']));
+      // Restore only active mappings, in parallel and only for saved trades.
+      final restored = await Future.wait(saved.map((entry) async {
+        final name = entry['name'] as String;
+        final options = await ref.refresh(subSkillsProvider(name).future);
+        final general = options.isEmpty &&
+            (entry['subSkillIds'] as List? ?? const []).isEmpty;
+        return (
+          name: name,
+          entry: entry,
+          data: restoreProSkills(entry, options),
+          general: general
+        );
+      }));
+      if (!mounted) return;
+
       final userMap = profile['user'];
       final nestedAvatar = userMap is Map
           ? (userMap['profileImageUrl'] ?? userMap['avatar']) as String?
           : null;
       setState(() {
-        _professionalSkills = profile['professionalSkills'] as List? ?? [];
         _photoUrl = firstNonEmptyPhoto([
           profile['photoUrl'] as String?,
           nestedAvatar,
@@ -115,43 +133,21 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         _certificates
           ..clear()
           ..addAll((profile['certificates'] as List? ?? []).cast<String>());
-        // Pre-fill selections + rate + bio from any existing skills.
-        
-        for (final s in _professionalSkills) {
-          final name = '${s['name']}';
-          if (s['id'] != null) {
-            _savedSkillIds[name] = '${s['id']}';
+        for (final item in restored) {
+          final name = item.name;
+          if (item.entry['id'] != null) {
+            _savedSkillIds[name] = item.entry['id'].toString();
           }
-          final trade = trades.firstWhere(
-            (t) => t.name == name,
-            orElse: () => const ProTrade('', Icons.work_outline, []),
-          );
-          if (trade.name.isEmpty) continue;
-          final bio = '${s['bio'] ?? ''}';
-          // Skill tasks are stored as "about — task1, task2" (or just
-          // "task1, task2" when about is empty). Only parse the tasks
-          // segment so reopening the editor still matches sub-skill chips.
-          final sep = bio.indexOf(' — ');
-          final tasksPart = sep >= 0 ? bio.substring(sep + 3) : bio;
-          final aboutPart = sep >= 0 ? bio.substring(0, sep).trim() : '';
-          final subs = tasksPart
-              .split(',')
-              .map((e) => e.trim())
-              .where((e) => e.isNotEmpty)
-              .toSet();
-          if (subs.isNotEmpty) {
-            _selected[trade.name] = subs;
-            _expandedTrades.add(trade.name);
+          final skills = item.data.skills;
+          if (skills.isEmpty && !item.general) {
+            _unmappedTrades.add(name);
+          } else {
+            _selected[name] = {for (final skill in skills) skill.id: skill};
           }
-          if (s['hourlyRate'] != null) {
-            final parsedRate = '${s['hourlyRate']}';
-            
-            // Also store it specifically for this trade
-            _tradeRateCtrls[trade.name] = TextEditingController(text: parsedRate);
-          }
-          if (_bioCtrl.text.isEmpty && aboutPart.isNotEmpty) {
-            _bioCtrl.text = aboutPart;
-          }
+          _expandedTrades.add(name);
+          _tradeRateCtrls[name] = TextEditingController(
+              text: item.entry['hourlyRate']?.toString() ?? '');
+          if (_bioCtrl.text.isEmpty) _bioCtrl.text = item.data.bio;
         }
         _isLoading = false;
       });
@@ -164,27 +160,30 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         _professionalStatus =
             (status['professionalStatus'] ?? status['status']) as String?;
       });
-    } catch (e) {
-      if (mounted) setState(() => _isLoading = false);
+    } catch (_) {
+      // Do not let a failed read turn an edit into a blank profile.
+      // The independent verification lookup may fail after loading succeeds.
+      if (!mounted || !_isLoading) return;
+      setState(() {
+        _profileLoadFailed = true;
+        _isLoading = false;
+      });
     }
   }
 
   bool get _isVerified => _professionalStatus == 'VERIFIED';
 
-  bool get _hasSkillSelection => _selected.values.any((set) => set.isNotEmpty);
+  bool get _hasSkillSelection => _selected.isNotEmpty;
 
   /// Trades with selected tasks but no valid hourly rate (> 0) — the rate is
   /// MANDATORY per selected trade. (Client bug: a Carpenter with tasks ticked
   /// and ₹0 rate sailed through to review; the profile then advertised ₹0/hr
   /// and the customer-side "Suggested ₹X" averaged zeros.)
-  List<String> get _tradesMissingRate => _selected.entries
-      .where((e) => e.value.isNotEmpty)
-      .map((e) => e.key)
-      .where((t) {
+  List<String> get _tradesMissingRate => _selected.keys.where((t) {
         final txt = _tradeRateCtrls[t]?.text.trim() ?? '';
-        return (double.tryParse(txt) ?? 0) <= 0;
-      })
-      .toList();
+        final rate = double.tryParse(txt) ?? 0;
+        return !rate.isFinite || rate <= 0;
+      }).toList();
 
   bool get _canAdvance {
     switch (_step) {
@@ -239,21 +238,93 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _uploadingCert = false);
-      messenger.showSnackBar(gxSnackBar('Certificate upload failed: $e',
-          type: GxSnackType.error));
+      messenger.showSnackBar(
+          gxSnackBar('Certificate upload failed: $e', type: GxSnackType.error));
     }
   }
 
-  void _toggleSub(String trade, String sub) {
+  void _toggleSub(String trade, ProSkill sub) {
+    if (_isSubmitting) return;
     setState(() {
-      final set = _selected.putIfAbsent(trade, () => <String>{});
-      if (set.contains(sub)) {
-        set.remove(sub);
-      } else {
-        set.add(sub);
+      final skills = _selected.putIfAbsent(trade, () => {});
+      if (skills.containsKey(sub.id)) {
+        skills.remove(sub.id);
+      } else if (skills.length < maxProSkills) {
+        skills[sub.id] = sub;
+        _unmappedTrades.remove(trade);
       }
-      if (set.isEmpty) _selected.remove(trade);
+      if (skills.isEmpty) _selected.remove(trade);
     });
+  }
+
+  void _toggleGeneral(String trade, bool selected) {
+    if (_isSubmitting) return;
+    setState(() {
+      if (selected) {
+        _selected[trade] = {};
+        _unmappedTrades.remove(trade);
+      } else {
+        _selected.remove(trade);
+      }
+    });
+  }
+
+  /// Check every selection before writing any part of a multi-trade profile.
+  /// A remap must never silently switch a worker to category-wide matching.
+  Future<bool> _checkMappings() async {
+    final trades = await ref.refresh(proTradesProvider.future);
+    if (!mounted) return false;
+    final activeNames = trades.map((trade) => trade.name).toSet();
+    final retired = _selected.keys.toSet().difference(activeNames);
+    if (retired.isNotEmpty) {
+      setState(() {
+        _step = 1;
+        for (final name in retired) {
+          _selected.remove(name);
+          // Keep the historical professional skill. An admin retiring a
+          // trade is different from the worker explicitly removing it.
+          _savedSkillIds.remove(name);
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(gxSnackBar(
+        '${retired.map(tradeDisplayName).join(', ')} no longer available. Review your trades.',
+        type: GxSnackType.error,
+      ));
+      return false;
+    }
+    final changes = <String, Map<String, ProSkill>>{};
+    await Future.wait(_selected.entries.map((entry) async {
+      final current = await ref.refresh(subSkillsProvider(entry.key).future);
+      final valid = {
+        for (final skill in current)
+          if (entry.value.containsKey(skill.id)) skill.id: skill,
+      };
+      final changed = entry.value.isEmpty
+          ? current.isNotEmpty
+          : entry.value.values.any((s) => valid[s.id]?.label != s.label);
+      if (changed) changes[entry.key] = valid;
+    }));
+    if (!mounted) return false;
+    if (changes.isEmpty) return true;
+    setState(() {
+      _step = 1;
+      for (final entry in changes.entries) {
+        _expandedTrades.add(entry.key);
+        if (entry.value.isEmpty) {
+          _selected.remove(entry.key);
+          if (_savedSkillIds.containsKey(entry.key)) {
+            _unmappedTrades.add(entry.key);
+          }
+        } else {
+          _selected[entry.key] = entry.value;
+        }
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(gxSnackBar(
+      'Skills changed for ${changes.keys.map(tradeDisplayName).join(', ')}. Review your selection.',
+      type: GxSnackType.error,
+    ));
+    return false;
   }
 
   /// Advance / submit with rate validation. Leaving the skills step (or
@@ -261,11 +332,18 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
   /// missing ones are auto-expanded and named so the fix is one glance away.
   void _advanceOrSubmit(bool isLast) {
     if (_step == 1 || widget.isEditingSkills) {
+      if (_unmappedTrades.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(gxSnackBar(
+          'Choose current skills or remove ${_unmappedTrades.map(tradeDisplayName).join(', ')}.',
+          type: GxSnackType.error,
+        ));
+        return;
+      }
       final missing = _tradesMissingRate;
       if (missing.isNotEmpty) {
         setState(() => _expandedTrades.addAll(missing));
         ScaffoldMessenger.of(context).showSnackBar(gxSnackBar(
-          'Set an hourly rate for: ${missing.join(', ')}',
+          'Set an hourly rate for: ${missing.map(tradeDisplayName).join(', ')}',
           type: GxSnackType.error,
         ));
         return;
@@ -279,6 +357,10 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
   }
 
   Future<void> _submit() async {
+    if (!_hasSkillSelection || _unmappedTrades.isNotEmpty) {
+      setState(() => _step = 1);
+      return;
+    }
     // Defense in depth — the review step can be reached with stale state if
     // rates were cleared after passing the skills gate.
     final missing = _tradesMissingRate;
@@ -288,55 +370,48 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         _expandedTrades.addAll(missing);
       });
       ScaffoldMessenger.of(context).showSnackBar(gxSnackBar(
-        'Set an hourly rate for: ${missing.join(', ')}',
+        'Set an hourly rate for: ${missing.map(tradeDisplayName).join(', ')}',
         type: GxSnackType.error,
       ));
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
-    // Capture before save/refetch — after submit `_savedSkillIds` is always
-    // non-empty, which would incorrectly skip first-time → Go Live.
     final editingExisting = _savedSkillIds.isNotEmpty ||
         (ref.read(currentUserProvider).value?.isWorker ?? false);
     setState(() => _isSubmitting = true);
     try {
+      if (!await _checkMappings()) {
+        if (mounted) setState(() => _isSubmitting = false);
+        return;
+      }
       final repo = ref.read(talentRepositoryProvider);
       await repo.updateProfile({
         'photoUrl': _photoUrl,
         'certificates': _certificates,
       });
       final bio = _bioCtrl.text.trim();
-      
-      // Delete any previously saved trades that are no longer selected
-      for (final prevName in _savedSkillIds.keys) {
-        final selectedSubs = _selected[prevName] ?? {};
-        if (selectedSubs.isEmpty) {
-          try {
-            await repo.removeSkill(_savedSkillIds[prevName]!);
-          } catch (e) {
-            debugPrint('Failed to remove skill $prevName: $e');
-          }
+
+      // Save mapped IDs separately so punctuation in a bio or label cannot
+      // change the tasks a professional is eligible for.
+      for (final entry in _selected.entries) {
+        final rate = double.parse(_tradeRateCtrls[entry.key]!.text.trim());
+        await repo.addOrUpdateSkill(
+          entry.key,
+          rate,
+          bio,
+          {},
+          subSkillIds: entry.value.keys.toList(),
+        );
+      }
+      for (final saved in _savedSkillIds.entries) {
+        if (!_selected.containsKey(saved.key)) {
+          await repo.removeSkill(saved.value);
         }
       }
 
-      for (final entry in _selected.entries) {
-        if (entry.value.isEmpty) continue;
-        
-        final ctrl = _tradeRateCtrls[entry.key];
-        final specificRate = (ctrl != null && ctrl.text.isNotEmpty)
-            ? (double.tryParse(ctrl.text) ?? 0.0)
-            : 0.0;
-            
-        final skillBio = bio.isEmpty
-            ? entry.value.join(', ')
-            : '$bio — ${entry.value.join(', ')}';
-        await repo.addOrUpdateSkill(entry.key, specificRate, skillBio, {});
-      }
-      
+      // Go Live activation remains per trade. Dispatch intersects these
+      // active trades with the professional's mapped IDs.
       final workerRepo = ref.read(workerRepositoryProvider);
-      // Go Live toggles are trade-level only ("Electrician"). Sub-skills
-      // stay on the talent profile bio via addOrUpdateSkill above.
-      // Instant Help dispatches by trade name, so indexing trades is enough.
       final tradeSkills = _selected.keys.toList();
       // Representative profile rate — this was HARDCODED 0.0, so every
       // wizard-registered pro advertised ₹0/hr on worker cards and dragged
@@ -351,7 +426,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
           ? 0.0
           : (rates.reduce((a, b) => a + b) / rates.length).roundToDouble();
       await workerRepo.registerWorker(
-        skills: tradeSkills.isNotEmpty ? tradeSkills : ['General Services'],
+        skills: tradeSkills,
         hourlyRate: profileRate,
         bio: bio,
       );
@@ -365,16 +440,17 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
       // survives and the new screen re-reads it — showing "Register as Pro"
       // to a pro who just registered until the route is popped and reopened.
       ref.invalidate(goLiveDashboardProvider);
+      ref.invalidate(talentProfileProvider);
       // Let the user refetch land before routing, so the Go Live gate reads
       // hasWorkerProfile=true instead of briefly flashing the wizard CTA.
       try {
         await ref.read(currentUserProvider.future);
       } catch (_) {}
 
-      await _fetchProfile();
       if (!mounted) return;
       setState(() => _isSubmitting = false);
-      if ((editingExisting || widget.isEditingSkills) && Navigator.of(context).canPop()) {
+      if ((editingExisting || widget.isEditingSkills) &&
+          Navigator.of(context).canPop()) {
         Navigator.of(context).pop(true);
       } else {
         _goLive();
@@ -409,16 +485,32 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
               Expanded(
                 child: _isLoading
                     ? _skeleton()
-                    : SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                        child: _stepBody(cs),
-                      ),
+                    : _profileLoadFailed
+                        ? Center(
+                            child: TextButton.icon(
+                              onPressed: () {
+                                setState(() {
+                                  _isLoading = true;
+                                  _profileLoadFailed = false;
+                                });
+                                _fetchProfile();
+                              },
+                              icon: const Icon(Icons.refresh),
+                              label: const Text(
+                                  'Could not load your skills. Retry'),
+                            ),
+                          )
+                        : SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                            child: _stepBody(cs),
+                          ),
               ),
             ],
           ),
         ),
       ),
-      bottomNavigationBar: _isLoading ? null : _bottomBar(cs),
+      bottomNavigationBar:
+          _isLoading || _profileLoadFailed ? null : _bottomBar(cs),
     );
   }
 
@@ -429,8 +521,9 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
       child: Row(
         children: [
           GxPressable(
-            onTap: () =>
-                (_step == 0 || widget.isEditingSkills) ? Navigator.pop(context) : setState(() => _step--),
+            onTap: () => (_step == 0 || widget.isEditingSkills)
+                ? Navigator.pop(context)
+                : setState(() => _step--),
             child: Container(
               padding: const EdgeInsets.all(9),
               decoration: BoxDecoration(
@@ -547,8 +640,8 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
                   Expanded(
                     child: Container(
                       height: 2,
-                      margin: const EdgeInsets.only(
-                          bottom: 16, left: 2, right: 2),
+                      margin:
+                          const EdgeInsets.only(bottom: 16, left: 2, right: 2),
                       color: done
                           ? GixbeeTheme.accentGold
                           : context.gx.ink.withValues(alpha: 0.08),
@@ -592,8 +685,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
                     shape: BoxShape.circle,
                     color: GixbeeTheme.accentGold.withValues(alpha: 0.12),
                     border: Border.all(
-                        color:
-                            GixbeeTheme.accentGold.withValues(alpha: 0.4),
+                        color: GixbeeTheme.accentGold.withValues(alpha: 0.4),
                         width: 2),
                     image: (_photoUrl != null && _photoUrl!.isNotEmpty)
                         ? DecorationImage(
@@ -649,9 +741,9 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
 
   // ── STEP 2: Skills ──────────────────────────────────────────────────────
   Widget _stepSkills(ColorScheme cs) {
-    final selectedFlat = <MapEntry<String, String>>[];
+    final selectedFlat = <MapEntry<String, ProSkill>>[];
     for (final e in _selected.entries) {
-      for (final sub in e.value) {
+      for (final sub in e.value.values) {
         selectedFlat.add(MapEntry(e.key, sub));
       }
     }
@@ -660,9 +752,8 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
       children: [
         _label(cs, 'SELECT YOUR SKILLS'),
         Text(
-            'Pick every task you can handle. You\'ll only be matched to jobs '
-            'for the skills you select. Uncheck or tap × to remove; expand '
-            'another trade to add more anytime.',
+            'Choose the skills you offer in each trade. You can receive '
+            'requests matching your skills and general requests for that trade.',
             style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
         // Upsert transparency (client question: "why does registration have
         // pre-ticked data?") — when an existing profile prefilled the wizard,
@@ -670,8 +761,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         if (_savedSkillIds.isNotEmpty && !widget.isEditingSkills) ...[
           const SizedBox(height: 10),
           Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               color: GixbeeTheme.accentGold.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(12),
@@ -688,9 +778,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
                     'Your saved skills and rates are pre-filled — submitting '
                     'updates your existing profile.',
                     style: TextStyle(
-                        fontSize: 11,
-                        height: 1.4,
-                        color: cs.onSurfaceVariant),
+                        fontSize: 11, height: 1.4, color: cs.onSurfaceVariant),
                   ),
                 ),
               ],
@@ -705,7 +793,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
             children: [
               for (final e in selectedFlat)
                 InputChip(
-                  label: Text('${e.key}: ${e.value}',
+                  label: Text('${tradeDisplayName(e.key)}: ${e.value.label}',
                       style: const TextStyle(
                           fontSize: 11, fontWeight: FontWeight.w600)),
                   onDeleted: () => _toggleSub(e.key, e.value),
@@ -720,21 +808,22 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         ],
         const SizedBox(height: 12),
         ref.watch(proTradesProvider).when(
-              data: (trades) => Column(
-                children: trades.map((t) => _tradeCard(cs, t)).toList(),
-              ),
+              data: (trades) => trades.isEmpty
+                  ? const Text('There are no active trades right now.')
+                  : Column(
+                      children: trades.map((t) => _tradeCard(cs, t)).toList(),
+                    ),
               loading: () => const Center(
                 child: Padding(
                   padding: EdgeInsets.all(32.0),
-                  child: CircularProgressIndicator(color: GixbeeTheme.accentGold),
+                  child:
+                      CircularProgressIndicator(color: GixbeeTheme.accentGold),
                 ),
               ),
-              error: (err, stack) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Text('Failed to load skills: $err', 
-                    style: TextStyle(color: cs.error)),
-                ),
+              error: (_, __) => TextButton.icon(
+                onPressed: () => ref.invalidate(proTradesProvider),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Could not load trades. Retry'),
               ),
             ),
       ],
@@ -742,132 +831,162 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
   }
 
   Widget _tradeCard(ColorScheme cs, ProTrade trade) {
-    final selected = _selected[trade.name] ?? <String>{};
+    final selected = _selected[trade.name] ?? const <String, ProSkill>{};
     final count = selected.length;
-    final active = count > 0;
-    
+    final active = _selected.containsKey(trade.name);
+
     _tradeRateCtrls.putIfAbsent(trade.name, () => TextEditingController());
     final rateCtrl = _tradeRateCtrls[trade.name]!;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
         color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: active
-              ? GixbeeTheme.accentGold.withValues(alpha: 0.4)
-              : cs.outlineVariant.withValues(alpha: 0.2),
-        ),
-      ),
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          initiallyExpanded: active,
-          onExpansionChanged: (expanded) {
-            setState(() {
-              if (expanded) {
-                _expandedTrades.add(trade.name);
-              } else {
-                _expandedTrades.remove(trade.name);
-              }
-            });
-          },
-          tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-          childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-          leading: Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: active
-                  ? GixbeeTheme.accentGold.withValues(alpha: 0.16)
-                  : context.gx.ink.withValues(alpha: 0.05),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(trade.icon,
-                size: 20,
-                color:
-                    active ? GixbeeTheme.accentGold : cs.onSurfaceVariant),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: active
+                ? GixbeeTheme.accentGold.withValues(alpha: 0.4)
+                : cs.outlineVariant.withValues(alpha: 0.2),
           ),
-          title: Text(trade.name,
-              style:
-                  const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-          subtitle: Text(active ? '$count selected' : 'Tap to choose tasks',
-              style: TextStyle(
-                  fontSize: 11,
-                  color: active
-                      ? GixbeeTheme.accentGold
-                      : cs.onSurfaceVariant)),
-          children: [
-            if (active)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: GxTextField(
-                  controller: rateCtrl,
-                  label: '${trade.name} Hourly Rate (₹)',
-                  keyboardType: TextInputType.number,
-                  prefixIcon: Icons.currency_rupee_rounded,
-                  hint: 'e.g. 300',
-                  onChanged: (_) {},
-                ),
+        ),
+        child: Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            key: ValueKey(trade.name),
+            initiallyExpanded: _expandedTrades.contains(trade.name),
+            onExpansionChanged: (expanded) {
+              setState(() {
+                if (expanded) {
+                  _expandedTrades.add(trade.name);
+                } else {
+                  _expandedTrades.remove(trade.name);
+                }
+              });
+            },
+            tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            leading: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: active
+                    ? GixbeeTheme.accentGold.withValues(alpha: 0.16)
+                    : context.gx.ink.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(12),
               ),
-            if (active || _expandedTrades.contains(trade.name))
-              Consumer(
-                builder: (context, ref, _) {
-                  final asyncSubSkills = ref.watch(subSkillsProvider(trade.name));
-                  return asyncSubSkills.when(
-                    data: (subSkills) {
-                      if (subSkills.isEmpty) {
-                        return const Padding(
-                          padding: EdgeInsets.all(16.0),
-                          child: Text('No tasks found.', style: TextStyle(fontSize: 12)),
-                        );
-                      }
-                      return Column(
-                        children: subSkills.map((sub) {
-                          final on = selected.contains(sub);
-                          return GxPressable(
-                            onTap: () => _toggleSub(trade.name, sub),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 7),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    on
-                                        ? Icons.check_box_rounded
-                                        : Icons.check_box_outline_blank_rounded,
-                                    size: 20,
-                                    color:
-                                        on ? GixbeeTheme.accentGold : cs.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(sub,
-                                        style: TextStyle(
-                                            fontSize: 13,
-                                            color: on ? cs.onSurface : cs.onSurfaceVariant,
-                                            fontWeight:
-                                                on ? FontWeight.w600 : FontWeight.w400)),
-                                  ),
-                                ],
-                              ),
+              child: Icon(trade.icon,
+                  size: 20,
+                  color: active ? GixbeeTheme.accentGold : cs.onSurfaceVariant),
+            ),
+            title: Text(trade.displayName,
+                style:
+                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+            subtitle: Text(
+                !active
+                    ? 'Tap to choose skills'
+                    : count == 0
+                        ? 'General requests only'
+                        : '$count selected',
+                style: TextStyle(
+                    fontSize: 11,
+                    color:
+                        active ? GixbeeTheme.accentGold : cs.onSurfaceVariant)),
+            children: [
+              if (active)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: GxTextField(
+                    controller: rateCtrl,
+                    label: '${trade.displayName} Hourly Rate (₹)',
+                    keyboardType: TextInputType.number,
+                    prefixIcon: Icons.currency_rupee_rounded,
+                    hint: 'e.g. 300',
+                    onChanged: (_) {},
+                  ),
+                ),
+              if (_unmappedTrades.contains(trade.name))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                      'Your previous skills are no longer available. '
+                      'Select current skills or remove this trade.'),
+                  subtitle: Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: () =>
+                          setState(() => _unmappedTrades.remove(trade.name)),
+                      child: const Text('Remove trade'),
+                    ),
+                  ),
+                ),
+              if (active || _expandedTrades.contains(trade.name))
+                Consumer(
+                  builder: (context, ref, _) {
+                    final asyncSubSkills =
+                        ref.watch(subSkillsProvider(trade.name));
+                    return asyncSubSkills.when(
+                      data: (subSkills) {
+                        if (subSkills.isEmpty) {
+                          return CheckboxListTile(
+                            value: active && selected.isEmpty,
+                            onChanged: _isSubmitting
+                                ? null
+                                : (value) =>
+                                    _toggleGeneral(trade.name, value == true),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Accept general requests'),
+                            subtitle: const Text(
+                              'This trade has no listed skills. You can receive requests marked “Other” only.',
                             ),
                           );
-                        }).toList(),
-                      );
-                    },
-                    loading: () => const Padding(
-                      padding: EdgeInsets.all(16.0),
-                      child: CircularProgressIndicator(color: GixbeeTheme.accentGold),
-                    ),
-                    error: (err, stack) => Padding(
-                      padding: const EdgeInsets.all(16.0),
-                      child: Text('Failed to load sub-skills: $err'),
-                    ),
-                  );
-                },
-              ),
-          ],
+                        }
+                        return Column(
+                          children: [
+                            for (final skill in subSkills)
+                              CheckboxListTile(
+                                key: ValueKey(skill.id),
+                                value: selected.containsKey(skill.id),
+                                onChanged: _isSubmitting
+                                    ? null
+                                    : (_) => _toggleSub(trade.name, skill),
+                                activeColor: GixbeeTheme.accentGold,
+                                checkColor: context.gx.onAccent,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(skill.label,
+                                    style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600)),
+                                subtitle: skill.description.isEmpty
+                                    ? null
+                                    : Text(skill.description,
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: cs.onSurfaceVariant)),
+                              ),
+                          ],
+                        );
+                      },
+                      loading: () => const Padding(
+                        padding: EdgeInsets.all(16.0),
+                        child: CircularProgressIndicator(
+                            color: GixbeeTheme.accentGold),
+                      ),
+                      error: (_, __) => TextButton.icon(
+                        onPressed: () =>
+                            ref.invalidate(subSkillsProvider(trade.name)),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Could not load skills. Retry'),
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -907,10 +1026,12 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
           child: ListTile(
             leading: Icon(
               _isVerified ? Icons.verified_rounded : Icons.fact_check_outlined,
-              color: _isVerified ? GixbeeTheme.accentGreen : cs.onSurfaceVariant,
+              color:
+                  _isVerified ? GixbeeTheme.accentGreen : cs.onSurfaceVariant,
             ),
             title: Text(title,
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                style:
+                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
             subtitle: Text(detail,
                 style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
           ),
@@ -925,10 +1046,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
           spacing: 10,
           runSpacing: 10,
           children: [
-            ..._certificates
-                .asMap()
-                .entries
-                .map((e) => _certThumb(cs, e.key)),
+            ..._certificates.asMap().entries.map((e) => _certThumb(cs, e.key)),
             _addCertTile(cs),
           ],
         ),
@@ -950,8 +1068,8 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
               borderRadius: BorderRadius.circular(14),
               border:
                   Border.all(color: cs.outlineVariant.withValues(alpha: 0.3)),
-              image: DecorationImage(
-                  image: NetworkImage(url), fit: BoxFit.cover),
+              image:
+                  DecorationImage(image: NetworkImage(url), fit: BoxFit.cover),
             ),
           ),
           Positioned(
@@ -1006,8 +1124,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
 
   // ── STEP 4: Review ──────────────────────────────────────────────────────
   Widget _stepReview(ColorScheme cs) {
-    final selectedTrades =
-        _selected.entries.where((e) => e.value.isNotEmpty).toList();
+    final selectedTrades = _selected.entries;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1043,8 +1160,8 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
                   Text(
                       '${selectedTrades.length} trade(s) · '
                       '${_certificates.length} document(s)',
-                      style: TextStyle(
-                          color: cs.onSurfaceVariant, fontSize: 12)),
+                      style:
+                          TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
                 ],
               ),
             ),
@@ -1054,8 +1171,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
           const SizedBox(height: 16),
           _label(cs, 'ABOUT'),
           Text(_bioCtrl.text.trim(),
-              style:
-                  TextStyle(color: cs.onSurface, fontSize: 13, height: 1.5)),
+              style: TextStyle(color: cs.onSurface, fontSize: 13, height: 1.5)),
         ],
         const SizedBox(height: 18),
         _label(cs, 'SKILLS'),
@@ -1064,14 +1180,15 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(e.key,
+                  Text(tradeDisplayName(e.key),
                       style: const TextStyle(
                           fontWeight: FontWeight.w800, fontSize: 13)),
                   const SizedBox(height: 6),
+                  if (e.value.isEmpty) const Text('General requests only'),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: e.value
+                    children: e.value.values
                         .map((s) => Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 5),
@@ -1083,7 +1200,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
                                     color: GixbeeTheme.accentGold
                                         .withValues(alpha: 0.3)),
                               ),
-                              child: Text(s,
+                              child: Text(s.label,
                                   style: const TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,
@@ -1113,9 +1230,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
                     'Submit your profile and skills for review. You can go live '
                     'once your profile is approved and you meet the Go Live requirements.',
                     style: TextStyle(
-                        color: cs.onSurfaceVariant,
-                        fontSize: 11,
-                        height: 1.4)),
+                        color: cs.onSurfaceVariant, fontSize: 11, height: 1.4)),
               ),
             ],
           ),
@@ -1147,8 +1262,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
                   filled: false,
                   accent: context.gx.ink,
                   height: 52,
-                  onTap:
-                      _isSubmitting ? null : () => setState(() => _step--),
+                  onTap: _isSubmitting ? null : () => setState(() => _step--),
                 ),
               ),
               const SizedBox(width: 12),

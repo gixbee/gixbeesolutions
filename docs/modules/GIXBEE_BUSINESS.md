@@ -20,6 +20,8 @@
 
 The current Rust API also supports SHOP businesses. See the operator permissions below for the current staff workflows.
 
+See [Business verification](BUSINESS_VERIFICATION.md) for the admin queue, location and category filters, and verification team access.
+
 ---
 
 ## 2. Screen map

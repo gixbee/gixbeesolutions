@@ -1,0 +1,126 @@
+<header class="gx-page-heading">
+  <div>
+    <h1 class="gx-page-title">Advertisements</h1>
+    <p class="gx-page-sub">Schedule posters for the customer Home Screen and track their performance.</p>
+  </div>
+  <div class="gx-actions">
+    <button class="btn btn-outline-secondary gx-refresh" (click)="refresh()" [disabled]="loading || loadingStates || changing">
+      <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Refresh
+    </button>
+    <button class="btn btn-primary" (click)="editor = 'new'" [disabled]="loading || loadingStates || changing || locationsFailed">
+      <i class="bi bi-plus-lg me-1" aria-hidden="true"></i> New advertisement
+    </button>
+  </div>
+</header>
+
+@if (message) { <p class="alert alert-success" role="status">{{ message }}</p> }
+@if (error) { <p class="alert alert-danger" role="alert">{{ error }}</p> }
+@if (locationsFailed) {
+  <p class="alert alert-warning" role="alert">Location data is unavailable. Refresh to load the state and district choices before editing.</p>
+}
+@if (listFailed) {
+  <p class="alert alert-danger" role="alert">Unable to load advertisements. Refresh to try again.</p>
+} @else if (loading && !ads().length) {
+  <p class="gx-empty" role="status">Loading advertisements…</p>
+} @else {
+  @let totals = summary();
+  <section class="gx-metrics" aria-label="Performance across all advertisements">
+    <div class="gx-stat">
+      <div class="label">Active now</div><div class="value">{{ totals.active | number }}</div>
+    </div>
+    <div class="gx-stat">
+      <div class="label">Lifetime impressions</div><div class="value">{{ totals.impressions | number }}</div>
+    </div>
+    <div class="gx-stat">
+      <div class="label">Lifetime clicks</div><div class="value">{{ totals.clicks | number }}</div>
+    </div>
+    <div class="gx-stat">
+      <div class="label">Click-through rate</div>
+      <div class="value">{{ totals.impressions ? (totals.clicks / totals.impressions | percent:'1.0-2') : '—' }}</div>
+    </div>
+  </section>
+
+  <section class="card gx-records" aria-labelledby="ad-list" [attr.aria-busy]="loading">
+    <header class="gx-section-header">
+      <div>
+        <h2 id="ad-list">All advertisements</h2>
+        <p>Higher priority appears first. Dates include the end day in India.</p>
+      </div>
+      <div class="filters">
+        <input type="search" class="form-control" aria-label="Search by title" placeholder="Search by title"
+               [ngModel]="query()" (ngModelChange)="query.set($event); page.set(1)">
+        <select class="form-select" aria-label="Status" [ngModel]="status()" (ngModelChange)="status.set($event); page.set(1)">
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="scheduled">Scheduled</option>
+          <option value="disabled">Disabled</option>
+          <option value="expired">Expired</option>
+        </select>
+      </div>
+    </header>
+    @if (!rows().length) {
+      <div class="gx-empty" role="status">
+        <i class="bi bi-megaphone" aria-hidden="true"></i>
+        {{ ads().length ? 'No matching advertisements. Try changing the filters.' : 'Create your first advertisement to start tracking views and clicks.' }}
+      </div>
+    } @else {
+      <table class="table table-hover align-middle">
+        <caption class="visually-hidden">Advertisement schedules, locations and lifetime performance</caption>
+        <thead>
+          <tr>
+            <th scope="col">Advertisement</th><th scope="col">Schedule</th><th scope="col">Priority</th>
+            <th scope="col">Impressions</th><th scope="col">Clicks</th><th scope="col">CTR</th>
+            <th scope="col" class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (ad of rows(); track ad.id) {
+            <tr>
+              <td class="gx-record-title">
+                <div class="poster-title">
+                  <img [src]="'/api' + ad.posterUrl" width="76" height="54" loading="lazy" alt="">
+                  <div>
+                    <strong>{{ ad.title }}</strong>
+                    <small class="text-muted d-block">{{ ad.audience }}</small>
+                  </div>
+                </div>
+              </td>
+              <td data-label="Schedule">
+                <span class="badge rounded-pill" [class]="'status-' + ad.status">{{ ad.status | titlecase }}</span>
+                <small class="d-block text-muted mt-1">{{ ad.startDate | date:'d MMM y' }} – {{ ad.endDate | date:'d MMM y' }}</small>
+              </td>
+              <td data-label="Priority">{{ ad.priority }}</td>
+              <td data-label="Impressions">{{ ad.impressions | number }}</td>
+              <td data-label="Clicks">{{ ad.clicks | number }}</td>
+              <td data-label="CTR">{{ ad.impressions ? (ad.clicks / ad.impressions | percent:'1.0-2') : '—' }}</td>
+              <td class="gx-record-actions">
+                <div class="gx-actions">
+                  <button class="btn btn-sm btn-outline-primary" (click)="editor = ad" [attr.aria-label]="'Edit ' + ad.title"
+                          [disabled]="loading || changing || loadingStates || locationsFailed">Edit</button>
+                  <button class="btn btn-sm btn-outline-secondary" (click)="toggle(ad)" [disabled]="loading || changing"
+                          [attr.aria-label]="(ad.isActive ? 'Disable ' : 'Enable ') + ad.title">
+                    {{ changing === ad.id ? 'Updating…' : ad.isActive ? 'Disable' : 'Enable' }}
+                  </button>
+                </div>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+      @if (filtered().length > size) {
+        <footer class="gx-section-header">
+          <span role="status">Page {{ page() }} · {{ filtered().length | number }} advertisements</span>
+          <div class="gx-actions">
+            <button class="btn btn-outline-secondary btn-sm" [disabled]="page() === 1" (click)="page.set(page() - 1)">Previous</button>
+            <button class="btn btn-outline-secondary btn-sm" [disabled]="page() * size >= filtered().length" (click)="page.set(page() + 1)">Next</button>
+          </div>
+        </footer>
+      }
+    }
+  </section>
+}
+
+@if (editor) {
+  <app-advertisement-editor [ad]="editor === 'new' ? null : editor" [states]="states()"
+                            (saved)="saved()" (cancelled)="editor = null" />
+}

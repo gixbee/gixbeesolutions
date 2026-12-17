@@ -63,7 +63,8 @@ class InstantBookingReview extends StatelessWidget {
             Text(
                 'Travel is extra: a one-way charge based on the professional’s recorded '
                 'distance when accepting. Check travel details after acceptance. '
-                'Materials are separate; agree any additional work or purchases in chat before work starts.',
+                'The hourly rate covers labour only. Provide materials yourself or '
+                'agree on the extra cost by phone once a professional is assigned.',
                 style: TextStyle(
                     color: gx.ink.withValues(alpha: 0.7), height: 1.5)),
           ]),

@@ -1,0 +1,206 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:gixbee/features/business/hire_employee_screen.dart';
+import 'package:gixbee/features/jobs/hiring_catalog.dart';
+import 'package:gixbee/features/jobs/seeker_profile_wizard.dart';
+import 'package:gixbee/repositories/matching_repository.dart';
+import 'package:gixbee/services/app_data_cache.dart';
+import 'package:gixbee/shared/models/job_post.dart';
+
+class _Catalogue extends MatchingRepository {
+  _Catalogue() : super(Dio());
+
+  int version = 1;
+  int reads = 0;
+  bool moved = false;
+  String? requestedSector;
+  Map<String, dynamic>? saved;
+
+  @override
+  Future<Map<String, dynamic>> hiringCreditBalance() async => {};
+
+  @override
+  Future<Map<String, int>> fetchCacheVersions() async =>
+      {'hiring_master': version};
+
+  @override
+  Future<Map<String, dynamic>> hiringCatalogue() async {
+    reads++;
+    return {
+      'cacheVersion': version,
+      'employmentTypes': [
+        {'code': 'FT', 'label': 'Full time'}
+      ],
+      'sectors': [
+        {
+          'id': 's-47',
+          'label': version == 1 ? 'Ocean services' : 'Marine services'
+        },
+        {'id': 's-48', 'label': 'Retired sector', 'isActive': false},
+      ],
+      'languages': [
+        {'id': 'en', 'label': 'English'}
+      ],
+      'qualifications': [
+        {'id': 'below-class-10', 'label': 'Below Class 10'},
+        {'id': 'graduate', 'label': 'Graduate'},
+      ],
+      'salaryPeriods': [
+        {'code': 'MONTHLY', 'label': 'Monthly'}
+      ],
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> jobMatchingDetails() async => {
+        'ready': true,
+        'languageIds': ['en'],
+      };
+
+  @override
+  Future<List<Map<String, dynamic>>> searchHiringPositions({
+    String query = '',
+    String? sectorId,
+    int limit = 30,
+    int offset = 0,
+  }) async {
+    requestedSector = sectorId;
+    return [
+      if (!moved) {'id': 'p-19', 'label': 'Dive planner'}
+    ];
+  }
+
+  @override
+  Future<Map<String, dynamic>> hiringPosition(String id) async => {
+        'id': id,
+        'label': 'Dive planner',
+        'sectors': [
+          {'id': moved ? 's-99' : 's-47'}
+        ],
+        'skills': [
+          {'id': 'k-79', 'label': 'Tide charts', 'tier': 'more'},
+          {'id': 'k-81', 'label': 'Retired skill', 'isActive': false},
+          if (version > 1)
+            {'id': 'k-95', 'label': 'Reef survey', 'tier': 'more'},
+        ],
+      };
+
+  @override
+  Future<Map<String, dynamic>> updatePreference(
+      String id, Map<String, dynamic> body) async {
+    saved = body;
+    return body;
+  }
+}
+
+const _profile = {
+  'id': 'profile-1',
+  'sectorId': 's-47',
+  'positionId': 'p-19',
+  'employmentType': 'FT',
+  'qualificationId': 'below-class-10',
+  'expectedSalary': 25000,
+  'seekerDetails': {'workMode': 'REMOTE'},
+  'skills': ['Retired skill'],
+  'skillIds': ['k-81'],
+};
+
+Future<void> _open(WidgetTester tester, _Catalogue repo, Widget page) async {
+  await tester.binding.setSurfaceSize(const Size(440, 1400));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      matchingRepositoryProvider.overrideWithValue(repo),
+      hiringCatalogProvider.overrideWith((_) async => HiringCatalog.fallback),
+    ],
+    child: MaterialApp(home: page),
+  ));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tap(WidgetTester tester, String text) async {
+  final item = find.text(text).last;
+  await tester.ensureVisible(item);
+  await tester.tap(item);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _resume(WidgetTester tester) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUp(AppDataCache.instance.clearAll);
+  tearDown(AppDataCache.instance.clearAll);
+
+  testWidgets(
+      'Find a Job removes inactive skill IDs and saves the current mapping',
+      (tester) async {
+    final repo = _Catalogue();
+    await _open(tester, repo, const SeekerProfileWizard(existing: _profile));
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('Retired sector'), findsNothing);
+    await _tap(tester, 'Continue');
+    expect(repo.requestedSector, 's-47');
+    await _tap(tester, 'Continue');
+    expect(find.text('Retired skill'), findsNothing);
+    await _tap(tester, 'Tide charts');
+    repo.version++;
+    await _resume(tester);
+    expect(find.text('Reef survey'), findsOneWidget);
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Save profile');
+    expect(repo.saved?['sectorId'], 's-47');
+    expect(repo.saved?['positionId'], 'p-19');
+    expect(repo.saved?['skillIds'], ['k-79']);
+    expect(repo.saved?['skills'], ['Tide charts']);
+  });
+
+  testWidgets(
+      'Hiring rechecks versions and shows skills even when all are additional',
+      (tester) async {
+    final repo = _Catalogue();
+    await _open(tester, repo, const HireEmployeeScreen());
+    expect(find.text('Ocean services'), findsOneWidget);
+    await _resume(tester);
+    expect(repo.reads, 1);
+    repo.version++;
+    await _resume(tester);
+    await _tap(tester, 'Full time');
+    await _tap(tester, 'Marine services');
+    await _tap(tester, 'Continue');
+    expect(repo.requestedSector, 's-47');
+    await _tap(tester, 'Dive planner');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Add skills');
+    expect(find.text('Retired skill'), findsNothing);
+    await _tap(tester, 'Reef survey');
+    await _tap(tester, 'OK (1 selected)');
+    expect(find.widgetWithText(InputChip, 'Reef survey'), findsOneWidget);
+    repo.moved = true;
+    repo.version++;
+    await _resume(tester);
+    expect(find.text('Choose a position'), findsOneWidget);
+    expect(find.text('Dive planner'), findsNothing);
+    expect(find.text('Reef survey'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  test('job post round-trips catalogue IDs independently of names', () {
+    final post = JobPost.fromJson({
+      'sectorId': 's-47',
+      'positionId': 'p-19',
+      'skillIds': ['k-79'],
+      'requiredSkills': ['Tide charts'],
+    }).toJson();
+    expect(post['sectorId'], 's-47');
+    expect(post['positionId'], 'p-19');
+    expect(post['skillIds'], ['k-79']);
+    expect(post['requiredSkills'], ['Tide charts']);
+  });
+}

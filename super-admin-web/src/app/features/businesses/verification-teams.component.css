@@ -1,0 +1,9 @@
+:host { display: block; overflow-wrap: anywhere; }
+.team-list, .reviewers { max-height: 18rem; overflow-y: auto; }
+.team-name { width: min(100%, 26rem); }
+.reviewers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: .5rem 1rem;
+  padding: .25rem;
+}

@@ -1,74 +1,57 @@
 import 'package:flutter/material.dart';
 
-/// Skill taxonomy for the "Register as Pro" wizard.
-///
-/// Each trade (category) maps to a list of concrete sub-skills the worker can
-/// check off. Selections are flattened to "Trade: Sub-skill" strings and saved
-/// into the talent profile's `skills` list — so the backend taxonomy stays a
-/// flat string list while the UI presents a structured picker.
-///
-/// Derived set (modeled on the Plumber example from the product mockup) — the
-/// wording can be refined later without touching the wizard.
+const maxProSkills = 6;
+
+/// Keep the existing trade keys used for saved profiles, pricing and dispatch.
+String tradeDisplayName(String tradeName) => switch (tradeName) {
+      'Cleaner' => 'Cleaning',
+      'Appliance Technician' => 'Appliance repair',
+      _ => tradeName,
+    };
+
 class ProTrade {
   final String name;
   final IconData icon;
-  final List<String> subSkills;
-  const ProTrade(this.name, this.icon, this.subSkills);
+  const ProTrade(this.name, this.icon);
+
+  String get displayName => tradeDisplayName(name);
 }
 
-const List<ProTrade> kProTrades = [
-  ProTrade('Electrician', Icons.bolt_rounded, [
-    'Wiring & rewiring',
-    'Switch & socket repair',
-    'Fan installation',
-    'Light fitting',
-    'MCB / fuse box',
-    'Inverter & battery',
-  ]),
-  ProTrade('Plumber', Icons.plumbing_rounded, [
-    'Pipe leaking / dripping',
-    'Burst pipe emergency',
-    'Wall / ceiling leakage',
-    'Joint / fitting leak',
-    'Drain & blockage',
-    'Toilet repair',
-    'Tap & faucet',
-    'Water supply',
-  ]),
-  ProTrade('Driver', Icons.directions_car_rounded, [
-    'Personal driver (hourly)',
-    'Outstation trips',
-    'Two-wheeler delivery',
-    'Goods transport',
-    'Airport pickup / drop',
-  ]),
-  ProTrade('Cleaner', Icons.cleaning_services_rounded, [
-    'Home deep cleaning',
-    'Bathroom cleaning',
-    'Kitchen cleaning',
-    'Sofa & carpet',
-    'Office cleaning',
-    'Move-in / move-out',
-  ]),
-  ProTrade('Nurse', Icons.medical_services_rounded, [
-    'Elderly care',
-    'Patient bedside care',
-    'Injection & dressing',
-    'Post-surgery care',
-    'Baby care',
-  ]),
-  ProTrade('Carpenter', Icons.handyman_rounded, [
-    'Furniture repair',
-    'Door & window fitting',
-    'Modular kitchen',
-    'Bed & wardrobe',
-    'Custom woodwork',
-  ]),
-  ProTrade('AC Technician', Icons.ac_unit_rounded, [
-    'AC servicing',
-    'Gas refill',
-    'Installation / uninstall',
-    'Cooling repair',
-    'Water leakage fix',
-  ]),
-];
+/// Labels can be renamed. Only the master entry ID identifies a mapped skill.
+class ProSkill {
+  final String id;
+  final String label;
+  final String description;
+  const ProSkill(this.id, this.label, this.description);
+}
+
+/// Before subSkillIds, profiles stored "about — task, task" in the bio.
+/// Never infer a replacement skill when a saved ID has been retired.
+({String bio, List<ProSkill> skills}) restoreProSkills(
+  Map profile,
+  List<ProSkill> available,
+) {
+  final bio = (profile['bio'] as String? ?? '').trim();
+  final ids = (profile['subSkillIds'] as List? ?? const []).toSet();
+  if (ids.isNotEmpty || available.isEmpty) {
+    return (
+      bio: bio,
+      skills: available.where((skill) => ids.contains(skill.id)).toList(),
+    );
+  }
+  final split = bio.lastIndexOf(' — ');
+  final tasks = split < 0 ? bio : bio.substring(split + 3);
+  final labels =
+      tasks.split(',').map((name) => name.trim().toLowerCase()).toSet();
+  final matches = available
+      .where((skill) => labels.contains(skill.label.toLowerCase()))
+      .toList();
+  return (
+    bio: split >= 0
+        ? bio.substring(0, split).trim()
+        : matches.isEmpty
+            ? bio
+            : '',
+    skills: matches,
+  );
+}

@@ -121,6 +121,7 @@ class MatchingRepository {
     String? location,
     int experienceMin = 0,
     List<String> skills = const [],
+    String? sectorId,
     String? positionId,
     List<String> specializationIds = const [],
     List<String> skillIds = const [],
@@ -146,6 +147,7 @@ class MatchingRepository {
       if (location != null && location.isNotEmpty) 'location': location,
       'experienceMin': experienceMin,
       if (skills.isNotEmpty) 'skills': skills.join(','),
+      if (sectorId != null && sectorId.isNotEmpty) 'sectorId': sectorId,
       if (positionId != null && positionId.isNotEmpty) 'positionId': positionId,
       if (specializationIds.isNotEmpty) 'specializationIds': specializationIds.join(','),
       if (skillIds.isNotEmpty) 'skillIds': skillIds.join(','),
@@ -297,7 +299,7 @@ class MatchingRepository {
   }
 
   Future<Map<String, dynamic>> hiringPosition(String id) async {
-    final res = await _dio.get('/hiring/catalogue/positions/$id');
+    final res = await _dio.get('/hiring/catalogue/positions/${Uri.encodeComponent(id)}');
     return Map<String, dynamic>.from(res.data as Map);
   }
 

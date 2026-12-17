@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../theme.dart';
-import '../booking/instant_request_screen.dart';
+import '../booking/instant_help_screen.dart';
 
 class WorkerReelsScreen extends StatefulWidget {
   final String name;
@@ -139,8 +139,8 @@ class _WorkerReelsScreenState extends State<WorkerReelsScreen> {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => InstantRequestScreen(
-                              skill: widget.role,
+                            builder: (_) => InstantHelpScreen(
+                              tradeHints: [widget.role],
                             ),
                           ),
                         );

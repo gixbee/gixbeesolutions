@@ -196,6 +196,19 @@ impl Preference {
         let mut input: Self = serde_json::from_value(body.clone())
             .map_err(|_| AppError::BadRequest("Invalid career profile fields".into()))?;
         input.job_type = input.job_type.trim().to_string();
+        for field in [&mut input.sector_id, &mut input.position_id] {
+            *field = field
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+        }
+        for ids in [&mut input.skill_ids, &mut input.specialization_ids] {
+            ids.retain_mut(|id| {
+                *id = id.trim().to_string();
+                !id.is_empty()
+            });
+        }
         if input.job_type.is_empty()
             || input.job_type.len() > 150
             || !input.expected_salary.is_finite()

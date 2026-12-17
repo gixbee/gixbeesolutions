@@ -125,7 +125,9 @@ export class DashboardComponent implements OnInit {
   readonly visibleActions = [
     { page: 'bookings', path: '/bookings', label: 'Bookings', description: 'View requests and progress', icon: 'bi-calendar-check' },
     { page: 'verifications', path: '/verifications', label: 'Verifications', description: 'Review worker applications', icon: 'bi-patch-check' },
+    { page: 'workers', path: '/workers', label: 'Earn Hourly', description: 'Find workers by job type and age', icon: 'bi-person-workspace' },
     { page: 'businesses', path: '/businesses', label: 'Businesses', description: 'Review listed businesses', icon: 'bi-shop' },
+    { page: 'advertisements', path: '/advertisements', label: 'Advertisements', description: 'Manage Home Screen posters and view performance', icon: 'bi-megaphone' },
     { page: 'master-entries', path: '/master-entries', label: 'Master data', description: 'Manage shared app content', icon: 'bi-grid' },
     { page: 'support', path: '/support', label: 'Support', description: 'Respond to support requests', icon: 'bi-life-preserver' },
   ].filter(action => this.auth.canAccess(action.page));

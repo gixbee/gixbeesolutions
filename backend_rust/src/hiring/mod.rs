@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::common::pg::{JOB_APPLICATION_COLS, JOB_POST_COLS};
 use crate::error::{AppError, AppResult};
 use crate::match_engine::recommend::{salary_amount, MatchPage};
+use crate::matching::{id_list, validate_job_mapping};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
@@ -100,18 +101,6 @@ async fn my_jobs(
     Ok(Json(rows.iter().map(post_json).collect()))
 }
 
-fn csv_ids(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect::<Vec<_>>()
-            .join(","),
-        Some(Value::String(text)) => text.clone(),
-        _ => String::new(),
-    }
-}
-
 async fn create_job(
     State(state): State<AppState>,
     user: AuthUser,
@@ -154,6 +143,7 @@ async fn create_job(
             "Provide a valid monthly salary range".into(),
         ));
     }
+    validate_job_mapping(&state, &body).await?;
     let skills: Vec<String> = body
         .get("requiredSkills")
         .and_then(|v| v.as_array())
@@ -191,10 +181,10 @@ async fn create_job(
             crate::match_engine::skills::parse_years(label) as f64
         })
     }))
-    .bind(body.get("sectorId").and_then(|v| v.as_str()))
-    .bind(body.get("positionId").and_then(|v| v.as_str()))
-    .bind(csv_ids(body.get("specializationIds")))
-    .bind(csv_ids(body.get("skillIds")))
+    .bind(body["sectorId"].as_str().map(str::trim).filter(|id| !id.is_empty()))
+    .bind(body["positionId"].as_str().map(str::trim).filter(|id| !id.is_empty()))
+    .bind(id_list(body.get("specializationIds")))
+    .bind(id_list(body.get("skillIds")))
     .bind(body.get("qualificationId").and_then(|v| v.as_str()))
     .bind(body.get("qualificationRequired").and_then(|v| v.as_bool()).unwrap_or(false))
     .bind(body.get("locationId").and_then(|v| v.as_str()))
@@ -524,6 +514,10 @@ fn post_json(row: &sqlx::postgres::PgRow) -> Value {
         "description": row.get::<String, _>("description"),
         "businessId":row.get::<Option<Uuid>,_>("businessId"),
         "requiredSkills": crate::common::pg::string_list(row,"requiredSkills"),
+        "sectorId": row.get::<Option<String>, _>("sectorId"),
+        "positionId": row.get::<Option<String>, _>("positionId"),
+        "specializationIds": crate::common::pg::string_list(row, "specializationIds"),
+        "skillIds": crate::common::pg::string_list(row, "skillIds"),
         "jobType": row.get::<Option<String>, _>("jobType"),
         "experience": row.get::<Option<String>, _>("experience"),
         "location": row.get::<Option<String>, _>("location"),

@@ -442,6 +442,11 @@ async fn complete(
         }
     }
     transfer_records::handover(tx, business, from, to, kind).await?;
+    // A team selected for the previous owner must not inherit the new owner's documents.
+    sqlx::query("DELETE FROM business_verification_assignments WHERE business_id=$1")
+        .bind(business)
+        .execute(&mut **tx)
+        .await?;
     sqlx::query(
         r#"UPDATE business_operators SET status='REMOVED',"updatedAt"=NOW()
         WHERE "businessId"=$1 AND status IN ('ACTIVE','INVITED')"#,

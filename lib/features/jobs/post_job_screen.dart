@@ -32,10 +32,11 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
 
   final List<String> _customSkills = [];
   final Set<String> _skillIds = {};
-  List<Map<String, dynamic>> _skillChoices = [];
-
-  String? _positionId;
-  String? _positionLabel;
+  Map<String, String> _skillChoices = {};
+  Map<String, String> _sectors = {};
+  HiringPositionPick? _position;
+  String? _positionError;
+  int _positionRequest = 0;
   String? _sectorId;
   String? _locationId;
 
@@ -54,57 +55,49 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
 
   bool get _hasAnySkill => _skillIds.isNotEmpty || _customSkills.isNotEmpty;
 
-  List<String> _requiredSkillLabels() {
-    final labels = <String>[];
-    for (final id in _skillIds) {
-      final row = _skillChoices.cast<Map<String, dynamic>?>().firstWhere(
-            (s) => s?['id'] == id,
-            orElse: () => null,
-          );
-      final label = row?['label']?.toString();
-      if (label != null && label.isNotEmpty) labels.add(label);
-    }
-    labels.addAll(_customSkills);
-    return labels;
-  }
+  Map<String, String> _activeOptions(List? rows) => {
+        for (final row in (rows ?? const []).whereType<Map>())
+          if (row['isActive'] != false && row['id'] != null)
+            '${row['id']}': '${row['label'] ?? row['id']}',
+      };
 
-  Future<void> _loadPositionSkills(String positionId) async {
+  Future<void> _selectPosition(HiringPositionPick? pick) async {
+    final request = ++_positionRequest;
     setState(() {
-      _loadingSkills = true;
-      _skillChoices = [];
+      if (pick != null &&
+          (_titleController.text.trim().isEmpty || _titleController.text == _position?.label)) {
+        _titleController.text = pick.label;
+      }
+      _position = pick;
+      _loadingSkills = pick != null;
+      _positionError = null;
+      _sectorId = null;
+      _sectors = {};
+      _skillChoices = {};
       _skillIds.clear();
     });
+    if (pick == null) return;
     try {
-      final detail = await ref.read(matchingRepositoryProvider).hiringPosition(positionId);
-      if (!mounted || _positionId != positionId) return;
-      final sectors = (detail['sectors'] as List?) ?? [];
+      final detail = await ref.read(matchingRepositoryProvider).hiringPosition(pick.id);
+      if (!mounted || request != _positionRequest) return;
+      final sectors = _activeOptions(detail['sectors'] as List?);
       setState(() {
-        _sectorId = sectors.isNotEmpty
-            ? '${(sectors.first as Map)['id']}'
-            : _sectorId;
-        _skillChoices = ((detail['skills'] as List?) ?? [])
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .where((row) => row['isActive'] != false)
-            .toList();
         _loadingSkills = false;
+        if (detail['isActive'] == false || sectors.isEmpty) {
+          _positionError = 'This position is no longer available. Choose another or clear it.';
+          return;
+        }
+        _sectors = sectors;
+        if (sectors.length == 1) _sectorId = sectors.keys.single;
+        _skillChoices = _activeOptions(detail['skills'] as List?);
       });
     } catch (_) {
-      if (!mounted || _positionId != positionId) return;
+      if (!mounted || request != _positionRequest) return;
       setState(() {
         _loadingSkills = false;
-        _skillChoices = [];
+        _positionError = 'Could not load this position. Retry or clear it to use custom skills.';
       });
     }
-  }
-
-  void _toggleCatalogueSkill(String id, String label) {
-    setState(() {
-      if (_skillIds.contains(id)) {
-        _skillIds.remove(id);
-      } else {
-        _skillIds.add(id);
-      }
-    });
   }
 
   void _addCustomSkill() {
@@ -125,13 +118,21 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
     if (!_hasAnySkill) {
       showGxSnack(
         context,
-        _positionId == null
+        _position == null
             ? 'Pick a position and select at least one skill'
             : 'Select at least one catalogue skill or add a custom skill',
       );
       return;
     }
 
+    // Keep the validated mapping together while the business chooser is open.
+    final positionId = _position?.id;
+    final sectorId = _sectorId;
+    final skillIds = _skillIds.toList();
+    final skillLabels = [
+      for (final id in skillIds) _skillChoices[id]!,
+      ..._customSkills,
+    ];
     setState(() => _isLoading = true);
 
     try {
@@ -171,7 +172,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         id: '',
         title: _titleController.text,
         description: _descriptionController.text,
-        requiredSkills: _requiredSkillLabels(),
+        requiredSkills: skillLabels,
         salaryMin: double.tryParse(_salaryController.text),
         jobType: _selectedJobType,
         experience: _selectedExperience,
@@ -183,9 +184,9 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         salaryPeriod: _salaryPeriod,
         lat: _workMode == 'REMOTE' ? null : _pin?.lat,
         lng: _workMode == 'REMOTE' ? null : _pin?.lng,
-        sectorId: _sectorId,
-        positionId: _positionId,
-        skillIds: _skillIds.toList(),
+        sectorId: sectorId,
+        positionId: positionId,
+        skillIds: skillIds,
         locationId: _workMode == 'REMOTE' ? null : _locationId,
         addressText: locationText,
       );
@@ -255,37 +256,60 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              if (_positionLabel != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text('Selected: $_positionLabel',
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (_position != null)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('Selected: ${_position!.label}',
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                    IconButton(
+                      tooltip: 'Clear position',
+                      onPressed: () => _selectPosition(null),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
                 ),
               HiringPositionSearch(
-                sectorId: _sectorId,
-                selectedId: _positionId,
-                selectedLabel: _positionLabel,
-                onPick: (pick) {
-                  setState(() {
-                    _positionId = pick.id;
-                    _positionLabel = pick.label;
-                    if (_titleController.text.trim().isEmpty) {
-                      _titleController.text = pick.label;
-                    }
-                  });
-                  _loadPositionSkills(pick.id);
-                },
+                selectedId: _position?.id,
+                selectedLabel: _position?.label,
+                onPick: _selectPosition,
               ),
+              if (_loadingSkills) const LinearProgressIndicator(),
+              if (_positionError != null) ...[
+                Text(_positionError!, style: TextStyle(color: theme.colorScheme.error)),
+                TextButton(
+                  onPressed: () => _selectPosition(_position),
+                  child: const Text('Retry'),
+                ),
+              ],
+              if (_sectors.length == 1)
+                Text('Sector: ${_sectors.values.single}')
+              else if (_sectors.length > 1)
+                DropdownButtonFormField<String>(
+                  key: ValueKey(_position!.id),
+                  isExpanded: true,
+                  initialValue: _sectorId,
+                  decoration: const InputDecoration(
+                    labelText: 'Sector',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final sector in _sectors.entries)
+                      DropdownMenuItem(value: sector.key, child: Text(sector.value)),
+                  ],
+                  onChanged: (id) => setState(() => _sectorId = id),
+                  validator: (id) => id == null ? 'Choose a sector for this position' : null,
+                ),
               const SizedBox(height: 16),
               Text('Skills Required', style: theme.textTheme.titleSmall),
               const SizedBox(height: 8),
-              if (_loadingSkills) const LinearProgressIndicator(),
-              if (_positionId == null && !_loadingSkills)
+              if (_position == null)
                 Text(
                   'Pick a position above to see catalogue skills.',
                   style: theme.textTheme.bodySmall,
                 ),
-              if (_positionId != null && !_loadingSkills && _skillChoices.isEmpty)
+              if (_sectors.isNotEmpty && _skillChoices.isEmpty)
                 Text(
                   'No catalogue skills for this role — add custom skills below.',
                   style: theme.textTheme.bodySmall,
@@ -294,11 +318,13 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                 spacing: 8.0,
                 runSpacing: 8.0,
                 children: [
-                  for (final row in _skillChoices)
+                  for (final skill in _skillChoices.entries)
                     FilterChip(
-                      label: Text('${row['label']}'),
-                      selected: _skillIds.contains('${row['id']}'),
-                      onSelected: (_) => _toggleCatalogueSkill('${row['id']}', '${row['label']}'),
+                      label: Text(skill.value),
+                      selected: _skillIds.contains(skill.key),
+                      onSelected: (selected) => setState(() {
+                        selected ? _skillIds.add(skill.key) : _skillIds.remove(skill.key);
+                      }),
                       selectedColor: GixbeeTheme.accentBlue.withValues(alpha: 0.18),
                       checkmarkColor: GixbeeTheme.accentBlue,
                     ),
@@ -423,7 +449,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
               const SizedBox(height: 32),
               GxButton(
                 label: 'Post Job',
-                onTap: _isLoading ? null : _submitJob,
+                onTap: _isLoading || _loadingSkills || _positionError != null ? null : _submitJob,
                 loading: _isLoading,
                 gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
                 accent: GixbeeTheme.accentBlue,

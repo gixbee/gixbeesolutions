@@ -14,10 +14,14 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::{require_admin_page, AuthUser};
 use crate::state::AppState;
 
+mod earn_hourly;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/summary", get(get_summary))
         .route("/search", get(search_users))
+        .route("/earn-hourly", get(earn_hourly::list))
+        .route("/earn-hourly/job-types", get(earn_hourly::job_types))
         .route("/{id}/matching-status", get(get_matching_status))
         .route("/", get(get_all_users))
         .route("/skill/{skill_id}/status", patch(update_skill_status))
@@ -176,12 +180,18 @@ async fn search_users(
         return Ok(Json(vec![]));
     }
     let limit = q.limit.and_then(|l| l.parse().ok()).unwrap_or(20);
-    let include_phone = is_portal_admin(&user);
+    let include_phone = require_admin_page(&user, "users").is_ok();
+    // The mobile business operator picker also looks up accounts by phone.
+    // A directory-only staff member must not be able to infer a hidden number.
+    let search_phone = !is_portal_admin(&user) || include_phone;
     let rows = sqlx::query(
-        r#"SELECT id, name, "phoneNumber" FROM users WHERE name ILIKE $1 OR "phoneNumber" ILIKE $1 LIMIT $2"#,
+        r#"SELECT id, name, CASE WHEN $3 THEN "phoneNumber" END AS "phoneNumber"
+           FROM users WHERE name ILIKE $1 OR ($4 AND "phoneNumber" ILIKE $1) LIMIT $2"#,
     )
     .bind(format!("%{}%", query))
     .bind(limit)
+    .bind(include_phone)
+    .bind(search_phone)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(
@@ -207,14 +217,18 @@ async fn get_user(
 ) -> AppResult<Json<Value>> {
     assert_self_or_admin(&user, &id)?;
     let uid = Uuid::parse_str(&id)?;
+    let include_phone = require_admin_page(&user, "users").is_ok();
     let row = sqlx::query(
-        r#"SELECT id, name, role::text AS role, "isVerified", "hasWorkerProfile", "profileImageUrl", "approvalStatus"::text AS "approvalStatus", "phoneNumber" FROM users WHERE id = $1"#,
+        r#"SELECT id, name, role::text AS role, "isVerified", "hasWorkerProfile", "profileImageUrl",
+                  "approvalStatus"::text AS "approvalStatus", CASE WHEN $2 THEN "phoneNumber" END AS "phoneNumber"
+           FROM users WHERE id = $1"#,
     )
         .bind(uid)
+        .bind(include_phone)
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound("User not found".into()))?;
-    Ok(Json(user_detail_json(&row, is_portal_admin(&user))))
+    Ok(Json(user_detail_json(&row, include_phone)))
 }
 
 async fn get_user_stats(
@@ -364,8 +378,16 @@ async fn update_skill_status(
         return Err(AppError::BadRequest("Invalid skill status".into()));
     }
     let sid = Uuid::parse_str(&skill_id)?;
+    // Use the same worker lock as booking acceptance and profile edits.
     sqlx::query(
-        r#"UPDATE professional_skills SET status = $1::professional_skills_status_enum WHERE id = $2"#,
+        r#"WITH owner AS (
+               SELECT tp.id FROM users u
+               JOIN talent_profiles tp ON tp."userId" = u.id
+               JOIN professional_skills ps ON ps."talentProfileId" = tp.id
+               WHERE ps.id = $2 FOR NO KEY UPDATE OF u
+           )
+           UPDATE professional_skills SET status = $1::professional_skills_status_enum, "updatedAt" = NOW()
+           WHERE id = $2 AND "talentProfileId" = (SELECT id FROM owner)"#,
     )
     .bind(&body.status)
     .bind(sid)
@@ -430,6 +452,8 @@ async fn attach_talent_profiles(state: &AppState, users: &mut [Value]) -> AppRes
         skills_by_talent.entry(tid).or_default().push(json!({
             "id": row.get::<Uuid, _>("id").to_string(),
             "name": row.get::<String, _>("name"),
+            "subSkillIds": row.get::<Vec<Uuid>, _>("subSkillIds"),
+            "subSkillLabels": row.get::<Vec<String>, _>("subSkillLabels"),
             "hourlyRate": row.try_get::<f64, _>("hourlyRate").ok(),
             "status": row.get::<String, _>("status"),
             "updatedAt": date_json(row, "updatedAt"),
@@ -468,7 +492,7 @@ async fn attach_talent_profiles(state: &AppState, users: &mut [Value]) -> AppRes
     Ok(())
 }
 
-fn user_detail_json(row: &sqlx::postgres::PgRow, admin: bool) -> Value {
+fn user_detail_json(row: &sqlx::postgres::PgRow, include_phone: bool) -> Value {
     let mut obj = json!({
         "id": row.get::<Uuid, _>("id").to_string(),
         "name": row.get::<Option<String>, _>("name"),
@@ -478,7 +502,7 @@ fn user_detail_json(row: &sqlx::postgres::PgRow, admin: bool) -> Value {
         "profileImageUrl": row.get::<Option<String>, _>("profileImageUrl"),
         "approvalStatus": row.get::<String, _>("approvalStatus"),
     });
-    if admin {
+    if include_phone {
         obj["phoneNumber"] = json!(row.get::<String, _>("phoneNumber"));
     }
     obj

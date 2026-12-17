@@ -130,7 +130,12 @@ import { JobMatchingStatus, UserService, User } from '../../core/services/user.s
                     </thead>
                     <tbody>
                       <tr *ngFor="let skill of selectedUser.talentProfile?.professionalSkills">
-                        <td class="px-3 fw-semibold text-dark">{{ skill.name }}</td>
+                        <td class="px-3 fw-semibold text-dark">
+                          {{ skill.name }}
+                          @for (label of skill.subSkillLabels; track $index) {
+                            <small class="d-block fw-normal text-muted">{{ label || 'Unavailable skill' }}</small>
+                          }
+                        </td>
                         <td>₹{{ skill.hourlyRate }}</td>
                         <td>
                           <span [ngClass]="{

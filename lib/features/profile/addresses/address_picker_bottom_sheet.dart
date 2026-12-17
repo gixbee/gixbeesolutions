@@ -164,20 +164,15 @@ class _AddressPickerBottomSheetState
       if (!mounted) return;
 
       if (pos != null) {
-        final fix = await ref
-            .read(locationServiceProvider)
-            .describePosition(pos)
-            .timeout(const Duration(seconds: 8));
-        
-        if (!mounted) return;
-
-        final cities = ref.read(citiesProvider).value ?? const <CityEntry>[];
+        final fix = await resolveGpsLocation(ref, pos);
+        if (!mounted || fix == null) return;
         await applyLocation(
           ref,
           address: fix.address,
           lat: pos.latitude,
           lng: pos.longitude,
-          city: matchExactCity(cities, fix.cityLabel ?? ''),
+          city: fix.city,
+          locationId: fix.locationId,
         );
         if (mounted) Navigator.pop(context);
       } else {
@@ -236,6 +231,7 @@ class _AddressPickerBottomSheetState
           lat: savedAddress.lat!,
           lng: savedAddress.lng!,
           city: activeCityById(cities, savedAddress.cityId),
+          locationId: savedAddress.locationId,
         );
         if (mounted) Navigator.pop(context);
       }
@@ -248,6 +244,7 @@ class _AddressPickerBottomSheetState
           lat: result.lat!,
           lng: result.lng!,
           city: activeCityById(cities, result.cityId),
+          locationId: result.locationId,
         );
       } else {
         showGxSnack(context, 'Pin this address on the map before using it');
@@ -381,6 +378,7 @@ class _AddressPickerBottomSheetState
                             lat: addr.lat!,
                             lng: addr.lng!,
                             city: activeCityById(cities, addr.cityId),
+                            locationId: addr.locationId,
                           );
                         } else {
                           showGxSnack(context, 'Pin this address on the map before using it');

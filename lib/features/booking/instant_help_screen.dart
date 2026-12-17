@@ -13,17 +13,46 @@ import '../jobs/pro_skill_taxonomy.dart';
 import 'instant_request_screen.dart';
 import 'instant_help_unblock_screen.dart';
 
-/// Uber/Grab-style Instant Help entry: the customer picks a SERVICE, never a
-/// person. Tapping a trade goes straight to the request screen (issues +
-/// address + budget) and the request is broadcast to all nearby live pros —
-/// first to accept is assigned. Trades come from the PRO_TRADE master
-/// (admin-managed), with the static taxonomy as offline fallback.
+/// Customers choose an active trade and then the skills needed for the job.
 class InstantHelpScreen extends ConsumerWidget {
-  const InstantHelpScreen({super.key});
+  const InstantHelpScreen({
+    super.key,
+    this.tradeHints = const [],
+    this.suggestedRate = 0,
+  });
+
+  final List<String> tradeHints;
+  final double suggestedRate;
+
+  // Older profiles may use "Trade: skill". A free-form title must never
+  // become an unrecognised booking category or a partial trade match.
+  ProTrade? _profileTrade(List<ProTrade> trades) {
+    for (final hint in tradeHints) {
+      final key = hint.split(':').first.trim().toLowerCase();
+      for (final trade in trades) {
+        if (trade.name.toLowerCase() == key ||
+            trade.displayName.toLowerCase() == key) {
+          return trade;
+        }
+      }
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tradesAsync = ref.watch(proTradesProvider);
+    if (tradeHints.isNotEmpty &&
+        ref.watch(currentUserProvider).value?.instantHelpBlocked != true) {
+      final trade = _profileTrade(tradesAsync.value ?? const []);
+      if (trade != null) {
+        return InstantRequestScreen(
+          key: ValueKey(trade.name),
+          skill: trade.name,
+          suggestedRate: suggestedRate,
+        );
+      }
+    }
     final address = ref.watch(currentAddressProvider);
     final counts = ref.watch(nearbyCountsProvider);
 
@@ -33,6 +62,19 @@ class InstantHelpScreen extends ConsumerWidget {
         title: const Text('Instant Help'),
         backgroundColor: context.gx.bg,
         foregroundColor: context.gx.ink,
+        actions: [
+          IconButton(
+            tooltip: 'Refresh services',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: tradesAsync.isLoading
+                ? null
+                : () {
+                    ref.invalidate(subSkillsProvider);
+                    ref.invalidate(proTradesProvider);
+                    ref.invalidate(nearbyCountsProvider);
+                  },
+          ),
+        ],
       ),
       body: DribbbleBackground(
         child: SafeArea(
@@ -80,9 +122,17 @@ class InstantHelpScreen extends ConsumerWidget {
                               height: 120,
                               radius: 16))),
                 ]),
-                error: (_, __) => _grid(context, ref, kProTrades, counts),
-                data: (trades) => _grid(
-                    context, ref, trades.isEmpty ? kProTrades : trades, counts),
+                error: (_, __) => Column(children: [
+                  Text('Could not load services.',
+                      style: TextStyle(color: context.gxMutedInk)),
+                  TextButton(
+                      onPressed: () => ref.invalidate(proTradesProvider),
+                      child: const Text('Retry')),
+                ]),
+                data: (trades) => trades.isEmpty
+                    ? Text('No services are available right now.',
+                        style: TextStyle(color: context.gxMutedInk))
+                    : _grid(context, ref, trades, counts),
               ),
             ],
           ),
@@ -127,10 +177,7 @@ class InstantHelpScreen extends ConsumerWidget {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (_) => InstantRequestScreen(
-                skill: t.name,
-                issueOptions: t.subSkills,
-              ),
+              builder: (_) => InstantRequestScreen(skill: t.name),
             ),
           );
         },
@@ -154,7 +201,7 @@ class InstantHelpScreen extends ConsumerWidget {
                 child: Icon(t.icon, color: context.gxAccentInk, size: 21),
               ),
               const SizedBox(height: 12),
-              Text(t.name,
+              Text(t.displayName,
                   style: TextStyle(
                       fontSize: 15,
                       height: 1.2,

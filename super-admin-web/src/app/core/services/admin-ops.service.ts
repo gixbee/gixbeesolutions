@@ -58,7 +58,7 @@ export interface AdminBusiness {
   hiringProfile?: Record<string, unknown> | null;
   status: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'NEEDS_CHANGES';
   createdAt: string;
-  owner?: { id: string; name: string; phoneNumber?: string };
+  owner?: { id?: string; name: string; phoneNumber?: string };
 }
 
 // Fair-penalty ledger row (worker_strikes) — see /workers/admin/strikes.

@@ -13,6 +13,7 @@ import '../../shared/models/booking_status.dart';
 import '../../core/config/app_config.dart';
 import '../../services/socket_service.dart';
 import '../../services/alert_sound_service.dart';
+import '../jobs/pro_skill_taxonomy.dart';
 import 'live_tracking_map_screen.dart';
 import 'no_workers_screen.dart';
 
@@ -349,7 +350,7 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
                     child: Text(
                       _searchWave >= 2
                           ? 'Widening the search…'
-                          : 'Finding your ${widget.skill}',
+                          : 'Finding your ${tradeDisplayName(widget.skill)}',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 23,
@@ -478,7 +479,7 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            widget.skill,
+            tradeDisplayName(widget.skill),
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w900,
@@ -593,7 +594,7 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(widget.skill,
+                Text(tradeDisplayName(widget.skill),
                     style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w900,
@@ -652,7 +653,7 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
             ? '${widget.notifiedCount} nearby pro${widget.notifiedCount == 1 ? '' : 's'} notified'
             : 'Notifying nearby pros',
         sub: widget.notifiedCount > 0
-            ? '${widget.skill} pros around you got an alert'
+            ? '${tradeDisplayName(widget.skill)} pros around you got an alert'
             : 'Matching your request right now',
         done: widget.notifiedCount > 0,
         active: widget.notifiedCount == 0 && _searchWave < 2,

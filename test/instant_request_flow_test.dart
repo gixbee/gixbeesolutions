@@ -2,29 +2,32 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gixbee/features/booking/instant_help_screen.dart';
 import 'package:gixbee/features/booking/instant_request_screen.dart';
 import 'package:gixbee/features/booking/location_pin_screen.dart';
+import 'package:gixbee/features/jobs/pro_skill_provider.dart';
+import 'package:gixbee/features/jobs/pro_skill_taxonomy.dart';
 import 'package:gixbee/repositories/addresses_repository.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/booking_repository.dart';
 import 'package:gixbee/repositories/worker_repository.dart';
+import 'package:gixbee/shared/widgets/gx_button.dart';
 import 'package:gixbee/theme.dart';
 
-void main() {
-  test('a lost response reuses the request key, a changed or new form does not',
-      () {
-    final form = InstantRequestAttempt();
-    final request = {'skill': 'Mechanic', 'amount': 200};
-    final id = form.keyFor(request);
-    expect(form.keyFor({...request}), id);
-    expect(InstantRequestAttempt().keyFor(request), isNot(id));
-    expect(form.keyFor({...request, 'amount': 250}), isNot(id));
-  });
+class _Request {
+  _Request(this.tester, {this.trade = 'Electrician'});
 
-  testWidgets(
-      'request is sent only after review and matches the reviewed details',
-      (tester) async {
-    final sent = <Map<String, dynamic>>[];
+  final WidgetTester tester;
+  final String trade;
+  final sent = <Map<String, dynamic>>[];
+  final nearby = <Map<String, dynamic>>[];
+  bool active = true;
+  List<ProSkill> skills = const [
+    ProSkill('switch-id', 'Switch repair', 'Replace a damaged switch'),
+    ProSkill('light-id', 'Light fitting', 'Install a ceiling light'),
+  ];
+
+  Future<void> open({Widget? home}) async {
     final dio = Dio()
       ..interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
         if (request.method == 'POST' && request.path == '/bookings/instant') {
@@ -32,59 +35,207 @@ void main() {
           handler.resolve(
               Response(requestOptions: request, data: {'notified': 0}));
         } else {
+          if (request.path == '/workers/nearby') {
+            nearby.add(request.queryParameters);
+          }
           handler.resolve(Response(requestOptions: request, data: <dynamic>[]));
         }
       }));
     await tester.pumpWidget(ProviderScope(
-        overrides: [
-          currentUserProvider.overrideWith((ref) async => null),
-          myAddressesProvider.overrideWith((ref) async => []),
-          selectedLocationProvider.overrideWith(
-              (ref) => (lat: 12.97, lng: 77.59, address: 'Browsing city')),
-          bookingRepositoryProvider.overrideWithValue(BookingRepository(dio)),
-          workerRepositoryProvider.overrideWithValue(WorkerRepository(dio)),
-        ],
-        child: MaterialApp(
-          theme: ThemeData(extensions: const [GxColors.dark]),
-          home: const InstantRequestScreen(
-              skill: 'Electrician', issueOptions: ['Switch repair']),
-        )));
+      overrides: [
+        currentUserProvider.overrideWith((ref) async => null),
+        myAddressesProvider.overrideWith((ref) async => []),
+        selectedLocationProvider.overrideWith(
+            (ref) => (lat: 12.97, lng: 77.59, address: 'Browsing city')),
+        bookingRepositoryProvider.overrideWithValue(BookingRepository(dio)),
+        workerRepositoryProvider.overrideWithValue(WorkerRepository(dio)),
+        nearbyCountsProvider.overrideWith((ref) async => {}),
+        proTradesProvider.overrideWith((ref) async =>
+            active ? [ProTrade(trade, Icons.build)] : <ProTrade>[]),
+        subSkillsProvider(trade).overrideWith((ref) async => skills),
+      ],
+      child: MaterialApp(
+        theme: ThemeData.dark().copyWith(extensions: const [GxColors.dark]),
+        home: home ?? InstantRequestScreen(skill: trade),
+      ),
+    ));
     await tester.pumpAndSettle();
-    Future<void> tap(String label) async {
-      await tester.ensureVisible(find.text(label));
-      await tester.tap(find.text(label));
-      await tester.pumpAndSettle();
-    }
+  }
 
-    await tap('Continue');
-    expect(find.byType(LocationPinScreen), findsOneWidget);
-    final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
-    nav.pop();
+  Future<void> tap(String label) async {
+    await tester.ensureVisible(find.text(label));
+    await tester.tap(find.text(label));
     await tester.pumpAndSettle();
-    expect(sent, isEmpty);
+  }
+
+  NavigatorState get navigator =>
+      tester.state<NavigatorState>(find.byType(Navigator).first);
+
+  bool get canContinue =>
+      tester
+          .widget<GxButton>(find.widgetWithText(GxButton, 'Continue'))
+          .onTap !=
+      null;
+
+  Future<void> showSkills() async {
     await tap('Continue');
-    nav.pop(const PinnedLocation(
+    navigator.pop(const PinnedLocation(
         lat: 12.98, lng: 77.6, address: 'Home, confirmed pin'));
     await tester.pumpAndSettle();
-    await tap('Continue'); // Customer is present.
-    await tap('Switch repair');
+    await tap('Continue');
+    expect(find.text('Select skill(s)'), findsOneWidget);
+    expect(find.text('LABOUR ONLY · HOURLY'), findsOneWidget);
+    expect(canContinue, isFalse);
+  }
+
+  Future<void> review() async {
     await tap('Continue');
     await tap('English');
     await tap('Continue');
     expect(sent, isEmpty);
     await tap('Review request');
+    expect(sent, isEmpty);
+  }
+}
+
+void main() {
+  test('a lost response reuses the request key, a changed or new form does not',
+      () {
+    final form = InstantRequestAttempt();
+    final request = {
+      'skill': 'Mechanic',
+      'amount': 200,
+      'subSkillIds': ['a']
+    };
+    final id = form.keyFor(request);
+    expect(form.keyFor({...request}), id);
+    expect(InstantRequestAttempt().keyFor(request), isNot(id));
+    expect(
+        form.keyFor({
+          ...request,
+          'subSkillIds': ['b']
+        }),
+        isNot(id));
+    expect(form.keyFor({...request, 'amount': 250}), isNot(id));
+  });
+
+  testWidgets('mapped skills filter nearby pros and are sent after review',
+      (tester) async {
+    final form = _Request(tester);
+    await form.open();
+    await form.tap('Continue');
+    expect(find.byType(LocationPinScreen), findsOneWidget);
+    form.navigator.pop();
+    await tester.pumpAndSettle();
+    expect(form.sent, isEmpty);
+    await form.showSkills();
+    expect(find.text('No skill selected yet'), findsOneWidget);
+    expect(find.text('Replace a damaged switch'), findsOneWidget);
+    await form.tap('Switch repair');
+    await form.tap('Light fitting');
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '  Back room  ');
+    await form.review();
+    expect(form.nearby.single['subSkillIds'], 'switch-id,light-id');
     expect(find.text('Your offered rate: ₹250 / hour'), findsOneWidget);
     expect(find.text('Home, confirmed pin'), findsOneWidget);
-    expect(sent, isEmpty);
-    await tap('Confirm and find a professional');
-    expect(sent, hasLength(1));
-    expect(sent.single['clientRequestId'], isNotEmpty);
-    expect(sent.single, containsPair('serviceLat', 12.98));
-    expect(sent.single, containsPair('serviceLng', 77.6));
-    expect(sent.single, containsPair('amount', 250.0));
-    expect(sent.single, containsPair('description', 'Switch repair'));
-    expect(sent.single, containsPair('preferredLanguages', ['English']));
+    expect(
+        find.text('Switch repair, Light fitting\nBack room'), findsOneWidget);
+    await form.tap('Confirm and find a professional');
+    final sent = form.sent.single;
+    expect(sent['clientRequestId'], isNotEmpty);
+    expect(sent, containsPair('serviceLat', 12.98));
+    expect(sent, containsPair('serviceLng', 77.6));
+    expect(sent, containsPair('amount', 250.0));
+    expect(sent, containsPair('skill', 'Electrician'));
+    expect(sent, containsPair('subSkillIds', ['switch-id', 'light-id']));
+    expect(sent, isNot(contains('otherIssue')));
+    expect(sent, containsPair('description', 'Back room'));
+    expect(sent, containsPair('preferredLanguages', ['English']));
     expect(find.text('No pros available right now'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Other clears skills, needs issue text and matches the whole trade',
+      (tester) async {
+    final form = _Request(tester, trade: 'Cleaner');
+    await form.open(home: const InstantHelpScreen());
+    await form.tap('Cleaning');
+    await form.showSkills();
+    await form.tap('Switch repair');
+    await form.tap('Light fitting');
+    await tester.enterText(find.byType(TextField), 'old note');
+    await form.tap('Other');
+    expect(form.canContinue, isFalse);
+    expect(find.byIcon(Icons.check_box_rounded), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '   ');
+    await tester.pump();
+    expect(form.canContinue, isFalse);
+    await form.tap('Light fitting');
+    expect(find.text('1 selected'), findsOneWidget);
+    await form.tap('Other');
+    await tester.enterText(find.byType(TextField), '  Clean balcony  ');
+    await tester.pump();
+    expect(form.canContinue, isTrue);
+    await form.review();
+    expect(form.nearby.single, isNot(contains('subSkillIds')));
+    expect(find.text('Other: Clean balcony'), findsOneWidget);
+    await form.tap('Confirm and find a professional');
+    final sent = form.sent.single;
+    expect(sent, containsPair('skill', 'Cleaner'));
+    expect(sent, containsPair('subSkillIds', isEmpty));
+    expect(sent, containsPair('otherIssue', 'Clean balcony'));
+    expect(sent, isNot(contains('description')));
+  });
+
+  testWidgets('new categories can select six skills and reject retired options',
+      (tester) async {
+    final form = _Request(tester, trade: 'Solar maintenance')
+      ..skills =
+          List.generate(6, (i) => ProSkill('id-$i', 'Task $i', 'Detail $i'));
+    await form.open(
+        home: const InstantHelpScreen(
+            tradeHints: ['Solar maintenance: installation']));
+    await form.showSkills();
+    for (final skill in form.skills) {
+      await form.tap(skill.label);
+    }
+    expect(find.text('6 selected'), findsOneWidget);
+    await form.review();
+    expect(form.nearby.single['subSkillIds'], 'id-0,id-1,id-2,id-3,id-4,id-5');
+    form.skills = form.skills.skip(1).toList();
+    await form.tap('Confirm and find a professional');
+    expect(form.sent, isEmpty);
+    expect(find.text('Task 0'), findsNothing);
+    expect(find.text('5 selected'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('a deactivated service cannot submit even via Other',
+      (tester) async {
+    final form = _Request(tester, trade: 'Driver')..skills = [];
+    await form.open();
+    await form.showSkills();
+    expect(find.textContaining('You provide the vehicle.'), findsOneWidget);
+    await form.tap('Other');
+    await tester.enterText(find.byType(TextField), 'Drive to market');
+    await tester.pump();
+    await form.review();
+    form.active = false;
+    await form.tap('Confirm and find a professional');
+    expect(form.sent, isEmpty);
+    expect(find.text('No services are available right now.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('a partial profile title cannot silently choose a service',
+      (tester) async {
+    final form = _Request(tester, trade: 'Nurse');
+    await form.open(home: const InstantHelpScreen(tradeHints: ['Nurse tutor']));
+    expect(find.text('What do you need help with?'), findsOneWidget);
+    await form.tap('Nurse');
+    await form.showSkills();
+    expect(find.textContaining('hospital emergency'), findsOneWidget);
   });
 }

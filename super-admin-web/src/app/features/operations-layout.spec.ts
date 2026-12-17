@@ -15,6 +15,8 @@ describe('Admin operations layout', () => {
   const business = {
     id: 'shop', name: longName, type: 'HIRING', status: 'PENDING',
     location: 'Thiruvalla', documentUrl: '/uploads/shop.png',
+    cityName: 'Thiruvalla', districtName: 'Pathanamthitta', stateName: 'Kerala',
+    categories: [{ id: '1', name: longName }], team: { id: '2', name: longName },
   };
 
   beforeEach(() => {
@@ -74,12 +76,17 @@ describe('Admin operations layout', () => {
     fixture.detectChanges();
     expect(host.textContent).toContain('Loading businesses');
     expect(host.textContent).not.toContain('No businesses');
-    http.expectOne(req => req.url === '/api/businesses/admin/all').flush({}, { status: 503, statusText: 'Offline' });
+    const verification = '/api/businesses/admin/verification';
+    http.expectOne(verification + '/options').flush({ states: [], categories: [], teams: [] });
+    http.expectOne(req => req.url === verification).flush({}, { status: 503, statusText: 'Offline' });
     fixture.detectChanges();
     expect(host.textContent).toContain('Could not load businesses');
     expect(host.textContent).not.toContain('No businesses');
     page.load();
-    http.expectOne(req => req.url === '/api/businesses/admin/all').flush([business]);
+    http.expectOne(req => req.url === verification).flush({
+      items: [business], total: 1, page: 1, limit: 25, canAssign: true, canManageTeams: false,
+      counts: { PENDING: 1, VERIFIED: 0, REJECTED: 0, NEEDS_CHANGES: 0 },
+    });
     fixture.detectChanges();
     checkWidths(host);
     page.openNeeds(page.businesses[0], 'REJECTED');

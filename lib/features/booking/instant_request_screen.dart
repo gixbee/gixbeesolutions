@@ -18,32 +18,28 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../jobs/pro_skill_provider.dart';
+import '../jobs/pro_skill_taxonomy.dart';
 import 'no_workers_screen.dart';
 import 'waiting_for_worker_screen.dart';
 import 'location_pin_screen.dart';
 import '../profile/addresses/save_address_bottom_sheet.dart';
 import 'instant_help_unblock_screen.dart';
 import 'instant_booking_review.dart';
+import 'instant_help_screen.dart';
+import 'instant_skill_picker.dart';
 
-/// Uber/Grab-style instant request — stepped exactly like the client's v126
-/// demo (ih module c2–c6): LOCATION → PRESENCE (who receives the arrival
-/// OTP) → ISSUES → LANGUAGE → BUDGET → broadcast to all nearby live pros
-/// (first to accept wins). Service was already chosen on InstantHelpScreen.
+/// The customer confirms location, contact, required skills, language and
+/// hourly rate before nearby matching professionals are notified.
 class InstantRequestScreen extends ConsumerStatefulWidget {
   final String skill;
 
   /// Suggested ₹/hr — average of nearby pros (0 = unknown).
   final double suggestedRate;
 
-  /// Common issues for this trade; self-loaded from the PRO_TRADE master
-  /// when empty.
-  final List<String> issueOptions;
-
   const InstantRequestScreen({
     super.key,
     required this.skill,
     this.suggestedRate = 0,
-    this.issueOptions = const [],
   });
 
   @override
@@ -55,7 +51,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   static const _steps = [
     'Location',
     'Presence',
-    'Issues',
+    'Skills',
     'Language',
     'Budget',
     'Review',
@@ -102,10 +98,20 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   final _contactNameCtrl = TextEditingController();
   final _contactPhoneCtrl = TextEditingController();
 
-  // Step 3 — issues
-  List<String> _issueOptions = const [];
-  final Set<String> _issues = {};
+  // Step 3 - selected IDs are stable even if a skill's label changes.
+  final _selectedSkills = <String, ProSkill>{};
+  bool _other = false;
+  final _otherIssueCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
+
+  String get _tradeName => tradeDisplayName(widget.skill);
+  List<String> get _subSkillIds => _selectedSkills.keys.toList();
+  String get _description => _other
+      ? 'Other: ${_otherIssueCtrl.text.trim()}'
+      : [
+          _selectedSkills.values.map((s) => s.label).join(', '),
+          if (_noteCtrl.text.trim().isNotEmpty) _noteCtrl.text.trim(),
+        ].join('\n');
 
   // Step 4 — languages (demo requires at least one)
   final Set<String> _selectedLanguages = {};
@@ -118,6 +124,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   RangeValues _budgetRange = const RangeValues(100, 250);
   List<Worker>? _nearbyBudgetPros;
   bool _loadingBudgetPros = false;
+  int _budgetRequest = 0;
   Object? _budgetProsError;
 
   @override
@@ -130,8 +137,6 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
       final hi = (mid * 1.3).clamp(mid, _budgetCeil).toDouble();
       _budgetRange = RangeValues(lo.roundToDouble(), hi.roundToDouble());
     }
-    _issueOptions = widget.issueOptions;
-    if (_issueOptions.isEmpty) _loadIssueOptions();
   }
 
   @override
@@ -139,22 +144,9 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     _addressCtrl.dispose();
     _contactNameCtrl.dispose();
     _contactPhoneCtrl.dispose();
+    _otherIssueCtrl.dispose();
     _noteCtrl.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadIssueOptions() async {
-    try {
-      final trades = await ref.read(proTradesProvider.future);
-      final match = trades.where((t) =>
-          t.name.toLowerCase() == widget.skill.toLowerCase() ||
-          widget.skill.toLowerCase().contains(t.name.toLowerCase()));
-      if (match.isNotEmpty && mounted) {
-        setState(() => _issueOptions = match.first.subSkills);
-      }
-    } catch (e) {
-      debugPrint('Issue options load failed: $e');
-    }
   }
 
   String get _currentAddress {
@@ -175,7 +167,10 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
             (_contactNameCtrl.text.trim().isNotEmpty &&
                 _contactPhoneCtrl.text.trim().length >= 10);
       case 2:
-        return _issues.isNotEmpty || _noteCtrl.text.trim().isNotEmpty;
+        return _other
+            ? _otherIssueCtrl.text.trim().isNotEmpty
+            : _selectedSkills.isNotEmpty &&
+                _selectedSkills.length <= maxProSkills;
       case 3:
         return _selectedLanguages.isNotEmpty; // demo: select at least one
       case 4:
@@ -199,13 +194,15 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   }
 
   Future<void> _loadBudgetPros() async {
-    if (_loadingBudgetPros) return;
+    // A previous search may finish after a customer edits the skills or pin.
+    final request = ++_budgetRequest;
     setState(() {
       _loadingBudgetPros = true;
       _budgetProsError = null;
     });
     try {
       final coords = await _resolveCoords();
+      if (!mounted || request != _budgetRequest) return;
       if (coords == null) {
         throw StateError('Booking location is unavailable');
       }
@@ -213,14 +210,19 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
             lat: coords.lat,
             lng: coords.lng,
             skill: widget.skill,
+            subSkillIds: _subSkillIds,
             fallbackToAll: false,
           );
-      if (!mounted) return;
+      if (!mounted || request != _budgetRequest) return;
       setState(() => _nearbyBudgetPros = pros);
     } catch (e) {
-      if (mounted) setState(() => _budgetProsError = e);
+      if (mounted && request == _budgetRequest) {
+        setState(() => _budgetProsError = e);
+      }
     } finally {
-      if (mounted) setState(() => _loadingBudgetPros = false);
+      if (mounted && request == _budgetRequest) {
+        setState(() => _loadingBudgetPros = false);
+      }
     }
   }
 
@@ -237,18 +239,21 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   Future<bool> _confirmHomePin() async {
     final loc = ref.read(selectedLocationProvider);
     if (loc == null) return false;
-    final result = await Navigator.push<PinnedLocation>(context, MaterialPageRoute(
-      builder: (_) => LocationPinScreen(
-        initialLat: loc.lat, initialLng: loc.lng,
-      ),
-    ));
+    final result = await Navigator.push<PinnedLocation>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LocationPinScreen(
+            initialLat: loc.lat,
+            initialLng: loc.lng,
+          ),
+        ));
     if (!mounted || result == null) return false;
     if (result.address.trim().isEmpty) {
       setState(() {
         _useCurrentLocation = false;
         _selectedAddressId = null;
         _addressCtrl.clear();
-        _pinnedCoords = (lat:result.lat,lng:result.lng);
+        _pinnedCoords = (lat: result.lat, lng: result.lng);
       });
       showGxSnack(context, 'Enter the street and building for your pin');
       return false;
@@ -278,7 +283,10 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     if (loc != null) return (lat: loc.lat, lng: loc.lng);
     final city = ref.read(currentCityProvider);
     if (city != null) return (lat: city.lat, lng: city.lng);
-    return (lat: LocationPinScreen.overviewLat, lng: LocationPinScreen.overviewLng);
+    return (
+      lat: LocationPinScreen.overviewLat,
+      lng: LocationPinScreen.overviewLng
+    );
   }
 
   /// Push the pin-drop map for a typed / different location and store the
@@ -361,6 +369,39 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     });
   }
 
+  // A request can remain open while the catalogue changes. Never silently
+  // substitute another trade or drop a skill the customer reviewed.
+  Future<bool> _confirmCatalogue() async {
+    final (trades, skills) = await (
+      ref.refresh(proTradesProvider.future),
+      _other
+          ? Future.value(const <ProSkill>[])
+          : ref.refresh(subSkillsProvider(widget.skill).future),
+    ).wait;
+    if (!mounted) return false;
+    if (!trades.any((trade) => trade.name == widget.skill)) {
+      showGxSnack(
+          context, 'This service is no longer available. Choose another.');
+      Navigator.pushReplacement(context,
+          MaterialPageRoute(builder: (_) => const InstantHelpScreen()));
+      return false;
+    }
+    if (_other) return true;
+    final current = {for (final skill in skills) skill.id: skill};
+    final unchanged = _selectedSkills.values.every((skill) =>
+        current[skill.id]?.label == skill.label &&
+        current[skill.id]?.description == skill.description);
+    if (unchanged) return true;
+    setState(() {
+      _selectedSkills.removeWhere((id, _) => !current.containsKey(id));
+      _selectedSkills.updateAll((id, _) => current[id]!);
+      _step = 2;
+    });
+    showGxSnack(
+        context, 'The available skills changed. Review your selection.');
+    return false;
+  }
+
   Future<void> _submit() async {
     if (_submitting) return;
     setState(() => _submitting = true);
@@ -380,10 +421,6 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
         _useCurrentLocation ? _currentAddress : _addressCtrl.text.trim();
 
     final note = _noteCtrl.text.trim();
-    final description = [
-      if (_issues.isNotEmpty) _issues.join(', '),
-      if (note.isNotEmpty) note,
-    ].join(' — ');
 
     // Presence: OTP recipient. "Myself" = default behaviour (OTP to the
     // booking customer); "someone else" rides the onSiteContact field the
@@ -398,15 +435,21 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     }
 
     try {
+      if (!await _confirmCatalogue() || !mounted) {
+        if (mounted) setState(() => _submitting = false);
+        return;
+      }
       final res =
           await ref.read(bookingRepositoryProvider).sendBroadcastRequest(
                 attempt: _attempt,
                 skill: widget.skill,
+                subSkillIds: _subSkillIds,
+                otherIssue: _other ? _otherIssueCtrl.text.trim() : null,
                 serviceLocation: address,
                 lat: coords.lat,
                 lng: coords.lng,
                 amount: budget,
-                description: description.isEmpty ? null : description,
+                description: _other || note.isEmpty ? null : note,
                 preferredLanguages: _selectedLanguages.toList(),
                 addressId: _useCurrentLocation ? null : _selectedAddressId,
                 onSiteContact: onSiteContact,
@@ -466,7 +509,9 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
       // was the client-reported bug). NestJS ValidationPipe sends message
       // as a String or a List<String>.
       String message = 'Something went wrong. Please try again.';
-      if (e is DioException) {
+      if (e is ParallelWaitError) {
+        message = 'Could not verify the available skills. Please try again.';
+      } else if (e is DioException) {
         final data = e.response?.data;
         final raw = data is Map ? data['message'] : null;
         if (raw is String && raw.isNotEmpty) {
@@ -647,7 +692,10 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
           sub: _currentAddress.isEmpty
               ? 'Pick on the home screen'
               : _currentAddress,
-          onTap: () => setState(() { _confirmedHome = null; _useCurrentLocation = true; }),
+          onTap: () => setState(() {
+            _confirmedHome = null;
+            _useCurrentLocation = true;
+          }),
         ),
         _optionCard(
           context: context,
@@ -921,36 +969,58 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     );
   }
 
-  Widget _stepIssues() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _title(context, 'What is the problem?',
-            'Select issues — this is shown to the pros before they accept.'),
-        if (_issueOptions.isNotEmpty) ...[
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final issue in _issueOptions)
-                _chip(context, issue, _issues.contains(issue), () {
-                  setState(() => _issues.contains(issue)
-                      ? _issues.remove(issue)
-                      : _issues.add(issue));
-                }),
-            ],
+  Widget _stepSkills(AsyncValue<List<ProSkill>> options) {
+    return options.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (_, __) => Center(
+        child: Column(children: [
+          Text('Could not load skills for $_tradeName.',
+              style: TextStyle(color: context.gxMutedInk)),
+          TextButton(
+            onPressed: () => ref.invalidate(subSkillsProvider(widget.skill)),
+            child: const Text('Retry'),
           ),
-          const SizedBox(height: 14),
+        ]),
+      ),
+      data: (skills) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InstantSkillPicker(
+            trade: widget.skill,
+            skills: skills,
+            selectedIds: _selectedSkills.keys.toSet(),
+            other: _other,
+            onToggle: (skill) => setState(() {
+              _other = false;
+              if (_selectedSkills.containsKey(skill.id)) {
+                _selectedSkills.remove(skill.id);
+              } else if (_selectedSkills.length < maxProSkills) {
+                _selectedSkills[skill.id] = skill;
+              }
+            }),
+            onOther: () => setState(() {
+              _selectedSkills.clear();
+              _other = !_other;
+            }),
+          ),
+          if (_other || _selectedSkills.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            TextField(
+              key: ValueKey(_other),
+              controller: _other ? _otherIssueCtrl : _noteCtrl,
+              autofocus: _other,
+              onChanged: (_) => setState(() {}),
+              maxLines: 3,
+              style: TextStyle(color: context.gx.ink, fontSize: 14),
+              decoration: _dec(
+                  context,
+                  _other
+                      ? 'Describe your issue (required)'
+                      : 'Add details about the task or access (optional)'),
+            ),
+          ],
         ],
-        TextField(
-          controller: _noteCtrl,
-          onChanged: (_) => setState(() {}),
-          maxLines: 3,
-          style: TextStyle(color: context.gx.ink, fontSize: 14),
-          decoration:
-              _dec(context, 'Describe the task, access or tools needed…'),
-        ),
-      ],
+      ),
     );
   }
 
@@ -983,7 +1053,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _title(context, 'Your budget',
-            'Set your preferred hourly rate for ${widget.skill}. Minimum charge: 1 hour — after that, billed per elapsed work minute.'),
+            'Set your preferred hourly rate for $_tradeName. Minimum charge: 1 hour — after that, billed per elapsed work minute.'),
         _caption(context, 'YOUR BUDGET (₹ / HOUR)'),
         Row(
           children: [
@@ -1071,7 +1141,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'All nearby ${widget.skill} pros matching your request get '
+                  'All nearby $_tradeName pros matching your request get '
                   'notified — the first to accept is assigned to you.',
                   style: TextStyle(
                       fontSize: 12.5, height: 1.45, color: context.gx.ink),
@@ -1177,7 +1247,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
                     const SizedBox(height: 3),
                     Text(
                       total == 0
-                          ? 'No ${widget.skill} pros are live nearby right now.'
+                          ? 'No $_tradeName pros match this request nearby.'
                           : 'Hourly rates between ₹$minR and ₹$maxR · '
                               '$total nearby ${total == 1 ? "pro" : "pros"} total',
                       style: TextStyle(
@@ -1280,6 +1350,8 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   @override
   Widget build(BuildContext context) {
     final isLast = _step == _steps.length - 1;
+    final options = ref.watch(subSkillsProvider(widget.skill));
+    final loadingSkills = _step == 2 && (options.isLoading || options.hasError);
     return Scaffold(
       backgroundColor: context.gx.bg,
       body: DribbbleBackground(
@@ -1293,12 +1365,14 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
                   children: [
                     IconButton(
                       icon: Icon(Icons.arrow_back, color: context.gx.ink),
-                      onPressed: () => _step == 0
-                          ? Navigator.pop(context)
-                          : setState(() => _step--),
+                      onPressed: _submitting
+                          ? null
+                          : () => _step == 0
+                              ? Navigator.pop(context)
+                              : setState(() => _step--),
                     ),
                     Expanded(
-                      child: Text('${widget.skill} · Instant request',
+                      child: Text('$_tradeName · Instant request',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -1341,19 +1415,15 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
                   child: switch (_step) {
                     0 => _stepLocation(),
                     1 => _stepPresence(),
-                    2 => _stepIssues(),
+                    2 => _stepSkills(options),
                     3 => _stepLanguage(),
                     4 => _stepBudget(),
                     _ => InstantBookingReview(
-                        skill: widget.skill,
+                        skill: _tradeName,
                         address: _useCurrentLocation
                             ? _currentAddress
                             : _addressCtrl.text.trim(),
-                        description: [
-                          if (_issues.isNotEmpty) _issues.join(', '),
-                          if (_noteCtrl.text.trim().isNotEmpty)
-                            _noteCtrl.text.trim()
-                        ].join(' — '),
+                        description: _description,
                         contact: _selfPresent
                             ? 'Myself'
                             : '${_contactNameCtrl.text.trim()} · ${_contactPhoneCtrl.text.trim()}',
@@ -1363,6 +1433,25 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
                   },
                 ),
               ),
+              if (_step == 2 && !loadingSkills)
+                Center(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _other
+                          ? 'Other selected'
+                          : _selectedSkills.isEmpty
+                              ? 'No skill selected yet'
+                              : '${_selectedSkills.length} selected',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: _other
+                              ? context.gxWarningInk
+                              : context.gxSuccessInk),
+                    ),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
                 child: GxButton(
@@ -1372,7 +1461,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
                           : 'Confirm and find a professional')
                       : (_step == 4 ? 'Review request' : 'Continue'),
                   icon: isLast ? Icons.bolt_rounded : null,
-                  onTap: !_canContinue || _submitting
+                  onTap: !_canContinue || _submitting || loadingSkills
                       ? null
                       : () => isLast ? _submit() : _advance(),
                 ),

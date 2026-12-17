@@ -6,58 +6,48 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../repositories/matching_repository.dart';
 import '../services/app_data_cache.dart';
 
-/// Server cache versions; refreshes on app resume and periodically while watched.
-final serverCacheVersionsProvider = FutureProvider<Map<String, int>>((ref) async {
-  final link = ref.keepAlive();
-
-  void bump() => ref.invalidateSelf();
-
-  final lifecycle = AppLifecycleListener(onResume: bump);
-  final poll = Timer.periodic(const Duration(minutes: 15), (_) => bump());
-
+/// Both wizards recheck the version when opened. Only the data stays cached
+/// between visits, so no polling or lifecycle listeners survive the last form.
+final hiringCatalogueSnapshotProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  final repo = ref.watch(matchingRepositoryProvider);
+  final cache = AppDataCache.instance;
+  final lifecycle = AppLifecycleListener(onResume: () => ref.invalidateSelf());
+  final poll =
+      Timer.periodic(const Duration(minutes: 15), (_) => ref.invalidateSelf());
   ref.onDispose(() {
     lifecycle.dispose();
     poll.cancel();
-    link.close();
   });
 
-  final repo = ref.watch(matchingRepositoryProvider);
-  return repo.fetchCacheVersions();
-});
-
-/// Shared hiring catalogue snapshot (sectors, qualifications, languages, …).
-final hiringCatalogueSnapshotProvider =
-    FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
-  final link = ref.keepAlive();
-  Timer? expiry;
-
-  void armExpiry() {
-    expiry?.cancel();
-    expiry = Timer(AppDataCache.hiringSnapshotTtl, () {
-      AppDataCache.instance.clearHiringSnapshot();
-      ref.invalidate(serverCacheVersionsProvider);
-      ref.invalidateSelf();
-      link.close();
-    });
+  if (cache.hiringSnapshotActive != null) {
+    try {
+      final version = (await repo.fetchCacheVersions())['hiring_master'];
+      if (version != null && cache.hiringSnapshotFresh(version)) {
+        return cache.hiringSnapshotActive!;
+      }
+    } catch (_) {
+      // If the version endpoint is unavailable, fetch the current catalogue.
+    }
   }
-
-  ref.onDispose(() => expiry?.cancel());
-
-  // Re-run when server versions refresh (resume / poll / manual invalidation).
-  final versions = await ref.watch(serverCacheVersionsProvider.future);
-  final hiringV = versions['hiring_master'] ?? 0;
-  AppDataCache.instance.setServerVersions(hiringMaster: hiringV);
-
-  if (AppDataCache.instance.hiringSnapshotFresh(hiringV)) {
-    armExpiry();
-    return AppDataCache.instance.hiringSnapshotActive!;
-  }
-
-  final repo = ref.watch(matchingRepositoryProvider);
   final body = await repo.hiringCatalogue();
-  final cacheVersion = (body['cacheVersion'] as num?)?.toInt() ?? hiringV;
-  AppDataCache.instance.setServerVersions(hiringMaster: cacheVersion);
-  AppDataCache.instance.putHiringSnapshot(body, cacheVersion);
-  armExpiry();
+  final version = (body['cacheVersion'] as num?)?.toInt();
+  if (ref.mounted && version != null) cache.putHiringSnapshot(body, version);
   return body;
 });
+
+List<Map<String, dynamic>> activeHiringRows(Object? rows) => rows is List
+    ? rows
+        .whereType<Map>()
+        .where((row) => row['isActive'] != false)
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList()
+    : [];
+
+/// An existing position may have been moved to a different sector since
+/// the search result or the user's saved profile was created.
+bool positionAvailableIn(Map<String, dynamic> detail, String? sectorId) =>
+    detail['isActive'] != false &&
+    (!detail.containsKey('sectors') ||
+        activeHiringRows(detail['sectors'])
+            .any((row) => row['id'] == sectorId));

@@ -260,6 +260,7 @@ Future<void> _forceLogoutToWelcome(ProviderContainer container) async {
     AppDataCache.instance.clearAll();
     clearWorkerAvailabilitySessionState(container);
     container.invalidate(currentAddressProvider);
+    container.invalidate(currentPlaceIdProvider);
     container.invalidate(selectedLocationProvider);
     container.invalidate(currentCityProvider);
     container.invalidate(myBookingsProvider);

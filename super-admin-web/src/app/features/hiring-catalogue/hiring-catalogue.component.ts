@@ -1,293 +1,351 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, ElementRef, OnInit, ViewChild, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
+import { Observable, Subscription, of, switchMap, timer } from 'rxjs';
+
+const admin = '/api/hiring/catalogue/admin';
+const names = {
+  sectors: 'sector', positions: 'position', skills: 'skill', specializations: 'specialization',
+  qualifications: 'qualification', aliases: 'position alias',
+};
+type Kind = keyof typeof names;
+type Tier = 'suggested' | 'more';
+interface Entry { id: string; label: string; isActive: boolean; subtitle?: string }
+interface Skill extends Entry { tier: Tier; skillActive: boolean; linkActive: boolean }
+interface Position extends Entry { skills: Skill[]; specializations: Entry[]; sectors: Entry[] }
+interface Snapshot {
+  sectors: Entry[];
+  qualifications: Entry[];
+  languages: Entry[];
+  employmentTypes: { code: string; label: string; isActive: boolean }[];
+}
+interface Page { items: Entry[]; total: number }
+
+function failure(err: HttpErrorResponse): string {
+  if (!err.status) return 'Could not reach the server. Check your connection and retry.';
+  if (err.status === 403) return 'You need permission to manage master data.';
+  const message = err.error?.message;
+  if (err.status < 500 && typeof message === 'string' && message.trim()) return message;
+  if (err.status === 409) return 'That name already exists. Select the existing entry or use another name.';
+  return 'Could not complete the request. Refresh and try again.';
+}
 
 @Component({
   selector: 'app-hiring-catalogue',
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink],
-  template: `
-    <div class="gx-page-title">Hiring catalogue</div>
-    <div class="gx-page-sub">Manage sectors, positions, specializations, skills, qualifications and aliases. Serviceable cities stay separate.</div>
-    <div *ngIf="error" class="alert alert-danger">{{ error }}</div>
-    <div class="card mb-3">
-      <div class="card-header d-flex justify-content-between">
-        <span>Import</span>
-        <button class="btn btn-sm btn-primary" (click)="importBundled()" [disabled]="busy">Import bundled catalogue</button>
-      </div>
-      <div class="card-body" *ngIf="message"><p>{{ message }}</p></div>
-    </div>
-
-    <div class="card mb-3">
-      <div class="card-header">Sectors</div>
-      <div class="card-body">
-        <table class="table">
-          <tbody>
-            <tr *ngFor="let sector of sectors">
-              <td>{{ sector.label }} <span class="text-muted">{{ sector.id }}</span></td>
-              <td class="text-end">
-                <button class="btn btn-sm btn-outline-secondary" (click)="setActive('sectors', sector.id, !sector.isActive)">
-                  {{ sector.isActive ? 'Deactivate' : 'Reactivate' }}
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="d-flex gap-2">
-          <input class="form-control" placeholder="id" [(ngModel)]="sectorId">
-          <input class="form-control" placeholder="label" [(ngModel)]="sectorLabel">
-          <button class="btn btn-outline-primary" (click)="addSector()">Add</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="card mb-3">
-      <div class="card-header">Positions</div>
-      <div class="card-body">
-        <div class="d-flex gap-2 mb-2">
-          <input class="form-control" placeholder="Search position" [(ngModel)]="positionQuery" (ngModelChange)="searchPositions()">
-        </div>
-        <table class="table">
-          <tbody>
-            <tr *ngFor="let position of positions">
-              <td>
-                <button class="btn btn-link p-0" (click)="openPosition(position.id)">{{ position.label }}</button>
-                <span class="text-muted"> {{ position.id }}</span>
-              </td>
-              <td class="text-end">
-                <button class="btn btn-sm btn-outline-secondary" (click)="setActive('positions', position.id, !position.isActive)">
-                  {{ position.isActive ? 'Deactivate' : 'Reactivate' }}
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="d-flex gap-2">
-          <input class="form-control" placeholder="position id" [(ngModel)]="newPositionId">
-          <input class="form-control" placeholder="label" [(ngModel)]="newPositionLabel">
-          <input class="form-control" placeholder="sector id" [(ngModel)]="newPositionSector">
-          <button class="btn btn-outline-primary" (click)="addPosition()">Add</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="card mb-3" *ngIf="detail">
-      <div class="card-header">{{ detail.label }}</div>
-      <div class="card-body">
-        <h4>Specializations</h4>
-        <div *ngFor="let spec of detail.specializations" class="d-flex justify-content-between mb-1">
-          <span>{{ spec.label }} <span class="text-muted">{{ spec.id }}</span></span>
-          <button class="btn btn-sm btn-outline-secondary" (click)="patch('/api/hiring/catalogue/admin/specializations/' + spec.id, { isActive: !spec.isActive })">
-            {{ spec.isActive ? 'Deactivate' : 'Reactivate' }}
-          </button>
-        </div>
-        <div class="d-flex gap-2 mb-3">
-          <input class="form-control" placeholder="specialization id" [(ngModel)]="specId">
-          <input class="form-control" placeholder="label" [(ngModel)]="specLabel">
-          <button class="btn btn-outline-primary" (click)="addSpec()">Add</button>
-        </div>
-        <h4>Skills</h4>
-        <div *ngFor="let skill of detail.skills" class="d-flex justify-content-between mb-1">
-          <span>{{ skill.label }} <span class="text-muted">{{ skill.tier }}</span></span>
-          <button class="btn btn-sm btn-outline-secondary" (click)="patch('/api/hiring/catalogue/admin/skills/' + skill.id, { isActive: !skill.isActive })">
-            {{ skill.isActive ? 'Deactivate' : 'Reactivate' }}
-          </button>
-        </div>
-        <div class="d-flex gap-2 mb-3">
-          <input class="form-control" placeholder="skill id" [(ngModel)]="skillId">
-          <input class="form-control" placeholder="label" [(ngModel)]="skillLabel">
-          <select class="form-select" [(ngModel)]="skillTier"><option>suggested</option><option>more</option></select>
-          <button class="btn btn-outline-primary" (click)="addSkill()">Add and link</button>
-        </div>
-        <h4>Alias</h4>
-        <div class="d-flex gap-2">
-          <input class="form-control" placeholder="alternate name" [(ngModel)]="alias">
-          <button class="btn btn-outline-primary" (click)="addAlias()">Add position alias</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="card mb-3">
-      <div class="card-header">Qualifications</div>
-      <div class="card-body">
-        <div *ngFor="let qual of qualifications" class="d-flex justify-content-between mb-1">
-          <span>{{ qual.label }}</span>
-          <button class="btn btn-sm btn-outline-secondary" (click)="patch('/api/hiring/catalogue/admin/qualifications/' + qual.id, { isActive: !qual.isActive })">
-            {{ qual.isActive ? 'Deactivate' : 'Reactivate' }}
-          </button>
-        </div>
-        <div class="d-flex gap-2">
-          <input class="form-control" placeholder="id" [(ngModel)]="qualId">
-          <input class="form-control" placeholder="label" [(ngModel)]="qualLabel">
-          <button class="btn btn-outline-primary" (click)="addQualification()">Add</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="card mb-3">
-      <div class="card-header">Languages</div>
-      <div class="card-body">
-        <div *ngFor="let lang of languages" class="d-flex justify-content-between mb-1">
-          <span>{{ lang.label }} <span class="text-muted">{{ lang.id }}</span></span>
-          <button class="btn btn-sm btn-outline-secondary" (click)="patch('/api/hiring/catalogue/admin/languages/' + lang.id, { isActive: !lang.isActive })">
-            {{ lang.isActive ? 'Deactivate' : 'Reactivate' }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <div class="card mb-3">
-      <div class="card-header">Employment types</div>
-      <div class="card-body">
-        <div *ngFor="let emp of employmentTypes" class="d-flex justify-content-between mb-1">
-          <span>{{ emp.label }} <code>{{ emp.code }}</code></span>
-          <button class="btn btn-sm btn-outline-secondary" (click)="patch('/api/hiring/catalogue/admin/employment-types/' + emp.code, { isActive: !emp.isActive })">
-            {{ emp.isActive ? 'Deactivate' : 'Reactivate' }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-body">
-        <p class="mb-0">Geographic places are managed on <a routerLink="/location-master">Location master</a>.
-        Legacy ID map: <button class="btn btn-link p-0" (click)="loadLegacy()">view JSON</button></p>
-        <pre *ngIf="legacyMap" class="small mt-2 bg-light p-2">{{ legacyMap | json }}</pre>
-      </div>
-    </div>
-  `,
+  templateUrl: './hiring-catalogue.component.html',
+  styleUrl: './hiring-catalogue.component.css',
 })
 export class HiringCatalogueComponent implements OnInit {
-  private http = inject(HttpClient);
-  sectors: any[] = [];
-  positions: any[] = [];
-  qualifications: any[] = [];
-  languages: any[] = [];
-  employmentTypes: any[] = [];
-  legacyMap: any = null;
-  error = '';
-  detail: any = null;
-  message = '';
-  busy = false;
-  sectorId = '';
-  sectorLabel = '';
+  private readonly http = inject(HttpClient);
+  private readonly destroy = inject(DestroyRef);
+  @ViewChild('editor') private editor!: ElementRef<HTMLDialogElement>;
+  private positionRequest?: Subscription;
+  private detailRequest?: Subscription;
+  private skillRequest?: Subscription;
+
+  readonly pageSize = 12;
+  readonly names = names;
+  sectors: Entry[] = [];
+  sector: Entry | null = null;
+  sectorQuery = '';
+  positions: Entry[] = [];
   positionQuery = '';
-  newPositionId = '';
-  newPositionLabel = '';
-  newPositionSector = '';
-  specId = '';
-  specLabel = '';
-  skillId = '';
-  skillLabel = '';
-  skillTier = 'suggested';
-  alias = '';
-  qualId = '';
-  qualLabel = '';
-  ngOnInit() { this.load(); this.searchPositions(); }
+  positionId = '';
+  offset = 0;
+  total = 0;
+  detail: Position | null = null;
+  qualifications: Entry[] = [];
+  languages: Entry[] = [];
+  employmentTypes: Snapshot['employmentTypes'] = [];
+  legacyMap: unknown;
+  loading = false;
+  loadingPositions = false;
+  loadingDetail = false;
+  saving = false;
+  error = '';
+  message = '';
 
-  load() {
-    this.http.get<any>('/api/hiring/catalogue', { params: { includeInactive: 'true' } }).subscribe({
-      next: (res) => {
-        this.sectors = res.sectors ?? [];
-        this.qualifications = res.qualifications ?? [];
-        this.languages = res.languages ?? [];
-        this.employmentTypes = res.employmentTypes ?? [];
+  kind: Kind = 'sectors';
+  editing = false;
+  draft = { id: '', label: '', subtitle: '', isActive: true, sectorIds: [] as string[], tier: 'suggested' as Tier };
+  editorError = '';
+  reuse = false;
+  library: Entry[] = [];
+  libraryQuery = '';
+  libraryTotal = 0;
+  libraryOffset = 0;
+  loadingLibrary = false;
+
+  get filteredSectors() {
+    const query = this.sectorQuery.trim().toLowerCase();
+    return query ? this.sectors.filter(s => s.label.toLowerCase().includes(query)) : this.sectors;
+  }
+
+  ngOnInit() { this.load(); }
+
+  load(sectorId = this.sector?.id, preferredPosition = this.positionId) {
+    if (this.loading || this.saving) return;
+    this.loading = true;
+    this.error = '';
+    this.positionRequest?.unsubscribe();
+    this.clearPosition();
+    this.http.get<Snapshot>(admin + '/snapshot').pipe(takeUntilDestroyed(this.destroy)).subscribe({
+      next: data => {
+        this.loading = false;
+        this.sectors = data.sectors;
+        this.qualifications = data.qualifications ?? [];
+        this.languages = data.languages ?? [];
+        this.employmentTypes = data.employmentTypes ?? [];
+        this.sector = this.sectors.find(s => s.id === sectorId) ??
+          this.sectors.find(s => s.isActive) ?? this.sectors[0] ?? null;
+        this.searchPositions(this.positionQuery, this.offset, preferredPosition);
       },
-      error: () => (this.error = 'Failed to load catalogue snapshot'),
+      error: err => {
+        this.loading = this.loadingPositions = false;
+        this.sectors = this.positions = [];
+        this.sector = null;
+        this.error = failure(err);
+      },
     });
   }
 
-  loadLegacy() {
-    this.http.get<any>('/api/hiring/catalogue/admin/legacy-map').subscribe((m) => (this.legacyMap = m));
+  selectSector(sector: Entry | null) {
+    this.sector = sector;
+    this.message = '';
+    this.searchPositions('');
   }
 
-  importBundled() {
-    this.busy = true;
-    this.http.post<any>('/api/hiring/catalogue/admin/import', {}).subscribe({
-      next: (res) => {
-        this.message = `Imported ${res.positions} positions in ${res.sectors} sectors.`;
-        this.busy = false;
-        this.load();
+  private clearPosition() {
+    this.detailRequest?.unsubscribe();
+    this.loadingDetail = false;
+    this.positionId = '';
+    this.detail = null;
+  }
+
+  searchPositions(query: string, offset = 0, preferred = '', debounce = false) {
+    this.positionRequest?.unsubscribe();
+    this.clearPosition();
+    this.positionQuery = query;
+    this.offset = offset;
+    this.total = 0;
+    this.positions = [];
+    this.loadingPositions = true;
+    this.error = '';
+    const params = { sectorId: this.sector?.id ?? '', limit: this.pageSize, offset, q: query.trim() };
+    this.positionRequest = (debounce ? timer(220) : of(0)).pipe(
+      switchMap(() => this.http.get<Page>(admin + '/positions', { params })),
+      takeUntilDestroyed(this.destroy),
+    ).subscribe({
+      next: ({ items, total }) => {
+        this.loadingPositions = false;
+        this.positions = items;
+        this.total = total;
+        const first = items.find(p => p.id === preferred) ?? items[0];
+        if (first) this.openPosition(first.id);
+        else if (offset) this.searchPositions(query);
       },
-      error: () => {
-        this.message = 'Import failed. Run the hiring catalogue migration first.';
-        this.busy = false;
-      },
-    });
-  }
-
-  addSector() {
-    this.http.post('/api/hiring/catalogue/admin/sectors', { id: this.sectorId, label: this.sectorLabel }).subscribe(() => {
-      this.sectorId = '';
-      this.sectorLabel = '';
-      this.load();
-    });
-  }
-
-  setActive(kind: 'sectors' | 'positions', id: string, isActive: boolean) {
-    this.patch(`/api/hiring/catalogue/admin/${kind}/${id}`, { isActive });
-  }
-
-  searchPositions() {
-    this.http.get<any>('/api/hiring/catalogue/positions', {
-      params: { q: this.positionQuery, includeInactive: 'true', limit: 30 },
-    }).subscribe((res) => this.positions = res.items ?? []);
-  }
-
-  addPosition() {
-    this.http.post('/api/hiring/catalogue/admin/positions', {
-      id: this.newPositionId,
-      label: this.newPositionLabel,
-      sectorId: this.newPositionSector,
-    }).subscribe(() => {
-      this.newPositionId = '';
-      this.newPositionLabel = '';
-      this.searchPositions();
+      error: err => { this.loadingPositions = false; this.error = failure(err); },
     });
   }
 
   openPosition(id: string) {
-    this.http.get<any>(`/api/hiring/catalogue/positions/${id}`).subscribe((res) => this.detail = res);
+    this.clearPosition();
+    this.positionId = id;
+    this.loadingDetail = true;
+    this.error = '';
+    this.detailRequest = this.http.get<Position>(admin + '/positions/' + encodeURIComponent(id))
+      .pipe(takeUntilDestroyed(this.destroy)).subscribe({
+        next: detail => { this.detail = detail; this.loadingDetail = false; },
+        error: err => { this.error = failure(err); this.loadingDetail = false; },
+      });
   }
 
-  addSpec() {
-    if (!this.detail) return;
-    this.http.post('/api/hiring/catalogue/admin/specializations', {
-      id: this.specId, positionId: this.detail.id, label: this.specLabel,
-    }).subscribe(() => { this.specId = ''; this.specLabel = ''; this.openPosition(this.detail.id); });
+  begin(kind: Kind, entry?: Entry) {
+    if (this.saving) return;
+    this.kind = kind;
+    this.editing = !!entry;
+    this.editorError = this.message = '';
+    this.reuse = false;
+    const selected = this.sector ? [this.sector.id] : [];
+    this.draft = {
+      id: entry?.id ?? '', label: entry?.label ?? '', subtitle: entry?.subtitle ?? '',
+      isActive: kind === 'skills' && entry ? (entry as Skill).skillActive : entry?.isActive ?? true,
+      sectorIds: kind === 'positions' && entry ? this.detail!.sectors.map(s => s.id) : selected,
+      tier: 'suggested',
+    };
+    this.editor.nativeElement.showModal();
   }
 
-  addSkill() {
-    if (!this.detail) return;
-    this.http.post('/api/hiring/catalogue/admin/skills', { id: this.skillId, label: this.skillLabel }).subscribe(() => {
-      this.http.post('/api/hiring/catalogue/admin/position-skills', {
-        positionId: this.detail.id, skillId: this.skillId, tier: this.skillTier,
-      }).subscribe(() => { this.skillId = ''; this.skillLabel = ''; this.openPosition(this.detail.id); });
+  close() {
+    if (this.saving) return;
+    this.skillRequest?.unsubscribe();
+    this.editor.nativeElement.close();
+  }
+
+  chooseSector(id: string) {
+    const selected = this.draft.sectorIds;
+    this.draft.sectorIds = selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id];
+  }
+
+  showLibrary(reuse: boolean) {
+    this.skillRequest?.unsubscribe();
+    this.reuse = reuse;
+    this.draft.id = '';
+    this.editorError = '';
+    if (reuse) this.searchLibrary('');
+  }
+
+  searchLibrary(query: string, offset = 0, debounce = false) {
+    this.skillRequest?.unsubscribe();
+    this.libraryQuery = query;
+    this.libraryOffset = offset;
+    this.draft.id = '';
+    this.library = [];
+    this.editorError = '';
+    this.loadingLibrary = true;
+    const params = { limit: this.pageSize, q: query.trim(), offset };
+    this.skillRequest = (debounce ? timer(220) : of(0)).pipe(
+      switchMap(() => this.http.get<Page>(admin + '/skills', { params })),
+      takeUntilDestroyed(this.destroy),
+    ).subscribe({
+      next: data => {
+        this.library = data.items;
+        this.libraryTotal = data.total;
+        this.loadingLibrary = false;
+      },
+      error: err => { this.loadingLibrary = false; this.editorError = failure(err); },
     });
   }
 
-  addAlias() {
-    if (!this.detail || !this.alias) return;
-    this.http.post('/api/hiring/catalogue/admin/aliases', {
-      entityType: 'position', entityId: this.detail.id, alias: this.alias,
-    }).subscribe(() => this.alias = '');
+  linked(id: string) {
+    return this.detail?.skills.some(s => s.id === id && s.linkActive);
   }
 
-  addQualification() {
-    this.http.post('/api/hiring/catalogue/admin/qualifications', { id: this.qualId, label: this.qualLabel }).subscribe(() => {
-      this.qualId = '';
-      this.qualLabel = '';
+  submit() {
+    if (this.saving) return;
+    const { id, subtitle, sectorIds, tier, isActive } = this.draft;
+    const label = this.draft.label.trim().replace(/\s+/g, ' ');
+    const kind = this.kind;
+    const positionId = this.detail?.id;
+    if (this.reuse) {
+      if (id && !this.linked(id)) this.mapSkill(id, tier, true);
+      return;
+    }
+    if (!label) { this.editorError = 'Enter a name.'; return; }
+    if (kind === 'skills' && label.includes(',')) {
+      this.editorError = 'Enter one skill at a time, without commas.';
+      return;
+    }
+    const maxBytes = kind === 'skills' ? 100 : kind === 'positions' ? 150 : null;
+    if (maxBytes && new TextEncoder().encode(label).length > maxBytes) {
+      this.editorError = `Shorten the ${names[kind]} name. It must fit within ${maxBytes} bytes.`;
+      return;
+    }
+    if (kind === 'positions' && !sectorIds.length) {
+      this.editorError = 'Select at least one sector.';
+      return;
+    }
+    const body: Record<string, unknown> = { label };
+    if (this.editing) body['isActive'] = isActive;
+    if (kind === 'sectors' || kind === 'positions') body['subtitle'] = subtitle.trim();
+    if (kind === 'positions') {
+      if (!this.editing && sectorIds.length === 1) body['sectorId'] = sectorIds[0];
+      else body['sectorIds'] = sectorIds;
+    }
+    if (!this.editing) {
+      if (kind === 'skills') Object.assign(body, { positionId, tier });
+      if (kind === 'specializations' || kind === 'qualifications') {
+        if (!id.trim()) { this.editorError = 'Enter an identifier.'; return; }
+        body['id'] = id.trim();
+        if (kind === 'specializations') body['positionId'] = positionId;
+      }
+      if (kind === 'aliases') {
+        delete body['label'];
+        Object.assign(body, { entityType: 'position', entityId: positionId, alias: label });
+      }
+    }
+    const path = admin + '/' + kind;
+    const request = this.editing
+      ? this.http.patch<{id: string}>(path + '/' + encodeURIComponent(id), body)
+      : this.http.post<{id: string}>(path, body);
+    this.save(request, result => {
+      this.message = label + (this.editing ? ' updated.' : ' added.');
+      if (kind === 'sectors') {
+        this.sectorQuery = this.positionQuery = '';
+        this.offset = 0;
+        this.load(result.id);
+      } else if (kind === 'positions') {
+        const nextId = sectorIds.includes(this.sector?.id ?? '') ? this.sector!.id : sectorIds[0];
+        this.sector = this.sectors.find(s => s.id === nextId) ?? null;
+        this.sectorQuery = '';
+        this.searchPositions(label.slice(0, 80), 0, result.id);
+      } else if (kind === 'qualifications') this.load();
+      else if (positionId) this.openPosition(positionId);
+    });
+  }
+
+  toggleLink(skill: Skill) { this.mapSkill(skill.id, skill.tier, !skill.linkActive); }
+
+  changeTier(skill: Skill, select: HTMLSelectElement) {
+    // Keep the saved value visible until the server confirms the new mapping.
+    const next = select.value as Tier;
+    select.value = skill.tier;
+    this.mapSkill(skill.id, next, true);
+  }
+
+  mapSkill(skillId: string, tier: Tier, isActive: boolean) {
+    if (!this.detail) return;
+    const positionId = this.detail.id;
+    this.save(this.http.post(admin + '/position-skills', { positionId, skillId, tier, isActive }), () => {
+      this.message = isActive ? 'Position skills updated.' : 'Skill unlinked from this position.';
+      this.openPosition(positionId);
+    });
+  }
+
+  setActive(kind: 'specializations' | 'qualifications' | 'languages' | 'employment-types', id: string, isActive: boolean) {
+    const path = admin + '/' + kind + '/' + encodeURIComponent(id);
+    this.save(this.http.patch(path, { isActive }), () => {
+      this.message = 'Status updated.';
+      if (kind === 'specializations') this.openPosition(this.positionId);
+      else this.load();
+    });
+  }
+
+  loadLegacy() {
+    this.http.get(admin + '/legacy-map').pipe(takeUntilDestroyed(this.destroy)).subscribe({
+      next: map => this.legacyMap = map,
+      error: err => this.error = failure(err),
+    });
+  }
+
+  importBundled() {
+    if (!confirm('Import the bundled hiring catalogue? This may update existing entries.')) return;
+    this.save(this.http.post<{positions: number; sectors: number}>(admin + '/import', {}), result => {
+      this.message = `Imported ${result.positions} positions in ${result.sectors} sectors.`;
       this.load();
     });
   }
 
-  patch(url: string, body: object) {
-    this.http.patch(url, body).subscribe(() => {
-      this.load();
-      this.searchPositions();
-      if (this.detail) this.openPosition(this.detail.id);
+  private save<T>(request: Observable<T>, done: (result: T) => void) {
+    if (this.saving) return;
+    this.saving = true;
+    this.error = this.message = this.editorError = '';
+    request.pipe(takeUntilDestroyed(this.destroy)).subscribe({
+      next: result => {
+        this.saving = false;
+        this.close();
+        done(result);
+      },
+      error: err => {
+        this.saving = false;
+        if (this.editor.nativeElement.open) this.editorError = failure(err);
+        else this.error = failure(err);
+      },
     });
   }
 }

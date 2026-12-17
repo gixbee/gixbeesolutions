@@ -95,6 +95,23 @@ void main() {
       expect(find.text('Complete professional registration'), findsNothing);
     });
 
+    testWidgets('mapped skills show active labels and use the shared editor',
+        (tester) async {
+      await tester.pumpWidget(_host(() async => {
+            'professionalSkills': [
+              {
+                'name': 'Cleaner',
+                'subSkillLabels': ['Bathroom', '', 'Kitchen'],
+              },
+            ],
+          }));
+      await tester.pumpAndSettle();
+      final chip = tester.widget<InputChip>(find.byType(InputChip));
+      expect(find.text('Cleaning · Bathroom · Kitchen'), findsOneWidget);
+      expect(chip.onPressed, isNotNull);
+      expect(chip.onDeleted, isNull);
+    });
+
     testWidgets('data with no skills → shows the complete-registration CTA',
         (tester) async {
       await tester.pumpWidget(_host(() async => {

@@ -7,11 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/booking/instant_help_screen.dart';
 import 'package:gixbee/features/home/home_sections.dart';
 import 'package:gixbee/features/jobs/pro_skill_provider.dart';
-import 'package:gixbee/features/jobs/pro_skill_taxonomy.dart';
 import 'package:gixbee/features/messages/chat_thread_screen.dart';
 import 'package:gixbee/features/messages/messages_list_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/worker_repository.dart';
+import 'pro_trade_fixtures.dart';
 
 // Exercise the real repositories. A null response denotes a dropped connection.
 Widget _screen(Widget child, Object? Function(String path) reply) {

@@ -161,16 +161,8 @@ async fn credit(State(state): State<AppState>, user: AuthUser) -> AppResult<Json
     })))
 }
 
-fn id_list(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect::<Vec<_>>()
-            .join(","),
-        Some(Value::String(text)) => text.clone(),
-        _ => String::new(),
-    }
+pub(crate) fn id_list(value: Option<&Value>) -> String {
+    id_values(value).join(",")
 }
 
 async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
@@ -1086,6 +1078,112 @@ pub async fn validate_merged_catalogue(
     .await
 }
 
+/// Validate the entire hierarchy in a single database snapshot. Old preferences
+/// may keep deactivated selections. Newly selected skills still need an active
+/// link through at least one of the currently selected positions.
+async fn validate_position_mapping(
+    state: &AppState,
+    merged: &Value,
+    previous: &Value,
+    positions: &[String],
+    prev_positions: &[String],
+) -> AppResult<()> {
+    for key in ["sectorId", "positionId"] {
+        if merged
+            .get(key)
+            .is_some_and(|id| !id.is_null() && !id.is_string())
+        {
+            return Err(AppError::BadRequest(format!("Invalid {key}")));
+        }
+    }
+    for key in ["positionIds", "specializationIds", "skillIds"] {
+        match merged.get(key) {
+            None | Some(Value::Null | Value::String(_)) => {}
+            Some(Value::Array(ids)) if ids.iter().all(Value::is_string) => {}
+            _ => return Err(AppError::BadRequest(format!("Invalid {key}"))),
+        }
+    }
+    let sector = text_field(merged, "sectorId");
+    let same_sector = sector == text_field(previous, "sectorId");
+    let unchanged = same_sector && same_ids(positions, prev_positions);
+    let mut specs = id_values(merged.get("specializationIds"));
+    let mut skills = id_values(merged.get("skillIds"));
+    if positions.is_empty() && (!specs.is_empty() || !skills.is_empty()) {
+        return Err(AppError::BadRequest(
+            "Choose a position before saving specializations or skills".into(),
+        ));
+    }
+    if unchanged {
+        let old_specs = id_values(previous.get("specializationIds"));
+        let old_skills = id_values(previous.get("skillIds"));
+        specs.retain(|id| !old_specs.contains(id));
+        skills.retain(|id| !old_skills.contains(id));
+        if specs.is_empty() && skills.is_empty() {
+            return Ok(());
+        }
+    }
+    // A position-only legacy submission may refer to a role that predates
+    // sector mapping, but not to a role whose sectors have all been disabled.
+    let (roles_ok, specs_ok, skills_ok): (bool, bool, bool) = sqlx::query_as(
+        r#"WITH active_roles AS (
+             SELECT p.id FROM hiring_positions p
+             WHERE p.id = ANY($2::text[]) AND p."isActive" AND (
+               EXISTS (SELECT 1 FROM hiring_sector_positions sp
+                       JOIN hiring_sectors s ON s.id = sp."sectorId" AND s."isActive"
+                       WHERE sp."positionId" = p.id AND ($1::text = '' OR s.id = $1))
+               OR ($1 = '' AND NOT EXISTS (
+                     SELECT 1 FROM hiring_sector_positions sp WHERE sp."positionId" = p.id))
+             )
+           )
+           SELECT ($1 = '' OR EXISTS (SELECT 1 FROM hiring_sectors WHERE id = $1 AND "isActive"))
+             AND NOT EXISTS (SELECT 1 FROM unnest($2::text[]) candidate(id)
+                             WHERE NOT (id = ANY($3::text[]))
+                               AND NOT EXISTS (SELECT 1 FROM active_roles r WHERE r.id = candidate.id)),
+             (SELECT COUNT(*) FROM hiring_specializations s
+              JOIN active_roles r ON r.id = s."positionId"
+              WHERE s."isActive" AND s.id = ANY($4::text[])) = cardinality($4::text[]),
+             (SELECT COUNT(DISTINCT ps."skillId") FROM hiring_position_skills ps
+              JOIN active_roles r ON r.id = ps."positionId"
+              JOIN hiring_skills s ON s.id = ps."skillId"
+              WHERE ps."isActive" AND s."isActive" AND ps."skillId" = ANY($5::text[]))
+              = cardinality($5::text[])"#,
+    )
+    .bind(&sector)
+    .bind(positions)
+    .bind(if same_sector { prev_positions } else { &[] })
+    .bind(&specs)
+    .bind(&skills)
+    .fetch_one(&state.db)
+    .await?;
+    if !roles_ok {
+        let message = if positions.is_empty() {
+            "That sector is not active"
+        } else if sector.is_empty() {
+            "That position is not active"
+        } else {
+            "That position is not an active choice in the selected sector"
+        };
+        return Err(AppError::BadRequest(message.into()));
+    }
+    if !specs_ok {
+        return Err(AppError::BadRequest(
+            "A specialization does not belong to the selected position".into(),
+        ));
+    }
+    if !skills_ok {
+        return Err(AppError::BadRequest(
+            "A skill is not on the selected position".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The jobs board and estimates can also use legacy free-text descriptions.
+/// Only structured role IDs participate in the catalogue checks.
+pub(crate) async fn validate_job_mapping(state: &AppState, meta: &Value) -> AppResult<()> {
+    validate_position_mapping(state, meta, &Value::Null, &preference_position(meta), &[]).await
+}
+
 async fn validate_position_set(
     state: &AppState,
     merged: &Value,
@@ -1093,97 +1191,7 @@ async fn validate_position_set(
     positions: &[String],
     prev_positions: &[String],
 ) -> AppResult<()> {
-    let positions_same = same_ids(positions, prev_positions);
-    let sector_id = text_field(merged, "sectorId");
-    let prev_sector = text_field(previous, "sectorId");
-    let sector_same = sector_id == prev_sector;
-    let specs = id_values(merged.get("specializationIds"));
-    let skills = id_values(merged.get("skillIds"));
-    let prev_specs = id_values(previous.get("specializationIds"));
-    let prev_skills = id_values(previous.get("skillIds"));
-    if positions.is_empty() && (!specs.is_empty() || !skills.is_empty()) {
-        return Err(AppError::BadRequest(
-            "Choose a position before saving specializations or skills".into(),
-        ));
-    }
-    for position_id in positions {
-        let kept = prev_positions.iter().any(|id| id == position_id);
-        if kept && positions_same && sector_same {
-            continue;
-        }
-        if !kept || !sector_same {
-            if sector_id.is_empty() {
-                let active: bool = sqlx::query_scalar(
-                    r#"SELECT EXISTS(SELECT 1 FROM hiring_positions WHERE id = $1 AND "isActive")"#,
-                )
-                .bind(position_id)
-                .fetch_one(&state.db)
-                .await?;
-                if !active && !kept {
-                    return Err(AppError::BadRequest("That position is not active".into()));
-                }
-            } else {
-                let linked: bool = sqlx::query_scalar(
-                    r#"SELECT EXISTS(
-                         SELECT 1 FROM hiring_positions p
-                         JOIN hiring_sector_positions sp ON sp."positionId" = p.id
-                         JOIN hiring_sectors s ON s.id = sp."sectorId"
-                         WHERE p.id = $1 AND p."isActive" AND s.id = $2 AND s."isActive"
-                       )"#,
-                )
-                .bind(position_id)
-                .bind(&sector_id)
-                .fetch_one(&state.db)
-                .await?;
-                if !linked {
-                    return Err(AppError::BadRequest(
-                        "That position is not an active choice in the selected sector".into(),
-                    ));
-                }
-            }
-        }
-    }
-    for spec_id in &specs {
-        if positions_same && prev_specs.iter().any(|id| id == spec_id) {
-            continue;
-        }
-        let ok: bool = sqlx::query_scalar(
-            r#"SELECT EXISTS(
-                 SELECT 1 FROM hiring_specializations
-                 WHERE id = $1 AND "isActive" AND "positionId" = ANY($2)
-               )"#,
-        )
-        .bind(spec_id)
-        .bind(positions)
-        .fetch_one(&state.db)
-        .await?;
-        if !ok {
-            return Err(AppError::BadRequest(
-                "A specialization does not belong to the selected position".into(),
-            ));
-        }
-    }
-    for skill_id in &skills {
-        if positions_same && prev_skills.iter().any(|id| id == skill_id) {
-            continue;
-        }
-        let ok: bool = sqlx::query_scalar(
-            r#"SELECT EXISTS(
-                 SELECT 1 FROM hiring_position_skills ps
-                 JOIN hiring_skills s ON s.id = ps."skillId"
-                 WHERE s.id = $1 AND s."isActive" AND ps."isActive" AND ps."positionId" = ANY($2)
-               )"#,
-        )
-        .bind(skill_id)
-        .bind(positions)
-        .fetch_one(&state.db)
-        .await?;
-        if !ok {
-            return Err(AppError::BadRequest(
-                "A skill is not on the selected position".into(),
-            ));
-        }
-    }
+    validate_position_mapping(state, merged, previous, positions, prev_positions).await?;
     let qualification_id = text_field(merged, "qualificationId");
     let prev_qualification = text_field(previous, "qualificationId");
     if !qualification_id.is_empty() && qualification_id != prev_qualification {
@@ -1276,43 +1284,7 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
             "Choose a sector, position and work location from the catalogue".into(),
         ));
     }
-    if position_id.is_empty() {
-        let specs = id_values(meta.get("specializationIds"));
-        let skills = id_values(meta.get("skillIds"));
-        if !specs.is_empty() || !skills.is_empty() {
-            return Err(AppError::BadRequest(
-                "Choose a position before saving specializations or skills".into(),
-            ));
-        }
-    } else if sector_id.is_empty() {
-        let position_only: bool = sqlx::query_scalar(
-            r#"SELECT EXISTS(SELECT 1 FROM hiring_positions WHERE id = $1 AND "isActive")"#,
-        )
-        .bind(&position_id)
-        .fetch_one(&state.db)
-        .await?;
-        if !position_only {
-            return Err(AppError::BadRequest("That position is not active".into()));
-        }
-    } else {
-        let position_ok: bool = sqlx::query_scalar(
-            r#"SELECT EXISTS(
-                 SELECT 1 FROM hiring_positions p
-                 JOIN hiring_sector_positions sp ON sp."positionId" = p.id
-                 JOIN hiring_sectors s ON s.id = sp."sectorId"
-                 WHERE p.id = $1 AND p."isActive" AND s.id = $2 AND s."isActive"
-               )"#,
-        )
-        .bind(&position_id)
-        .bind(&sector_id)
-        .fetch_one(&state.db)
-        .await?;
-        if !position_ok {
-            return Err(AppError::BadRequest(
-                "That position is not an active choice in the selected sector".into(),
-            ));
-        }
-    }
+    validate_job_mapping(state, meta).await?;
     let spec_ids = id_values(meta.get("specializationIds"));
     if required && spec_ids.len() > 1 {
         let allows_multiple: bool = sqlx::query_scalar(
@@ -1324,38 +1296,6 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
         if !allows_multiple {
             return Err(AppError::BadRequest(
                 "Choose at most one position type".into(),
-            ));
-        }
-    }
-    if !spec_ids.is_empty() {
-        let found: i64 = sqlx::query_scalar(
-            r#"SELECT COUNT(*) FROM hiring_specializations
-               WHERE "positionId" = $1 AND "isActive" AND id = ANY($2)"#,
-        )
-        .bind(&position_id)
-        .bind(&spec_ids)
-        .fetch_one(&state.db)
-        .await?;
-        if found != spec_ids.len() as i64 {
-            return Err(AppError::BadRequest(
-                "A specialization does not belong to the selected position".into(),
-            ));
-        }
-    }
-    let skill_ids = id_values(meta.get("skillIds"));
-    if !skill_ids.is_empty() {
-        let found: i64 = sqlx::query_scalar(
-            r#"SELECT COUNT(*) FROM hiring_position_skills ps
-               JOIN hiring_skills s ON s.id = ps."skillId"
-               WHERE ps."positionId" = $1 AND s."isActive" AND ps."isActive" AND s.id = ANY($2)"#,
-        )
-        .bind(&position_id)
-        .bind(&skill_ids)
-        .fetch_one(&state.db)
-        .await?;
-        if found != skill_ids.len() as i64 {
-            return Err(AppError::BadRequest(
-                "A skill is not on the selected position".into(),
             ));
         }
     }
@@ -1615,10 +1555,12 @@ async fn start_request(
     let sector_id = meta
         .get("sectorId")
         .and_then(|v| v.as_str())
+        .map(str::trim)
         .map(str::to_owned);
     let position_id = meta
         .get("positionId")
         .and_then(|v| v.as_str())
+        .map(str::trim)
         .map(str::to_owned);
     let specialization_ids = id_list(meta.get("specializationIds"));
     let skill_ids = id_list(meta.get("skillIds"));

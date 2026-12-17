@@ -114,8 +114,9 @@ Observability: `tracing` target `cache` at **debug** (hit/miss/fallback/stale_ve
 
 | Data | Mechanism |
 |------|-----------|
-| Hiring snapshot | `hiringCatalogueSnapshotProvider` — keepAlive 24h; invalidates on `cacheVersion` change |
-| Pro trades / master entries | Existing `proTradesProvider` keepAlive 10m; cities `citiesProvider` keepAlive 6h (API Redis serves `GET /cities`) |
+| Hiring snapshot | Find a Job and Hiring share a snapshot in memory for up to 24 hours. The app checks `hiring_master` on entry, resume and every 15 minutes while a form is open. A version change reloads the catalogue and checks the selected position and skills. |
+| Pro trades and skills | Instant Help and Earn Hourly share active trades and category-specific skill IDs. Successful reads stay warm for 10 minutes for trades and one minute for skills after loading. Refresh services clears the local lookups and nearby counts. Both forms check the catalogue again before submitting. |
+| Cities | `citiesProvider` keeps results for 6 hours. API Redis serves `GET /cities`. |
 | Location search pages | `AppDataCache` LRU (max 32 keys); stale UI guard remains in `HiringLocationSearch` |
 | Logout / forced logout | `AppDataCache.clearAll()` |
 
@@ -161,7 +162,7 @@ Existing: `REDIS_URL`, `REDIS_ALLOW_MEMORY_FALLBACK`.
 ## Manual verification checklist
 
 - [ ] Admin edits hiring sector → `GET /cache/versions` hiring_master increments; app snapshot refreshes after version change
-- [ ] Active vs inactive hiring snapshot keys differ (`include_inactive`)
+- [ ] Public hiring searches and details show active mappings only. The permission-checked `/hiring/catalogue/admin/snapshot` and admin position endpoints include disabled entries for restoration.
 - [ ] Location search: fast typing / selection still correct; cached pages respect version bump
 - [ ] Account switch / logout clears app master cache; preferences refetch per user
 - [ ] Stop Redis: public catalogue endpoints still load from DB; OTP/booking locks still fail closed in production config

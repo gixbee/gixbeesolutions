@@ -1,6 +1,7 @@
 mod activity;
 mod addresses;
 mod admin_staff;
+mod advertisements;
 mod auth;
 mod billing;
 mod bookings;

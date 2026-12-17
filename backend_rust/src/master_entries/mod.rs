@@ -2,7 +2,7 @@ use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
     response::Response,
-    routing::{delete, get, patch, post},
+    routing::get,
     Json, Router,
 };
 use serde::Deserialize;
@@ -14,6 +14,9 @@ use crate::common::pg::MASTER_ENTRY_COLS;
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::{require_admin_page, AuthUser};
 use crate::state::AppState;
+
+mod skills;
+pub(crate) use skills::validate_sub_skills;
 
 #[derive(Deserialize)]
 struct AdminListQuery {
@@ -175,7 +178,7 @@ async fn query_master_rows(
         if let Some(active) = is_active {
             if let Some(cat) = &q.category {
                 sqlx::query(&format!(
-                    r#"SELECT {MASTER_ENTRY_COLS} FROM master_entries WHERE type::text = $1 AND "isActive" = $2 AND category = $3 ORDER BY "createdAt" DESC LIMIT 2000"#
+                    r#"SELECT {MASTER_ENTRY_COLS} FROM master_entries WHERE type::text = $1 AND "isActive" = $2 AND category = $3 ORDER BY "skillOrder", "createdAt" DESC, id LIMIT 2000"#
                 ))
                 .bind(t)
                 .bind(active)
@@ -184,7 +187,7 @@ async fn query_master_rows(
                 .await?
             } else {
                 sqlx::query(&format!(
-                    r#"SELECT {MASTER_ENTRY_COLS} FROM master_entries WHERE type::text = $1 AND "isActive" = $2 ORDER BY "createdAt" DESC LIMIT 2000"#
+                    r#"SELECT {MASTER_ENTRY_COLS} FROM master_entries WHERE type::text = $1 AND "isActive" = $2 ORDER BY "skillOrder", "createdAt" DESC, id LIMIT 2000"#
                 ))
                 .bind(t)
                 .bind(active)
@@ -193,7 +196,7 @@ async fn query_master_rows(
             }
         } else if let Some(cat) = &q.category {
             sqlx::query(&format!(
-                r#"SELECT {MASTER_ENTRY_COLS} FROM master_entries WHERE type::text = $1 AND category = $2 ORDER BY "createdAt" DESC LIMIT 2000"#
+                r#"SELECT {MASTER_ENTRY_COLS} FROM master_entries WHERE type::text = $1 AND category = $2 ORDER BY "skillOrder", "createdAt" DESC, id LIMIT 2000"#
             ))
             .bind(t)
             .bind(cat)
@@ -201,7 +204,7 @@ async fn query_master_rows(
             .await?
         } else {
             sqlx::query(&format!(
-                r#"SELECT {MASTER_ENTRY_COLS} FROM master_entries WHERE type::text = $1 ORDER BY "createdAt" DESC LIMIT 2000"#
+                r#"SELECT {MASTER_ENTRY_COLS} FROM master_entries WHERE type::text = $1 ORDER BY "skillOrder", "createdAt" DESC, id LIMIT 2000"#
             ))
             .bind(t)
             .fetch_all(&state.db)
@@ -348,7 +351,7 @@ async fn create(
         .and_then(|v| v.as_str())
         .unwrap_or("CONFIGURATION");
     let icon = body.get("icon").and_then(|v| v.as_str());
-    let category = body.get("category").and_then(|v| v.as_str());
+    let category = body.get("category").and_then(|v| v.as_str()).map(str::trim);
     let city_id = body
         .get("cityId")
         .and_then(|v| v.as_str())
@@ -359,8 +362,9 @@ async fn create(
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
     let mut tx = state.db.begin().await?;
+    skills::validate_mapping(&mut tx, id, entry_type, label, category, is_active, None).await?;
     sqlx::query(
-        r#"INSERT INTO master_entries (id, type, label, value, icon, category, "cityId", "isActive") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
+        r#"INSERT INTO master_entries (id, type, label, value, icon, category, "cityId", "isActive") VALUES ($1, $2::text::master_entries_type_enum, $3, $4, $5, $6, $7, $8)"#,
     )
     .bind(id)
     .bind(entry_type)
@@ -381,7 +385,7 @@ async fn create(
             action: "create",
             actor_user_id: user.user_id.clone(),
             before: None,
-            after: Some(entry_json_preview(entry_type, label, value, is_active)),
+            after: Some(json!({"type": entry_type, "label": label, "value": value, "category": category, "isActive": is_active})),
         },
         crate::cache::versions::Domain::ServiceMaster,
     )
@@ -397,36 +401,41 @@ async fn update(
 ) -> AppResult<Json<Value>> {
     require_admin_page(&user, "master-entries")?;
     let uid = Uuid::parse_str(&id)?;
+    let mut tx = state.db.begin().await?;
     let before_row = sqlx::query(&format!(
-        r#"SELECT {MASTER_ENTRY_COLS} FROM master_entries WHERE id = $1"#
+        r#"SELECT {MASTER_ENTRY_COLS} FROM master_entries WHERE id = $1 FOR UPDATE"#
     ))
     .bind(uid)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Entry not found".into()))?;
     let before = entry_json(&before_row);
-    let mut tx = state.db.begin().await?;
-    if let Some(label) = body.get("label").and_then(|v| v.as_str()) {
-        sqlx::query(r#"UPDATE master_entries SET label = $1 WHERE id = $2"#)
-            .bind(label)
-            .bind(uid)
-            .execute(&mut *tx)
-            .await?;
+    let kind: &str = before_row.get("type");
+    let old_label: &str = before_row.get("label");
+    let label = body["label"].as_str().map(str::trim).unwrap_or(old_label);
+    let category: Option<&str> = before_row.get("category");
+    let active = body["isActive"]
+        .as_bool()
+        .unwrap_or_else(|| before_row.get("isActive"));
+    if kind == "PRO_SUB_SKILL"
+        && body.get("category").is_some()
+        && body["category"].as_str().map(str::trim) != category
+    {
+        return Err(AppError::BadRequest(
+            "Deactivate this skill and create one under the new category".into(),
+        ));
     }
-    if let Some(value) = body.get("value").and_then(|v| v.as_str()) {
-        sqlx::query(r#"UPDATE master_entries SET value = $1 WHERE id = $2"#)
-            .bind(value)
-            .bind(uid)
-            .execute(&mut *tx)
-            .await?;
-    }
-    if let Some(active) = body.get("isActive").and_then(|v| v.as_bool()) {
-        sqlx::query(r#"UPDATE master_entries SET "isActive" = $1 WHERE id = $2"#)
-            .bind(active)
-            .bind(uid)
-            .execute(&mut *tx)
-            .await?;
-    }
+    skills::validate_mapping(&mut tx, uid, kind, label, category, active, Some(old_label)).await?;
+    sqlx::query(
+        r#"UPDATE master_entries SET label = $1, value = COALESCE($2, value),
+           "isActive" = $3, "updatedAt" = NOW() WHERE id = $4"#,
+    )
+    .bind(label)
+    .bind(body["value"].as_str())
+    .bind(active)
+    .bind(uid)
+    .execute(&mut *tx)
+    .await?;
     crate::master_audit::commit_with_audit(
         tx,
         crate::master_audit::AuditEvent {
@@ -481,10 +490,6 @@ async fn remove(
     )
     .await?;
     Ok(Json(json!({ "message": "Deactivated" })))
-}
-
-fn entry_json_preview(entry_type: &str, label: &str, value: &str, is_active: bool) -> Value {
-    json!({"type": entry_type, "label": label, "value": value, "isActive": is_active})
 }
 
 fn entry_json(row: &sqlx::postgres::PgRow) -> Value {

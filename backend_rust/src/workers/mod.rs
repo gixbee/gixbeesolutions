@@ -28,23 +28,63 @@ const SUSPENSION_STRIKE_THRESHOLD: i32 = 3;
 const ELIGIBLE_WORKER: &str = r#"w."isActive" AND w."verificationStatus" = 'VERIFIED'
     AND w."strikeCount" < $1 AND u."approvalStatus" = 'APPROVED'"#;
 
+#[derive(Clone, Copy)]
+pub(crate) struct DispatchSkills<'a> {
+    pub trade: &'a str,
+    pub ids: &'a [Uuid],
+}
+
+impl<'a> From<&'a str> for DispatchSkills<'a> {
+    fn from(trade: &'a str) -> Self {
+        Self { trade, ids: &[] }
+    }
+}
+
+// b is a booking or the requested trade/IDs before creation. Only the
+// professional's entry for this trade can cover the full set of requested IDs.
+pub(crate) fn matches_sub_skills(worker_id_sql: &'static str) -> String {
+    format!(
+        r#"(cardinality(b."subSkillIds") = 0 OR EXISTS (
+            SELECT 1 FROM talent_profiles tp
+            JOIN professional_skills ps ON ps."talentProfileId"=tp.id
+            WHERE tp."userId"={worker_id_sql} AND ps.name=b.skill
+              AND ps.status <> 'REJECTED' AND ps."subSkillIds" @> b."subSkillIds"
+        ))"#
+    )
+}
+
 pub(crate) async fn require_instant_eligibility(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     uid: Uuid,
+    request: DispatchSkills<'_>,
 ) -> AppResult<()> {
     // The booking transaction already holds the user row lock. Review
     // decisions lock users and profiles in the same order.
     let worker = sqlx::query(&format!(
-        r#"SELECT w.id FROM worker_profiles w JOIN users u ON u.id=w."userId"
-           WHERE {ELIGIBLE_WORKER} AND w."userId"=$2 FOR UPDATE OF w"#,
+        r#"SELECT w.skills,w."activeSkills" FROM worker_profiles w JOIN users u ON u.id=w."userId"
+           CROSS JOIN (SELECT $3::text AS skill, $4::uuid[] AS "subSkillIds") b
+           WHERE {ELIGIBLE_WORKER} AND w."userId"=$2 AND {}
+           FOR UPDATE OF w"#,
+        matches_sub_skills(r#"w."userId""#),
     ))
     .bind(SUSPENSION_STRIKE_THRESHOLD)
     .bind(uid)
+    .bind(request.trade)
+    .bind(request.ids)
     .fetch_optional(&mut **tx)
-    .await?;
-    if worker.is_none() {
+    .await?
+    .ok_or_else(|| {
+        AppError::Forbidden(
+            "An approved, online professional with all requested skills is required.".into(),
+        )
+    })?;
+    let trades = dispatchable_skills(
+        &parse_skills(worker.get("skills")),
+        &parse_skills(worker.get("activeSkills")),
+    );
+    if !request.trade.is_empty() && !trades.iter().any(|s| s.eq_ignore_ascii_case(request.trade)) {
         return Err(AppError::Forbidden(
-            "You must be approved and online to accept this job.".into(),
+            "This category is no longer active on the professional's profile.".into(),
         ));
     }
     Ok(())
@@ -247,6 +287,7 @@ struct NearbyQuery {
     skill: String,
     lat: String,
     lng: String,
+    subSkillIds: Option<String>,
 }
 
 fn parse_coords(lat: &str, lng: &str) -> AppResult<(f64, f64)> {
@@ -332,7 +373,7 @@ async fn live_workers(
     lat: f64,
     lng: f64,
     radius_stretch: f64,
-    request: Option<(&str, &str)>,
+    request: Option<(&str, DispatchSkills<'_>)>,
 ) -> AppResult<Vec<LiveWorker>> {
     let mut uuids = nearby_ids(state, lat, lng).await?;
     if uuids.is_empty() {
@@ -342,7 +383,7 @@ async fn live_workers(
     if let Some((requester_id, skill)) = request {
         let rejected: HashSet<String> = state
             .redis
-            .get_rejected_workers_for_job(requester_id, skill)
+            .get_rejected_workers_for_job(requester_id, skill.trade)
             .await?
             .into_iter()
             .collect();
@@ -355,15 +396,22 @@ async fn live_workers(
         }
     }
 
+    let requested = request
+        .map(|(_, skills)| skills)
+        .unwrap_or_else(|| "".into());
     let rows = sqlx::query(&format!(
         r#"SELECT w."userId", w.skills, w."activeSkills", w.languages, w.rating,
                   w."serviceRadiusKm"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
-           WHERE {ELIGIBLE_WORKER} AND w."userId" = ANY($2)"#,
+           CROSS JOIN (SELECT $3::text AS skill, $4::uuid[] AS "subSkillIds") b
+           WHERE {ELIGIBLE_WORKER} AND w."userId" = ANY($2) AND {}"#,
+        matches_sub_skills(r#"w."userId""#),
     ))
     .bind(SUSPENSION_STRIKE_THRESHOLD)
     .bind(&uuids)
+    .bind(requested.trade)
+    .bind(requested.ids)
     .fetch_all(&state.db)
     .await?;
     // Both clients select the same trade labels. Re-read active skills here
@@ -374,9 +422,9 @@ async fn live_workers(
             let all = parse_skills(row.get("skills"));
             let active = parse_skills(row.get("activeSkills"));
             let skills = dispatchable_skills(&all, &active);
-            if request
-                .is_some_and(|(_, skill)| !skills.iter().any(|s| s.eq_ignore_ascii_case(skill)))
-            {
+            if request.is_some_and(|(_, skill)| {
+                !skills.iter().any(|s| s.eq_ignore_ascii_case(skill.trade))
+            }) {
                 return None;
             }
             Some((row, skills))
@@ -450,13 +498,13 @@ async fn live_workers(
 async fn load_nearby_for_dispatch(
     state: &AppState,
     requester_id: &str,
-    skill: &str,
+    mut skill: DispatchSkills<'_>,
     lat: f64,
     lng: f64,
     radius_stretch: f64,
 ) -> AppResult<Vec<DispatchWorker>> {
-    let skill = skill.trim();
-    if skill.is_empty() {
+    skill.trade = skill.trade.trim();
+    if skill.trade.is_empty() {
         return Ok(vec![]);
     }
     let mut in_radius: Vec<_> =
@@ -526,24 +574,25 @@ pub fn select_broadcast_targets(
         .collect()
 }
 
-pub async fn find_broadcast_target_ids(
+pub(crate) async fn find_broadcast_target_ids<'a>(
     state: &AppState,
     requester_id: &str,
-    skill: &str,
+    skill: impl Into<DispatchSkills<'a>>,
     lat: f64,
     lng: f64,
     preferred_languages: &[String],
     radius_stretch: f64,
 ) -> AppResult<Vec<String>> {
     let nearby =
-        find_nearby_for_dispatch(state, requester_id, skill, lat, lng, radius_stretch).await?;
+        find_nearby_for_dispatch(state, requester_id, skill.into(), lat, lng, radius_stretch)
+            .await?;
     Ok(select_broadcast_targets(nearby, preferred_languages))
 }
 
 async fn find_nearby_for_dispatch(
     state: &AppState,
     requester_id: &str,
-    skill: &str,
+    skill: DispatchSkills<'_>,
     lat: f64,
     lng: f64,
     radius_stretch: f64,
@@ -576,7 +625,26 @@ async fn get_nearby(
         return Err(AppError::BadRequest("skill is required".into()));
     }
 
-    let candidates = find_nearby_for_dispatch(&state, &user.user_id, skill, lat, lng, 1.0).await?;
+    let ids = match q.subSkillIds {
+        None => Vec::new(),
+        Some(csv) => {
+            let ids = csv
+                .split(',')
+                .map(|id| Uuid::parse_str(id.trim()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| {
+                    AppError::BadRequest("Expected comma-separated sub-skill IDs.".into())
+                })?;
+            crate::master_entries::validate_sub_skills(&state.db, skill, &ids).await?;
+            ids
+        }
+    };
+    let requested = DispatchSkills {
+        trade: skill,
+        ids: &ids,
+    };
+    let candidates =
+        find_nearby_for_dispatch(&state, &user.user_id, requested, lat, lng, 1.0).await?;
     if candidates.is_empty() {
         return Ok(Json(vec![]));
     }

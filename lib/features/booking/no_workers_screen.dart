@@ -3,6 +3,7 @@ import '../../theme.dart';
 import '../../shared/widgets/dribbble_background.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_pressable.dart';
+import '../jobs/pro_skill_taxonomy.dart';
 import 'instant_help_screen.dart';
 import 'instant_request_screen.dart';
 
@@ -53,7 +54,7 @@ class NoWorkersScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Nobody could take your $skill request in time. '
+                  'Nobody could take your ${tradeDisplayName(skill)} request in time. '
                   'No service charge is due. You can try again or choose another service.',
                   textAlign: TextAlign.center,
                   style: TextStyle(

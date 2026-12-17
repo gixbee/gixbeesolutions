@@ -25,10 +25,11 @@ export class MasterEntriesService {
   // We'll configure a proxy in proxy.conf.json to route /api -> http://localhost:3000
   private apiUrl = '/api/master-entries';
 
-  getAll(type?: string, isActive?: boolean): Observable<MasterEntry[]> {
-    let params: any = {};
-    if (type) params.type = type;
-    if (isActive !== undefined) params.isActive = isActive;
+  getAll(type?: string, isActive?: boolean, category?: string): Observable<MasterEntry[]> {
+    const params: Record<string, string | boolean> = {};
+    if (type) params['type'] = type;
+    if (isActive !== undefined) params['isActive'] = isActive;
+    if (category) params['category'] = category;
     return this.http.get<MasterEntry[]>(this.apiUrl, { params });
   }
 

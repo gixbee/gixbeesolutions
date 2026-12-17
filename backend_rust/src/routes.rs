@@ -34,6 +34,7 @@ pub fn api_router() -> Router<AppState> {
         .nest("/auth", auth::routes())
         .nest("/addresses", addresses::routes())
         .nest("/admin-staff", admin_staff::routes())
+        .nest("/advertisements", crate::advertisements::routes())
         .nest("/billing/credits", billing::routes())
         .nest("/bookings", bookings::routes())
         .nest("/businesses", businesses::routes())
