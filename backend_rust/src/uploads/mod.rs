@@ -151,19 +151,23 @@ pub(crate) async fn business_document(
     user: AuthUser,
     Path(business): Path<Uuid>,
 ) -> AppResult<Response> {
-    let row = sqlx::query(r#"SELECT "ownerId","documentUrl" FROM businesses WHERE id=$1"#)
-        .bind(business)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Document not found".into()))?;
+    // Keep ownership and the document reference stable until the assignment check finishes.
+    // Transfers and reviewer assignments both take an exclusive lock on the business first.
+    let mut tx = state.db.begin().await?;
+    let row = sqlx::query(
+        r#"SELECT "ownerId","documentUrl" FROM businesses WHERE id=$1 FOR SHARE"#,
+    )
+    .bind(business)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Document not found".into()))?;
     let owner: Uuid = row.try_get("ownerId")?;
     if owner.to_string() != user.user_id {
         if let Some(staff) = crate::businesses::verification::reviewer(&user)? {
-            crate::businesses::verification::require_assignment(
-                &mut *state.db.acquire().await?, staff, business,
-            ).await?;
+            crate::businesses::verification::require_assignment(&mut tx, staff, business).await?;
         }
     }
+    tx.commit().await?;
     let url = row
         .try_get::<Option<String>, _>("documentUrl")?
         .ok_or_else(|| AppError::NotFound("Document not found".into()))?;

@@ -166,7 +166,13 @@ async fn main() -> anyhow::Result<()> {
         async move { app.oneshot(request).await.expect("Router is infallible") }
     });
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
+    // A contract-test server uses disposable credentials and must stay on loopback.
+    let host = if config.node_env == "test" {
+        [127, 0, 0, 1]
+    } else {
+        [0, 0, 0, 0]
+    };
+    let addr = SocketAddr::from((host, config.port));
     tracing::info!("Gixbee Rust backend running on http://{}", addr);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
