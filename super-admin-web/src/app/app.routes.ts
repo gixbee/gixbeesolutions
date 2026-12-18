@@ -35,6 +35,7 @@ export const routes: Routes = [
       { path: 'content-reasons', loadComponent: () => import('./features/content-reasons/content-reasons.component').then(m => m.ContentReasonsComponent), canActivate: [pageGuard], data: { page: 'master-entries' } },
       { path: 'users', loadComponent: () => import('./features/users/users.component').then(m => m.UsersComponent), canActivate: [pageGuard], data: { page: 'users' } },
       { path: 'workers', loadComponent: () => import('./features/earn-hourly/earn-hourly.component').then(m => m.EarnHourlyComponent), canActivate: [pageGuard], data: { page: 'workers' } },
+      { path: 'job-seekers', loadComponent: () => import('./features/job-seekers/job-seekers.component').then(m => m.JobSeekersComponent), canActivate: [pageGuard], data: { page: 'job-seekers' } },
       { path: 'businesses/:id/hiring', loadComponent: () => import('./features/businesses/business-hiring.component').then(m => m.BusinessHiringComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
       { path: 'businesses', loadComponent: () => import('./features/businesses/businesses.component').then(m => m.BusinessesComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
       {

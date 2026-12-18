@@ -3,6 +3,7 @@ use serde_json::Value;
 use sqlx::{postgres::PgArguments, query::QueryScalar, PgPool, Postgres};
 use uuid::Uuid;
 
+use crate::common::locations::validate_location;
 use crate::error::{AppError, AppResult};
 
 // URL parameters use comma-separated IDs. JSON assignment requests send an array.
@@ -79,46 +80,4 @@ impl Filters {
             .bind(unassigned)
             .bind(&self.status))
     }
-}
-
-pub(super) fn pagination(page: Option<i64>, limit: i64) -> AppResult<(i64, i64, i64)> {
-    let page = page.unwrap_or(1);
-    if !(1..=100).contains(&limit) || !(1..=i32::MAX as i64).contains(&page) {
-        return Err(AppError::BadRequest("Invalid page or page size".into()));
-    }
-    Ok((page, limit, (page - 1) * limit))
-}
-
-pub(super) async fn validate_location(
-    db: &PgPool,
-    state: Option<&str>,
-    district: Option<&str>,
-    location: Option<&str>,
-) -> AppResult<()> {
-    if state.is_none() && district.is_none() && location.is_none() {
-        return Ok(());
-    }
-    let valid = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS (
-             SELECT FROM hiring_locations s
-             WHERE s.id = $1 AND s.kind = 'STATE' AND s."isActive"
-               AND ($2::text IS NULL OR EXISTS (
-                    SELECT FROM hiring_locations d WHERE d.id = $2
-                      AND d.kind = 'DISTRICT' AND d."stateId" = s.id AND d."isActive"))
-               AND ($3::text IS NULL OR EXISTS (
-                    SELECT FROM hiring_locations p WHERE p.id = $3
-                      AND p.kind = 'PLACE' AND p."stateId" = s.id AND p."districtId" = $2 AND p."isActive"))
-           )"#,
-    )
-    .bind(state)
-    .bind(district)
-    .bind(location)
-    .fetch_one(db)
-    .await?;
-    if !valid {
-        return Err(AppError::BadRequest(
-            "Select a valid state, district and location hierarchy".into(),
-        ));
-    }
-    Ok(())
 }

@@ -51,3 +51,4 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 \ir ../../scripts/advertisements.sql
 \ir ../../scripts/business_verification_categories.sql
 \ir ../../scripts/business_verification.sql
+\ir ../../scripts/job_seeker_directory.sql

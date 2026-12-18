@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { AdminBusiness } from './admin-ops.service';
+import { LocationOptions } from './location-options';
 
 export interface VerificationOption {
   id: string;
@@ -50,14 +51,10 @@ export interface VerificationPage extends Page<VerificationBusiness> {
 export class BusinessVerificationService {
   private readonly http = inject(HttpClient);
   private readonly url = '/api/businesses/admin/verification';
+  readonly locations = new LocationOptions(this.http, `${this.url}/locations`);
 
   options() {
     return this.http.get<VerificationOptions>(`${this.url}/options`);
-  }
-
-  locations(stateId: string, districtId: string | undefined, q: string, page: number, limit: number) {
-    const params = { stateId, page, limit, ...(districtId ? { districtId } : {}), ...(q ? { q } : {}) };
-    return this.http.get<Page<VerificationOption>>(`${this.url}/locations`, { params });
   }
 
   list(filters: VerificationFilters, page: number, limit: number) {

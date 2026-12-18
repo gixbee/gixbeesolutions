@@ -22,6 +22,7 @@ mod catalogue;
 mod earn_hourly;
 mod hall_operators;
 mod instant_skills;
+mod job_seekers;
 mod operator_access;
 mod operator_hiring;
 mod operator_rentals;

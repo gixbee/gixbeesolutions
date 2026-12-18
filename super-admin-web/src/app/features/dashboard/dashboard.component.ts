@@ -126,6 +126,7 @@ export class DashboardComponent implements OnInit {
     { page: 'bookings', path: '/bookings', label: 'Bookings', description: 'View requests and progress', icon: 'bi-calendar-check' },
     { page: 'verifications', path: '/verifications', label: 'Verifications', description: 'Review worker applications', icon: 'bi-patch-check' },
     { page: 'workers', path: '/workers', label: 'Earn Hourly', description: 'Find workers by job type and age', icon: 'bi-person-workspace' },
+    { page: 'job-seekers', path: '/job-seekers', label: 'Find a Job', description: 'Search job seekers and review their profiles', icon: 'bi-person-vcard' },
     { page: 'businesses', path: '/businesses', label: 'Businesses', description: 'Review listed businesses', icon: 'bi-shop' },
     { page: 'advertisements', path: '/advertisements', label: 'Advertisements', description: 'Manage Home Screen posters and view performance', icon: 'bi-megaphone' },
     { page: 'master-entries', path: '/master-entries', label: 'Master data', description: 'Manage shared app content', icon: 'bi-grid' },

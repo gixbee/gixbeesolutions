@@ -1,0 +1,247 @@
+<header class="gx-page-heading">
+  <div>
+    <h1 class="gx-page-title">Find a Job</h1>
+    <p class="gx-page-sub">Search candidates with a job profile, even when there are no open positions.</p>
+  </div>
+  <button class="btn btn-outline-secondary gx-refresh" (click)="load(page)" [disabled]="loading">
+    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Refresh
+  </button>
+</header>
+
+<form class="card filter-panel" (ngSubmit)="apply()" aria-label="Filter job seekers">
+  <div class="fields">
+    <label class="form-label">Name
+      <input class="form-control" type="search" name="name" maxlength="100"
+             [(ngModel)]="filters.name" placeholder="Search by name">
+    </label>
+    <label class="form-label">Gender
+      <select class="form-select" name="gender" [(ngModel)]="filters.gender">
+        <option value="">All genders</option>
+        <option value="MALE">Male</option>
+        <option value="FEMALE">Female</option>
+        <option value="TRANSGENDER">Transgender</option>
+        <option value="OTHER">Other</option>
+      </select>
+    </label>
+    <label class="form-label">Disability status
+      <select class="form-select" name="disabilityStatus" [(ngModel)]="filters.disabilityStatus">
+        <option value="">All statuses</option>
+        <option value="yes">Yes</option>
+        <option value="no">No</option>
+      </select>
+    </label>
+    <div class="age-range">
+      <label class="form-label">Min age
+        <input class="form-control" type="number" min="0" max="130" step="1" name="minAge"
+               [(ngModel)]="filters.minAge" placeholder="Any">
+      </label>
+      <label class="form-label">Max age
+        <input class="form-control" type="number" min="0" max="130" step="1" name="maxAge"
+               [(ngModel)]="filters.maxAge" placeholder="Any">
+      </label>
+    </div>
+    <label class="form-label">Date of birth
+      <input class="form-control" type="date" name="dateOfBirth" [(ngModel)]="filters.dateOfBirth">
+    </label>
+  </div>
+  <fieldset>
+    <legend class="fs-6 fw-semibold mb-2">Preferred location</legend>
+    <div class="locations">
+      <label class="form-label">State
+        <select class="form-select" name="stateId" [ngModel]="filters.stateId" (ngModelChange)="selectState($event)"
+                [disabled]="loadingStates || !states.length">
+          <option value="">{{ loadingStates ? 'Loading states…' : 'All states' }}</option>
+          @for (state of states; track state.id) { <option [value]="state.id">{{ state.name }}</option> }
+        </select>
+      </label>
+      <app-location-select [locations]="api.locations" [stateId]="filters.stateId"
+                           [selection]="district" (selectionChange)="selectDistrict($event)" />
+      <app-location-select [locations]="api.locations" [city]="true" [stateId]="filters.stateId"
+                           [districtId]="district?.id" [(selection)]="city" />
+    </div>
+    @if (statesFailed) {
+      <div class="small text-danger" role="alert">Could not load states.
+        <button type="button" class="btn btn-link btn-sm" (click)="loadStates()">Retry</button>
+      </div>
+    } @else if (!loadingStates && states.length < totalStates) {
+      <button type="button" class="btn btn-link btn-sm px-0 more-states" (click)="loadStates()">
+        More states ({{ states.length }} of {{ totalStates }})
+      </button>
+    }
+  </fieldset>
+  @if (validation) { <p class="text-danger mb-0" role="alert">{{ validation }}</p> }
+  <div class="filter-actions">
+    <p class="form-text m-0">Matches any preferred location across the candidate’s job profiles.</p>
+    <div class="gx-actions">
+      <button class="btn btn-light" type="button" (click)="reset()">Reset</button>
+      <button class="btn btn-primary" type="submit"><i class="bi bi-search me-1" aria-hidden="true"></i> Search</button>
+    </div>
+  </div>
+</form>
+
+<ng-template #contact let-seeker>
+  @if (canViewContact && seeker.phoneNumber) {
+    <a class="phone" [href]="'tel:' + seeker.phoneNumber">
+      <i class="bi bi-telephone" aria-hidden="true"></i> {{ seeker.phoneNumber }}
+    </a>
+  } @else {
+    <span class="text-muted">{{ canViewContact ? 'Unavailable' : 'Restricted' }}</span>
+  }
+</ng-template>
+
+<section class="card gx-records" aria-labelledby="seekers-title" [attr.aria-busy]="loading">
+  <header class="gx-section-header">
+    <h2 id="seekers-title">Job seekers</h2>
+    <span class="small text-muted" role="status">
+      @if (loading) { Loading job seekers… }
+      @else if (items.length) { {{ first | number }}–{{ last | number }} of {{ total | number }} }
+    </span>
+  </header>
+  @if (failed) {
+    <div class="gx-empty" role="alert">
+      <p>Could not load job seekers.</p>
+      <button class="btn btn-outline-primary" (click)="load(page)">Retry</button>
+    </div>
+  } @else if (!loading && !items.length) {
+    <div class="gx-empty" role="status">
+      <i class="bi bi-person-search" aria-hidden="true"></i>
+      No job seekers found. Try changing the filters.
+    </div>
+  } @else if (items.length) {
+    <table class="table table-hover align-middle">
+      <caption class="visually-hidden">Candidates with Find a Job profiles</caption>
+      <thead>
+        <tr>
+          <th scope="col">Name</th>
+          <th scope="col">Age / DOB</th>
+          <th scope="col">Gender</th>
+          <th scope="col">Disability</th>
+          <th scope="col">Preferred locations</th>
+          <th scope="col">Profiles</th>
+          @if (canViewContact) { <th scope="col">Contact</th> }
+          <th scope="col" class="text-end"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (seeker of items; track seeker.id) {
+          <tr>
+            <td class="gx-record-title">
+              @let avatar = mediaUrl(seeker.profileImageUrl);
+              <div class="d-flex align-items-center gap-2">
+                @if (avatar && !failedAvatars.has(seeker.id)) {
+                  <img class="gx-user-avatar" [src]="avatar" alt="" loading="lazy" referrerpolicy="no-referrer"
+                       (error)="failedAvatars.add(seeker.id)">
+                } @else {
+                  <span class="gx-user-avatar" aria-hidden="true">{{ seeker.name?.charAt(0) || '?' }}</span>
+                }
+                <strong>{{ seeker.name || 'Unnamed candidate' }}</strong>
+              </div>
+            </td>
+            <td data-label="Age / DOB">
+              {{ seeker.age ?? '—' }}
+              <small class="d-block text-muted">{{ seeker.dateOfBirth | date:'dd MMM yyyy' }}</small>
+            </td>
+            <td data-label="Gender">{{ (seeker.gender | titlecase) || '—' }}</td>
+            <td data-label="Disability">{{ (seeker.disabilityStatus | titlecase) || 'Not shared' }}</td>
+            <td data-label="Preferred locations">
+              @for (place of seeker.preferredLocations; track $index) { <span class="d-block">{{ place }}</span> }
+              @empty { — }
+            </td>
+            <td data-label="Profiles">{{ seeker.profileCount }}</td>
+            @if (canViewContact) {
+              <td data-label="Contact"><ng-container *ngTemplateOutlet="contact; context: { $implicit: seeker }" /></td>
+            }
+            <td class="gx-record-actions text-end">
+              <button class="btn btn-outline-primary btn-sm view-profile" (click)="open(seeker.id)"
+                      aria-haspopup="dialog" [attr.aria-label]="'View profile for ' + (seeker.name || 'unnamed candidate')">
+                View profile
+              </button>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+    @if (total > limit) {
+      <nav class="gx-toolbar border-top" aria-label="Job seeker pages">
+        <button class="btn btn-outline-secondary" (click)="load(page - 1)" [disabled]="page === 1">Previous</button>
+        <span>Page {{ page }}</span>
+        <button class="btn btn-outline-secondary" (click)="load(page + 1)" [disabled]="last >= total">Next</button>
+      </nav>
+    }
+  }
+</section>
+
+@if (selectedId) {
+  <dialog gxReviewDialog class="gx-dialog" aria-labelledby="profile-title" (cancel)="close()">
+    <header class="modal-header">
+      <h2 class="modal-title fs-5" id="profile-title">{{ detail?.name || 'Job seeker' }}</h2>
+      <button type="button" class="btn-close" aria-label="Close profile" (click)="close()"></button>
+    </header>
+    <div class="modal-body">
+      @if (detail; as seeker) {
+        <dl class="facts">
+          <div><dt>Age</dt><dd>{{ seeker.age ?? '—' }}</dd></div>
+          <div><dt>Date of birth</dt><dd>{{ (seeker.dateOfBirth | date:'dd MMM yyyy') || '—' }}</dd></div>
+          <div><dt>Gender</dt><dd>{{ (seeker.gender | titlecase) || '—' }}</dd></div>
+          <div><dt>Disability</dt><dd>{{ (seeker.disabilityStatus | titlecase) || 'Not shared' }}</dd></div>
+          <div><dt>Contact</dt><dd><ng-container *ngTemplateOutlet="contact; context: { $implicit: seeker }" /></dd></div>
+        </dl>
+        <h3 class="fs-6">Job profiles ({{ seeker.profileCount }})</h3>
+        @for (profile of seeker.profiles; track profile.id) {
+          <article class="border-top">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <h4 class="fs-6 m-0">{{ profile.profileName || profile.jobType }}</h4>
+              @if (profile.matchingPaused) { <span class="badge text-bg-light">Matching paused</span> }
+            </div>
+            <small class="text-muted">
+              {{ profile.sector }}{{ profile.sector ? ' · ' : '' }}{{ profile.position || profile.jobType }}
+              · Created {{ profile.createdAt | date:'dd MMM yyyy' }}
+            </small>
+            @if (profile.bio) { <p class="bio">{{ profile.bio }}</p> }
+            <dl class="facts">
+              <div class="wide"><dt>Preferred locations</dt><dd>{{ profile.preferredLocations.join(' · ') || '—' }}</dd></div>
+              <div class="wide"><dt>Skills</dt><dd>{{ profile.skills.join(', ') || '—' }}</dd></div>
+              @if (profile.specializations.length) {
+                <div class="wide"><dt>Specializations</dt><dd>{{ profile.specializations.join(', ') }}</dd></div>
+              }
+              <div><dt>Employment</dt><dd>{{ label(profile.employmentType) }}</dd></div>
+              <div><dt>Work mode</dt><dd>{{ label(profile.workMode) }}</dd></div>
+              <div><dt>Schedule</dt><dd>{{ label(profile.workSchedule) }}</dd></div>
+              @if (profile.travelRadiusKm != null) {
+                <div><dt>Travel radius</dt><dd>{{ profile.travelRadiusKm }} km</dd></div>
+              }
+              <div><dt>Experience</dt><dd>
+                @if (profile.experienceYears != null) { {{ profile.experienceYears }} {{ profile.experienceYears === 1 ? 'year' : 'years' }} }
+                @else { — }
+              </dd></div>
+              <div><dt>Availability</dt><dd>
+                {{ profile.availableOn ? (profile.availableOn | date:'dd MMM yyyy') : label(profile.noticePeriod) }}
+              </dd></div>
+              <div><dt>Expected pay</dt><dd>
+                @if (profile.internshipPay === 'UNPAID') { Unpaid internship }
+                @else if (profile.expectedSalary) {
+                  {{ profile.expectedSalary | currency:'INR':'symbol':'1.0-2' }} {{ label(profile.expectedSalaryPeriod) }}
+                } @else if (!profile.salaryNegotiable) { — }
+                @if (profile.salaryNegotiable) { <span class="d-block">Negotiable</span> }
+              </dd></div>
+              @if (profile.employmentType === 'INTERN' && profile.acceptUnpaidInternships != null) {
+                <div><dt>Open to unpaid internships</dt><dd>{{ profile.acceptUnpaidInternships ? 'Yes' : 'No' }}</dd></div>
+              }
+              <div><dt>Qualification</dt><dd>
+                {{ profile.qualification || '—' }}
+                @if (profile.qualificationCourseStatus) { · {{ label(profile.qualificationCourseStatus) }} }
+                @if (profile.qualificationMarksBps != null) { · {{ profile.qualificationMarksBps / 100 | number:'1.0-2' }}% }
+              </dd></div>
+              <div><dt>Languages</dt><dd>{{ profile.languages.join(', ') || '—' }}</dd></div>
+            </dl>
+          </article>
+        }
+      } @else if (detailFailed) {
+        <p role="alert">Could not load candidate profiles.</p>
+        <button class="btn btn-outline-primary" (click)="open(selectedId)">Retry</button>
+      } @else {
+        <p class="m-0" role="status">Loading candidate profiles…</p>
+      }
+    </div>
+  </dialog>
+}

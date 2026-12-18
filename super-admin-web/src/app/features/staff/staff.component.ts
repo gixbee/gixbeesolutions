@@ -24,6 +24,7 @@ const PAGE_LABELS: Record<string, string> = {
   advertisements: 'Advertisements',
   users: 'Users',
   workers: 'Earn Hourly (Instant Jobs)',
+  'job-seekers': 'Find a Job (Job Seekers)',
   staff: 'Staff (admins)',
   logs: 'System Logs',
   monitoring: 'Monitoring',

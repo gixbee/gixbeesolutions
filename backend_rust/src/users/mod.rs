@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, Query, State},
-    routing::{get, patch},
+    routing::{get, patch, post},
     Json, Router,
 };
 use serde::Deserialize;
@@ -15,6 +15,7 @@ use crate::middleware::auth::{require_admin_page, AuthUser};
 use crate::state::AppState;
 
 mod earn_hourly;
+mod job_seekers;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -22,6 +23,9 @@ pub fn routes() -> Router<AppState> {
         .route("/search", get(search_users))
         .route("/earn-hourly", get(earn_hourly::list))
         .route("/earn-hourly/job-types", get(earn_hourly::job_types))
+        .route("/job-seekers/search", post(job_seekers::list))
+        .route("/job-seekers/locations", get(job_seekers::locations))
+        .route("/job-seekers/{id}", get(job_seekers::detail))
         .route("/{id}/matching-status", get(get_matching_status))
         .route("/", get(get_all_users))
         .route("/skill/{skill_id}/status", patch(update_skill_status))

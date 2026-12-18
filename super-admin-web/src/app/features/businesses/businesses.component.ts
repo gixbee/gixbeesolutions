@@ -10,19 +10,19 @@ import {
   BusinessVerificationService, VerificationBusiness, VerificationFilters, VerificationOption,
   VerificationOptions, VerificationPage,
 } from '../../core/services/business-verification.service';
-import { VerificationPlaceComponent } from './verification-place.component';
+import { LocationSelectComponent } from '../../core/components/location-select.component';
 import { VerificationTeamsComponent } from './verification-teams.component';
 
 @Component({
   selector: 'app-businesses',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, ReviewDialogDirective, VerificationPlaceComponent, VerificationTeamsComponent],
+  imports: [CommonModule, FormsModule, RouterLink, ReviewDialogDirective, LocationSelectComponent, VerificationTeamsComponent],
   templateUrl: './businesses.component.html',
   styleUrl: './businesses.component.css',
 })
 export class BusinessesComponent implements OnInit {
   private readonly ops = inject(AdminOpsService);
-  private readonly api = inject(BusinessVerificationService);
+  protected readonly api = inject(BusinessVerificationService);
   private readonly destroy = inject(DestroyRef);
   private listRequest?: Subscription;
   private optionsRequest?: Subscription;

@@ -217,6 +217,7 @@ export class LayoutComponent {
       items: [
         { page: 'users', path: '/users', label: 'Users', icon: 'bi-people' },
         { page: 'workers', path: '/workers', label: 'Earn Hourly (Instant Jobs)', icon: 'bi-person-workspace' },
+        { page: 'job-seekers', path: '/job-seekers', label: 'Find a Job (Job Seekers)', icon: 'bi-person-vcard' },
         { page: 'staff', path: '/staff', label: 'Admin staff', icon: 'bi-shield-lock' },
       ],
     },

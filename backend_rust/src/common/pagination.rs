@@ -1,5 +1,14 @@
-use axum::extract::Query;
 use serde::Deserialize;
+
+use crate::error::{AppError, AppResult};
+
+pub(crate) fn checked_pagination(page: Option<i64>, limit: i64) -> AppResult<(i64, i64, i64)> {
+    let page = page.unwrap_or(1);
+    if !(1..=100).contains(&limit) || !(1..=i32::MAX as i64).contains(&page) {
+        return Err(AppError::BadRequest("Invalid page or page size".into()));
+    }
+    Ok((page, limit, (page - 1) * limit))
+}
 
 #[derive(Debug, Deserialize)]
 pub struct PaginationQuery {

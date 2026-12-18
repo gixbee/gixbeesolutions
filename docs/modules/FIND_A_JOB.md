@@ -1,7 +1,7 @@
 # Find a Job — Module Status
 
 > **Module PM:** Kelly (`kelly-mtg2wmci`)  
-> **Last updated:** 2026-12-16<br>
+> **Last updated:** 2026-12-18<br>
 > **Shipped truth:** [CURRENT_STATUS.md](../CURRENT_STATUS.md) · **v147 study:** [PROTOTYPE_v147_HIRING_FLOWS.md](../architecture/PROTOTYPE_v147_HIRING_FLOWS.md) · **Direction:** [ADR-008](../architecture/adr/008-v147-profiles-alerts-ux.md)
 
 ---
@@ -28,6 +28,18 @@
 Do not merge DB tables or repositories across paths ([PROTOTYPE §8](../architecture/PROTOTYPE_v147_HIRING_FLOWS.md)).
 
 ---
+
+### Find a Job in the admin portal
+
+Open **Find a Job** to search job seekers for recruitment, including opportunities without a posting. Grant operators the `job-seekers` page in **Staff**. Viewing a phone number or using the call link also requires **Users** access. The directory does not send messages or start calls automatically.
+
+1. Enter any combination of name, age range, date of birth, gender and disability status. Age uses the date in India. A missing or undisclosed disability status matches neither Yes nor No.
+2. Select a state, then optionally a district and city from the hiring location master. Click **Search**. The search checks every ranked location in every saved career profile. Legacy profiles with only a text label can be viewed but cannot be matched to a master location without an ID.
+3. Each person appears once. The list shows up to five distinct preferred locations, with matches first. **View profile** opens all their career profiles and their individual locations, including paused profiles. Removing the last profile removes the candidate from the directory.
+
+The API reads `users` and `job_preferences` directly. It requires neither a current hiring request nor a paid plan. Apply `scripts/job_seeker_directory.sql` after the hiring schema and before the API and admin portal release. The deployment script includes this step. No candidate import is needed.
+
+The admin portal sends filters and pagination in the JSON body of `POST /admin-user-list/job-seekers/search`. The location picker uses `GET /admin-user-list/job-seekers/locations` with optional `stateId` and `districtId`. The profile dialog uses `GET /admin-user-list/job-seekers/{userId}`.
 
 ### Managing sectors, positions and skills
 

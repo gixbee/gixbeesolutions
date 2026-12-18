@@ -20,8 +20,8 @@
         @for (state of options?.states; track state.id) { <option [value]="state.id">{{ state.name }}</option> }
       </select>
     </label>
-    <app-verification-place [stateId]="stateId" [selection]="district" (selectionChange)="changeDistrict($event)" />
-    <app-verification-place [city]="true" [stateId]="stateId" [districtId]="district?.id"
+    <app-location-select [locations]="api.locations" [stateId]="stateId" [selection]="district" (selectionChange)="changeDistrict($event)" />
+    <app-location-select [locations]="api.locations" [city]="true" [stateId]="stateId" [districtId]="district?.id"
       [selection]="city" (selectionChange)="city = $event; load(1)" />
     @if (canAssign) {
       <label class="form-label">Verification team

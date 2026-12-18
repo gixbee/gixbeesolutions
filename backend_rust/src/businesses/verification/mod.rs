@@ -12,10 +12,12 @@ use serde_json::{json, Value};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::common::locations::{location_page, LocationQuery};
+use crate::common::pagination::checked_pagination;
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::{require_admin_page, require_super_admin, AuthUser};
 use crate::state::AppState;
-use filters::{pagination, validate_location, Filters};
+use filters::Filters;
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
@@ -99,58 +101,16 @@ async fn options(State(state): State<AppState>, user: AuthUser) -> AppResult<Jso
     Ok(permissions(data, &user, staff))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct LocationQuery {
-    state_id: String,
-    district_id: Option<String>,
-    #[serde(default)]
-    q: String,
-    page: Option<i64>,
-    limit: Option<i64>,
-}
-
 async fn locations(
     State(state): State<AppState>,
     user: AuthUser,
     Query(query): Query<LocationQuery>,
 ) -> AppResult<Json<Value>> {
     reviewer(&user)?;
-    let (_, limit, offset) = pagination(query.page, query.limit.unwrap_or(50))?;
-    let search = query.q.trim();
-    if search.chars().count() > 100 {
-        return Err(AppError::BadRequest("Location search is too long".into()));
+    if query.state_id.is_none() {
+        return Err(AppError::BadRequest("Select a state".into()));
     }
-    validate_location(
-        &state.db,
-        Some(&query.state_id),
-        query.district_id.as_deref(),
-        None,
-    )
-    .await?;
-    let data = sqlx::query_scalar::<_, Value>(
-        r#"WITH matches AS (
-            SELECT id, name FROM hiring_locations l
-            WHERE l."isActive" AND l."stateId" = $1 AND
-              (($2::text IS NULL AND l.kind = 'DISTRICT')
-                OR (l.kind = 'PLACE' AND l."districtId" = $2))
-              AND ($3 = '' OR strpos(lower(name), lower($3)) > 0
-                   OR EXISTS (SELECT FROM hiring_location_aliases a
-                              WHERE a."locationId" = l.id AND strpos(lower(a.alias), lower($3)) > 0))
-        ), page AS (
-            SELECT * FROM matches ORDER BY lower(name), id LIMIT $4 OFFSET $5
-        )
-        SELECT jsonb_build_object('total', (SELECT count(*) FROM matches),
-            'items', coalesce(jsonb_agg(p ORDER BY lower(name), id), '[]'::jsonb)) FROM page p"#,
-    )
-    .bind(query.state_id)
-    .bind(query.district_id)
-    .bind(search)
-    .bind(limit)
-    .bind(offset)
-    .fetch_one(&state.db)
-    .await?;
-    Ok(Json(data))
+    Ok(Json(location_page(&state.db, query).await?))
 }
 
 #[derive(Deserialize)]
@@ -167,7 +127,7 @@ async fn list(
     Query(query): Query<QueueQuery>,
 ) -> AppResult<Json<Value>> {
     let staff = reviewer(&user)?;
-    let (page, limit, offset) = pagination(query.page, query.limit.unwrap_or(25))?;
+    let (page, limit, offset) = checked_pagination(query.page, query.limit.unwrap_or(25))?;
     let mut data = query
         .filters
         .query(

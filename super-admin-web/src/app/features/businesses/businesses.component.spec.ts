@@ -70,7 +70,7 @@ describe('Business verification', () => {
     request({ ...params, status: 'PENDING' }).flush(result);
     request({ ...params, limit: '50' }, '/locations').flush({ items: [city], total: 51 });
     fixture.detectChanges();
-    host.querySelector<HTMLButtonElement>('app-verification-place button')!.click();
+    host.querySelector<HTMLButtonElement>('app-location-select button')!.click();
     const other = request({ ...params, page: '2', limit: '50' }, '/locations');
     const search = host.querySelector<HTMLInputElement>('[aria-label="Search cities and locations"]')!;
     search.value = 'Pala';

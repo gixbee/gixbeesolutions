@@ -2,10 +2,10 @@ import { Component, DestroyRef, EventEmitter, Input, OnChanges, Output, SimpleCh
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Subscription, switchMap, timer } from 'rxjs';
-import { BusinessVerificationService, VerificationOption } from '../../core/services/business-verification.service';
+import { LocationOption, LocationOptions } from '../services/location-options';
 
 @Component({
-  selector: 'app-verification-place',
+  selector: 'app-location-select',
   standalone: true,
   imports: [FormsModule],
   styles: [`:host { min-width: 0; } .form-label { display: block; margin: 0; }
@@ -43,18 +43,18 @@ import { BusinessVerificationService, VerificationOption } from '../../core/serv
     }
   `,
 })
-export class VerificationPlaceComponent implements OnChanges {
-  private readonly api = inject(BusinessVerificationService);
+export class LocationSelectComponent implements OnChanges {
   private readonly destroy = inject(DestroyRef);
   private request?: Subscription;
 
+  @Input({ required: true }) locations!: LocationOptions;
   @Input() city = false;
   @Input() stateId?: string;
   @Input() districtId?: string;
-  @Input() selection: VerificationOption | null = null;
-  @Output() selectionChange = new EventEmitter<VerificationOption | null>();
+  @Input() selection: LocationOption | null = null;
+  @Output() selectionChange = new EventEmitter<LocationOption | null>();
 
-  items: VerificationOption[] = [];
+  items: LocationOption[] = [];
   query = '';
   total = 0;
   page = 1;
@@ -64,10 +64,10 @@ export class VerificationPlaceComponent implements OnChanges {
   get enabled() { return this.stateId && (!this.city || this.districtId); }
   get includesSelection() { return this.items.some(item => this.sameId(item, this.selection)); }
 
-  sameId(a: VerificationOption | null, b: VerificationOption | null) { return a?.id === b?.id; }
+  sameId(a: LocationOption | null, b: LocationOption | null) { return a?.id === b?.id; }
 
   ngOnChanges(changes: SimpleChanges) {
-    if (changes['stateId'] || changes['districtId']) {
+    if (changes['locations'] || changes['stateId'] || changes['districtId']) {
       this.query = '';
       this.load(1);
     }
@@ -83,7 +83,7 @@ export class VerificationPlaceComponent implements OnChanges {
     }
     if (!this.enabled || !this.stateId) return;
     this.loading = true;
-    const request = this.api.locations(this.stateId, this.districtId, this.query.trim(), page, this.city ? 50 : 100);
+    const request = this.locations.children(this.stateId, this.districtId, this.query.trim(), page, this.city ? 50 : 100);
     const result = debounce ? timer(250).pipe(switchMap(() => request)) : request;
     this.request = result.pipe(takeUntilDestroyed(this.destroy)).subscribe({
       next: ({ items, total }) => {
