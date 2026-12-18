@@ -1,0 +1,20 @@
+.gx-dialog { width: min(740px, 94vw); }
+.modal-header { position: sticky; top: 0; z-index: 1; background: var(--bs-body-bg); }
+.modal-body { font-size: 14px; }
+.job-actions { margin: 16px 0; padding-block: 12px; border-block: 1px solid var(--gx-card-border); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; margin-bottom: 24px; }
+.facts .wide { grid-column: 1 / -1; }
+dt { font-size: 12px; color: var(--gx-text-muted); }
+dd { margin: 3px 0 0; }
+.notes { white-space: pre-wrap; }
+.worker { border: 1px solid var(--gx-card-border); border-radius: var(--gx-radius); padding: 16px; margin-bottom: 12px; }
+.gx-user-avatar { object-fit: cover; }
+.history { list-style: none; padding: 0; }
+.history li { padding: 10px 0; border-top: 1px solid var(--gx-card-border); }
+form input { min-width: 0; }
+@media (max-width: 540px) {
+  .worker { padding: 12px; }
+  .gx-actions .btn { flex: 1 1 auto; }
+  .btn { min-height: 40px; }
+  .choose { flex: 1 0 100%; }
+}

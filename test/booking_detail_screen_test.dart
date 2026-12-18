@@ -52,14 +52,18 @@ class _FakeJobCreditsRepository extends JobCreditsRepository {
 /// `currentUserProvider` resolves to [user] (or null = signed-out / customer),
 /// with live status polling and credit-usage fetches stubbed out so no Dio
 /// requests or pending timers are created.
-Widget _host(Map<String, dynamic> booking, {User? user}) {
+Widget _host(Map<String, dynamic> booking, {
+  User? user,
+  Map<String, dynamic>? live,
+}) {
   final bookingId = booking['id']?.toString() ?? '';
   return ProviderScope(
     overrides: [
       currentUserProvider.overrideWith((ref) async => user),
       if (bookingId.isNotEmpty)
-        bookingStatusProvider(bookingId)
-            .overrideWith((ref) => const Stream.empty()),
+        bookingStatusProvider(bookingId).overrideWith(
+          (ref) => live == null ? const Stream.empty() : Stream.value(live),
+        ),
       jobCreditsRepositoryProvider
           .overrideWithValue(_FakeJobCreditsRepository()),
     ],
@@ -147,6 +151,55 @@ void main() {
       expect(find.text('Cancel'), findsOneWidget);
     });
 
+    testWidgets('reassignment changes the pro and PIN while still ACCEPTED',
+        (tester) async {
+      await _pumpScreen(
+        tester,
+        _host(
+          {
+            'id': 'BK000001',
+            'status': 'ACCEPTED',
+            'arrivalOtp': '4821',
+            'operator': {'id': 'op1', 'name': 'First worker'},
+          },
+          user: _user('cust99'),
+          live: {
+            'status': 'ACCEPTED',
+            'operatorId': 'op2',
+            'operatorName': 'New worker',
+            'arrivalOtp': '7235',
+          },
+        ),
+      );
+      expect(find.text('First worker'), findsNothing);
+      expect(find.text('4821'), findsNothing);
+      expect(find.text('New worker'), findsOneWidget);
+      expect(find.text('7235'), findsOneWidget);
+      expect(find.text('Message'), findsOneWidget);
+      expect(find.text('Call'), findsOneWidget);
+    });
+
+    testWidgets('removed worker loses customer details and contact actions',
+        (tester) async {
+      await _pumpScreen(
+        tester,
+        _host(
+          {
+            'id': 'BK000001',
+            'status': 'ACCEPTED',
+            'customer': {'id': 'cust99', 'name': 'Asha'},
+            'operator': {'id': 'op1', 'name': 'First worker'},
+          },
+          user: _user('op1'),
+          live: {'status': 'CANCELLED', 'accessRevoked': true},
+        ),
+      );
+      expect(find.text('This job is no longer assigned to you.'), findsOneWidget);
+      expect(find.text('Asha'), findsNothing);
+      expect(find.text('Message'), findsNothing);
+      expect(find.text('Call'), findsNothing);
+    });
+
     testWidgets('ACTIVE (customer) → Completion OTP + contact, no cancel',
         (tester) async {
       await _pumpScreen(
@@ -157,17 +210,19 @@ void main() {
             'status': 'ACTIVE',
             'amount': 300,
             'scheduledAt': '2026-07-10T09:00:00',
-            'completionOtp': '7777',
+            'completionOtp': '2222',
             'operator': {'id': 'op1', 'name': 'Ravi Kumar'},
             'customer': {'id': 'cust99', 'name': 'Asha'},
           },
           user: _user('cust99'),
+          live: {'status': 'ACTIVE', 'completionOtp': '7777'},
         ),
       );
 
       expect(find.text('ACTIVE'), findsOneWidget);
       expect(find.text('Completion OTP'), findsOneWidget);
       expect(find.text('7777'), findsOneWidget);
+      expect(find.text('2222'), findsNothing);
       expect(find.text('Message'), findsOneWidget);
       expect(find.text('Call'), findsOneWidget);
       expect(find.text('Cancel'), findsNothing);

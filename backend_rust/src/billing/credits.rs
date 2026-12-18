@@ -43,6 +43,15 @@ pub async fn consume_credit(
     booking_id: Uuid,
 ) -> AppResult<i32> {
     let cost = get_credits_per_accept(state).await;
+    consume_at_cost(tx, user_id, booking_id, cost).await
+}
+
+pub(crate) async fn consume_at_cost(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    booking_id: Uuid,
+    cost: i32,
+) -> AppResult<i32> {
     if cost == 0 {
         let balance =
             sqlx::query_scalar::<_, i32>(r#"SELECT balance FROM job_credits WHERE "userId" = $1"#)
@@ -88,60 +97,36 @@ pub async fn consume_credit(
     Ok(new_balance)
 }
 
-/// Refund job credits consumed on accept (idempotent per reason).
+/// Call with the booking locked. A worker can be assigned more than once,
+/// so refund only the outstanding debit, including prior admin reversals.
 pub async fn refund_credit(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
     booking_id: Uuid,
     reason: &str,
 ) -> AppResult<()> {
-    let existing: Option<i32> = sqlx::query_scalar(
-        r#"SELECT 1 FROM credit_transactions
-           WHERE "userId" = $1 AND "bookingId" = $2 AND reason = $3 LIMIT 1"#,
+    let amount = sqlx::query_scalar::<_, i32>(
+        r#"SELECT greatest(-coalesce(sum(delta), 0), 0)::int
+           FROM credit_transactions
+           WHERE "userId" = $1 AND "bookingId"::text = $2 AND reason <> 'PURCHASE'"#,
     )
     .bind(user_id)
-    .bind(booking_id)
-    .bind(reason)
-    .fetch_optional(&mut **tx)
+    .bind(booking_id.to_string())
+    .fetch_one(&mut **tx)
     .await?;
-    if existing.is_some() {
-        return Ok(());
-    }
-
-    let accept_delta: Option<i32> = sqlx::query_scalar(
-        r#"SELECT delta FROM credit_transactions
-           WHERE "userId" = $1 AND "bookingId" = $2 AND reason = 'JOB_ACCEPTED'
-           ORDER BY "createdAt" DESC LIMIT 1"#,
-    )
-    .bind(user_id)
-    .bind(booking_id)
-    .fetch_optional(&mut **tx)
-    .await?;
-
-    let amount = accept_delta
-        .map(|d| d.abs())
-        .unwrap_or(JOB_CREDIT_PER_ACCEPT_FALLBACK);
     if amount == 0 {
         return Ok(());
     }
-
-    let balance = sqlx::query_scalar::<_, i32>(
-        r#"SELECT balance FROM job_credits WHERE "userId" = $1 FOR UPDATE"#,
+    sqlx::query(
+        r#"UPDATE job_credits SET balance = balance + $1 WHERE "userId" = $2 RETURNING balance"#,
     )
+    .bind(amount)
     .bind(user_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .unwrap_or(0);
-
-    sqlx::query(r#"UPDATE job_credits SET balance = $1 WHERE "userId" = $2"#)
-        .bind(balance + amount)
-        .bind(user_id)
-        .execute(&mut **tx)
-        .await?;
-
+    .fetch_one(&mut **tx)
+    .await?;
     sqlx::query(
         r#"INSERT INTO credit_transactions (id, "userId", delta, reason, "bookingId")
-           VALUES ($1, $2, $3, $4, $5)"#,
+           VALUES ($1, $2, $3, $4::text::credit_transactions_reason_enum, $5)"#,
     )
     .bind(Uuid::new_v4())
     .bind(user_id)
@@ -150,6 +135,5 @@ pub async fn refund_credit(
     .bind(booking_id)
     .execute(&mut **tx)
     .await?;
-
     Ok(())
 }

@@ -37,6 +37,20 @@ Search by part of a name, job type, and either an exact age or an inclusive rang
 
 Each distinct registered trade counts once, regardless of online state or review status. Sub-skills and bookings do not increase the count. For older registrations without professional skill rows, the directory uses the worker profile's saved trades. It ignores general job-seeker skills.
 
+### Managing customer requests
+
+Open **Earn Hourly (Instant Jobs) → Manage instant jobs**, or select **Earn Hourly (Instant Jobs)** in **Bookings**. Filter by status, enable auto-refresh to monitor the queue, and open a request to see the work, service address, timing, payment, assigned professional and history.
+
+Staff with **Bookings** access can inspect requests and cancel unpaid jobs before work starts, including after arrival. **Earn Hourly** access is also required to inspect worker profiles, search or assign. Contact details require **Users** access. The admin view excludes verification codes and identity documents.
+
+1. Open a requested or accepted job and choose **Assign worker** or **Reassign worker**. Resolve any pending cancellation first.
+2. Search by name, trade or skill. Results can include eligible professionals beyond the original notification group. Review skills, preferred locations, live distance, service radius and Aadhaar verification status. Matching uses current availability and service radius. A saved location alone does not establish that a worker can reach the customer.
+3. Select a professional, enter the reason and confirm. The server rechecks eligibility and prevents concurrent assignments to the same worker. If another person changed the booking, review the updated job before retrying.
+
+Assignment starts a new travel timer, replaces the verification codes and charges the normal acceptance credits. Reassignment refunds the previous worker's remaining charge. Admin cancellation refunds the assigned worker's remaining charge. Both actions notify the customer and affected workers. Started and paid jobs remain in the existing settlement and dispute workflow.
+
+Apply `scripts/instant_job_dispatch.sql` before updating the API. The deployment script includes this migration. Existing instant bookings start with a snapshot of their current state. Subsequent status and worker changes are recorded automatically, including the staff account and reason for admin actions.
+
 ### Verification data and rollout
 
 Deploy `scripts/earn_hourly_directory.sql` after `scripts/instant_skill_mapping.sql`, then release the API and admin portal. The deployment script includes both migrations. The API reads completed years as of the current date in India from `verified_aadhaar_ages`. The restricted runtime role cannot read the underlying birth dates or write verification records.

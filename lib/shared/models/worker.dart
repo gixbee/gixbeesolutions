@@ -39,6 +39,29 @@ class Worker {
     this.distanceKm,
   });
 
+  /// A booking can identify the current worker without a full profile.
+  Worker.forBooking({
+    required String id,
+    required String name,
+    required String title,
+    String imageUrl = '',
+  }) : this(
+          id: id,
+          name: name,
+          title: title,
+          imageUrl: imageUrl,
+          bio: '',
+          rating: 0,
+          completedJobs: 0,
+          reviewCount: 0,
+          isFeatured: false,
+          hourlyRate: 0,
+          skills: const [],
+          availabilityTags: const [],
+          primaryType: SkillType.manual,
+          status: 'available',
+        );
+
   factory Worker.fromMap(Map<String, dynamic> map) {
     return Worker(
       id: map['id'],

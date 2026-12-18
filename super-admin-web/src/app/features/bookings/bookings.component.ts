@@ -1,8 +1,11 @@
-import { Component, OnInit, OnDestroy, inject } from '@angular/core';
+import { Component, DestroyRef, OnInit, OnDestroy, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { AdminOpsService, AdminBooking } from '../../core/services/admin-ops.service';
+import { InstantJobComponent } from './instant-job.component';
 
 /// Bookings monitor — the ops "is the marketplace working" screen.
 /// Status filter + auto-refresh; flags requests stuck in REQUESTED > 2 min
@@ -10,13 +13,17 @@ import { AdminOpsService, AdminBooking } from '../../core/services/admin-ops.ser
 @Component({
   selector: 'app-bookings',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, InstantJobComponent],
   template: `
     <h1 class="gx-page-title">Bookings</h1>
     <div class="gx-page-sub">Live view of instant requests and jobs across the platform.</div>
 
     <div class="card">
       <div class="card-header gx-toolbar">
+        <select class="form-select" aria-label="Booking type" [ngModel]="type" (ngModelChange)="selectType($event)">
+          <option value="">All bookings</option>
+          <option value="INSTANT">Earn Hourly (Instant Jobs)</option>
+        </select>
         <select class="form-select" aria-label="Booking status" [(ngModel)]="filter" (change)="load(1)">
           <option value="">All statuses</option>
           <option value="REQUESTED">Searching for a pro</option>
@@ -47,6 +54,7 @@ import { AdminOpsService, AdminBooking } from '../../core/services/admin-ops.ser
               <th scope="col">Amount</th>
               <th scope="col">Payment</th>
               <th scope="col">Status</th>
+              <th scope="col" class="text-end">Job details</th>
             </tr>
           </thead>
           <tbody>
@@ -85,11 +93,18 @@ import { AdminOpsService, AdminBooking } from '../../core/services/admin-ops.ser
                     <span class="badge bg-warning ms-1">disputed</span>
                   }
                 </td>
+                <td class="gx-record-actions text-end">
+                  @if (b.type === 'INSTANT') {
+                    <button class="btn btn-sm btn-outline-primary view-job" aria-haspopup="dialog"
+                            [attr.aria-label]="'View ' + b.skill + ' job for ' + (b.customer?.name || 'customer')"
+                            (click)="selectedId = b.id">View job</button>
+                  }
+                </td>
               </tr>
             }
             @if (!loading && !failed && !bookings.length) {
               <tr>
-                <td colspan="7">
+                <td colspan="8">
                   <div class="gx-empty">
                     <i class="bi bi-calendar-check"></i>
                     No bookings match this filter.
@@ -106,12 +121,20 @@ import { AdminOpsService, AdminBooking } from '../../core/services/admin-ops.ser
         <button class="btn btn-sm btn-outline-primary" [disabled]="loading || !hasMore" (click)="load(page + 1)">Next</button>
       </div>
     </div>
+    @if (selectedId) {
+      <app-instant-job [bookingId]="selectedId" (closed)="selectedId = ''" (changed)="load()" />
+    }
   `
 })
 export class BookingsComponent implements OnInit, OnDestroy {
   private ops = inject(AdminOpsService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly destroy = inject(DestroyRef);
 
   bookings: AdminBooking[] = [];
+  selectedId = '';
+  type: 'INSTANT' | '' = '';
   filter = '';
   autoRefresh = false;
   page = 1;
@@ -119,10 +142,20 @@ export class BookingsComponent implements OnInit, OnDestroy {
   loading = false;
   failed = false;
   private request?: Subscription;
-  private timer: any = null;
+  private timer?: ReturnType<typeof setInterval>;
 
   ngOnInit() {
-    this.load();
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroy)).subscribe(params => {
+      this.type = params.get('type') === 'INSTANT' ? 'INSTANT' : '';
+      this.selectedId = '';
+      this.load(1);
+    });
+  }
+
+  selectType(type: string) {
+    this.router.navigate([], {
+      relativeTo: this.route, queryParams: { type: type || null }, queryParamsHandling: 'merge', replaceUrl: true,
+    });
   }
 
   ngOnDestroy() {
@@ -139,8 +172,12 @@ export class BookingsComponent implements OnInit, OnDestroy {
     }
     this.loading = true;
     this.failed = false;
-    this.request = this.ops.getBookings(this.filter || undefined, this.page).subscribe({
+    this.request = this.ops.getBookings(this.filter || undefined, this.page, 50, this.type || undefined).subscribe({
       next: res => {
+        if (this.page > 1 && !res.data.length) {
+          this.load(this.page - 1);
+          return;
+        }
         this.bookings = res.data;
         this.hasMore = res.hasMore;
         this.loading = false;
@@ -155,7 +192,7 @@ export class BookingsComponent implements OnInit, OnDestroy {
   toggleAuto() {
     if (this.timer) {
       clearInterval(this.timer);
-      this.timer = null;
+      this.timer = undefined;
     }
     if (this.autoRefresh) {
       this.timer = setInterval(() => { if (!this.loading) this.load(); }, 10000);

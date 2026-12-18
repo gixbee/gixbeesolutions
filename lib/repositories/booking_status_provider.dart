@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -81,6 +82,7 @@ final bookingStatusProvider = StreamProvider.autoDispose
   var paused = false;
   var disposed = false;
   var terminal = false;
+  var revoked = false;
   String? lastStatus;
   late void Function() start;
 
@@ -94,6 +96,7 @@ final bookingStatusProvider = StreamProvider.autoDispose
     try {
       final data = await repo.pollBookingStatus(bookingId);
       if (!disposed && !controller.isClosed) {
+        revoked = false;
         final prev = lastStatus;
         lastStatus = data['status']?.toString().toUpperCase();
         controller.add(data);
@@ -108,6 +111,22 @@ final bookingStatusProvider = StreamProvider.autoDispose
         }
       }
     } catch (e) {
+      // A previous operator loses access immediately on reassignment. Clear
+      // their map and job GPS using the usual terminal-state handling.
+      if (e is DioException &&
+          const {403, 404}.contains(e.response?.statusCode)) {
+        if (disposed || controller.isClosed) return;
+        revoked = true;
+        terminal = !refreshQueued;
+        if (terminal) timer?.cancel();
+        controller.add({
+          'id': bookingId,
+          'status': 'CANCELLED',
+          'accessRevoked': true,
+        });
+        ref.invalidate(myBookingsProvider);
+        return;
+      }
       // Transient poll failures are non-fatal: keep the last good value and
       // retry on the next tick rather than erroring the whole stream.
       debugPrint('Booking status poll failed ($bookingId): $e');
@@ -133,6 +152,15 @@ final bookingStatusProvider = StreamProvider.autoDispose
     timer = Timer.periodic(Duration(seconds: seconds), (_) => tick());
   };
 
+  void refresh() {
+    // A worker may be assigned again while the old view is still mounted.
+    if (revoked) {
+      terminal = false;
+      start();
+    }
+    unawaited(tick(queueIfBusy: true));
+  }
+
   final socketSub = socketService.notifications.listen((data) {
     final event = data['_event'] as String?;
     if (event == 'booking_status_update' ||
@@ -142,16 +170,16 @@ final bookingStatusProvider = StreamProvider.autoDispose
       if (targetId == bookingId && !disposed && !controller.isClosed) {
         debugPrint(
             '[BookingStatusProvider] Instant socket push received for $bookingId: ${data['status'] ?? event}');
-        unawaited(tick(queueIfBusy: true));
+        refresh();
       }
     }
   });
 
   final nudgeSub =
       ref.watch(bookingStatusNudgeProvider).stream.listen((nudgedId) {
-    if (nudgedId != bookingId || disposed || terminal) return;
+    if (nudgedId != bookingId || disposed) return;
     debugPrint('[BookingStatusProvider] FCM nudge for $bookingId — polling');
-    tick(queueIfBusy: true);
+    refresh();
   });
 
   // Re-tune poll interval when socket drops/reconnects (fast when offline).

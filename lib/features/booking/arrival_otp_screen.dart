@@ -31,6 +31,8 @@ class _ArrivalOtpScreenState extends ConsumerState<ArrivalOtpScreen>
     with SingleTickerProviderStateMixin {
   // ── Customer state ──────────────────────────────────────────
   bool _isRevealed = false; // hidden by default for security
+  late String _arrivalOtp;
+  late String _workerName;
 
   // ── Worker state ────────────────────────────────────────────
   bool _hasMarkedArrived = false;
@@ -45,6 +47,8 @@ class _ArrivalOtpScreenState extends ConsumerState<ArrivalOtpScreen>
   @override
   void initState() {
     super.initState();
+    _arrivalOtp = widget.arrivalOtp;
+    _workerName = widget.workerName;
     _controllers = List.generate(
         AppConfig.bookingOtpLength, (_) => TextEditingController());
     _focusNodes =
@@ -76,12 +80,27 @@ class _ArrivalOtpScreenState extends ConsumerState<ArrivalOtpScreen>
 
   bool _navigatingAway = false;
 
-  void _watchArrivalForCustomer() {
-    if (widget.isWorker || _navigatingAway) return;
+  void _watchArrival() {
+    if (_navigatingAway) return;
     ref.listen<AsyncValue<Map<String, dynamic>>>(
       bookingStatusProvider(widget.bookingId),
       (prev, next) {
         final status = next.value?['status']?.toString().toUpperCase();
+        if (status == 'CANCELLED' || status == 'REJECTED') {
+          _navigatingAway = true;
+          if (ModalRoute.of(context)?.isCurrent == true) Navigator.maybePop(context);
+          return;
+        }
+        if (widget.isWorker) return;
+        final otp = next.value?['arrivalOtp']?.toString();
+        final name = next.value?['operatorName']?.toString();
+        if (otp != null && (otp != _arrivalOtp || (name != null && name != _workerName))) {
+          setState(() {
+            _isRevealed = false;
+            _arrivalOtp = otp;
+            _workerName = name ?? 'Your pro';
+          });
+        }
         if (status == 'ACTIVE' || status == 'IN_PROGRESS' || status == 'COMPLETED') {
           _transitionToNextScreen();
         }
@@ -97,7 +116,7 @@ class _ArrivalOtpScreenState extends ConsumerState<ArrivalOtpScreen>
       MaterialPageRoute(
         builder: (_) => CompletionOtpScreen(
           bookingId: widget.bookingId,
-          workerName: widget.workerName,
+          workerName: _workerName,
           isWorker: widget.isWorker,
         ),
       ),
@@ -193,7 +212,7 @@ class _ArrivalOtpScreenState extends ConsumerState<ArrivalOtpScreen>
 
   @override
   Widget build(BuildContext context) {
-    _watchArrivalForCustomer();
+    _watchArrival();
     final gx = context.gx;
     final muted = gx.ink.withValues(alpha: 0.55);
     final err = Theme.of(context).colorScheme.error;
@@ -297,7 +316,7 @@ class _ArrivalOtpScreenState extends ConsumerState<ArrivalOtpScreen>
                       ? _hasMarkedArrived
                           ? 'Enter the arrival OTP provided by the customer to start the job.'
                           : 'Tap "I Have Arrived" to notify the customer. They will share the arrival OTP with you.'
-                      : '${widget.workerName} will arrive shortly.\nShare the OTP below when they arrive.',
+                      : '$_workerName will arrive shortly.\nShare the OTP below when they arrive.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: muted,
@@ -443,8 +462,8 @@ class _ArrivalOtpScreenState extends ConsumerState<ArrivalOtpScreen>
                           const SizedBox(height: 8),
                           Text(
                             _isRevealed
-                                ? (widget.arrivalOtp.isNotEmpty
-                                    ? widget.arrivalOtp
+                                ? (_arrivalOtp.isNotEmpty
+                                    ? _arrivalOtp
                                     : '– – – –')
                                 : '• • • •',
                             style: TextStyle(
@@ -458,7 +477,7 @@ class _ArrivalOtpScreenState extends ConsumerState<ArrivalOtpScreen>
                       ),
                     ),
                   ),
-                  if (widget.arrivalOtp.isEmpty) ...[
+                  if (_arrivalOtp.isEmpty) ...[
                     const SizedBox(height: 12),
                     Text(
                       'Waiting for worker to mark arrival...',

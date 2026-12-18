@@ -178,8 +178,12 @@ async fn on_join_job_room<A: Adapter>(
         return;
     }
     match booking_participant(&state, job_id, &user_id).await {
-        Ok(_) => {
-            socket.join(format!("job_{}", job_id));
+        Ok(role) => {
+            // Only the customer needs to receive the operator's coordinates.
+            // A formerly assigned worker must never track their replacement.
+            if role == "customer" {
+                socket.join(format!("job_{}", job_id));
+            }
             ack.send(&json!({
                 "event": "joined",
                 "data": format!("Joined room job_{}", job_id)
@@ -212,11 +216,14 @@ async fn booking_participant(
 ) -> Result<String, String> {
     let bid = Uuid::parse_str(job_id).map_err(|_| "Invalid job".to_string())?;
     let uid = Uuid::parse_str(user_id).map_err(|_| "Unauthorized".to_string())?;
-    let row = sqlx::query(r#"SELECT "customerId", "operatorId" FROM bookings WHERE id = $1"#)
-        .bind(bid)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| e.to_string())?;
+    let row = sqlx::query(
+        r#"SELECT "customerId", "operatorId" FROM bookings WHERE id = $1
+        AND status NOT IN ('CANCELLED','REJECTED','COMPLETED')"#,
+    )
+    .bind(bid)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| e.to_string())?;
     let row = row.ok_or_else(|| "Invalid job".to_string())?;
     let customer = row.get::<Uuid, _>("customerId");
     let operator = row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();

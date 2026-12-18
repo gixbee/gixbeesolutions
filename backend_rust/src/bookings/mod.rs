@@ -10,6 +10,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 pub mod cancel;
+mod dispatch;
 pub mod progress;
 mod ratings;
 mod settlement;
@@ -211,6 +212,10 @@ pub fn routes() -> Router<AppState> {
         .route("/pending", get(list_pending))
         .route("/me/late-cancel-compensation", get(late_cancel_quote))
         .route("/admin/all", get(admin_list))
+        .route("/admin/instant/{id}", get(dispatch::detail))
+        .route("/admin/instant/{id}/workers", get(dispatch::candidates))
+        .route("/admin/instant/{id}/assign", post(dispatch::assign))
+        .route("/admin/instant/{id}/cancel", post(dispatch::cancel))
         .route("/admin/disputes", get(admin_disputes))
         .route("/admin/disputes/{id}/resolve", patch(admin_resolve_dispute))
         .route("/{id}/accept", patch(accept))
@@ -801,11 +806,22 @@ async fn update_status(
         return accept(State(state), user, Path(id)).await;
     }
     let bid = Uuid::parse_str(&id)?;
-    sqlx::query(r#"UPDATE bookings SET status = $1 WHERE id = $2"#)
-        .bind(&body.status)
-        .bind(bid)
-        .execute(&state.db)
-        .await?;
+    // Instant jobs have dedicated arrival, completion and cancellation checks.
+    // A removed operator must not be able to change a job through this route.
+    let changed = sqlx::query(
+        r#"UPDATE bookings SET status = $1::text::bookings_status_enum
+        WHERE id=$2 AND type <> 'INSTANT' AND ("customerId"=$3 OR "operatorId"=$3)"#,
+    )
+    .bind(&body.status)
+    .bind(bid)
+    .bind(Uuid::parse_str(&user.user_id)?)
+    .execute(&state.db)
+    .await?;
+    if changed.rows_affected() == 0 {
+        return Err(AppError::Forbidden(
+            "Use the current booking's permitted actions".into(),
+        ));
+    }
     get_one(State(state), user, Path(id)).await
 }
 
@@ -867,6 +883,7 @@ struct AdminBookingsQuery {
     page: Option<i64>,
     limit: Option<i64>,
     status: Option<String>,
+    r#type: Option<String>,
 }
 
 async fn admin_list(
@@ -875,6 +892,9 @@ async fn admin_list(
     Query(q): Query<AdminBookingsQuery>,
 ) -> AppResult<Json<Value>> {
     require_admin_page(&user, "bookings")?;
+    if !matches!(q.r#type.as_deref(), None | Some("INSTANT")) {
+        return Err(AppError::BadRequest("Invalid booking filter".into()));
+    }
     let page = q.page.unwrap_or(1).max(1);
     let limit = q.limit.unwrap_or(50).clamp(1, 100);
     let statuses: Vec<_> = q
@@ -900,12 +920,14 @@ async fn admin_list(
            FROM bookings b
            LEFT JOIN users cu ON cu.id = b."customerId"
            LEFT JOIN users op ON op.id = b."operatorId"
-           WHERE cardinality($1::text[]) = 0 OR b.status::text = ANY($1)
+           WHERE (cardinality($1::text[]) = 0 OR b.status::text = ANY($1))
+             AND (NOT $4::boolean OR b.type = 'INSTANT')
            ORDER BY b."createdAt" DESC, b.id DESC LIMIT $2 OFFSET $3"#,
     )
     .bind(statuses)
     .bind(limit + 1)
     .bind((page - 1).saturating_mul(limit))
+    .bind(q.r#type.is_some())
     .fetch_all(&state.db)
     .await?;
     let has_more = rows.len() > limit as usize;
@@ -1027,55 +1049,6 @@ fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
     r * c
 }
 
-async fn publish_accepted_status(
-    state: &AppState,
-    booking_id: &str,
-    customer_id: &str,
-    worker_id: &str,
-    operator_name: Option<&str>,
-    arrival_otp: Option<&str>,
-) {
-    let status_patch = json!({
-        "status": "ACCEPTED",
-        "bookingId": booking_id,
-        "id": booking_id,
-        "operatorId": worker_id,
-        "customerId": customer_id,
-        "operatorName": operator_name,
-        "arrivalOtp": arrival_otp,
-    });
-    let _ = state
-        .redis
-        .cache_booking_status(booking_id, &status_patch)
-        .await;
-    let customer_payload = json!({
-        "status": "ACCEPTED",
-        "bookingId": booking_id,
-        "id": booking_id,
-        "operatorId": worker_id,
-        "customerId": customer_id,
-        "operatorName": operator_name,
-        "arrivalOtp": arrival_otp,
-    });
-    state
-        .realtime
-        .emit_to_user(customer_id, "booking_status_update", &customer_payload)
-        .await;
-    let worker_payload = json!({
-        "status": "ACCEPTED",
-        "bookingId": booking_id,
-        "id": booking_id,
-        "operatorId": worker_id,
-        "customerId": customer_id,
-        "operatorName": operator_name,
-        "arrivalOtp": null,
-    });
-    state
-        .realtime
-        .emit_to_user(worker_id, "booking_status_update", &worker_payload)
-        .await;
-}
-
 async fn accept_response(
     state: &AppState,
     bid: Uuid,
@@ -1083,11 +1056,13 @@ async fn accept_response(
     operator_name: Option<String>,
 ) -> AppResult<Json<Value>> {
     let row = sqlx::query(&format!(
-        r#"SELECT {BOOKING_COLS} FROM bookings WHERE id = $1"#
+        r#"SELECT {BOOKING_COLS} FROM bookings WHERE id = $1 AND "operatorId"=$2 AND status='ACCEPTED'"#
     ))
     .bind(bid)
-    .fetch_one(&state.db)
-    .await?;
+    .bind(Uuid::parse_str(worker_id)?)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::Conflict("The assignment changed. Refresh your jobs.".into()))?;
     let customer_id = row.get::<Uuid, _>("customerId").to_string();
     Ok(Json(json!({
         "message": "Booking accepted. Head to the service location now.",
@@ -1107,6 +1082,49 @@ async fn accept_response(
             "operator": { "id": worker_id, "name": operator_name },
         },
     })))
+}
+
+struct Acceptance<'a> {
+    worker: Uuid,
+    lat: Option<f64>,
+    lng: Option<f64>,
+    distance: Option<f64>,
+    rate: f64,
+    arrival: Option<&'a str>,
+    completion: Option<&'a str>,
+}
+
+impl Acceptance<'_> {
+    // Worker acceptance and admin dispatch must start the same travel and GPS
+    // lifecycle. Only an admin replacement supplies new verification codes.
+    async fn save(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        bid: Uuid,
+    ) -> AppResult<i64> {
+        let version = sqlx::query_scalar(
+            r#"UPDATE bookings
+               SET status='ACCEPTED', "operatorId"=$1, "updatedAt"=NOW(), "acceptedAt"=NOW(),
+                   "gpsStrikes"=0, "workerNoProgressAt"=NULL, "cancelRequestedAt"=NULL, "cancellationReason"=NULL,
+                   "acceptLat"=$2, "acceptLng"=$3, "acceptDistanceKm"=$4,
+                   "petrolRatePerKm"=CASE WHEN type='INSTANT' THEN $6 END,
+                   "petrolDistanceKm"=CASE WHEN type='INSTANT' THEN coalesce($4,0) END,
+                   "petrolAmount"=CASE WHEN type='INSTANT' THEN round(coalesce($4,0)::numeric * $6::numeric) END,
+                   "arrivalOtp"=coalesce($7,"arrivalOtp"), "completionOtp"=coalesce($8,"completionOtp")
+               WHERE id=$5 RETURNING "dispatchVersion""#,
+        )
+        .bind(self.worker).bind(self.lat).bind(self.lng).bind(self.distance)
+        .bind(bid).bind(self.rate).bind(self.arrival).bind(self.completion)
+        .fetch_one(&mut **tx).await?;
+        sqlx::query(
+            "UPDATE booking_offer_recipients SET dismissed_at=NOW()
+             WHERE worker_id=$1 AND dismissed_at IS NULL AND expires_at>NOW()",
+        )
+        .bind(self.worker)
+        .execute(&mut **tx)
+        .await?;
+        Ok(version)
+    }
 }
 
 async fn accept(
@@ -1245,26 +1263,16 @@ async fn accept(
         };
 
     let travel_rate = settlement::config_number(&state, "instant_petrol_per_km", 10.0).await;
-    sqlx::query(
-        r#"UPDATE bookings
-           SET status = 'ACCEPTED',
-               "operatorId" = $1,
-               "acceptedAt" = NOW(),
-               "acceptLat" = $2,
-               "acceptLng" = $3,
-               "acceptDistanceKm" = $4,
-               "petrolRatePerKm" = CASE WHEN type::text = 'INSTANT' THEN $6 ELSE NULL END,
-               "petrolDistanceKm" = CASE WHEN type::text = 'INSTANT' THEN COALESCE($4, 0) ELSE NULL END,
-               "petrolAmount" = CASE WHEN type::text = 'INSTANT' THEN ROUND(COALESCE($4, 0)::numeric * $6) ELSE NULL END
-           WHERE id = $5"#,
-    )
-    .bind(worker_id)
-    .bind(accept_lat)
-    .bind(accept_lng)
-    .bind(accept_distance_km)
-    .bind(bid)
-    .bind(travel_rate)
-    .execute(&mut *tx)
+    let dispatch_version = Acceptance {
+        worker: worker_id,
+        lat: accept_lat,
+        lng: accept_lng,
+        distance: accept_distance_km,
+        rate: travel_rate,
+        arrival: None,
+        completion: None,
+    }
+    .save(&mut tx, bid)
     .await?;
 
     let other_pending = sqlx::query(
@@ -1313,6 +1321,7 @@ async fn accept(
         "operatorName": operator_name,
         "arrivalOtp": arrival_otp,
         "cancelledBookingIds": cancelled_booking_ids,
+        "dispatchVersion": dispatch_version,
         "cancelledCustomerIds": cancelled_customer_ids,
     });
     sqlx::query(
@@ -1321,32 +1330,16 @@ async fn accept(
     )
     .bind("booking.accepted")
     .bind(bid)
-    .bind(outbox_payload)
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        "UPDATE booking_offer_recipients SET dismissed_at=NOW()
-         WHERE worker_id=$1 AND dismissed_at IS NULL AND expires_at>NOW()",
-    )
-    .bind(worker_id)
+    .bind(&outbox_payload)
     .execute(&mut *tx)
     .await?;
 
     tx.commit().await?;
 
-    let customer_id_str = customer_id.to_string();
     let _ = tokio::join!(
         tokio::time::timeout(
             OPTIONAL_REDIS_TIMEOUT,
-            publish_accepted_status(
-                &state,
-                &id,
-                &customer_id_str,
-                &worker_id_str,
-                operator_name.as_deref(),
-                arrival_otp.as_deref(),
-            ),
+            crate::outbox::publish_assignment(&state, &outbox_payload, &id, &worker_id_str, false),
         ),
         workers::sync_worker_availability(&state, &worker_id_str),
     );
@@ -1395,9 +1388,16 @@ async fn cancel(
     } else {
         CancelOptions::default()
     };
-    cancel_booking(&state, &id, reason, source, opts)
-        .await
-        .map(Json)
+    cancel_booking(
+        &state,
+        &id,
+        reason,
+        source,
+        opts,
+        Uuid::parse_str(&user.user_id)?,
+    )
+    .await
+    .map(Json)
 }
 
 async fn cancel_request(
@@ -1663,7 +1663,8 @@ async fn get_status(
 
     let row = sqlx::query(
         r#"SELECT status::text AS status, "isPaid", "workerPaidConfirmed", "customerPaidConfirmed",
-                  "customerId", "operatorId", "arrivalOtp", "cancelRequestedAt", "workerNoProgressAt",
+                  "customerId", "operatorId", "arrivalOtp", "completionOtp", "cancelRequestedAt", "workerNoProgressAt",
+                  (SELECT name FROM users WHERE id = bookings."operatorId") AS "operatorName",
                   "startedAt", type::text AS type, skill, "subSkillIds", description, amount,
                   "acceptDistanceKm", "petrolRatePerKm", "petrolAmount"
            FROM bookings WHERE id = $1"#,
@@ -1700,7 +1701,16 @@ async fn get_status(
             json!(row.get::<bool, _>("customerPaidConfirmed")),
         );
         obj.insert("customerId".into(), json!(customer_id));
+        if obj.get("operatorId").and_then(Value::as_str) != operator_id.as_deref() {
+            obj.remove("operator");
+        }
+        obj.remove("operatorLat");
+        obj.remove("operatorLng");
         obj.insert("operatorId".into(), json!(operator_id));
+        obj.insert(
+            "operatorName".into(),
+            json!(row.get::<Option<String>, _>("operatorName")),
+        );
         obj.insert(
             "cancelRequested".into(),
             json!(crate::common::pg::timestamp_utc(&row, "cancelRequestedAt").is_some()),
@@ -1742,6 +1752,14 @@ async fn get_status(
             crate::common::pg::date_json(&row, "startedAt"),
         );
 
+        obj.insert(
+            "completionOtp".into(),
+            if is_customer && status_upper == "ACTIVE" {
+                json!(row.get::<Option<String>, _>("completionOtp"))
+            } else {
+                Value::Null
+            },
+        );
         let show_otp = is_customer && (status_upper == "ACCEPTED" || status_upper == "ARRIVED");
         obj.insert(
             "arrivalOtp".into(),

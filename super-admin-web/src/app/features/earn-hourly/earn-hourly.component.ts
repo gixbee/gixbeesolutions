@@ -2,6 +2,7 @@ import { CurrencyPipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@ang
 import { Component, DestroyRef, inject, OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { ReviewDialogDirective } from '../../core/components/review-dialog.directive';
 import { adminMediaUrl } from '../../core/media/admin-media-url';
@@ -15,7 +16,7 @@ const emptyFilters = (): WorkerFilters => ({
 @Component({
   selector: 'app-earn-hourly',
   standalone: true,
-  imports: [FormsModule, CurrencyPipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, ReviewDialogDirective],
+  imports: [FormsModule, RouterLink, CurrencyPipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, ReviewDialogDirective],
   templateUrl: './earn-hourly.component.html',
   styleUrl: './earn-hourly.component.css',
 })
@@ -45,6 +46,7 @@ export class EarnHourlyComponent implements OnInit {
   selected: EarnHourlyWorker | null = null;
 
   get first() { return (this.page - 1) * this.limit + 1; }
+  get canViewJobs() { return this.auth.canAccess('bookings'); }
   get last() { return this.first + this.items.length - 1; }
 
   ngOnInit() {

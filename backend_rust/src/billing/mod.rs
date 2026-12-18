@@ -13,6 +13,7 @@ use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
 mod credits;
+pub(crate) use credits::consume_at_cost;
 pub(crate) mod purchases;
 pub use credits::{consume_credit, get_credits_per_accept, refund_credit};
 
@@ -49,7 +50,7 @@ async fn get_booking_usage(
     let row = sqlx::query(
         r#"SELECT
           COALESCE(SUM(ABS(delta)) FILTER (WHERE reason::text = 'JOB_ACCEPTED'), 0)::bigint AS used,
-          COALESCE(SUM(GREATEST(delta, 0)) FILTER (WHERE reason::text IN ('REFUND_CUSTOMER_CANCEL', 'REFUND_NOSHOW')), 0)::bigint AS refunded
+          COALESCE(SUM(GREATEST(delta, 0)) FILTER (WHERE reason::text IN ('REFUND_CUSTOMER_CANCEL', 'REFUND_NOSHOW', 'REFUND_ADMIN_CANCEL', 'REFUND_ADMIN_REASSIGN')), 0)::bigint AS refunded
           FROM credit_transactions WHERE "userId" = $1 AND "bookingId"::text = $2"#,
     )
     .bind(uid)

@@ -313,6 +313,20 @@ fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
     r * c
 }
 
+pub(crate) fn dispatch_distance_km(
+    site: (f64, f64),
+    worker: (f64, f64),
+    radius: Option<i32>,
+    stretch: f64,
+) -> Option<f64> {
+    if worker.0.abs() > 90.0 || worker.1.abs() > 180.0 {
+        return None;
+    }
+    let distance = haversine_km(site.0, site.1, worker.0, worker.1);
+    let limit = radius.map(f64::from).unwrap_or(DEFAULT_SERVICE_RADIUS_KM) * stretch.max(1.0);
+    (distance <= limit.min(MAX_DISPATCH_RADIUS_KM)).then_some(distance)
+}
+
 fn decimal_f64(d: rust_decimal::Decimal) -> f64 {
     d.to_f64().unwrap_or(0.0)
 }
@@ -448,7 +462,6 @@ async fn live_workers(
     }
     let busy_db = busy_operator_ids(state, &matched_ids).await?;
 
-    let stretch = radius_stretch.max(1.0);
     let mut in_radius = Vec::new();
     for (row, skills) in rows {
         let worker_uuid = row.get::<Uuid, _>("userId");
@@ -462,20 +475,14 @@ async fn live_workers(
         let Some(coords) = location_by_id.get(&worker_id).copied() else {
             continue;
         };
-        let distance = haversine_km(lat, lng, coords.0, coords.1);
-        if distance > MAX_DISPATCH_RADIUS_KM {
+        let Some(distance) = dispatch_distance_km(
+            (lat, lng),
+            coords,
+            row.try_get("serviceRadiusKm").ok(),
+            radius_stretch,
+        ) else {
             continue;
-        }
-        let limit = row
-            .try_get::<i32, _>("serviceRadiusKm")
-            .ok()
-            .map(|r| r as f64)
-            .unwrap_or(DEFAULT_SERVICE_RADIUS_KM)
-            * stretch;
-        let limit = limit.min(MAX_DISPATCH_RADIUS_KM);
-        if distance > limit {
-            continue;
-        }
+        };
         let rating = row
             .try_get::<rust_decimal::Decimal, _>("rating")
             .ok()
@@ -526,33 +533,26 @@ async fn load_nearby_for_dispatch(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    in_radius.truncate(MAX_NEARBY_CANDIDATES);
     Ok(in_radius)
+}
+
+pub(crate) fn language_match(languages: &[String], preferred: &[String]) -> bool {
+    preferred.is_empty()
+        || languages.is_empty()
+        || languages.iter().any(|lang| {
+            let name = lang.to_lowercase();
+            preferred.iter().any(|wanted| wanted.to_lowercase() == name)
+        })
 }
 
 pub fn select_broadcast_targets(
     nearby: Vec<DispatchWorker>,
     preferred_languages: &[String],
 ) -> Vec<String> {
-    let wanted: Vec<String> = preferred_languages
-        .iter()
-        .map(|l| l.to_lowercase())
+    let mut eligible: Vec<DispatchWorker> = nearby
+        .into_iter()
+        .filter(|w| language_match(&w.languages, preferred_languages))
         .collect();
-    let mut eligible: Vec<DispatchWorker> = if wanted.is_empty() {
-        nearby
-    } else {
-        nearby
-            .into_iter()
-            .filter(|w| {
-                if w.languages.is_empty() {
-                    return true;
-                }
-                w.languages
-                    .iter()
-                    .any(|lang| wanted.contains(&lang.to_lowercase()))
-            })
-            .collect()
-    };
 
     eligible.sort_by(|a, b| {
         let dist = a
@@ -590,6 +590,22 @@ pub(crate) async fn find_broadcast_target_ids<'a>(
 }
 
 async fn find_nearby_for_dispatch(
+    state: &AppState,
+    requester_id: &str,
+    skill: DispatchSkills<'_>,
+    lat: f64,
+    lng: f64,
+    radius_stretch: f64,
+) -> AppResult<Vec<DispatchWorker>> {
+    let mut nearby =
+        all_nearby_workers(state, requester_id, skill, lat, lng, radius_stretch).await?;
+    nearby.truncate(MAX_NEARBY_CANDIDATES);
+    Ok(nearby)
+}
+
+// Operations can look beyond the automatic fan-out without relaxing any
+// of the availability, trade, skill or proximity requirements.
+pub(crate) async fn all_nearby_workers(
     state: &AppState,
     requester_id: &str,
     skill: DispatchSkills<'_>,

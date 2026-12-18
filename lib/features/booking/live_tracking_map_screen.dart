@@ -71,6 +71,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
   LatLng? _customerLocation;
   String _currentStatus = 'ACCEPTED';
   bool _workerNoProgress = false;
+  late Worker _worker;
   String? _arrivalOtp;
   bool _isMapReady = false;
 
@@ -110,6 +111,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
   @override
   void initState() {
     super.initState();
+    _worker = widget.worker;
     _arrivalOtp = widget.arrivalOtp;
 
     // Set customer location if provided by the opener.
@@ -129,6 +131,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
 
     // Listen for real-time location updates (customer sees the worker move).
     _socketService.onLocationUpdated((data) {
+      if (data['userId'] != _worker.id) return;
       final lat = readCoord(data['lat']);
       final lng = readCoord(data['lng']);
       if (lat != null && lng != null && mounted) {
@@ -197,7 +200,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
               MaterialPageRoute(
                 builder: (_) => CompletionOtpScreen(
                   bookingId: widget.bookingId,
-                  workerName: widget.worker.name,
+                  workerName: _worker.name,
                   isWorker: widget.isWorker,
                 ),
               ),
@@ -318,6 +321,9 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
         } else {
           await c.updateCircle(_workerCircle!, opts);
         }
+      } else if (_workerCircle != null) {
+        await c.removeCircle(_workerCircle!);
+        _workerCircle = null;
       }
       // Customer dot (green, static).
       if (_customerLocation != null && _customerCircle == null) {
@@ -347,6 +353,9 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
         } else {
           await c.updateLine(_routeLine!, lineOpts);
         }
+      } else if (_routeLine != null) {
+        await c.removeLine(_routeLine!);
+        _routeLine = null;
       }
     } catch (e) {
       debugPrint('Map annotation sync failed: $e');
@@ -407,8 +416,8 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
         : 'Gixbee user';
     final peerName = widget.isWorker
         ? 'Customer'
-        : (widget.worker.name.trim().isNotEmpty
-            ? widget.worker.name.trim()
+        : (_worker.name.trim().isNotEmpty
+            ? _worker.name.trim()
             : 'Gixbee user');
     await VoiceCallScreen.startOutgoing(
       context,
@@ -424,8 +433,29 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
     final otp = statusData['arrivalOtp']?.toString();
     final noProgress = statusData['workerNoProgress'] == true;
 
-    if (noProgress && !_workerNoProgress && !widget.isWorker) {
-      setState(() => _workerNoProgress = true);
+    // Reassignment keeps ACCEPTED but replaces both the GPS source and PIN.
+    final operatorId = statusData['operatorId']?.toString();
+    if (!widget.isWorker && operatorId != null && operatorId != _worker.id) {
+      setState(() {
+        _worker = Worker.forBooking(
+          id: operatorId,
+          name: statusData['operatorName']?.toString() ?? 'Worker',
+          title: _worker.title,
+        );
+        _arrivalOtp = otp;
+        _workerLocation = null;
+        _routePoints = [];
+        _routeDistanceText = _routeEtaText = null;
+        _lastRouteFetch = null;
+      });
+      unawaited(_syncMapAnnotations());
+    }
+    if (!widget.isWorker && (noProgress != _workerNoProgress ||
+        (otp != null && otp != _arrivalOtp))) {
+      setState(() {
+        _workerNoProgress = noProgress;
+        _arrivalOtp = otp ?? _arrivalOtp;
+      });
     }
 
     // Poll fallback: operator lat/lng from Redis when socket is slow/down.
@@ -467,7 +497,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
           MaterialPageRoute(
             builder: (_) => CompletionOtpScreen(
               bookingId: widget.bookingId,
-              workerName: widget.worker.name,
+              workerName: _worker.name,
               isWorker: widget.isWorker,
             ),
           ),
@@ -485,14 +515,17 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
     if (newStatus != _currentStatus) {
       setState(() {
         _currentStatus = newStatus;
-        if (otp != null && otp.isNotEmpty) _arrivalOtp = otp;
       });
 
       // If completed or cancelled, leave the screen safely without build-phase or unmounted navigation crashes.
       if (['COMPLETED', 'CANCELLED', 'REJECTED'].contains(newStatus)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && Navigator.canPop(context)) {
-            Navigator.pop(context);
+          if (!mounted) return;
+          final route = ModalRoute.of(context);
+          if (route?.isCurrent == true) {
+            Navigator.maybePop(context);
+          } else if (route != null && route.isActive && !route.isFirst) {
+            Navigator.of(context).removeRoute(route);
           }
         });
       }
@@ -538,11 +571,12 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
     }
 
     _lastRouteFetch = DateTime.now();
+    final source = _worker;
     final result = await _routeService.fetchRoute(
       origin: _workerLocation!,
       destination: _customerLocation!,
     );
-    if (!mounted || result == null) return;
+    if (!mounted || source != _worker || result == null) return;
     setState(() {
       if (result.points.isNotEmpty) _routePoints = result.points;
       _routeDistanceText = result.distanceText;
@@ -735,7 +769,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
 
     return LiveTrackingBottomPanel(
       bookingId: widget.bookingId,
-      worker: widget.worker,
+      worker: _worker,
       status: _currentStatus,
       isWorker: widget.isWorker,
       workerNoProgress: _workerNoProgress,
@@ -785,7 +819,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
       MaterialPageRoute(
         builder: (_) => CompletionOtpScreen(
           bookingId: widget.bookingId,
-          workerName: widget.worker.name,
+          workerName: _worker.name,
           isWorker: widget.isWorker,
         ),
       ),
@@ -798,7 +832,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
       MaterialPageRoute(
         builder: (_) => ArrivalOtpScreen(
           bookingId: widget.bookingId,
-          workerName: widget.worker.name,
+          workerName: _worker.name,
           arrivalOtp: '',
           isWorker: true,
         ),
@@ -813,7 +847,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
       MaterialPageRoute(
         builder: (_) => ArrivalOtpScreen(
           bookingId: widget.bookingId,
-          workerName: widget.worker.name,
+          workerName: _worker.name,
           arrivalOtp: _arrivalOtp!,
         ),
       ),

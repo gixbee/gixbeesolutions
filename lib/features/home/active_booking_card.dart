@@ -128,12 +128,12 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
             bookingFlagTrue(activeBooking['isPaid']);
 
         // Both sides confirmed — drop pending-payment card immediately.
-        if (bStatus == 'COMPLETED' && isPaid) {
+        if (polled?['accessRevoked'] == true || (bStatus == 'COMPLETED' && isPaid)) {
           return const SizedBox.shrink();
         }
 
-        final operatorId = activeBooking['operator']?['id'] ??
-            activeBooking['operatorId'];
+        final operatorData = bookingOperator(activeBooking, polled);
+        final operatorId = operatorData?['id'] ?? activeBooking['operatorId'];
         final isOperator =
             user.id == operatorId?.toString();
         final workerConfirmed = bookingFlagTrue(polled?['workerPaidConfirmed']) ||
@@ -162,38 +162,23 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
                           BookingDetailScreen(booking: activeBooking)),
                 );
               } else if (bStatus == 'ACCEPTED' || bStatus == 'ARRIVED') {
-                final operatorData = activeBooking['operator'];
-                final workerName = operatorData?['name'] ??
-                    activeBooking['operatorName'] ??
-                    'Worker';
-                final workerId = operatorData?['id']?.toString() ??
-                    activeBooking['operatorId']?.toString() ??
-                    '';
+                final workerName = operatorData?['name'] ?? 'Worker';
+                final workerId = operatorId?.toString() ?? '';
                 final customerData = activeBooking['customer'];
                 final customerName = customerData?['name'] ??
                     activeBooking['customerName'] ??
                     'Customer';
-                final otp = activeBooking['arrivalOtp']?.toString();
+                final otp = (polled?['arrivalOtp'] ?? activeBooking['arrivalOtp'])?.toString();
                 await Navigator.push(
                   context,
                   MaterialPageRoute(
                     builder: (_) => LiveTrackingMapScreen(
                       bookingId: bookingId,
-                      worker: Worker(
+                      worker: Worker.forBooking(
                         id: workerId,
                         name: workerName,
                         title: activeBooking['skill'] ?? 'Professional',
-                        bio: '',
                         imageUrl: operatorData?['profileImageUrl'] ?? '',
-                        rating: 0,
-                        completedJobs: 0,
-                        reviewCount: 0,
-                        isFeatured: false,
-                        hourlyRate: 0,
-                        skills: [],
-                        availabilityTags: [],
-                        primaryType: SkillType.manual,
-                        status: 'available',
                       ),
                       customerLat: readCoord(activeBooking['serviceLat']),
                       customerLng: readCoord(activeBooking['serviceLng']),
@@ -210,7 +195,7 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
                     builder: (_) => CompletionOtpScreen(
                       bookingId: activeBooking['id'],
                       workerName:
-                          activeBooking['operator']?['name'] ?? 'Worker',
+                          operatorData?['name'] ?? 'Worker',
                       isWorker: isOperator,
                     ),
                   ),
@@ -269,7 +254,7 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
                         bookingId: bookingId,
                         amount: amount,
                         workerName:
-                            activeBooking['operator']?['name'] ?? 'Worker',
+                            operatorData?['name'] ?? 'Worker',
                         hourlyRate: hourlyRate > 0 ? hourlyRate : null,
                         workedMinutes: workedMinutes,
                         petrolAmount: petrolAmount > 0 ? petrolAmount : null,

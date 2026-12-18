@@ -218,7 +218,7 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
   }
 
   void _applyStatus(Map<String, dynamic> statusData) {
-    if (!mounted || _isAccepted) return;
+    if (!mounted) return;
     final status = BookingStatus.fromString(statusData['status'] ?? '');
 
     // Accept (or any post-accept live state if we missed the first push).
@@ -227,13 +227,16 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
         status == BookingStatus.arrived ||
         status == BookingStatus.active ||
         status == BookingStatus.inProgress) {
+      final id = statusData['operatorId']?.toString();
+      if (_isAccepted && (id == null || id == _acceptedId)) return;
       _countdownTimer?.cancel();
       setState(() {
         _isAccepted = true;
         _arrivalOtp = statusData['arrivalOtp']?.toString();
         _acceptedName = statusData['operatorName']?.toString();
-        _acceptedId = statusData['operatorId']?.toString();
-        _acceptedHourlyRate ??= widget.hourlyRate;
+        _acceptedId = id;
+        _acceptDistanceKm = _estimatedPetrolAmount = null;
+        _acceptedHourlyRate = widget.hourlyRate;
         _applyBillingHints(statusData);
       });
       // Swiggy-style confirmation chime for the customer.
@@ -269,10 +272,11 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
 
   Future<void> _loadAcceptedBilling() async {
     // Prefer full booking row — status cache may omit travel/petrol fields.
+    final id = _acceptedId;
     final booking = await ref
         .read(bookingRepositoryProvider)
         .getBookingById(widget.bookingId);
-    if (!mounted || booking == null) return;
+    if (!mounted || booking == null || id != _acceptedId) return;
     setState(() => _applyBillingHints(booking));
   }
 
@@ -289,26 +293,17 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
     );
   }
 
-  /// The pro to show downstream: the pre-chosen one, or (broadcast) a
-  /// minimal placeholder built from the accept poll payload.
-  Worker get _effectiveWorker =>
-      widget.worker ??
-      Worker(
-        id: _acceptedId ?? '',
-        name: _acceptedName ?? 'Your pro',
-        title: widget.skill,
-        bio: '',
-        imageUrl: '',
-        rating: 0,
-        completedJobs: 0,
-        reviewCount: 0,
-        isFeatured: false,
-        hourlyRate: 0,
-        skills: [widget.skill],
-        availabilityTags: const [],
-        primaryType: SkillType.manual,
-        status: 'available',
-      );
+  Worker get _effectiveWorker {
+    final chosen = widget.worker;
+    if (chosen != null && (_acceptedId == null || chosen.id == _acceptedId)) {
+      return chosen;
+    }
+    return Worker.forBooking(
+      id: _acceptedId ?? '',
+      name: _acceptedName ?? 'Your pro',
+      title: widget.skill,
+    );
+  }
 
   void _confirmAndProceed() {
     if (!mounted) return;
@@ -859,21 +854,26 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
                       fontWeight: FontWeight.w800,
                       color: context.gx.ink)),
               const SizedBox(width: 4),
-              Text('left in this search',
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: context.gx.ink.withValues(alpha: 0.5))),
-              const Spacer(),
-              Text(
-                widget.worker != null
-                    ? 'Direct request'
-                    : _searchWave >= 2
-                        ? 'Final window'
-                        : 'Auto-widens after this',
-                style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: context.gx.accentSoft),
+                Expanded(
+                  child: Text('left in this search',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: context.gx.ink.withValues(alpha: 0.5))),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    widget.worker != null
+                        ? 'Direct request'
+                        : _searchWave >= 2
+                            ? 'Final window'
+                            : 'Auto-widens after this',
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: context.gx.accentSoft),
+                  ),
               ),
             ],
           ),

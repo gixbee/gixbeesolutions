@@ -51,6 +51,8 @@ import 'features/onboarding/welcome_screen.dart';
 /// `new_booking` is excluded: it opens the incoming-job screen instead.
 const _bookingStateTypes = {
   'booking_accepted',
+  'booking_assigned',
+  'booking_reassigned_away',
   'booking_cancelled',
   'booking_status_update',
   'booking_search_expanded',
@@ -568,7 +570,11 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       if (bookingId != null) {
         ref.read(bookingStatusNudgeProvider).poke(bookingId);
       }
-      if (type == 'booking_accepted' && mounted) _goToTab(0);
+      if (mounted &&
+          (type == 'booking_accepted' ||
+              (type == 'booking_assigned' && fromUserGesture))) {
+        _goToTab(0);
+      }
       // A cancel request needs an answer, so the tap must land on the job
       // itself — the tray banner is the pro's only prompt.
       if (type == 'cancel_requested' &&
@@ -763,6 +769,25 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
           child: CircularProgressIndicator(color: context.gx.accent),
         ),
       );
+    }
+
+    // An admin can assign a worker without the incoming-offer screen.
+    // Only a server-confirmed assignment for this worker can start job GPS.
+    final user = userAsync.asData?.value;
+    if (user != null && user.isWorker) {
+      ref.listen(myBookingsProvider, (_, next) {
+        if (!_hasSession) return;
+        for (final booking in next.asData?.value ?? const []) {
+          if (booking is Map &&
+              booking['id'] is String &&
+              booking['operatorId'] == user.id &&
+              booking['type'] == 'INSTANT' &&
+              booking['status'] == 'ACCEPTED') {
+            ref.read(workerLivePresenceProvider).startJob(user.id, booking['id']);
+            break;
+          }
+        }
+      });
     }
 
     // Solid scaffold colour (not transparent) so the FAB notch never falls

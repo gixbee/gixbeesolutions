@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:gixbee/features/worker/worker_live_presence.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/repositories/booking_repository.dart';
 import 'package:gixbee/repositories/booking_status_provider.dart';
 import 'package:gixbee/repositories/worker_repository.dart';
 import 'package:gixbee/services/location_service.dart';
@@ -65,6 +66,24 @@ class _Workers extends WorkerRepository {
   }
 }
 
+class _Bookings extends BookingRepository {
+  _Bookings() : super(Dio());
+
+  int? failure;
+
+  @override
+  Future<Map<String, dynamic>> pollBookingStatus(String bookingId) async {
+    if (failure != null) {
+      final request = RequestOptions(path: '/bookings/$bookingId/status');
+      throw DioException(
+        requestOptions: request,
+        response: Response(requestOptions: request, statusCode: failure),
+      );
+    }
+    return {'id': bookingId, 'status': 'ACCEPTED', 'operatorId': 'worker'};
+  }
+}
+
 Position _position(double latitude) => Position(
       latitude: latitude,
       longitude: 76.9,
@@ -80,6 +99,41 @@ Position _position(double latitude) => Position(
 
 void main() {
   final worker = User(id: 'worker', phone: '+910000000000');
+
+  for (final denied in [403, 404]) {
+    testWidgets('only revoked access ($denied) drops job GPS on reassignment',
+        (tester) async {
+      final socket = _Socket();
+      final bookings = _Bookings();
+      final container = ProviderContainer(overrides: [
+        socketServiceProvider.overrideWithValue(socket),
+        locationServiceProvider.overrideWithValue(_Location()),
+        bookingRepositoryProvider.overrideWithValue(bookings),
+      ]);
+      final status = bookingStatusProvider('job');
+      container.listen(status, (_, __) {});
+      final presence = container.read(workerLivePresenceProvider);
+      presence.startJob(worker.id, 'job');
+      await tester.pump();
+      final nudge = container.read(bookingStatusNudgeProvider);
+      bookings.failure = 500;
+      nudge.poke('job');
+      await tester.pump();
+      expect(socket.left, isEmpty);
+      expect(container.read(status).value?['status'], 'ACCEPTED');
+      bookings.failure = denied;
+      nudge.poke('job');
+      await tester.pump();
+      expect(socket.left, ['job']);
+      expect(container.read(status).value?['accessRevoked'], true);
+      // A later assignment can restore the view only after a successful poll.
+      bookings.failure = null;
+      nudge.poke('job');
+      await tester.pump();
+      expect(container.read(status).value?['status'], 'ACCEPTED');
+      container.dispose();
+    });
+  }
 
   testWidgets(
       'job GPS takes priority, survives renewal and yields to live presence on completion',

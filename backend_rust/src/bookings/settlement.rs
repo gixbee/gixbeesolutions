@@ -225,10 +225,16 @@ pub async fn notify_arrival(
     let arrival_otp = row.get::<Option<String>, _>("arrivalOtp");
 
     if status == "ACCEPTED" {
-        sqlx::query(r#"UPDATE bookings SET status = 'ARRIVED' WHERE id = $1"#)
+        let changed = sqlx::query(r#"UPDATE bookings SET status = 'ARRIVED' WHERE id = $1 AND "operatorId"=$2 AND status='ACCEPTED'"#)
             .bind(bid)
+            .bind(wid)
             .execute(&state.db)
             .await?;
+        if changed.rows_affected() == 0 {
+            return Err(AppError::Conflict(
+                "The booking changed. Refresh and try again.".into(),
+            ));
+        }
         let operator_name: Option<String> =
             sqlx::query_scalar(r#"SELECT name FROM users WHERE id = $1"#)
                 .bind(wid)

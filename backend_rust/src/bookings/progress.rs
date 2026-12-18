@@ -4,7 +4,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
-use crate::redis::WorkerLocationSnapshot;
+use crate::redis::{WorkerLocationSnapshot, OPTIONAL_REDIS_TIMEOUT};
 use crate::state::AppState;
 use crate::workers;
 
@@ -117,13 +117,23 @@ pub struct GpsStrikeResult {
 pub async fn add_gps_strike(
     state: &AppState,
     booking_id: &str,
+    version: i64,
     expected_strikes: i32,
 ) -> AppResult<Option<GpsStrikeResult>> {
     let bid = Uuid::parse_str(booking_id)?;
     let mut tx = state.db.begin().await?;
-    let row = sqlx::query(r#"SELECT "customerId", "operatorId", skill, "gpsStrikes" FROM bookings
-        WHERE id=$1 AND status='ACCEPTED' AND "gpsStrikes"=$2 AND "workerNoProgressAt" IS NULL FOR UPDATE"#)
-        .bind(bid).bind(expected_strikes).fetch_optional(&mut *tx).await?;
+    // GPS was read outside the transaction. The next worker can also have zero
+    // strikes, so the strike count alone cannot identify the assignment.
+    let row = sqlx::query(
+        r#"SELECT "customerId", "operatorId", skill FROM bookings
+           WHERE id=$1 AND status='ACCEPTED' AND "gpsStrikes"=$2
+             AND "dispatchVersion"=$3 AND "workerNoProgressAt" IS NULL FOR UPDATE"#,
+    )
+    .bind(bid)
+    .bind(expected_strikes)
+    .bind(version)
+    .fetch_optional(&mut *tx)
+    .await?;
     let Some(row) = row else {
         return Ok(None);
     };
@@ -133,7 +143,8 @@ pub async fn add_gps_strike(
         .bind(bid).bind(strikes).bind(free).execute(&mut *tx).await?;
     sqlx::query(r#"INSERT INTO outbox_events (id,type,"aggregateId",payload) VALUES ($1,'booking.gps_progress',$2,$3)"#)
         .bind(Uuid::new_v4()).bind(bid).bind(json!({"bookingId":bid,"customerId":row.get::<Uuid,_>("customerId"),
-            "operatorId":row.get::<Option<Uuid>,_>("operatorId"),"skill":row.get::<String,_>("skill"),"strikes":strikes,"freeCancel":free}))
+            "operatorId":row.get::<Option<Uuid>,_>("operatorId"),"skill":row.get::<Option<String>,_>("skill"),
+            "dispatchVersion":version,"strikes":strikes,"freeCancel":free}))
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Some(GpsStrikeResult {
@@ -149,37 +160,53 @@ pub async fn dispatch_gps_progress(state: &AppState, payload: &serde_json::Value
     let customer = payload["customerId"]
         .as_str()
         .ok_or_else(|| AppError::BadRequest("Missing customer ID".into()))?;
-    let operator = payload["operatorId"].as_str();
+    let Some(operator) = payload["operatorId"].as_str() else {
+        return Ok(());
+    };
     let strikes = payload["strikes"].as_i64().unwrap_or(0);
-    if payload["freeCancel"].as_bool() == Some(true) {
-        if let Some(operator) = operator {
-            let reason = format!(
-                "A {} job showed no GPS progress toward the customer; customer may cancel free.",
-                payload["skill"].as_str().unwrap_or("service")
-            );
-            workers::record_strike(state, operator, "GPS_FORFEIT", booking_id, &reason).await?;
-        }
-        // A delayed notification must not regress a completed/cancelled booking's cache.
-        let still_accepted: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM bookings WHERE id=$1 AND status='ACCEPTED')",
+    let free = payload["freeCancel"].as_bool() == Some(true);
+    // Suppress obsolete warnings, including pre-upgrade events without a version.
+    // Keep the lock through the bounded cache write, never through FCM delivery.
+    let mut tx = state.db.begin().await?;
+    let current = sqlx::query_as::<_, (bool, Option<String>)>(
+        r#"SELECT b.status='ACCEPTED', u.name
+           FROM bookings b JOIN users u ON u.id=b."operatorId"
+           WHERE b.id=$1 AND b."operatorId"=$2 AND b."customerId"=$3
+             AND b."gpsStrikes"=$4 AND (b."workerNoProgressAt" IS NOT NULL)=$5
+             AND (b.status<>'ACCEPTED' OR $6::bigint IS NULL OR b."dispatchVersion"=$6)
+           FOR SHARE OF b"#,
+    )
+    .bind(Uuid::parse_str(booking_id)?)
+    .bind(Uuid::parse_str(operator)?)
+    .bind(Uuid::parse_str(customer)?)
+    .bind(strikes)
+    .bind(free)
+    .bind(payload["dispatchVersion"].as_i64())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((accepted, name)) = current else {
+        return Ok(());
+    };
+    if free && accepted {
+        let _ = tokio::time::timeout(
+            OPTIONAL_REDIS_TIMEOUT,
+            emit_worker_no_progress(state, booking_id, customer, Some(operator), name.as_deref()),
         )
-        .bind(Uuid::parse_str(booking_id)?)
-        .fetch_one(&state.db)
-        .await?;
-        if still_accepted {
-            let name: Option<String> = if let Some(operator) = operator {
-                sqlx::query_scalar("SELECT name FROM users WHERE id=$1")
-                    .bind(Uuid::parse_str(operator)?)
-                    .fetch_optional(&state.db)
-                    .await?
-            } else {
-                None
-            };
-            emit_worker_no_progress(state, booking_id, customer, operator, name.as_deref()).await;
+        .await;
+    }
+    tx.commit().await?;
+    if free {
+        // A valid forfeit can still be recorded after the customer cancelled.
+        let reason = format!(
+            "A {} job showed no GPS progress toward the customer; customer may cancel free.",
+            payload["skill"].as_str().unwrap_or("service")
+        );
+        workers::record_strike(state, operator, "GPS_FORFEIT", booking_id, &reason).await?;
+        if accepted {
             state.fcm.send_to_user(state, customer, "Pro not moving", "Your pro does not appear to be heading your way. You can cancel this booking at no cost.",
                 Some(&[("type","worker_no_progress"),("bookingId",booking_id)])).await;
         }
-    } else if let Some(operator) = operator {
+    } else if accepted {
         state.fcm.send_to_user(state, operator, "GPS warning",
             &format!("Progress warning {strikes}/{PROGRESS_STRIKE_THRESHOLD}: please head to the service location."),
             Some(&[("type","gps_strike"),("bookingId",booking_id)])).await;
@@ -228,6 +255,7 @@ fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
 pub async fn load_progress_context(
     state: &AppState,
     booking_id: &str,
+    version: i64,
 ) -> AppResult<
     Option<(
         Uuid,
@@ -239,11 +267,12 @@ pub async fn load_progress_context(
 > {
     let bid = Uuid::parse_str(booking_id)?;
     let row = sqlx::query(
-        r#"SELECT status::text AS status, "operatorId", "serviceLat", "serviceLng",
-                  "acceptDistanceKm", "workerNoProgressAt"
-           FROM bookings WHERE id = $1"#,
+        r#"SELECT "operatorId", "serviceLat", "serviceLng", "acceptDistanceKm"
+           FROM bookings WHERE id=$1 AND "dispatchVersion"=$2
+             AND status='ACCEPTED' AND "workerNoProgressAt" IS NULL"#,
     )
     .bind(bid)
+    .bind(version)
     .fetch_optional(&state.db)
     .await?;
 
@@ -251,18 +280,6 @@ pub async fn load_progress_context(
         Some(r) => r,
         None => return Ok(None),
     };
-
-    if row.get::<String, _>("status") != "ACCEPTED" {
-        return Ok(None);
-    }
-    if row
-        .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("workerNoProgressAt")
-        .ok()
-        .flatten()
-        .is_some()
-    {
-        return Ok(None);
-    }
 
     let operator_id = row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();
     let worker_id = match operator_id {

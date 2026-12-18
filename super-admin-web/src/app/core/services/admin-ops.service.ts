@@ -128,9 +128,8 @@ export class AdminOpsService {
   }
 
   // ── Bookings monitor ──
-  getBookings(status?: string, page = 1, limit = 50): Observable<AdminBookingsPage> {
-    const params: any = { page, limit };
-    if (status) params.status = status;
+  getBookings(status?: string, page = 1, limit = 50, type?: 'INSTANT'): Observable<AdminBookingsPage> {
+    const params = { page, limit, ...(status && { status }), ...(type && { type }) };
     return this.http.get<AdminBookingsPage>('/api/bookings/admin/all', { params });
   }
 

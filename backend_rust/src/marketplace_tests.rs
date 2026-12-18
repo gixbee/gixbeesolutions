@@ -15,10 +15,13 @@ use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+mod admin_dispatch;
 mod advertisements;
 mod booking_recovery;
 mod business_verification;
 mod catalogue;
+mod dispatch_delivery;
+mod dispatch_timing;
 mod earn_hourly;
 mod hall_operators;
 mod instant_skills;

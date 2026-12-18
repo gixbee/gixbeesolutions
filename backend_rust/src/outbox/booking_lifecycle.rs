@@ -5,6 +5,8 @@ use crate::redis::OPTIONAL_REDIS_TIMEOUT;
 use crate::state::AppState;
 use crate::workers;
 
+pub(super) mod dispatch;
+
 pub async fn handle(state: &AppState, event_type: &str, payload: &Value) -> Result<(), String> {
     match event_type {
         "booking.gps_progress" => crate::bookings::progress::dispatch_gps_progress(state, payload)
@@ -35,6 +37,9 @@ pub async fn handle(state: &AppState, event_type: &str, payload: &Value) -> Resu
                 return Ok(());
             }
             let uid = str_field(payload, "userId")?;
+            if !dispatch::worker_push_is_current(state, &uid, &payload["data"]).await? {
+                return Ok(());
+            }
             // An account without a registered device still sees the durable offer/status in the app.
             let token: Option<String> =
                 sqlx::query_scalar(r#"SELECT "fcmToken" FROM users WHERE id=$1"#)
@@ -108,6 +113,9 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
     .map_err(|e| e.to_string())?;
     // A profile can change while the event is queued or awaiting a retry.
     let matches = workers::matches_sub_skills("o.worker_id");
+    // An admin can close this search while a broadcast is in the queue.
+    // Only pin the request during the bounded cache and socket writes.
+    let mut tx = state.db.begin().await.map_err(|e| e.to_string())?;
     let recipients = sqlx::query(&format!(
         r#"SELECT o.worker_id,o.expires_at,
                   COALESCE(o.push_retry_at<=NOW(),true) AS due
@@ -116,15 +124,16 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
            WHERE o.booking_id=$1 AND o.worker_id=ANY($2) AND o.dismissed_at IS NULL
              AND o.expires_at>NOW() AND b.status='REQUESTED' AND b."operatorId" IS NULL
              AND (o.push_status IS NULL OR o.push_status='RETRY')
-             AND {matches}"#,
+             AND {matches} FOR SHARE OF b"#,
     ))
     .bind(booking_uuid)
     .bind(batch_ids)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
     if recipients.is_empty() {
+        tx.commit().await.map_err(|e| e.to_string())?;
         return Ok(());
     }
     use sqlx::Row;
@@ -180,6 +189,8 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
         })),
     )
     .await;
+
+    tx.commit().await.map_err(|e| e.to_string())?;
 
     let customer_name = p
         .get("customerName")
@@ -330,22 +341,7 @@ async fn on_accepted(state: &AppState, p: &Value) -> Result<(), String> {
     let worker_id = str_field(p, "workerId")?;
     let customer_id = p.get("customerId").and_then(|v| v.as_str());
     let operator_name = p.get("operatorName").and_then(|v| v.as_str());
-    let arrival_otp = p.get("arrivalOtp").and_then(|v| v.as_str());
-
     workers::sync_worker_availability(state, &worker_id).await;
-
-    cache_and_emit(
-        state,
-        &booking_id,
-        json!({
-            "status": "ACCEPTED",
-            "operatorName": operator_name,
-            "operatorId": worker_id,
-            "customerId": customer_id,
-            "arrivalOtp": arrival_otp,
-        }),
-    )
-    .await;
 
     let cancelled_customer_ids: Vec<String> = p
         .get("cancelledCustomerIds")
@@ -392,26 +388,32 @@ async fn on_accepted(state: &AppState, p: &Value) -> Result<(), String> {
         .await;
     }
 
+    // The other requests cancelled on acceptance still need their updates
+    // even if an admin has since assigned someone else to this booking.
+    if !dispatch::publish_assignment(state, p, &booking_id, &worker_id, true).await? {
+        return Ok(());
+    }
     if let Some(cid) = customer_id {
-        let accept_payload = json!({
-            "id": booking_id,
-            "bookingId": booking_id,
-            "status": "ACCEPTED",
-            "operatorName": operator_name.unwrap_or(""),
-            "operatorId": worker_id,
-            "arrivalOtp": arrival_otp,
-        });
-        state
-            .realtime
-            .emit_to_user(cid, "booking_accepted", &accept_payload)
-            .await;
+        let title = if p["previousWorkerId"].is_string() {
+            "Worker reassigned"
+        } else if p["adminAssigned"] == true {
+            "Worker assigned"
+        } else {
+            "Request Accepted!"
+        };
+        let name = operator_name.unwrap_or("Your worker");
+        let message = if p["adminAssigned"] == true {
+            format!("{name} has been assigned to your job.")
+        } else {
+            format!("{name} is on the way.")
+        };
         state
             .fcm
             .send_to_user(
                 state,
                 cid,
-                "Request Accepted!",
-                &format!("{} is on the way.", operator_name.unwrap_or("Your worker")),
+                title,
+                &message,
                 Some(&[
                     ("type", "booking_accepted"),
                     ("bookingId", booking_id.as_str()),
@@ -431,6 +433,28 @@ async fn on_cancelled(state: &AppState, p: &Value) -> Result<(), String> {
     let operator_id = p.get("operatorId").and_then(|v| v.as_str());
     let customer_id = p.get("customerId").and_then(|v| v.as_str());
     let operator_name = p.get("operatorName").and_then(|v| v.as_str());
+
+    if source == "admin" {
+        dispatch::close_offers(state, p, &booking_id, None).await;
+        let recipients = customer_id
+            .into_iter()
+            .chain(operator_id)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        state
+            .fcm
+            .send_to_users(
+                state,
+                &recipients,
+                "Booking cancelled",
+                "Gixbee support cancelled this job.",
+                Some(&[
+                    ("type", "booking_cancelled"),
+                    ("bookingId", booking_id.as_str()),
+                ]),
+            )
+            .await;
+    }
 
     if let Some(op) = operator_id {
         if source == "customer" || source == "WORKER_NO_PROGRESS" {
@@ -455,26 +479,21 @@ async fn on_cancelled(state: &AppState, p: &Value) -> Result<(), String> {
         }
     }
 
-    let notified = get_notified_worker_ids(state, &booking_id).await;
-
-    let extras: Vec<String> = p
-        .get("notifyWorkerIds")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-    let others: Vec<String> = notified
-        .into_iter()
-        .chain(extras)
-        .filter(|wid| operator_id.map(|op| op != wid).unwrap_or(true))
-        .collect::<std::collections::HashSet<_>>()
-        .into_iter()
-        .collect();
-
-    if source == "customer" && !others.is_empty() {
+    if source == "customer" {
+        let extras = p["notifyWorkerIds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned);
+        let others: Vec<_> = get_notified_worker_ids(state, &booking_id)
+            .await
+            .into_iter()
+            .chain(extras)
+            .filter(|wid| operator_id != Some(wid.as_str()))
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
         state
             .fcm
             .send_to_users(
@@ -517,6 +536,8 @@ async fn on_cancelled(state: &AppState, p: &Value) -> Result<(), String> {
             "operatorId": operator_id,
             "customerId": customer_id,
             "cancelRequested": false,
+            "arrivalOtp": null,
+            "completionOtp": null,
         }),
     )
     .await;

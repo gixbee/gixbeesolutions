@@ -35,7 +35,8 @@ async fn poll(state: &AppState) -> Result<(), String> {
                UPDATE booking_deadlines d SET "leaseUntil"=NOW()+INTERVAL '60 seconds',
                    attempts=d.attempts+1
                FROM candidate c WHERE d.id=c.id
-               RETURNING d.id,d."bookingId",d.kind,d.sequence,d.attempts"#,
+               RETURNING d.id,d."bookingId",d.kind,d.sequence,d.attempts,
+                  (SELECT b."dispatchVersion" FROM bookings b WHERE b.id=d."bookingId") AS version"#,
         )
         .fetch_optional(&state.db)
         .await
@@ -46,11 +47,16 @@ async fn poll(state: &AppState) -> Result<(), String> {
         let sequence: i32 = job.get("sequence");
         let attempts: i32 = job.get("attempts");
         let kind: String = job.get("kind");
+        // Reassignment replaces deadlines, but a lease can already be in flight.
+        let version = job.get::<Option<i64>, _>("version");
         let result = tokio::time::timeout(Duration::from_secs(40), async {
+            let Some(version) = version else {
+                return Ok(());
+            };
             match kind.as_str() {
                 "TIMEOUT" => handle_request_timeout(state, &bid, sequence as u32).await,
-                "REMINDER" => handle_seven_minute_reminder(state, &bid).await,
-                "GPS" => handle_ten_minute_gps_check(state, &bid, sequence - 1).await,
+                "REMINDER" => handle_seven_minute_reminder(state, &bid, version).await,
+                "GPS" => handle_ten_minute_gps_check(state, &bid, version, sequence - 1).await,
                 _ => Err("Unknown deadline kind".to_string()),
             }
         })
@@ -107,6 +113,9 @@ async fn maintain_deadlines(state: &AppState) -> Result<(), sqlx::Error> {
           ELSE COALESCE((SELECT d."processedAt" FROM booking_deadlines d WHERE d."bookingId"=b.id AND d.kind='GPS'
             AND d.sequence=b."gpsStrikes"),NOW())+INTERVAL '3 minutes' END
         FROM bookings b WHERE b.status='ACCEPTED' AND b."acceptedAt" IS NOT NULL AND b."workerNoProgressAt" IS NULL AND b."gpsStrikes"<3
+          AND NOT EXISTS (SELECT FROM booking_deadlines d WHERE d."bookingId"=b.id
+                          AND d.kind='GPS' AND d.sequence=b."gpsStrikes"+1)
+        FOR SHARE OF b SKIP LOCKED
         ON CONFLICT ("bookingId",kind,sequence) DO NOTHING"#).execute(&mut *tx).await?;
     sqlx::query(r#"WITH expired AS (
         SELECT booking_id,worker_id FROM booking_offer_recipients WHERE expires_at<NOW()-INTERVAL '30 days'
@@ -131,19 +140,22 @@ async fn maintain_deadlines(state: &AppState) -> Result<(), sqlx::Error> {
     tx.commit().await
 }
 
-async fn handle_seven_minute_reminder(state: &AppState, booking_id: &str) -> Result<(), String> {
+async fn handle_seven_minute_reminder(
+    state: &AppState,
+    booking_id: &str,
+    version: i64,
+) -> Result<(), String> {
     let bid = Uuid::parse_str(booking_id).map_err(|e| e.to_string())?;
-    let row =
-        sqlx::query(r#"SELECT status::text AS status, "operatorId" FROM bookings WHERE id = $1"#)
-            .bind(bid)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(|e| e.to_string())?;
-    let row = row.ok_or_else(|| "booking not found".to_string())?;
-    if row.get::<String, _>("status") != "ACCEPTED" {
-        return Ok(());
-    }
-    if let Some(op) = row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten() {
+    let operator: Option<Uuid> = sqlx::query_scalar(
+        r#"SELECT "operatorId" FROM bookings WHERE id=$1 AND status='ACCEPTED'
+              AND "dispatchVersion"=$2 AND "operatorId" IS NOT NULL"#,
+    )
+    .bind(bid)
+    .bind(version)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some(op) = operator {
         state
             .fcm
             .send_to_user(
@@ -161,9 +173,10 @@ async fn handle_seven_minute_reminder(state: &AppState, booking_id: &str) -> Res
 async fn handle_ten_minute_gps_check(
     state: &AppState,
     booking_id: &str,
+    version: i64,
     expected_strikes: i32,
 ) -> Result<(), String> {
-    let ctx = progress::load_progress_context(state, booking_id)
+    let ctx = progress::load_progress_context(state, booking_id, version)
         .await
         .map_err(|e| e.to_string())?;
     let (worker_id, location, service_lat, service_lng, accept_distance) = match ctx {
@@ -193,7 +206,7 @@ async fn handle_ten_minute_gps_check(
         booking_id, evaluation.reason
     );
 
-    let result = progress::add_gps_strike(state, booking_id, expected_strikes)
+    let result = progress::add_gps_strike(state, booking_id, version, expected_strikes)
         .await
         .map_err(|e| e.to_string())?;
 

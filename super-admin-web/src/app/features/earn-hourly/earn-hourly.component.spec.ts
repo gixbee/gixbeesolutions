@@ -23,15 +23,17 @@ describe('Earn Hourly directory', () => {
   let http: HttpTestingController;
   let root: HTMLElement;
   let canReadUsers: boolean;
+  let canReadBookings: boolean;
 
   beforeEach(() => {
     canReadUsers = true;
+    canReadBookings = false;
     TestBed.configureTestingModule({
       imports: [EarnHourlyComponent],
       providers: [
         provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: AuthService, useValue: {
-          canAccess: (key: string) => key === 'workers' || (key === 'users' && canReadUsers),
+          canAccess: (key: string) => key === 'workers' || (key === 'users' && canReadUsers) || (key === 'bookings' && canReadBookings),
         } },
       ],
     });
@@ -64,6 +66,16 @@ describe('Earn Hourly directory', () => {
     expect(dialog).not.toBeNull();
     return dialog!;
   }
+
+  it('links to the instant job queue only with Bookings access', () => {
+    open().flush(page);
+    fixture.detectChanges();
+    const link = () => root.querySelector('a[href="/bookings?type=INSTANT"]');
+    expect(link()).toBeNull();
+    canReadBookings = true;
+    fixture.detectChanges();
+    expect(link()?.textContent).toContain('Manage instant jobs');
+  });
 
   it('combines a trimmed name, server job type and inclusive age bounds and cancels a stale request', () => {
     const stale = open();

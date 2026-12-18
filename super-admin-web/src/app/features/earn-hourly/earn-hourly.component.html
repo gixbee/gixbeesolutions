@@ -3,9 +3,16 @@
     <h1 class="gx-page-title">Earn Hourly (Instant Jobs)</h1>
     <p class="gx-page-sub">Find people who have added at least one job to Earn Hourly.</p>
   </div>
-  <button class="btn btn-outline-secondary gx-refresh" (click)="refresh()" [disabled]="loading || loadingTypes">
-    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Refresh
-  </button>
+  <div class="gx-actions">
+    @if (canViewJobs) {
+      <a class="btn btn-primary" routerLink="/bookings" [queryParams]="{ type: 'INSTANT' }">
+        <i class="bi bi-briefcase me-1" aria-hidden="true"></i> Manage instant jobs
+      </a>
+    }
+    <button class="btn btn-outline-secondary gx-refresh" (click)="refresh()" [disabled]="loading || loadingTypes">
+      <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Refresh
+    </button>
+  </div>
 </header>
 
 <form class="card filter-panel" (ngSubmit)="apply()" aria-label="Filter workers">

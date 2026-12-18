@@ -1,0 +1,206 @@
+<dialog gxReviewDialog class="gx-dialog" aria-labelledby="job-title" (cancel)="dismiss($event)">
+  <header class="modal-header">
+    <h2 class="modal-title fs-5" id="job-title" tabindex="-1" #heading>
+      @switch (step) {
+        @case ('details') { Instant job }
+        @case ('workers') { Find a worker }
+        @case ('assign') { {{ job?.operatorId ? 'Reassign worker' : 'Assign worker' }} }
+        @case ('cancel') { Cancel job }
+      }
+    </h2>
+    <button class="btn-close" aria-label="Close job" [disabled]="saving" (click)="closed.emit()"></button>
+  </header>
+  <div class="modal-body">
+    @if (notice) { <div role="status" class="alert alert-success">{{ notice }}</div> }
+    @if (failure) { <div role="alert" class="alert alert-warning">{{ failure }}</div> }
+    @if (job; as item) {
+      <div class="d-flex gap-2 align-items-center flex-wrap">
+        <strong class="fs-5">{{ item.skill || 'Instant job' }}</strong>
+        <span class="badge text-bg-light">{{ item.status | titlecase }}</span>
+        @if (item.disputedAt && !item.disputeResolvedAt) { <span class="badge bg-warning">Disputed</span> }
+      </div>
+      <p class="small text-muted mb-2">{{ item.customer?.name || 'Customer' }} · {{ item.serviceLocation || 'Location unavailable' }}</p>
+      @if (item.subSkills.length) { <p class="mb-2 fw-semibold">{{ item.subSkills.join(' · ') }}</p> }
+      @if (item.description) { <p class="notes">{{ item.description }}</p> }
+
+      @if (step === 'details') {
+        <div class="gx-actions job-actions">
+          <button class="btn btn-outline-secondary" (click)="load()">Refresh</button>
+          @if (item.canCancel) {
+            <button class="btn btn-outline-danger cancel-job" (click)="review()">Cancel job</button>
+          }
+          @if (item.canAssign && canReadWorkers) {
+            <button class="btn btn-primary find-worker" (click)="findWorkers()">
+              {{ item.operatorId ? 'Reassign worker' : 'Assign worker' }}
+            </button>
+          }
+        </div>
+        @if (item.cancellationReason) {
+          <p class="notes"><strong>Cancellation reason</strong><br>{{ item.cancellationReason }}</p>
+        }
+        <dl class="facts">
+          <div class="wide"><dt>Job ID</dt><dd>{{ item.id }}</dd></div>
+          @if (canReadUsers && item.customer?.phoneNumber) {
+            <div><dt>Customer phone</dt><dd><a [href]="'tel:' + item.customer?.phoneNumber">{{ item.customer?.phoneNumber }}</a></dd></div>
+          }
+          @if (canReadUsers && item.onSiteContact) {
+            <div><dt>On-site contact</dt>
+              <dd>
+                {{ item.onSiteContact.name }} {{ item.onSiteContact.relation }}
+                @if (item.onSiteContact.phone) {
+                  <a class="d-block" [href]="'tel:' + item.onSiteContact.phone">{{ item.onSiteContact.phone }}</a>
+                }
+              </dd>
+            </div>
+          }
+          <div><dt>Requested</dt><dd>{{ item.createdAt | date:'dd MMM yyyy, HH:mm' }}</dd></div>
+          <div><dt>Scheduled</dt><dd>{{ (item.scheduledAt | date:'dd MMM yyyy, HH:mm') || 'Immediate' }}</dd></div>
+          @if (item.serviceLat != null && item.serviceLng != null) {
+            <div><dt>Service coordinates</dt><dd>{{ item.serviceLat }}, {{ item.serviceLng }}</dd></div>
+          }
+          <div><dt>Preferred languages</dt><dd>{{ item.preferredLanguages.join(', ') || 'Any' }}</dd></div>
+          <div><dt>Hourly rate</dt><dd>{{ item.amount | currency:'INR':'symbol':'1.0-2' }}</dd></div>
+          @if (item.petrolAmount != null) {
+            <div><dt>Travel allowance</dt><dd>{{ item.petrolAmount | currency:'INR':'symbol':'1.0-2' }}</dd></div>
+          }
+          @if (item.totalAmount != null) {
+            <div><dt>Total</dt><dd>{{ item.totalAmount | currency:'INR':'symbol':'1.0-2' }}</dd></div>
+          }
+          <div><dt>Payment</dt><dd>{{ item.paymentMethod }} · {{ item.isPaid ? 'Paid' : 'Unpaid' }}</dd></div>
+          @if (item.workedMinutes != null) { <div><dt>Minutes worked</dt><dd>{{ item.workedMinutes }}</dd></div> }
+          @if (item.billingHours != null) { <div><dt>Hours billed</dt><dd>{{ item.billingHours }}</dd></div> }
+          @if (item.acceptedAt) { <div><dt>Accepted</dt><dd>{{ item.acceptedAt | date:'dd MMM yyyy, HH:mm' }}</dd></div> }
+          @if (item.arrivedAt) { <div><dt>Arrived</dt><dd>{{ item.arrivedAt | date:'dd MMM yyyy, HH:mm' }}</dd></div> }
+          @if (item.startedAt) { <div><dt>Started</dt><dd>{{ item.startedAt | date:'dd MMM yyyy, HH:mm' }}</dd></div> }
+          @if (item.completedAt) { <div><dt>Completed</dt><dd>{{ item.completedAt | date:'dd MMM yyyy, HH:mm' }}</dd></div> }
+        </dl>
+
+        <h3 class="fs-6">Assigned worker</h3>
+        @if (item.worker && canReadWorkers) {
+          <ng-container *ngTemplateOutlet="workerCard; context: { $implicit: item.worker }" />
+        } @else {
+          <p>{{ item.operator?.name || (item.operatorId ? 'Assigned' : 'Unassigned') }}</p>
+        }
+
+        <h3 class="fs-6 mt-4">Job history</h3>
+        <ol class="history mb-0">
+          @for (event of item.history; track $index) {
+            <li>
+              <div class="d-flex gap-2 justify-content-between flex-wrap">
+                <strong>{{ event.action.replaceAll('_', ' ') | titlecase }}</strong>
+                <time class="small text-muted" [attr.datetime]="event.createdAt">{{ event.createdAt | date:'dd MMM yyyy, HH:mm:ss' }}</time>
+              </div>
+              @if (event.actor) { <div class="small text-muted">By {{ event.actor }}</div> }
+              @if (event.fromStatus && event.fromStatus !== event.toStatus) { {{ event.fromStatus | titlecase }} → }
+              {{ event.toStatus | titlecase }}
+              @if (event.previousWorkerName || event.workerName) {
+                <div>
+                  @if (event.previousWorkerName && event.previousWorkerName !== event.workerName) {
+                    {{ event.previousWorkerName }} →
+                  }
+                  {{ event.workerName || 'Unassigned' }}
+                </div>
+              }
+              @if (event.reason) { <div class="notes">{{ event.reason }}</div> }
+            </li>
+          } @empty { <li>No changes recorded.</li> }
+        </ol>
+      } @else if (step === 'workers') {
+        <button class="btn btn-link px-0" (click)="back()">Back to job</button>
+        <p class="small text-muted">Only available workers who meet the job requirements and can reach this location within their service radius are shown.</p>
+        <form class="d-flex gap-2 mb-3" (ngSubmit)="search()" role="search">
+          <input type="search" class="form-control" aria-label="Worker name, job type or skill" placeholder="Name, job type or skill"
+                 name="worker" maxlength="100" [(ngModel)]="name">
+          <button class="btn btn-primary" type="submit">Search</button>
+        </form>
+        @if (finding) {
+          <p role="status">Finding eligible workers.</p>
+        } @else if (searchFailed) {
+          <p role="alert">Could not load workers. <button class="btn btn-link" (click)="loadWorkers(page)">Retry</button></p>
+        } @else if (!workers.length) {
+          <p role="status">No eligible workers found. Try a different search or refresh the job later.</p>
+        } @else {
+          <p class="small text-muted mb-2" role="status">{{ total }} eligible {{ total === 1 ? 'worker' : 'workers' }}</p>
+          @for (worker of workers; track worker.id) {
+            <ng-container *ngTemplateOutlet="workerCard; context: { $implicit: worker }" />
+          }
+          @if (page > 1 || hasMore) {
+            <nav class="gx-actions" aria-label="Worker pages">
+              <button class="btn btn-outline-primary" (click)="loadWorkers(page - 1)" [disabled]="page <= 1">Previous</button>
+              <span>Page {{ page }}</span>
+              <button class="btn btn-outline-primary" (click)="loadWorkers(page + 1)" [disabled]="!hasMore">Next</button>
+            </nav>
+          }
+        }
+      } @else {
+        @if (selected; as worker) {
+          <ng-container *ngTemplateOutlet="workerCard; context: { $implicit: worker }" />
+          <p>
+            @if (item.operatorId) { This replaces {{ item.operator?.name || 'the current worker' }} and refunds any job credit charged to them. }
+            The new assignment uses the worker's normal job credit. The customer and affected workers will be notified.
+          </p>
+        } @else {
+          <p class="alert alert-warning">
+            Cancelling closes this request and notifies the customer.
+            @if (item.operatorId) {
+              {{ item.operator?.name || 'The assigned worker' }} will be notified and any job credit charged will be refunded.
+            }
+          </p>
+        }
+        <form (ngSubmit)="confirm()">
+          <label class="form-label w-100">Reason for {{ selected ? (item.operatorId ? 'reassignment' : 'assignment') : 'cancellation' }}
+            <textarea class="form-control mt-1" required maxlength="500" rows="3" name="reason"
+                      [(ngModel)]="reason" [disabled]="saving" aria-describedby="reason-hint"></textarea>
+          </label>
+          <p class="small text-muted" id="reason-hint">Required for job history. Up to 500 characters.</p>
+          <div class="gx-actions">
+            <button type="button" class="btn btn-outline-secondary" [disabled]="saving" (click)="back()">Back</button>
+            <button type="submit" class="btn confirm" [class.btn-primary]="selected" [class.btn-danger]="!selected"
+                    [disabled]="saving || !reason.trim() || reason.trim().length > 500">
+              {{ saving ? 'Saving…' : selected ? (item.operatorId ? 'Confirm reassignment' : 'Confirm assignment') : 'Confirm cancellation' }}
+            </button>
+          </div>
+        </form>
+      }
+    } @else if (detailFailed) {
+      <p role="alert">Could not load this job.</p>
+      <button class="btn btn-outline-primary" (click)="load()">Retry</button>
+    } @else {
+      <p role="status">Loading job details.</p>
+    }
+  </div>
+</dialog>
+
+<ng-template #workerCard let-worker>
+  <article class="worker">
+    <div class="d-flex gap-2 align-items-center flex-wrap">
+      @let avatar = mediaUrl(worker.profileImageUrl);
+      @if (avatar && !failedAvatars.has(worker.id)) {
+        <img class="gx-user-avatar" [src]="avatar" alt="" loading="lazy" referrerpolicy="no-referrer"
+             (error)="failedAvatars.add(worker.id)">
+      }
+      <strong>{{ worker.name || 'Unnamed worker' }}</strong>
+      <span class="badge text-bg-light">Aadhaar {{ worker.aadhaarStatus === 'VERIFIED' ? 'verified' : 'unverified' }}</span>
+      @if (step === 'workers') {
+        <button class="btn btn-sm btn-outline-primary ms-auto choose" (click)="review(worker)"
+                [attr.aria-label]="'Select ' + (worker.name || 'worker')">Select</button>
+      }
+    </div>
+    <p class="small text-muted my-2">
+      @if (worker.distanceKm != null) { {{ worker.distanceKm | number:'1.0-2' }} km away · }
+      @if (worker.rating != null) { {{ worker.rating | number:'1.0-1' }} / 5 · }
+      {{ worker.completedJobs }} jobs completed
+    </p>
+    @if (worker.bio) { <p class="notes">{{ worker.bio }}</p> }
+    <dl class="facts mb-0">
+      <div><dt>Job types</dt><dd>{{ worker.jobTypes.join(', ') || 'Not specified' }}</dd></div>
+      <div><dt>Skills</dt><dd>{{ worker.skills.join(', ') || 'Not specified' }}</dd></div>
+      <div><dt>Preferred locations</dt><dd>{{ worker.preferredLocations.join(', ') || 'Not specified' }}</dd></div>
+      <div><dt>Languages</dt><dd>{{ worker.languages.join(', ') || 'Not specified' }}</dd></div>
+      @if (worker.serviceRadiusKm != null) { <div><dt>Service radius</dt><dd>{{ worker.serviceRadiusKm }} km</dd></div> }
+      @if (canReadUsers && worker.phoneNumber) {
+        <div><dt>Worker phone</dt><dd><a [href]="'tel:' + worker.phoneNumber">{{ worker.phoneNumber }}</a></dd></div>
+      }
+    </dl>
+  </article>
+</ng-template>

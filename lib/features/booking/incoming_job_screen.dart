@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/config/app_config.dart';
 import '../../repositories/booking_repository.dart';
+import '../../repositories/booking_status_provider.dart';
 import '../../repositories/auth_repository.dart';
 import '../worker/worker_live_presence.dart';
 import '../../repositories/job_credits_repository.dart';
@@ -46,6 +47,7 @@ class _IncomingJobScreenState extends ConsumerState<IncomingJobScreen>
   DateTime? _deadline;
   Timer? _timer;
   StreamSubscription<Map<String, dynamic>>? _socketSub;
+  StreamSubscription<String>? _nudgeSub;
   bool _isProcessing = false;
 
   /// Resolved once in initState. Reading the provider from dispose() can throw
@@ -64,6 +66,7 @@ class _IncomingJobScreenState extends ConsumerState<IncomingJobScreen>
     _startTimer();
     _socketSub =
         ref.read(socketServiceProvider).notifications.listen(_onSocketEvent);
+    _nudgeSub = ref.read(bookingStatusNudgeProvider).stream.listen(_onStatusHint);
     // Swiggy-style loop while this accept card is on screen.
     _alertSound = ref.read(alertSoundServiceProvider);
     unawaited(_alertSound!.startIncomingJobAlert());
@@ -81,6 +84,7 @@ class _IncomingJobScreenState extends ConsumerState<IncomingJobScreen>
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _socketSub?.cancel();
+    _nudgeSub?.cancel();
     _stopAlert();
     super.dispose();
   }
@@ -247,12 +251,24 @@ class _IncomingJobScreenState extends ConsumerState<IncomingJobScreen>
 
   // ── Socket-first queue updates + one-shot reconciliation ──────────────────
 
+  // An admin may assign or cancel an offer while it rings. Check the pending
+  // list so a delayed push cannot dismiss a still-valid request.
+  void _onStatusHint(String id) {
+    if (mounted && !_isProcessing && _requests.any((r) => r['id'] == id)) {
+      unawaited(_refreshPendingRequests());
+    }
+  }
+
   void _onSocketEvent(Map<String, dynamic> event) {
-    if (!mounted || event['_event'] != 'new_booking_request') return;
+    if (!mounted) return;
     final id = (event['id'] ?? event['bookingId'])?.toString();
-    if (id == null ||
-        _declinedIds.contains(id) ||
-        _requests.any((r) => r['id']?.toString() == id)) {
+    if (id == null || _declinedIds.contains(id)) return;
+    if (event['_event'] == 'booking_status_update') {
+      _onStatusHint(id);
+      return;
+    }
+    if (event['_event'] != 'new_booking_request' ||
+        _requests.any((r) => r['id'] == id)) {
       return;
     }
     setState(() => _requests.add(Map<String, dynamic>.from(event)));
@@ -262,7 +278,9 @@ class _IncomingJobScreenState extends ConsumerState<IncomingJobScreen>
     if (!mounted) return;
     try {
       final all = await ref.read(bookingRepositoryProvider).getPendingBookings();
-      if (!mounted) return;
+      if (!mounted || _isProcessing || ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
       setState(() {
         final allMaps = all
             .whereType<Map>()

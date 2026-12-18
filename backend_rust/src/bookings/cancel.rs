@@ -333,6 +333,7 @@ pub async fn cancel_booking(
     reason: &str,
     source: &str,
     opts: CancelOptions,
+    caller: Uuid,
 ) -> AppResult<Value> {
     let bid = Uuid::parse_str(booking_id)?;
 
@@ -376,6 +377,15 @@ pub async fn cancel_booking(
     .await?
     .ok_or_else(|| AppError::NotFound("Booking not found".into()))?;
 
+    // Participant authorization may have changed while waiting for a concurrent
+    // reassignment to release this row.
+    if locked.get::<Uuid, _>("customerId") != caller
+        && locked.get::<Option<Uuid>, _>("operatorId") != Some(caller)
+    {
+        return Err(AppError::Forbidden(
+            "You are no longer assigned to this booking".into(),
+        ));
+    }
     let status = locked.get::<String, _>("status");
     if status == "COMPLETED" {
         tx.rollback().await?;
@@ -659,13 +669,21 @@ pub async fn request_cancel(
         }));
     }
 
-    sqlx::query(
-        r#"UPDATE bookings SET "cancelRequestedAt" = NOW(), "cancellationReason" = COALESCE($1, "cancellationReason") WHERE id = $2"#,
+    let changed = sqlx::query(
+        r#"UPDATE bookings SET "cancelRequestedAt" = NOW(), "cancellationReason" = COALESCE($1, "cancellationReason")
+            WHERE id = $2 AND "operatorId" IS NOT DISTINCT FROM $3 AND status::text = $4"#,
     )
     .bind(reason)
     .bind(bid)
+    .bind(row.get::<Option<Uuid>,_>("operatorId"))
+    .bind(&status)
     .execute(&state.db)
     .await?;
+    if changed.rows_affected() == 0 {
+        return Err(AppError::Conflict(
+            "The booking changed. Refresh and try again.".into(),
+        ));
+    }
 
     let operator_id = row
         .try_get::<Option<Uuid>, _>("operatorId")
@@ -750,6 +768,7 @@ pub async fn approve_cancel_request(
             skip_stage_gate: true,
             refund_job_credit: true,
         },
+        op,
     )
     .await
 }

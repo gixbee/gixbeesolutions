@@ -62,6 +62,13 @@ class BookingDetailScreen extends ConsumerWidget {
         ? ref.watch(bookingStatusProvider(bookingId)).value
         : null;
 
+    if (live?['accessRevoked'] == true) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Booking Details')),
+        body: const Center(child: Text('This job is no longer assigned to you.')),
+      );
+    }
+
     final status =
         live?['status']?.toString().toUpperCase() ?? snapshotStatus;
     final cancelRequested = live != null
@@ -87,7 +94,9 @@ class BookingDetailScreen extends ConsumerWidget {
             : GixbeeTheme.accentGold);
 
     final currentUser = ref.watch(currentUserProvider).value;
-    final operatorMap = booking['operator'] is Map ? booking['operator'] as Map : null;
+    final operatorMap = bookingOperator(booking, live);
+    final arrivalOtp = live?['arrivalOtp'] ?? booking['arrivalOtp'];
+    final completionOtp = live?['completionOtp'] ?? booking['completionOtp'];
     final customerMap = booking['customer'] is Map ? booking['customer'] as Map : null;
     final isAssignedWorker = currentUser?.id != null &&
         currentUser!.id == operatorMap?['id']?.toString();
@@ -184,17 +193,15 @@ class BookingDetailScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (status == 'ACCEPTED' &&
-                        (live?['arrivalOtp'] ?? booking['arrivalOtp']) != null)
+                    if (status == 'ACCEPTED' && arrivalOtp != null)
                       _buildOtpCard(
                           context,
                           'Arrival OTP',
-                          (live?['arrivalOtp'] ?? booking['arrivalOtp'])
-                              .toString(),
+                          arrivalOtp.toString(),
                           Icons.meeting_room,
                           context.gx.accent),
-                    if (status == 'ACTIVE' && booking['completionOtp'] != null)
-                      _buildOtpCard(context, 'Completion OTP', booking['completionOtp'].toString(), Icons.verified, GixbeeTheme.accentGreen),
+                    if (status == 'ACTIVE' && completionOtp != null)
+                      _buildOtpCard(context, 'Completion OTP', completionOtp.toString(), Icons.verified, GixbeeTheme.accentGreen),
                   ],
                 ),
               ),
@@ -319,7 +326,7 @@ class BookingDetailScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   // Action buttons
                   _buildStickyActionBar(context, ref, status, isAssignedWorker,
-                      cancelRequested),
+                      cancelRequested, counterpart),
                 ],
               ),
             ),
@@ -450,10 +457,9 @@ class BookingDetailScreen extends ConsumerWidget {
 
   // Action Bar Buttons
   Widget _buildStickyActionBar(BuildContext context, WidgetRef ref,
-      String status, bool isAssignedWorker, bool cancelRequested) {
-    final counterpart = isAssignedWorker ? (booking['customer'] ?? {}) : (booking['operator'] ?? {});
-    final counterpartId = counterpart['id']?.toString();
-    final counterpartName = (counterpart['name'] ?? 'Gixbee user').toString();
+      String status, bool isAssignedWorker, bool cancelRequested, Map? counterpart) {
+    final counterpartId = counterpart?['id']?.toString();
+    final counterpartName = (counterpart?['name'] ?? 'Gixbee user').toString();
 
     const cancellable = {'PENDING', 'REQUESTED', 'ACCEPTED', 'CONFIRMED'};
     const contactClosed = {'COMPLETED', 'CANCELLED', 'REJECTED'};

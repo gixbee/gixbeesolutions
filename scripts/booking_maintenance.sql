@@ -20,6 +20,14 @@ BEGIN
         FROM (VALUES (1),(2)) AS steps(n)
         ON CONFLICT ("bookingId",kind,sequence) DO NOTHING;
     ELSIF NEW.status='ACCEPTED' AND NEW."acceptedAt" IS NOT NULL THEN
+        -- The deadline key includes the sequence, not the assignee. A replacement
+        -- needs fresh IDs so a leased job cannot finish the new worker's timer.
+        IF TG_OP='UPDATE' AND OLD.status='ACCEPTED'
+           AND OLD."operatorId" IS DISTINCT FROM NEW."operatorId" THEN
+            DELETE FROM booking_deadlines
+            WHERE "bookingId"=NEW.id AND kind IN ('REMINDER','GPS');
+        END IF;
+
         INSERT INTO booking_deadlines ("bookingId",kind,sequence,"dueAt")
         VALUES (NEW.id,'REMINDER',1,(NEW."acceptedAt" AT TIME ZONE 'UTC')+INTERVAL '7 minutes')
         ON CONFLICT ("bookingId",kind,sequence) DO NOTHING;
@@ -37,5 +45,5 @@ END $$;
 
 DROP TRIGGER IF EXISTS booking_deadline_events ON bookings;
 CREATE TRIGGER booking_deadline_events
-    AFTER INSERT OR UPDATE OF status, "acceptedAt", "gpsStrikes", "workerNoProgressAt"
+    AFTER INSERT OR UPDATE OF status, "operatorId", "acceptedAt", "gpsStrikes", "workerNoProgressAt"
     ON bookings FOR EACH ROW EXECUTE FUNCTION enqueue_booking_deadline_events();

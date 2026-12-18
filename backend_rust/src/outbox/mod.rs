@@ -1,4 +1,8 @@
 mod booking_lifecycle;
+pub(crate) use booking_lifecycle::dispatch::publish_assignment;
+
+#[cfg(test)]
+pub(crate) use booking_lifecycle::{dispatch::worker_push_is_current, handle as deliver};
 
 use sqlx::Row;
 use tracing::{error, warn};
