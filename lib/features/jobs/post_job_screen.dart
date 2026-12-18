@@ -25,6 +25,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   final _formKey = GlobalKey<FormState>();
 
   final _titleController = TextEditingController();
+  final _openingsController = TextEditingController(text: '1');
   final _salaryController = TextEditingController();
   final _locationController = TextEditingController();
   final _descriptionController = TextEditingController();
@@ -126,6 +127,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
     }
 
     // Keep the validated mapping together while the business chooser is open.
+    final openings = int.parse(_openingsController.text, radix: 10);
     final positionId = _position?.id;
     final sectorId = _sectorId;
     final skillIds = _skillIds.toList();
@@ -171,6 +173,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
       final jobPost = JobPost(
         id: '',
         title: _titleController.text,
+        openings: openings,
         description: _descriptionController.text,
         requiredSkills: skillLabels,
         salaryMin: double.tryParse(_salaryController.text),
@@ -357,6 +360,20 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                 ],
               ),
               const SizedBox(height: 16),
+              GxTextField(
+                controller: _openingsController,
+                label: 'Number of openings',
+                prefixIcon: Icons.groups_outlined,
+                accent: GixbeeTheme.accentBlue,
+                keyboardType: TextInputType.number,
+                validator: (value) {
+                  final count = int.tryParse(value ?? '', radix: 10);
+                  return count != null && count > 0 && count <= 2147483647
+                      ? null
+                      : 'Enter a valid number of openings (at least 1)';
+                },
+              ),
+              const SizedBox(height: 16),
               DropdownButtonFormField<String>(
                 initialValue: _selectedExperience,
                 decoration: const InputDecoration(
@@ -466,6 +483,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   @override
   void dispose() {
     _titleController.dispose();
+    _openingsController.dispose();
     _salaryController.dispose();
     _locationController.dispose();
     _descriptionController.dispose();

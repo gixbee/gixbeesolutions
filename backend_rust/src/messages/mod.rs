@@ -162,6 +162,8 @@ async fn send_message(
               SELECT 1 FROM job_applications a
               JOIN job_posts j ON j.id = a."jobPostId"
               WHERE a.status::text <> 'WITHDRAWN'
+                AND (a."sharedWith" IS NULL OR a."sharedWith"=j."employerId")
+                AND job_application_expiry(a."createdAt") > NOW()
                 AND ((a."applicantId"=$1 AND j."employerId"=$2) OR (a."applicantId"=$2 AND j."employerId"=$1))
             )
             OR EXISTS(

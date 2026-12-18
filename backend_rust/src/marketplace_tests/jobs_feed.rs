@@ -1,0 +1,391 @@
+use super::{api, fixture, json, user, AppState, Router, Uuid, Value};
+
+async fn business(state: &AppState) -> (Uuid, String) {
+    let (owner, token) = user(state).await;
+    let id = sqlx::query_scalar(
+        r#"INSERT INTO businesses ("ownerId", name, location, type, status, phone, description, "hiringProfile")
+           VALUES ($1,'GreenBuild','Kollam, Kerala','HIRING','VERIFIED','9988776655','Electrical services',
+                   '{"logoUrl":"/uploads/test.png","industry":"Construction","phone":"8877665544"}')
+           RETURNING id"#,
+    )
+    .bind(owner)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    (id, token)
+}
+
+async fn profile(state: &AppState, seeker: Uuid, role: &str, skill: &str) -> Uuid {
+    sqlx::query_scalar(
+        r#"WITH new_role AS (
+               INSERT INTO hiring_positions (id, label) VALUES ($1,$2) RETURNING id, label
+           )
+           INSERT INTO job_preferences ("userId","jobType","positionId",skills,"expectedSalary","experienceYears","preferredLocation")
+           SELECT $3,label,id,$4,18000,3,'Kollam' FROM new_role RETURNING id"#,
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(role)
+    .bind(seeker)
+    .bind(skill)
+    .fetch_one(&state.db)
+    .await
+    .unwrap()
+}
+
+async fn same_role(state: &AppState, seeker: Uuid, existing: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO job_preferences ("userId","jobType","positionId",skills,"expectedSalary")
+           SELECT $1,"jobType","positionId",skills,"expectedSalary" FROM job_preferences WHERE id=$2 RETURNING id"#,
+    )
+    .bind(seeker)
+    .bind(existing)
+    .fetch_one(&state.db)
+    .await
+    .unwrap()
+}
+
+async fn post(state: &AppState, business: Uuid, profile: Uuid, age_hours: i32) -> Uuid {
+    // Include the unique business ID in the title to scope searches to this fixture.
+    sqlx::query_scalar(
+        r#"INSERT INTO job_posts ("businessId","employerId",title,description,"positionId","jobType",
+                                  "salaryMin","salaryMax",location,openings,"createdAt")
+           SELECT b.id,b."ownerId",p."jobType" || ' ' || b.id::text,'Opening',p."positionId",
+                  'Full Time',15000,22000,'Kollam',10,NOW()-make_interval(hours => $3)
+           FROM businesses b CROSS JOIN job_preferences p WHERE b.id=$1 AND p.id=$2 RETURNING id"#,
+    )
+    .bind(business)
+    .bind(profile)
+    .bind(age_hours)
+    .fetch_one(&state.db)
+    .await
+    .unwrap()
+}
+
+async fn get(app: &Router, token: &str, path: &str) -> Value {
+    let (status, response) = api(app, token, "GET", path, Value::Null).await;
+    assert_eq!(status, 200, "{path}: {response}");
+    response
+}
+
+async fn reject_interest(app: &Router, token: &str, job: Uuid, profile: Uuid) {
+    let path = format!("/hiring/jobs/{job}/interest");
+    let (status, body) = api(app, token, "POST", &path, json!({"profileId":profile})).await;
+    assert!((400..500).contains(&status), "{status} {body}");
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn feed_filters_and_counts_enabled_profiles_before_paging_and_expires_at_24_hours() {
+    let (state, app) = fixture().await;
+    let (seeker, token) = user(&state).await;
+    let (company, _) = business(&state).await;
+    let electrician = profile(&state, seeker, "Electrician", "Wiring").await;
+    let painter = profile(&state, seeker, "Exterior Painter", "Painting").await;
+    let current = post(&state, company, electrician, 23).await;
+    let expired = post(&state, company, electrician, 24).await;
+    let other = post(&state, company, painter, 1).await;
+    let path = format!("/hiring/jobs/matched?profilesOnly=true&category={company}");
+
+    let (_, newcomer) = user(&state).await;
+    let empty = get(&app, &newcomer, &path).await;
+    assert_eq!(empty["profiles"], json!([]));
+    assert_eq!(empty["items"], json!([]));
+
+    let saved_path = format!("{path}&savedOnly=true");
+    assert_eq!(get(&app, &token, &saved_path).await["total"], 0);
+    let (status, body) = api(
+        &app,
+        &token,
+        "POST",
+        "/talent/saved-jobs/toggle",
+        json!({"jobId":current}),
+    )
+    .await;
+    assert!((200..300).contains(&status), "{status} {body}");
+    let saved = get(&app, &token, &saved_path).await;
+    assert_eq!(saved["allTotal"], 1);
+    assert_eq!(saved["items"][0]["id"], json!(current));
+    assert_eq!(saved["items"][0]["isSaved"], true);
+
+    let all = get(&app, &token, &format!("{path}&limit=1")).await;
+    assert_eq!(all["total"], 2, "{all}");
+    assert_eq!(all["items"].as_array().unwrap().len(), 1);
+    let profiles = all["profiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 2);
+    for (id, role) in [(electrician, "Electrician"), (painter, "Exterior Painter")] {
+        let entry = profiles.iter().find(|p| p["id"] == json!(id)).unwrap();
+        assert_eq!(entry["name"], role);
+        assert_eq!(entry["count"], 1);
+        assert_eq!(entry["active"], true);
+    }
+    let one = get(&app, &token, &format!("{path}&profileId={electrician}")).await;
+    assert_eq!(one["total"], 1, "{one}");
+    assert_eq!(one["allTotal"], 2);
+    let card = &one["items"][0];
+    assert_eq!(card["id"], json!(current));
+    assert_eq!(card["matchedProfileId"], json!(electrician));
+    assert_eq!(card["matchedProfileName"], "Electrician");
+    assert_eq!(card["matchedPosition"], "Electrician");
+    assert_eq!(card["openings"], 10);
+    let time =
+        |key: &str| chrono::DateTime::parse_from_rfc3339(card[key].as_str().unwrap()).unwrap();
+    assert_eq!(
+        time("expiresAt") - time("createdAt"),
+        chrono::Duration::hours(24)
+    );
+    assert!(!one.to_string().contains("9988776655"));
+    reject_interest(&app, &token, expired, electrician).await;
+
+    sqlx::query(r#"UPDATE job_preferences SET "matchingPaused"=true WHERE id=$1"#)
+        .bind(electrician)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let remaining = get(&app, &token, &path).await;
+    assert_eq!(remaining["total"], 1);
+    assert_eq!(remaining["items"][0]["id"], json!(other));
+    let paused = remaining["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == json!(electrician))
+        .unwrap();
+    assert_eq!(paused["active"], false);
+    assert_eq!(paused["count"], 0);
+    reject_interest(&app, &token, current, electrician).await;
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn optional_feedback_dismisses_only_for_the_signed_in_candidate() {
+    let (state, app) = fixture().await;
+    let (seeker, token) = user(&state).await;
+    let (other, other_token) = user(&state).await;
+    let (company, _) = business(&state).await;
+    let id = profile(&state, seeker, "Electrician", "Wiring").await;
+    same_role(&state, other, id).await;
+    let reasons = [
+        "UNCLEAR",
+        "INCORRECT",
+        "DUPLICATE",
+        "SUSPICIOUS",
+        "FOUND_WORK",
+        "OTHER",
+    ];
+    for reason in std::iter::once(None).chain(reasons.map(Some)) {
+        let job = post(&state, company, id, 1).await;
+        let path = format!("/hiring/jobs/{job}/not-interested");
+        let payload = reason.map_or_else(|| json!({}), |r| json!({"reason":r}));
+        let (status, body) = api(&app, &token, "POST", &path, payload).await;
+        assert_eq!(status, 200, "{body}");
+        if let Some(reason) = reason {
+            let recorded: String = sqlx::query_scalar(
+                r#"SELECT reason FROM matching_feedback WHERE "userId"=$1 AND "jobPostId"=$2"#,
+            )
+            .bind(seeker)
+            .bind(job)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+            assert_eq!(recorded, reason);
+        }
+    }
+    let path = format!("/hiring/jobs/matched?category={company}");
+    assert_eq!(get(&app, &token, &path).await["total"], 0);
+    assert_eq!(
+        get(&app, &other_token, &path).await["total"],
+        reasons.len() + 1
+    );
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn interest_shares_only_the_matching_profile_and_requires_job_specific_contact_consent() {
+    let (state, app) = fixture().await;
+    let (seeker, token) = user(&state).await;
+    let (stranger, outsider) = user(&state).await;
+    let (company, employer) = business(&state).await;
+    let id = profile(&state, seeker, "Electrician", "Wiring").await;
+    let painter = profile(&state, seeker, "Exterior Painter", "Painting").await;
+    let foreign = same_role(&state, stranger, id).await;
+    let private = post(&state, company, id, 2).await;
+    let shared = post(&state, company, id, 1).await;
+    for invalid in [painter, foreign] {
+        reject_interest(&app, &token, private, invalid).await;
+    }
+    for (job, payload) in [
+        (private, json!({"profileId":id})),
+        (shared, json!({"profileId":id,"shareContact":true})),
+    ] {
+        let path = format!("/hiring/jobs/{job}/interest");
+        let (status, body) = api(&app, &token, "POST", &path, payload).await;
+        assert!((200..300).contains(&status), "{status} {body}");
+    }
+    let phone = format!("test-{}", seeker.simple());
+    for job in [private, shared] {
+        let path = format!("/hiring/jobs/{job}/applications");
+        assert!(matches!(
+            api(&app, &outsider, "GET", &path, Value::Null).await.0,
+            403 | 404
+        ));
+        let rows = get(&app, &employer, &path).await;
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        let entry = &rows[0];
+        assert_eq!(entry["sharedProfile"]["id"], json!(id));
+        assert_eq!(entry["sharedProfile"]["name"], "Electrician");
+        assert_eq!(entry["sharedProfile"]["position"], "Electrician");
+        assert_eq!(entry["sharedProfile"]["skills"], json!(["Wiring"]));
+        assert_eq!(entry["contactShared"], job == shared);
+        if job == shared {
+            assert_eq!(entry["applicant"]["phoneNumber"], phone);
+        } else {
+            assert!(entry["applicant"]["phoneNumber"].is_null());
+            assert!(!rows.to_string().contains(&phone));
+        }
+    }
+    let mine = get(&app, &token, "/hiring/my-applications").await;
+    assert_eq!(mine.as_array().unwrap().len(), 2);
+    assert!(!mine.to_string().contains("9988776655"));
+    assert!(!mine.to_string().contains("8877665544"));
+    let job = &mine[0]["jobPost"];
+    assert_eq!(job["id"], json!(shared));
+    assert_eq!(job["businessName"], "GreenBuild");
+    assert_eq!(job["businessLocation"], "Kollam, Kerala");
+    assert_eq!(job["businessDescription"], "Electrical services");
+    assert_eq!(job["businessLogoUrl"], "/uploads/test.png");
+    assert_eq!(job["businessCategory"], "Construction");
+    assert_eq!(job["openings"], 10);
+    assert_eq!(job["matchedPosition"], "Electrician");
+    let path = format!("/hiring/jobs/matched?category={company}");
+    assert_eq!(get(&app, &token, &path).await["total"], 0);
+
+    // Retention follows the submission, even when an employer edited the record today.
+    sqlx::query(
+        r#"UPDATE job_applications SET "updatedAt"=NOW(), "createdAt"=NOW()-INTERVAL '3 months'
+           + CASE WHEN "jobPostId"=$2 THEN INTERVAL '-3 days' ELSE INTERVAL '3 days' END
+           WHERE "applicantId"=$1"#,
+    )
+    .bind(seeker)
+    .bind(private)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    crate::hiring::cleanup_applications(&state).await.unwrap();
+    let retained: Vec<Uuid> =
+        sqlx::query_scalar(r#"SELECT "jobPostId" FROM job_applications WHERE "applicantId"=$1"#)
+            .bind(seeker)
+            .fetch_all(&state.db)
+            .await
+            .unwrap();
+    assert_eq!(retained, vec![shared]);
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn consent_and_profile_belong_to_one_submission_and_one_employer() {
+    let (state, app) = fixture().await;
+    let (seeker, token) = user(&state).await;
+    let (company, employer) = business(&state).await;
+    let id = profile(&state, seeker, "Electrician", "Wiring").await;
+    let job = post(&state, company, id, 1).await;
+    let interest = format!("/hiring/jobs/{job}/interest");
+    let applications = format!("/hiring/jobs/{job}/applications");
+    let phone = format!("test-{}", seeker.simple());
+    let submit = |share: bool| {
+        api(
+            &app,
+            &token,
+            "POST",
+            &interest,
+            json!({"profileId":id,"shareContact":share}),
+        )
+    };
+
+    // Only a fresh submission after withdrawal may change consent or the shared snapshot.
+    for (share, original, edited) in [(false, "Wiring", "Lighting"), (true, "Lighting", "Meter")] {
+        let (status, submitted) = submit(share).await;
+        assert_eq!(status, 200, "{submitted}");
+        let application = submitted["id"].as_str().unwrap();
+        sqlx::query("UPDATE job_preferences SET skills=$2 WHERE id=$1")
+            .bind(id)
+            .bind(edited)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        let (status, retry) = submit(!share).await;
+        assert_eq!(status, 200, "{retry}");
+        assert_eq!(retry["id"], application);
+        let rows = get(&app, &employer, &applications).await;
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["sharedProfile"]["skills"], json!([original]));
+        assert_eq!(rows[0]["contactShared"], share);
+        assert_eq!(
+            rows[0]["applicant"]["phoneNumber"].as_str(),
+            share.then_some(phone.as_str())
+        );
+
+        let withdraw = format!("/hiring/applications/{application}/withdraw");
+        let (status, body) = api(&app, &token, "POST", &withdraw, json!({})).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            get(&app, &token, "/hiring/my-applications").await,
+            json!([])
+        );
+        let rows = get(&app, &employer, &applications).await;
+        assert_eq!(rows[0]["status"], "WITHDRAWN");
+        assert_eq!(rows[0]["contactShared"], false);
+        assert!(rows[0]["sharedProfile"].is_null());
+        assert!(!rows.to_string().contains(&phone));
+    }
+
+    let (status, body) = submit(true).await;
+    assert_eq!(status, 200, "{body}");
+    let rows = get(&app, &employer, &applications).await;
+    assert_eq!(rows[0]["sharedProfile"]["skills"], json!(["Meter"]));
+    assert_eq!(rows[0]["applicant"]["phoneNumber"], phone);
+    let (next_id, next) = user(&state).await;
+    sqlx::query(
+        r#"WITH transferred AS (
+               UPDATE businesses SET "ownerId"=$2 WHERE id=$1 RETURNING id,"ownerId"
+           )
+           UPDATE job_posts j SET "employerId"=t."ownerId"
+           FROM transferred t WHERE j."businessId"=t.id"#,
+    )
+    .bind(company)
+    .bind(next_id)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(get(&app, &next, &applications).await, json!([]));
+    assert_eq!(
+        api(&app, &employer, "GET", &applications, Value::Null)
+            .await
+            .0,
+        404
+    );
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn postings_validate_openings_and_retention_clamps_at_month_end() {
+    let (state, app) = fixture().await;
+    let (company, employer) = business(&state).await;
+    for openings in [json!(0), json!(-1), json!(3.5), json!(10)] {
+        let (code, data) = api(
+            &app, &employer, "POST", "/hiring/jobs",
+            json!({"businessId":company,"title":"Electrician","description":"Test listing",
+                   "jobType":"Full Time","workMode":"REMOTE","requiredSkills":["Wiring"],"openings":openings}),
+        ).await;
+        if openings == 10 {
+            assert_eq!(code, 200, "{data}");
+            assert_eq!(data["openings"], 10);
+        } else {
+            assert_eq!(code, 400, "{data}");
+        }
+    }
+    let expiry: bool = sqlx::query_scalar(
+        r#"SELECT job_application_expiry('2025-11-30 12:30:00Z') = '2026-02-28 12:30:00Z'::timestamptz
+              AND job_application_expiry('2023-11-30 11:15:00Z') = '2024-02-29 11:15:00Z'::timestamptz"#,
+    ).fetch_one(&state.db).await.unwrap();
+    assert!(expiry);
+}

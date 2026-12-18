@@ -425,6 +425,24 @@ void main() {
 
       await _tap(tester, find.text('Hybrid'));
       await _tap(tester, find.widgetWithText(ChoiceChip, 'Night-Time Job'));
+      final openings = find.descendant(
+        of: find.widgetWithText(GxTextField, 'Number of openings'),
+        matching: find.byType(EditableText),
+      );
+      expect(tester.widget<EditableText>(openings).controller.text, '1');
+      await tester.ensureVisible(openings);
+      await tester.enterText(openings, '0');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await _tap(tester, find.widgetWithText(GxButton, 'Post Job'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Enter a valid number of openings'),
+          findsOneWidget);
+      expect(hiring.posted, isNull);
+      await tester.ensureVisible(openings);
+      await tester.enterText(openings, '10');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
       await _tap(tester, find.widgetWithText(GxButton, 'Post Job'));
       await tester.pump(); // isLoading=true
       await tester.pump(); // await getMyBusinesses
@@ -443,6 +461,7 @@ void main() {
       expect(payload['sectorId'], 'sec-1');
       expect(payload['skillIds'], ['sk-1']);
       expect(payload['workSchedule'], 'NIGHT');
+      expect(JobPost.fromJson(payload).openings, 10);
       expect(JobPost.fromJson(payload).workSchedule, 'NIGHT');
       expect(hiring.posted!.experience, 'Fresher');
       expect(hiring.posted!.locationId, 'place-1');

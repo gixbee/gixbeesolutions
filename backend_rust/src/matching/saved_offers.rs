@@ -82,25 +82,37 @@ pub(super) async fn remove(
     Ok(Json(json!({"savedUntil": null})))
 }
 
+pub(crate) async fn offer_is_current(state: &AppState, payload: &Value) -> AppResult<bool> {
+    can_notify(state, payload, false).await
+}
+
 pub(crate) async fn reminder_is_current(state: &AppState, payload: &Value) -> AppResult<bool> {
-    let key = |field| {
-        payload
-            .get(field)
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::BadRequest("Invalid saved alert reminder".into()))
-            .and_then(|value| Ok(Uuid::parse_str(value)?))
+    can_notify(state, payload, true).await
+}
+
+// Both initial pushes and reminders can sit in the outbox after a switch
+// changed. Only the preference attached to this offer may authorize a send.
+async fn can_notify(state: &AppState, payload: &Value, reminder: bool) -> AppResult<bool> {
+    let key = |value: &Value| -> AppResult<Uuid> {
+        let raw = value
+            .as_str()
+            .ok_or_else(|| AppError::BadRequest("Invalid job alert".into()))?;
+        Ok(Uuid::parse_str(raw)?)
     };
     Ok(sqlx::query_scalar(
         r#"SELECT EXISTS (
              SELECT 1 FROM hiring_interests hi JOIN hiring_requests hr ON hr.id=hi."requestId"
-             WHERE hi.id=$1 AND hi."savedOfferReminderId"=$2 AND hi."candidateId"=$3
-               AND hi."savedOfferUntil">NOW() AND hi.response::text='PENDING'
+             JOIN job_preferences p ON p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
+             WHERE hi."requestId"=$1 AND hi."candidateId"=$2 AND p."isActive" AND NOT p."matchingPaused"
+               AND ($3::uuid IS NULL OR (hi.id=$3 AND hi."savedOfferReminderId"=$4 AND hi."savedOfferUntil">NOW()))
+               AND hi.response::text='PENDING'
                AND hr.status::text='COLLECTING' AND hr."deadlineAt">NOW()
            )"#,
     )
-    .bind(key("interestId")?)
-    .bind(key("eventId")?)
-    .bind(key("userId")?)
+    .bind(key(&payload["data"]["requestId"])?)
+    .bind(key(&payload["userId"])?)
+    .bind(reminder.then(|| key(&payload["interestId"])).transpose()?)
+    .bind(reminder.then(|| key(&payload["eventId"])).transpose()?)
     .fetch_one(&state.db)
     .await?)
 }

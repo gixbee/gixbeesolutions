@@ -67,18 +67,24 @@ async fn load_profile(state: &AppState, user_id: Uuid) -> AppResult<Value> {
         r#"SELECT tp.id, tp."userId",
                   COALESCE(NULLIF(tp."photoUrl", ''), NULLIF(u."profileImageUrl", '')) AS "photoUrl",
                   tp.certificates, tp.experience, tp."hourlyRate",
-                  tp."jobAlertsEnabled", tp."savedJobIds",
+                  COALESCE(p.available, true) AS "jobAlertsEnabled", tp."savedJobIds",
                   tp.skills, tp."preferredRoles", tp."preferredLocations", tp."expectedSalary",
                   tp."expectedSalaryPeriod", tp."employmentTypes", tp.education,
                   tp."currentStatus"::text AS "currentStatus",
                   tp.lat, tp.lng, tp."travelRadiusKm", tp.availability, tp."availableOn",
-                  tp."profileStatus", tp."preferredWorkMode",
+                  CASE WHEN p.available THEN 'ACTIVE'
+                       WHEN NOT p.available THEN 'PAUSED'
+                       ELSE 'INCOMPLETE' END AS "profileStatus", tp."preferredWorkMode",
                   tp."positionIds", tp."specializationIds", tp."skillIds", tp."qualificationId",
                   tp."locationId", tp."addressText", tp."locationMatchStatus", tp."languageIds",
                   tp."resumeUrl", tp."resumeFileName", tp."resumeMimeType", tp."resumeUploadedAt",
                   u.name, u."profileImageUrl", u."approvalStatus"::text AS "approvalStatus"
            FROM talent_profiles tp
            JOIN users u ON u.id = tp."userId"
+           CROSS JOIN LATERAL (
+               SELECT bool_or(NOT "matchingPaused") AS available
+               FROM job_preferences WHERE "userId" = tp."userId" AND "isActive"
+           ) p
            WHERE tp."userId" = $1"#,
     )
     .bind(user_id)
@@ -147,6 +153,11 @@ async fn update_profile(
     Json(body): Json<Value>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
+    // Older clients used two account switches. A global write must never
+    // overwrite the user's individual choices or report a misleading success.
+    if body.get("profileStatus").is_some() || body.get("jobAlertsEnabled").is_some() {
+        return Err(profile_switch_required());
+    }
     let profile_id = ensure_talent_profile(&state, uid).await?;
     let catalogue_keys = [
         "positionIds",
@@ -377,16 +388,6 @@ async fn update_profile(
             .execute(&state.db)
             .await?;
     }
-    if let Some(status) = body.get("profileStatus").and_then(|v| v.as_str()) {
-        if !["ACTIVE", "PAUSED", "INCOMPLETE"].contains(&status) {
-            return Err(AppError::BadRequest("Unsupported profile status".into()));
-        }
-        sqlx::query(r#"UPDATE talent_profiles SET "profileStatus" = $1 WHERE id = $2"#)
-            .bind(status)
-            .bind(profile_id)
-            .execute(&state.db)
-            .await?;
-    }
     if body.get("availability").is_some() || body.get("availableOn").is_some() {
         let availability = body
             .get("availability")
@@ -594,23 +595,12 @@ async fn remove_skill(
     Ok(Json(json!({ "message": "Removed" })))
 }
 
-#[derive(Deserialize)]
-struct AlertsBody {
-    enabled: bool,
+fn profile_switch_required() -> AppError {
+    AppError::Conflict("Manage availability on each job profile using Available for Work.".into())
 }
 
-async fn update_alerts(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<AlertsBody>,
-) -> AppResult<Json<Value>> {
-    let uid = Uuid::parse_str(&user.user_id)?;
-    sqlx::query(r#"UPDATE talent_profiles SET "jobAlertsEnabled" = $1 WHERE "userId" = $2"#)
-        .bind(body.enabled)
-        .bind(uid)
-        .execute(&state.db)
-        .await?;
-    Ok(Json(json!({ "enabled": body.enabled })))
+async fn update_alerts(_user: AuthUser) -> AppResult<Json<Value>> {
+    Err(profile_switch_required())
 }
 
 #[derive(Deserialize)]

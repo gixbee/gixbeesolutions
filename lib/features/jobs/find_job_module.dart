@@ -3,21 +3,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/matching_repository.dart';
 import '../../repositories/talent_repository.dart';
-import '../../shared/widgets/dribbble_background.dart';
 import '../../theme.dart';
 import 'application_tracker_screen.dart';
-import 'hiring_offers_screen.dart';
 import 'job_alerts_screen.dart';
 import 'job_types_screen.dart';
 import 'seeker_profile_wizard.dart';
 
 /// Root screen for Find a Job.
-/// Tabs: Jobs · Invites · Profile · Applications.
 class FindJobModule extends ConsumerStatefulWidget {
-  /// Optional initial tab: 0 Jobs, 1 Invites, 2 Profile, 3 Applications.
+  /// Optional initial tab: 0 Jobs, 1 Applications, 2 Profile.
   final int initialIndex;
+  final String? focusApplicationId;
 
-  const FindJobModule({super.key, this.initialIndex = 0});
+  const FindJobModule({
+    super.key,
+    this.initialIndex = 0,
+    this.focusApplicationId,
+  });
 
   @override
   ConsumerState<FindJobModule> createState() => _FindJobModuleState();
@@ -25,26 +27,31 @@ class FindJobModule extends ConsumerStatefulWidget {
 
 class _FindJobModuleState extends ConsumerState<FindJobModule> {
   late int _currentIndex;
+  String? _focusApplicationId;
   bool _gateChecked = false;
   int _jobsReload = 0;
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex.clamp(0, 3);
+    _currentIndex = widget.initialIndex.clamp(0, 2);
+    _focusApplicationId = widget.focusApplicationId;
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeOpenSeekerGate());
   }
 
   /// Opens the job profile wizard when the seeker profile is missing or incomplete.
   Future<void> _maybeOpenSeekerGate() async {
-    if (_gateChecked || !mounted) return;
+    if (_gateChecked || !mounted || _currentIndex == 1) return;
     _gateChecked = true;
     try {
       final profiles =
           await ref.read(matchingRepositoryProvider).listPreferences();
       if (!mounted) return;
       final profile = await ref.read(talentRepositoryProvider).getProfile();
-      if (!mounted || (profiles.isNotEmpty && !jobProfileNeedsWizard(profile))) {
+      if (!mounted ||
+          _currentIndex == 1 ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          (profiles.isNotEmpty && !jobProfileNeedsWizard(profile))) {
         return;
       }
       await _openWizard(
@@ -80,33 +87,36 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
 
   void _goToTab(int i) {
     if (!mounted) return;
-    setState(() => _currentIndex = i.clamp(0, 3));
+    setState(() {
+      if (_currentIndex == 1 && i != 1) _focusApplicationId = null;
+      _currentIndex = i.clamp(0, 2);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final accent = context.gx.accent;
+    final accent = context.gxSuccessInk;
 
     final screens = [
       JobAlertsScreen(
         reloadToken: _jobsReload,
-        onOpenApplications: () => _goToTab(3),
+        onOpenApplications: () => _goToTab(1),
         onCreateProfile: () => _openWizard(),
         onEditProfile: () => _goToTab(2),
       ),
-      HiringOffersScreen(onGoToProfiles: () => _goToTab(2)),
+      ApplicationTrackerScreen(
+        focusApplicationId: _focusApplicationId,
+        onGoToProfiles: () => _goToTab(2),
+      ),
       JobTypesScreen(
         onCreatedHint: () => _goToTab(0),
       ),
-      const ApplicationTrackerScreen(),
     ];
 
     return Scaffold(
       backgroundColor: context.gx.bg,
-      body: DribbbleBackground(
-        child: screens[_currentIndex],
-      ),
+      body: screens[_currentIndex],
       bottomNavigationBar: Semantics(
         label: 'Find a Job navigation',
         child: NavigationBar(
@@ -114,7 +124,15 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
           onDestinationSelected: _goToTab,
           backgroundColor: cs.surface,
           surfaceTintColor: Colors.transparent,
-          indicatorColor: accent.withValues(alpha: 0.18),
+          indicatorColor: context.gxSuccessSurface,
+          labelTextStyle: WidgetStateProperty.resolveWith((states) {
+            final selected = states.contains(WidgetState.selected);
+            return TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? accent : cs.onSurface,
+            );
+          }),
           destinations: [
             NavigationDestination(
               icon: const Icon(Icons.work_outline),
@@ -122,19 +140,14 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
               label: 'Jobs',
             ),
             NavigationDestination(
-              icon: const Icon(Icons.notifications_outlined),
-              selectedIcon: Icon(Icons.notifications, color: accent),
-              label: 'Invites',
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.badge_outlined),
-              selectedIcon: Icon(Icons.badge, color: accent),
-              label: 'Profile',
-            ),
-            NavigationDestination(
               icon: const Icon(Icons.assignment_outlined),
               selectedIcon: Icon(Icons.assignment, color: accent),
               label: 'Applications',
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.person_outline),
+              selectedIcon: Icon(Icons.person, color: accent),
+              label: 'Profile',
             ),
           ],
         ),

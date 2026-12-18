@@ -20,6 +20,7 @@ class ProfileMatchingRepository extends MatchingRepository {
     {'id': 'teacher', 'jobType': 'Teacher', 'matchingPaused': false},
   ];
   final updates = <String>[];
+  final payloads = <Map<String, dynamic>>[];
   Completer<void>? pending;
   bool matchingDetailsReady = true;
 
@@ -55,6 +56,7 @@ class ProfileMatchingRepository extends MatchingRepository {
   Future<Map<String, dynamic>> updatePreference(
       String id, Map<String, dynamic> body) async {
     updates.add(id);
+    payloads.add(body);
     if (pending != null) await pending!.future;
     final profile = profiles.firstWhere((profile) => profile['id'] == id);
     profile['matchingPaused'] = body['matchingPaused'] as bool;
@@ -63,30 +65,145 @@ class ProfileMatchingRepository extends MatchingRepository {
 }
 
 class ProfileTalentRepository extends TalentRepository {
-  ProfileTalentRepository() : super(Dio());
+  ProfileTalentRepository({this.status = 'ACTIVE'}) : super(Dio());
+  final String status;
+  int globalWrites = 0;
+
   @override
-  Future<Map<String, dynamic>> getProfile() async =>
-      {'profileStatus': 'ACTIVE'};
+  Future<Map<String, dynamic>> getProfile() async => {'profileStatus': status};
+
+  @override
+  Future<Map<String, dynamic>> updateProfile(Map<String, dynamic> data) async {
+    globalWrites++;
+    return data;
+  }
+}
+
+Finder _availability(String id) =>
+    find.byKey(ValueKey('job-profile-switch-$id'));
+
+Future<void> _openProfiles(
+  WidgetTester tester,
+  ProfileMatchingRepository repository, {
+  ProfileTalentRepository? talent,
+}) async {
+  await tester.pumpWidget(ProviderScope(overrides: [
+    matchingRepositoryProvider.overrideWithValue(repository),
+    talentRepositoryProvider
+        .overrideWithValue(talent ?? ProfileTalentRepository()),
+    hiringCatalogProvider.overrideWith((ref) async => HiringCatalog.fallback),
+  ], child: const MaterialApp(home: Scaffold(body: JobTypesScreen()))));
+  await tester.pumpAndSettle();
 }
 
 void main() {
+  testWidgets(
+      'only profile switches control alerts on a formerly paused account',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 1760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = ProfileMatchingRepository();
+    for (final profile in repository.profiles) {
+      profile['matchingPaused'] = true;
+    }
+    final talent = ProfileTalentRepository(status: 'PAUSED');
+    await _openProfiles(tester, repository, talent: talent);
+
+    expect(find.textContaining(RegExp('open to work', caseSensitive: false)),
+        findsNothing);
+    expect(find.byType(Switch), findsNWidgets(2));
+    expect(find.text('2/2 Profiles Used'), findsOneWidget);
+    expect(find.text('Receive matching job notifications for this profile'),
+        findsNWidgets(2));
+    for (final id in ['developer', 'teacher']) {
+      final card = _availability(id);
+      expect(
+          find.descendant(of: card, matching: find.text('Available for Work')),
+          findsOneWidget);
+      expect(tester.widget<SwitchListTile>(card).value, isFalse);
+    }
+
+    await tester.tap(_availability('teacher'));
+    await tester.pumpAndSettle();
+    expect(repository.updates, ['teacher']);
+    expect(repository.payloads.single, {'matchingPaused': false});
+    expect(talent.globalWrites, 0);
+    expect(
+        tester.widget<SwitchListTile>(_availability('teacher')).value, isTrue);
+    expect(tester.widget<SwitchListTile>(_availability('developer')).value,
+        isFalse);
+    expect(find.text('Active'), findsOneWidget);
+    expect(find.text('Paused'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _openProfiles(tester, repository, talent: talent);
+    expect(
+        tester.widget<SwitchListTile>(_availability('teacher')).value, isTrue);
+    expect(tester.widget<SwitchListTile>(_availability('developer')).value,
+        isFalse);
+    expect(talent.globalWrites, 0);
+  });
+
+  testWidgets('a narrow profile card keeps the switch inside the card',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 820));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = ProfileMatchingRepository();
+    repository.profiles.removeLast();
+    repository.profiles.first.addAll({
+      'preferredLocation': 'Kollam, Kerala',
+      'employmentType': 'FT',
+      'expectedSalary': 20000,
+      'expectedSalaryPeriod': 'PER_JOB',
+      'skills': ['Test automation', 'Mobile app development'],
+    });
+    await _openProfiles(tester, repository);
+
+    expect(find.text('Kollam, Kerala'), findsOneWidget);
+    expect(find.textContaining('₹20,000 per job'), findsOneWidget);
+    expect(find.text('Mobile app development'), findsOneWidget);
+    final card = tester.getRect(
+        find.ancestor(of: find.byType(Switch), matching: find.byType(Card)));
+    final toggle = tester.getRect(find.byType(Switch));
+    expect(card.contains(toggle.center), isTrue);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(repository.updates, ['developer']);
+    expect(repository.profiles.single['matchingPaused'], isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('expired access affects only the profile requiring that plan',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = ProfileMatchingRepository();
+    repository.profiles.first['requiresCareerPlan'] = true;
+    repository.profiles.last['isPaid'] = true;
+    await _openProfiles(tester, repository);
+    final expired = tester.widget<SwitchListTile>(_availability('developer'));
+    final paid = tester.widget<SwitchListTile>(_availability('teacher'));
+    expect(expired.onChanged, isNull);
+    expect(expired.value, isFalse);
+    expect(find.text('Expired'), findsOneWidget);
+    expect(paid.value, isTrue);
+    expect(paid.onChanged, isNotNull);
+    expect(repository.updates, isEmpty);
+  });
+
   testWidgets('completing matching details unlocks each saved switch state',
       (tester) async {
     tester.view.physicalSize = const Size(1200, 2000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final repository = ProfileMatchingRepository()..matchingDetailsReady = false;
+    final repository = ProfileMatchingRepository()
+      ..matchingDetailsReady = false;
     repository.profiles.first['matchingPaused'] = true;
-    await tester.pumpWidget(ProviderScope(overrides: [
-      matchingRepositoryProvider.overrideWithValue(repository),
-      talentRepositoryProvider.overrideWithValue(ProfileTalentRepository()),
-      hiringCatalogProvider.overrideWith((ref) async => HiringCatalog.fallback),
-    ], child: const MaterialApp(home: Scaffold(body: JobTypesScreen()))));
-    await tester.pumpAndSettle();
+    await _openProfiles(tester, repository);
 
-    SwitchListTile tile(String id) => tester
-        .widget<SwitchListTile>(find.byKey(ValueKey('job-profile-switch-$id')));
+    SwitchListTile tile(String id) =>
+        tester.widget<SwitchListTile>(_availability(id));
     expect(find.text('Complete now'), findsOneWidget);
     expect(tile('teacher').value, isFalse);
     expect(tile('teacher').onChanged, isNull);
@@ -116,19 +233,9 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final repository = ProfileMatchingRepository();
-    Future<void> open() async {
-      await tester.pumpWidget(ProviderScope(overrides: [
-        matchingRepositoryProvider.overrideWithValue(repository),
-        talentRepositoryProvider.overrideWithValue(ProfileTalentRepository()),
-        hiringCatalogProvider
-            .overrideWith((ref) async => HiringCatalog.fallback),
-      ], child: const MaterialApp(home: Scaffold(body: JobTypesScreen()))));
-      await tester.pumpAndSettle();
-    }
-
-    SwitchListTile tile(String id) => tester
-        .widget<SwitchListTile>(find.byKey(ValueKey('job-profile-switch-$id')));
-    await open();
+    SwitchListTile tile(String id) =>
+        tester.widget<SwitchListTile>(_availability(id));
+    await _openProfiles(tester, repository);
     repository.pending = Completer<void>();
     tile('developer').onChanged!(false);
     await tester.pump();
@@ -139,8 +246,9 @@ void main() {
     expect(tile('developer').value, isFalse);
     expect(tile('teacher').value, isTrue);
     expect(repository.updates, ['developer']);
+    expect(repository.payloads.single, {'matchingPaused': true});
     await tester.pumpWidget(const SizedBox.shrink());
-    await open();
+    await _openProfiles(tester, repository);
     expect(tile('developer').value, isFalse);
     expect(tile('teacher').value, isTrue);
     repository.pending = null;
@@ -156,5 +264,6 @@ void main() {
     expect(tile('developer').value, isTrue);
     expect(tile('developer').onChanged, isNotNull);
     expect(tile('teacher').value, isTrue);
+    expect(repository.profiles.first['matchingPaused'], isFalse);
   });
 }

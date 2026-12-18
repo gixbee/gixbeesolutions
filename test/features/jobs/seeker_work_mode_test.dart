@@ -75,6 +75,7 @@ Future<_WorkModeRepository> _openSchedule(
   final repository = _WorkModeRepository();
   final profile = <String, dynamic>{
     'id': 'profile-1',
+    'matchingPaused': true,
     'employmentType': 'FT',
     'sectorId': 'electrical',
     'positionId': 'electrician',
@@ -263,5 +264,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(repository.saved?['seekerDetails']['workMode'], 'REMOTE');
     expect(repository.saved?['seekerDetails']['workSchedule'], 'NIGHT');
+    // The availability switch owns this field. Editing a schedule must not
+    // overwrite an availability change made while editing.
+    expect(repository.saved, isNot(contains('matchingPaused')));
   });
 }

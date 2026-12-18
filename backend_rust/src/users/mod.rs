@@ -101,13 +101,12 @@ async fn get_matching_status(
         r#"SELECT jsonb_build_object(
              'detailsComplete', COALESCE(jsonb_typeof(u."jobMatchingDetails"->'consentAt') = 'string'
                  AND jsonb_typeof(u."jobMatchingDetails"->'integrityAcceptedAt') = 'string', false),
-             'openToWork', COALESCE(t."profileStatus" <> 'PAUSED', true),
-             'alertsEnabled', COALESCE(t."jobAlertsEnabled", true),
+             'openToWork', p.total > p.paused,
+             'alertsEnabled', p.total > p.paused,
              'profileCount', p.total,
              'pausedProfileCount', p.paused,
              'expiredProfileCount', p.expired
            ) FROM users u
-           LEFT JOIN talent_profiles t ON t."userId" = u.id
            CROSS JOIN LATERAL (
              SELECT count(*) AS total,
                     count(*) FILTER (WHERE p."matchingPaused") AS paused,
@@ -428,8 +427,10 @@ async fn attach_talent_profiles(state: &AppState, users: &mut [Value]) -> AppRes
 
     let talents = sqlx::query(
         r#"SELECT id, "userId", skills, experience, "hourlyRate", "currentStatus"::text AS "currentStatus",
-                  "preferredRoles", "preferredLocations", "jobAlertsEnabled", "createdAt"
-           FROM talent_profiles WHERE "userId" = ANY($1)"#,
+                  "preferredRoles", "preferredLocations", "createdAt",
+                  EXISTS(SELECT FROM job_preferences p WHERE p."userId"=t."userId"
+                         AND p."isActive" AND NOT p."matchingPaused") AS "jobAlertsEnabled"
+           FROM talent_profiles t WHERE "userId" = ANY($1)"#,
     )
     .bind(&ids)
     .fetch_all(&state.db)

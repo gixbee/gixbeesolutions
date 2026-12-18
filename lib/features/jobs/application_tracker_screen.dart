@@ -1,732 +1,734 @@
+import 'dart:async';
+import 'dart:math' show min;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+
 import '../../repositories/hiring_repository.dart';
+import '../../shared/media/profile_photo.dart' show resolveProfileImageUrl;
 import '../../shared/models/job_post.dart';
-import '../../shared/widgets/gx_button.dart';
-import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_sheet.dart';
-import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_skeleton.dart';
-import '../../shared/widgets/gx_empty.dart';
+import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
-import '../business/hiring_location_pay.dart' show workScheduleLabels;
-import '../messages/chat_thread_screen.dart';
+import 'job_module_header.dart';
+import 'matched_job_actions.dart' show MatchedJobInfo;
 
-/// Tracks the user's job applications across statuses (mockup "job" tab 2).
-/// Gixbee 2026 reskin: neutral header, segmented pill tabs, tracker cards
-/// with status progress dots, withdraw via glass sheet.
 class ApplicationTrackerScreen extends ConsumerStatefulWidget {
-  const ApplicationTrackerScreen({super.key, this.focusApplicationId});
+  const ApplicationTrackerScreen({
+    super.key,
+    this.focusApplicationId,
+    this.onGoToProfiles,
+    this.now = DateTime.now,
+  });
 
-  /// When set (e.g. from Activity), scrolls to that application on the All tab.
   final String? focusApplicationId;
+  final VoidCallback? onGoToProfiles;
+  final DateTime Function() now;
 
   @override
   ConsumerState<ApplicationTrackerScreen> createState() =>
       _ApplicationTrackerScreenState();
 }
 
+// Match the server's calendar-month retention, including short final months.
+// Tab boundaries and picker dates, in contrast, use the device's local day.
+DateTime _expiresAt(DateTime submitted) {
+  final utc = submitted.toUtc();
+  final target = DateTime.utc(utc.year, utc.month + 3);
+  return DateTime.utc(
+    target.year,
+    target.month,
+    min(utc.day, DateUtils.getDaysInMonth(target.year, target.month)),
+    utc.hour,
+    utc.minute,
+    utc.second,
+    utc.millisecond,
+    utc.microsecond,
+  );
+}
+
+String _dayLabel(DateTime day, DateTime today) {
+  if (DateUtils.isSameDay(day, today)) return 'Today';
+  if (DateUtils.isSameDay(day, DateUtils.addDaysToDate(today, -1))) {
+    return 'Yesterday';
+  }
+  return DateFormat('d MMM yyyy').format(day);
+}
+
 class _ApplicationTrackerScreenState
     extends ConsumerState<ApplicationTrackerScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-
-  static const _segments = ['All', 'Active', 'Hired', 'Closed'];
-
+    with WidgetsBindingObserver {
   List<JobApplication> _applications = [];
-  bool _isLoading = true;
-  bool _focusApplicationPending = true;
+  Timer? _refreshTimer;
+  int _generation = 0;
+  bool _loading = true;
+  bool _failed = false;
+  bool _old = false;
+  bool _showDates = false;
+  bool _focused = false;
+  DateTime? _from;
+  DateTime? _to;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
-    _tabController.addListener(() {
-      if (mounted) setState(() {}); // keep segmented pills in sync w/ swipe
-    });
+    WidgetsBinding.instance.addObserver(this);
     _fetchApplications();
-  }
-
-  Future<void> _fetchApplications() async {
-    try {
-      final apps =
-          await ref.read(hiringRepositoryProvider).getMyApplications();
-      if (mounted) {
-        setState(() {
-          _applications = apps;
-          _isLoading = false;
-        });
-        _openFocusedApplication();
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        showGxSnack(context, 'Error loading applications: $e',
-            type: GxSnackType.error);
-      }
-    }
-  }
-
-  void _openFocusedApplication() {
-    final id = widget.focusApplicationId?.trim();
-    if (id == null || id.isEmpty || !_focusApplicationPending) return;
-    JobApplication? app;
-    for (final a in _applications) {
-      if (a.id == id) {
-        app = a;
-        break;
-      }
-    }
-    if (app == null) return;
-    _focusApplicationPending = false;
-    final focused = app;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _showApplicationDetail(focused);
-    });
-  }
-
-  Future<void> _showApplicationDetail(JobApplication app) {
-    return showGxSheet<void>(
-      context,
-      title: app.jobPost.title,
-      child: _ApplicationCard(
-        app: app,
-        onWithdraw: () async {
-          Navigator.pop(context);
-          await _withdraw(app);
-        },
-        onMessage: () {
-          Navigator.pop(context);
-          _openChat(app);
-        },
-      ),
-    );
-  }
-
-  Future<void> _withdraw(JobApplication app) async {
-    final confirmed = await showGxSheet<bool>(
-      context,
-      title: 'Withdraw application?',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'You will no longer be considered for '
-            '"${app.jobPost.title}". This cannot be undone.',
-            style: TextStyle(
-              color: context.gx.ink.withValues(alpha: 0.65),
-              fontSize: 13,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: GxButton(
-                  label: 'Keep it',
-                  onTap: () => Navigator.pop(context, false),
-                  filled: false,
-                  accent: GixbeeTheme.accentGreen,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: GxButton(
-                  label: 'Withdraw',
-                  onTap: () => Navigator.pop(context, true),
-                  gradient: const [GixbeeTheme.brandRed, GixbeeTheme.brandRed],
-                  accent: GixbeeTheme.brandRed,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-
-    try {
-      await ref.read(hiringRepositoryProvider).withdrawApplication(app.id);
-      await _fetchApplications();
-      if (mounted) {
-        showGxSnack(context, 'Application withdrawn',
-            type: GxSnackType.success);
-      }
-    } catch (e) {
-      if (mounted) {
-        showGxSnack(context, 'Failed to withdraw: $e',
-            type: GxSnackType.error);
-      }
-    }
-  }
-
-  void _openChat(JobApplication app) {
-    final employerId = app.jobPost.employerId;
-    if (employerId.isEmpty) {
-      showGxSnack(context, 'Employer contact unavailable');
-      return;
-    }
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ChatThreadScreen(
-          otherUserId: employerId,
-          otherUserName: app.jobPost.employerName ?? 'Employer',
-        ),
-      ),
-    );
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
+    _refreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  List<JobApplication> _filter(ApplicationStatus? status) {
-    if (status == null) return _applications;
-    return _applications.where((a) => a.status == status).toList();
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _updateDates();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+  Future<void> _fetchApplications() async {
+    final generation = ++_generation;
+    try {
+      final applications =
+          await ref.read(hiringRepositoryProvider).getMyApplications();
+      if (!mounted || generation != _generation) return;
+      _applications = applications.where((a) => a.createdAt != null).toList()
+        ..sort((a, b) => b.createdAt!.compareTo(a.createdAt!));
+      _loading = _failed = false;
+      _updateDates();
+      _openFocusedApplication();
+    } catch (_) {
+      if (mounted && generation == _generation) {
+        setState(() {
+          _failed = true;
+          _loading = false;
+        });
+      }
+    }
+  }
 
-    return SafeArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ── NEUTRAL HEADER ──
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: GixbeeTheme.accentGreen.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: const Icon(Icons.assignment_outlined,
-                      color: GixbeeTheme.accentGreen, size: 21),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'My Applications',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 19,
-                        ),
-                      ),
-                      Text(
-                        'Track applications you send from Jobs.',
-                        style: TextStyle(
-                          color: cs.onSurfaceVariant,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+  // Reclassify at midnight and remove expired cards even when this tab stays open.
+  void _updateDates() {
+    _refreshTimer?.cancel();
+    final now = widget.now().toLocal();
+    var next = DateTime(now.year, now.month, now.day + 1);
+    setState(() {
+      _applications.removeWhere((app) {
+        final expiry = _expiresAt(app.createdAt!);
+        if (!expiry.isAfter(now)) return true;
+        if (expiry.isBefore(next)) next = expiry;
+        return false;
+      });
+    });
+    _refreshTimer = Timer(next.difference(now), _updateDates);
+  }
+
+  void _openFocusedApplication() {
+    final id = widget.focusApplicationId;
+    if (_focused || id == null) return;
+    final app = _applications.where((a) => a.id == id).firstOrNull;
+    if (app == null) return;
+    _focused = true;
+    _old =
+        !DateUtils.isSameDay(app.createdAt!.toLocal(), widget.now().toLocal());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showCompany(app);
+    });
+  }
+
+  Future<void> _showCompany(JobApplication app) async {
+    final withdraw = await _companyDetails(context, app);
+    if (!mounted || withdraw != true) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Withdraw application?'),
+        content: Text(
+            'You will no longer be considered for ${app.jobPost.position}. '
+            'This cannot be undone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
           ),
-
-          // ── STATS ROW ──
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Row(
-              children: [
-                _StatBubble(
-                  label: 'Applied',
-                  count: _filter(ApplicationStatus.applied).length,
-                  color: GixbeeTheme.accentGreen,
-                ),
-                _StatBubble(
-                  label: 'Interview',
-                  count: _filter(ApplicationStatus.interview).length,
-                  color: GixbeeTheme.accentGreen,
-                ),
-                _StatBubble(
-                  label: 'Hired',
-                  count: _filter(ApplicationStatus.selected).length,
-                  color: GixbeeTheme.accentGreen,
-                ),
-                _StatBubble(
-                  label: 'Total',
-                  count: _applications.length,
-                  color: GixbeeTheme.brandRed,
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 14),
-
-          // ── SEGMENTED PILL TABS ──
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                    color: cs.outlineVariant.withValues(alpha: 0.2)),
-              ),
-              child: Row(
-                children: List.generate(_segments.length, (i) {
-                  final selected = _tabController.index == i;
-                  return Expanded(
-                    child: GestureDetector(
-                      onTap: () => _tabController.animateTo(i),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding:
-                            const EdgeInsets.symmetric(vertical: 8),
-                        decoration: BoxDecoration(
-                          gradient: selected
-                              ? const LinearGradient(
-                                  colors: [
-                                    GixbeeTheme.accentGreen,
-                                    GixbeeTheme.accentGreenDark,
-                                  ])
-                              : null,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          _segments[i],
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: selected
-                                ? context.gx.onAccent
-                                : cs.onSurfaceVariant,
-                            fontSize: 12,
-                            fontWeight: selected
-                                ? FontWeight.w800
-                                : FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 4),
-
-          // ── APP LIST ──
-          Expanded(
-            child: _isLoading
-                ? ListView.separated(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 12),
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: 5,
-                    separatorBuilder: (_, __) =>
-                        const SizedBox(height: 12),
-                    itemBuilder: (_, __) => const GxSkeleton(
-                        width: double.infinity,
-                        height: 140,
-                        radius: 16),
-                  )
-                : TabBarView(
-                    controller: _tabController,
-                    children: [
-                      _buildList(_applications),
-                      _buildList(_applications
-                          .where((a) =>
-                              a.status == ApplicationStatus.applied ||
-                              a.status == ApplicationStatus.interview)
-                          .toList()),
-                      _buildList(_filter(ApplicationStatus.selected)),
-                      _buildList(_applications
-                          .where((a) =>
-                              a.status == ApplicationStatus.rejected ||
-                              a.status == ApplicationStatus.withdrawn ||
-                              a.status == ApplicationStatus.noShow)
-                          .toList()),
-                    ],
-                  ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Withdraw',
+                style: TextStyle(color: GixbeeTheme.brandRed)),
           ),
         ],
       ),
     );
+    if (!mounted || confirmed != true) return;
+    try {
+      await ref.read(hiringRepositoryProvider).withdrawApplication(app.id);
+      if (!mounted) return;
+      showGxSnack(context, 'Application withdrawn', type: GxSnackType.success);
+      await _fetchApplications();
+    } catch (_) {
+      if (mounted) {
+        showGxSnack(context, 'Could not withdraw application',
+            type: GxSnackType.error);
+      }
+    }
   }
 
-  Widget _buildList(List<JobApplication> apps) {
-    if (apps.isEmpty) {
-      return const GxEmptyState(
-        icon: Icons.inbox_outlined,
-        title: 'No applications here',
-        message:
-            'Jobs you show interest in will show up here so you can track their status.',
-      );
+  Future<void> _chooseDate(bool from) async {
+    final today = DateUtils.dateOnly(widget.now().toLocal());
+    final start = DateTime(today.year, today.month - 3);
+    final result = await showDatePicker(
+      context: context,
+      helpText: from ? 'From Date' : 'To Date',
+      firstDate: from ? start : _from ?? start,
+      lastDate: from ? _to ?? today : today,
+      initialDate: from ? _from ?? _to ?? today : _to ?? today,
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (from) {
+        _from = result;
+      } else {
+        _to = result;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final today = DateUtils.dateOnly(widget.now().toLocal());
+    final visible = <JobApplication>[];
+    final counts = <DateTime, int>{};
+    var oldCount = 0;
+    var recentCount = 0;
+    for (final app in _applications) {
+      final day = DateUtils.dateOnly(app.createdAt!.toLocal());
+      if (day.isAfter(today) ||
+          (_from != null && day.isBefore(_from!)) ||
+          (_to != null && day.isAfter(_to!))) {
+        continue;
+      }
+      final old = day.isBefore(today);
+      if (old) {
+        oldCount++;
+      } else {
+        recentCount++;
+      }
+      if (old == _old) {
+        visible.add(app);
+        counts[day] = (counts[day] ?? 0) + 1;
+      }
     }
 
-    return RefreshIndicator(
-      onRefresh: _fetchApplications,
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        itemCount: apps.length,
-        itemBuilder: (context, i) {
-          final app = apps[i];
-          return _ApplicationCard(
-            app: app,
-            onWithdraw: () => _withdraw(app),
-            onMessage: () => _openChat(app),
-          );
-        },
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────
-// STAT BUBBLE
-// ─────────────────────────────────────
-class _StatBubble extends StatelessWidget {
-  final String label;
-  final int count;
-  final Color color;
-  const _StatBubble(
-      {required this.label, required this.count, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 4),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: color.withValues(alpha: 0.08),
-          border: Border.all(color: color.withValues(alpha: 0.2)),
-        ),
-        child: Column(
-          children: [
-            Text(
-              '$count',
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 18,
-                color: color,
-              ),
-            ),
-            Text(
-              label.toUpperCase(),
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 8.5,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.8,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────
-// PROGRESS DOTS — Applied → Interview → Selected
-// ─────────────────────────────────────
-class _ProgressDots extends StatelessWidget {
-  final int step; // 0 = applied, 1 = interview, 2 = selected
-  const _ProgressDots({required this.step});
-
-  static const _labels = ['Applied', 'Interview', 'Hired'];
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: List.generate(_labels.length * 2 - 1, (i) {
-        if (i.isOdd) {
-          // connector line (top margin centers it on the 10px dots)
-          final done = (i ~/ 2) < step;
-          return Expanded(
-            child: Container(
-              height: 2,
-              margin: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-              color: done
-                  ? GixbeeTheme.accentGreen.withValues(alpha: 0.7)
-                  : cs.outlineVariant.withValues(alpha: 0.25),
-            ),
-          );
-        }
-        final idx = i ~/ 2;
-        final reached = idx <= step;
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: reached
-                    ? GixbeeTheme.accentGreen
-                    : cs.surfaceContainerHighest,
-                border: Border.all(
-                  color: reached
-                      ? GixbeeTheme.accentGreen
-                      : cs.outlineVariant.withValues(alpha: 0.4),
-                  width: 2,
+    return SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        color: context.gxSuccessInk,
+        onRefresh: _fetchApplications,
+        child: ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 20),
+          itemCount: visible.isEmpty || _failed ? 2 : visible.length + 1,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Column(children: [
+                JobModuleHeader(
+                  title: 'Applications',
+                  subtitle: "Jobs you're interested in",
+                  onBell: () async {
+                    await openJobInvites(context,
+                        onGoToProfiles: widget.onGoToProfiles);
+                    if (mounted) await _fetchApplications();
+                  },
                 ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              _labels[idx],
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight:
-                    reached ? FontWeight.w700 : FontWeight.w500,
-                color: reached
-                    ? GixbeeTheme.accentGreen
-                    : cs.onSurfaceVariant,
-              ),
-            ),
-          ],
-        );
-      }),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(children: [
+                    Row(children: [
+                      _tab('Recent', recentCount, false),
+                      const SizedBox(width: 10),
+                      _tab('Old', oldCount, true),
+                    ]),
+                    const SizedBox(height: 12),
+                    const _HowItWorks(),
+                    const SizedBox(height: 10),
+                    _dateFilter(),
+                    const SizedBox(height: 8),
+                    const _RetentionNotice(),
+                    const SizedBox(height: 10),
+                  ]),
+                ),
+              ]);
+            }
+            if (_failed || visible.isEmpty) return _placeholder();
+            final app = visible[index - 1];
+            final submitted = app.createdAt!.toLocal();
+            final day = DateUtils.dateOnly(submitted);
+            final first = index == 1 ||
+                !DateUtils.isSameDay(
+                  visible[index - 2].createdAt!.toLocal(),
+                  day,
+                );
+            final label = _dayLabel(day, today);
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (first)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: context.gxSuccessSurface,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text('$label (${counts[day]})',
+                            style: TextStyle(
+                              color: context.gx.ink,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                            )),
+                      ),
+                    _ApplicationCard(
+                      job: app.jobPost,
+                      showDetails: () => _showCompany(app),
+                      applied:
+                          'Applied $label, ${DateFormat('h:mm a').format(submitted)}',
+                    ),
+                  ]),
+            );
+          },
+        ),
+      ),
     );
   }
-}
 
-// ─────────────────────────────────────
-// APPLICATION CARD — tracker w/ progress dots
-// ─────────────────────────────────────
-class _ApplicationCard extends StatelessWidget {
-  final JobApplication app;
-  final VoidCallback onWithdraw;
-  final VoidCallback onMessage;
-  const _ApplicationCard({
-    required this.app,
-    required this.onWithdraw,
-    required this.onMessage,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final (statusLabel, statusColor) = switch (app.status) {
-      ApplicationStatus.applied => ('Applied', GixbeeTheme.accentGold),
-      ApplicationStatus.interview => ('Interview', GixbeeTheme.accentBlue),
-      ApplicationStatus.selected => ('Hired', GixbeeTheme.accentGreen),
-      ApplicationStatus.rejected => ('Not Selected', GixbeeTheme.brandRed),
-      ApplicationStatus.withdrawn => ('Withdrawn', GixbeeTheme.textMed),
-      ApplicationStatus.noShow => ('No-show', GixbeeTheme.brandRed),
-    };
-    final progressStep = switch (app.status) {
-      ApplicationStatus.applied => 0,
-      ApplicationStatus.interview => 1,
-      ApplicationStatus.selected => 2,
-      _ => -1, // rejected/withdrawn → no dots
-    };
-
-    return GxPressable(
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
-          border: Border.all(
-            color: cs.outlineVariant.withValues(alpha: 0.2),
+  Widget _tab(String label, int count, bool old) {
+    final selected = _old == old;
+    return Expanded(
+      child: Semantics(
+        selected: selected,
+        child: ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor:
+                selected ? GixbeeTheme.greenAction : context.gx.card,
+            foregroundColor: selected ? Colors.white : context.gx.ink,
+            shadowColor: Colors.black26,
+            side: selected ? null : BorderSide(color: context.gx.border),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+            shape: const StadiumBorder(),
+          ),
+          onPressed: () => setState(() => _old = old),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              Text(label,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800, fontSize: 16)),
+              Container(
+                decoration: BoxDecoration(
+                  color: selected ? Colors.white : GixbeeTheme.brandRed,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                child: Text('$count',
+                    key: ValueKey('$label-count'),
+                    style: TextStyle(
+                      color: selected ? GixbeeTheme.brandRed : Colors.white,
+                      fontWeight: FontWeight.w800,
+                    )),
+              ),
+            ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _dateFilter() {
+    final filtered = _from != null || _to != null;
+    return _Panel(
+      child: Column(children: [
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          dense: true,
+          leading:
+              Icon(Icons.calendar_month_outlined, color: context.gxSuccessInk),
+          minLeadingWidth: 0,
+          horizontalTitleGap: 10,
+          title: const Text('Filter by Date',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          subtitle: !filtered || _showDates
+              ? null
+              : Text([
+                  if (_from != null)
+                    'From ${DateFormat.yMMMd().format(_from!)}',
+                  if (_to != null) 'To ${DateFormat.yMMMd().format(_to!)}',
+                ].join('  ')),
+          trailing: Icon(_showDates ? Icons.expand_less : Icons.chevron_right),
+          onTap: () => setState(() => _showDates = !_showDates),
+        ),
+        if (_showDates) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(children: [
+              _dateButton('From Date', _from, true),
+              const SizedBox(width: 8),
+              _dateButton('To Date', _to, false),
+            ]),
+          ),
+          TextButton(
+            onPressed:
+                filtered ? () => setState(() => _from = _to = null) : null,
+            child: const Text('Clear Filter'),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _dateButton(String label, DateTime? date, bool from) {
+    return Expanded(
+      child: OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.all(8),
+          foregroundColor: context.gxSuccessInk,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        onPressed: () => _chooseDate(from),
+        child: Column(children: [
+          Text(label),
+          if (date != null) Text(DateFormat.yMMMd().format(date)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _placeholder() {
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16),
+        child: GxSkeleton(width: double.infinity, height: 160),
+      );
+    }
+    final filtered = _from != null || _to != null;
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(children: [
+        Icon(Icons.assignment_outlined, color: context.gxSuccessInk, size: 42),
+        const SizedBox(height: 8),
+        Text(
+          _failed
+              ? 'Could not load applications'
+              : filtered
+                  ? 'No applications match these dates'
+                  : _old
+                      ? 'No older applications'
+                      : 'No applications today',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: context.gx.ink, fontWeight: FontWeight.w700),
+        ),
+        if (_failed)
+          TextButton(onPressed: _fetchApplications, child: const Text('Retry')),
+      ]),
+    );
+  }
+}
+
+class _HowItWorks extends StatelessWidget {
+  const _HowItWorks();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: context.gxSuccessSurface,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(children: [
+        Icon(Icons.info_outline_rounded, color: context.gxSuccessInk, size: 26),
+        const SizedBox(width: 10),
+        Expanded(
+            child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('How it works',
+                style: TextStyle(
+                  color: context.gx.ink,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                )),
+            const SizedBox(height: 2),
+            Text(
+              'Your matching profile is shared with the employer. '
+              'They can contact you directly if you share your contact details.',
+              style:
+                  TextStyle(color: context.gx.ink, fontSize: 13, height: 1.3),
+            ),
+          ],
+        )),
+        if (MediaQuery.sizeOf(context).width >= 370) ...[
+          const SizedBox(width: 8),
+          Icon(Icons.groups_rounded, color: context.gxSuccessInk, size: 32),
+        ],
+      ]),
+    );
+  }
+}
+
+class _RetentionNotice extends StatelessWidget {
+  const _RetentionNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: context.gx.card2,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        const Icon(Icons.delete_outline_rounded, size: 17),
+        const SizedBox(width: 6),
+        Flexible(
+            child: Text.rich(
+          TextSpan(children: [
+            const TextSpan(
+                text: 'Applications are automatically removed after '),
+            TextSpan(
+                text: '3 months.',
+                style: TextStyle(
+                  color: context.gxSuccessInk,
+                  fontWeight: FontWeight.bold,
+                )),
+          ]),
+          style: TextStyle(fontSize: 12, color: context.gx.ink),
+        )),
+      ]),
+    );
+  }
+}
+
+class _Panel extends StatelessWidget {
+  const _Panel({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: context.gx.card,
+      elevation: 3,
+      shadowColor: Colors.black26,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: context.gx.border),
+      ),
+      child: child,
+    );
+  }
+}
+
+String _value(String? text, String fallback) =>
+    text == null || text.trim().isEmpty ? fallback : text.trim();
+
+extension on JobPost {
+  String get companyLocation =>
+      _value(businessLocation, _value(location, 'Location unavailable'));
+}
+
+class _ApplicationCard extends StatelessWidget {
+  const _ApplicationCard(
+      {required this.job, required this.applied, required this.showDetails});
+
+  final JobPost job;
+  final String applied;
+  final VoidCallback showDetails;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = job.position;
+    final green = context.gxSuccessInk;
+    final colors = context.gx;
+    final openings = job.openings;
+
+    return _Panel(
+        child: InkWell(
+      onTap: showDetails,
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(children: [
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: context.gxSuccessSurface,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(jobPositionIcon(title, sectorId: job.sectorId),
+                  color: green, size: 30),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: TextStyle(
+                      color: colors.ink,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 18,
+                      height: 1.25,
+                    )),
+                _DetailLine(Icons.business_outlined, job.company),
+                _DetailLine(Icons.location_on_outlined, job.companyLocation),
+                _DetailLine(Icons.calendar_today_outlined, applied),
+              ],
+            )),
+            Icon(Icons.chevron_right_rounded, color: colors.ink),
+          ]),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+            decoration: BoxDecoration(
+              color: context.gxSuccessSurface,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                Text(
+                    'Hiring $openings ${openings == 1 ? 'Employee' : 'Employees'}',
+                    style: TextStyle(
+                        color: green,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800)),
+                OutlinedButton.icon(
+                  onPressed: showDetails,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: green,
+                    backgroundColor: colors.card,
+                    minimumSize: const Size(0, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    side: BorderSide(color: green.withValues(alpha: .45)),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                    textStyle: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  icon: const Icon(Icons.apartment_rounded, size: 17),
+                  label: const Text('Company Details'),
+                ),
+              ],
+            ),
+          ),
+        ]),
+      ),
+    ));
+  }
+}
+
+class _DetailLine extends StatelessWidget {
+  const _DetailLine(this.icon, this.value);
+  final IconData icon;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(children: [
+        Icon(icon, size: 15, color: context.gx.ink),
+        const SizedBox(width: 6),
+        Expanded(
+            child: Text(value,
+                style: TextStyle(
+                    color: context.gx.ink, fontSize: 13, height: 1.25))),
+      ]),
+    );
+  }
+}
+
+Future<bool?> _companyDetails(BuildContext context, JobApplication app) {
+  final job = app.jobPost;
+  final logo = resolveProfileImageUrl(job.businessLogoUrl);
+  final placeholder =
+      Icon(Icons.apartment_rounded, color: context.gxSuccessInk, size: 38);
+  return showGxSheet<bool>(
+    context,
+    title: 'Company Details',
+    child: SafeArea(
+      top: false,
+      child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Title + status chip
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Text(
-                    app.jobPost.title,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 15,
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    statusLabel.toUpperCase(),
-                    style: TextStyle(
-                      color: statusColor,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-
-            if (workScheduleLabels[app.jobPost.workSchedule] case final String schedule)
-              Text(schedule),
-            // Meta
-            Row(
-              children: [
-                Icon(Icons.person_outline,
-                    size: 14, color: cs.onSurfaceVariant),
-                const SizedBox(width: 4),
-                Text(app.jobPost.employerName ?? 'Business Owner',
-                    style: TextStyle(
-                        color: cs.onSurfaceVariant, fontSize: 12)),
-                const SizedBox(width: 12),
-                Icon(Icons.location_on_outlined,
-                    size: 14, color: cs.onSurfaceVariant),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(app.jobPost.location,
-                      style: TextStyle(
-                          color: cs.onSurfaceVariant, fontSize: 12),
-                      overflow: TextOverflow.ellipsis),
-                ),
-              ],
-            ),
-
-            // Progress dots (active pipeline only)
-            if (progressStep >= 0) ...[
-              const SizedBox(height: 14),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: _ProgressDots(step: progressStep),
-              ),
-            ],
-            const SizedBox(height: 12),
-
-            // Pay + date
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: GixbeeTheme.accentGreen.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    app.jobPost.payLabel ?? 'Pay not listed',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: GixbeeTheme.accentGreen,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-                Text(
-                  'Applied ${app.createdAt != null ? DateFormat.yMMMd().format(app.createdAt!) : ''}',
-                  style:
-                      TextStyle(color: cs.onSurfaceVariant, fontSize: 11),
-                ),
-              ],
-            ),
-
-            // Note (if present)
-            if (app.coverLetter != null) ...[
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10),
-                  color: statusColor.withValues(alpha: 0.06),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.info_outline,
-                      size: 14,
-                      color: statusColor,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        app.coverLetter!,
-                        style: TextStyle(
-                          color: cs.onSurfaceVariant,
-                          fontSize: 11,
-                          height: 1.3,
+            Row(children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox.square(
+                  dimension: 56,
+                  child: logo == null
+                      ? placeholder
+                      : Image.network(
+                          logo,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => placeholder,
                         ),
-                      ),
-                    ),
-                  ],
                 ),
               ),
-            ],
-
-            // Action buttons for active applications
+              const SizedBox(width: 12),
+              Expanded(
+                  child: Text(job.company,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: context.gx.ink,
+                        fontSize: 18,
+                      ))),
+            ]),
+            const SizedBox(height: 10),
+            _DetailLine(Icons.category_outlined,
+                _value(job.businessCategory, 'Category unavailable')),
+            _DetailLine(Icons.location_on_outlined, job.companyLocation),
+            const Divider(height: 28),
+            Text(
+                _value(job.businessDescription,
+                    'No company description available.'),
+                style: TextStyle(color: context.gx.ink, height: 1.45)),
+            const Divider(height: 28),
+            Text('Application for ${job.position}',
+                style: TextStyle(
+                    color: context.gx.ink, fontWeight: FontWeight.bold)),
             if (app.status == ApplicationStatus.applied ||
                 app.status == ApplicationStatus.interview ||
-                app.status == ApplicationStatus.selected) ...[
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  if (app.status != ApplicationStatus.selected) ...[
-                    Expanded(
-                      child: GxButton(
-                        label: 'Withdraw',
-                        onTap: onWithdraw,
-                        filled: false,
-                        accent: GixbeeTheme.accentGreen,
-                        height: 44,
-                        radius: 12,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: GxButton(
-                      label: 'Message',
-                      icon: Icons.chat_outlined,
-                      onTap: onMessage,
-                      gradient: const [
-                        GixbeeTheme.accentGreen,
-                        GixbeeTheme.accentGreen
-                      ],
-                      accent: GixbeeTheme.accentGreen,
-                      height: 44,
-                      radius: 12,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
+                app.status == ApplicationStatus.selected)
+              TextButton.icon(
+                icon: const Icon(Icons.undo_rounded),
+                onPressed: () => Navigator.pop(context, true),
+                label: const Text('Withdraw application'),
               ),
-            ],
+            if (app.status == ApplicationStatus.withdrawn)
+              const Text('Application withdrawn'),
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
 }

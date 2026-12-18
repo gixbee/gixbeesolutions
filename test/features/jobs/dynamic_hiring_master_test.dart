@@ -15,6 +15,7 @@ class _Catalogue extends MatchingRepository {
   int version = 1;
   int reads = 0;
   bool moved = false;
+  String? typeLabel;
   String? requestedSector;
   Map<String, dynamic>? saved;
 
@@ -79,6 +80,13 @@ class _Catalogue extends MatchingRepository {
         'sectors': [
           {'id': moved ? 's-99' : 's-47'}
         ],
+        if (typeLabel != null) ...{
+          'typeLabel': typeLabel,
+          'specializations': [
+            {'id': 'sp-1', 'label': 'Offshore'},
+            {'id': 'sp-2', 'label': 'Inshore'},
+          ],
+        },
         'skills': [
           {'id': 'k-79', 'label': 'Tide charts', 'tier': 'more'},
           {'id': 'k-81', 'label': 'Retired skill', 'isActive': false},
@@ -137,6 +145,58 @@ void main() {
   setUp(AppDataCache.instance.clearAll);
   tearDown(AppDataCache.instance.clearAll);
 
+  testWidgets('qualifications show the selected position and rename Type',
+      (tester) async {
+    final repo = _Catalogue()..typeLabel = 'Type';
+    await _open(tester, repo, const SeekerProfileWizard());
+    await _tap(tester, 'Full time');
+    await _tap(tester, 'Ocean services');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Dive planner');
+    await _tap(tester, 'Continue');
+
+    expect(tester.getBottomLeft(find.text('Dive planner')).dy,
+        lessThan(tester.getTopLeft(find.text('3/5 · Your qualifications')).dy));
+    expect(find.text('Type'), findsNothing);
+    expect(find.text('Specialization'), findsOneWidget);
+    expect(find.text('Inshore'), findsOneWidget);
+    await _tap(tester, 'Offshore');
+    expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'Offshore'))
+            .selected,
+        isTrue);
+  });
+
+  testWidgets('editing keeps the saved specialization and custom field label',
+      (tester) async {
+    final repo = _Catalogue()..typeLabel = 'Diving area';
+    await _open(
+        tester,
+        repo,
+        SeekerProfileWizard(existing: {
+          ..._profile,
+          'jobType': 'Previous position name',
+          'skills': ['Tide charts'],
+          'skillIds': ['k-79'],
+          'specializationIds': ['sp-2'],
+        }));
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Continue');
+    expect(find.text('Dive planner'), findsOneWidget);
+    expect(find.text('Previous position name'), findsNothing);
+    expect(find.text('Diving area'), findsOneWidget);
+    expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'Inshore'))
+            .selected,
+        isTrue);
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Save profile');
+    expect(repo.saved?['specializationIds'], ['sp-2']);
+  });
+
   testWidgets(
       'Find a Job removes inactive skill IDs and saves the current mapping',
       (tester) async {
@@ -147,6 +207,9 @@ void main() {
     await _tap(tester, 'Continue');
     expect(repo.requestedSector, 's-47');
     await _tap(tester, 'Continue');
+    expect(find.text('Dive planner'), findsOneWidget);
+    expect(find.text('Specialization'), findsNothing);
+    expect(find.text('Specializations'), findsNothing);
     expect(find.text('Retired skill'), findsNothing);
     await _tap(tester, 'Tide charts');
     repo.version++;

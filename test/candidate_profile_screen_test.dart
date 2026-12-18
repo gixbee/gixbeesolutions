@@ -59,6 +59,37 @@ Widget _host(JobApplication application) => MaterialApp(
 
 void main() {
   group('CandidateProfileScreen', () {
+    for (final (consent, status, canCall) in [
+      (true, 'APPLIED', true),
+      (false, 'APPLIED', false),
+      (true, 'WITHDRAWN', false),
+    ]) {
+      testWidgets('shared profile contact consent $consent, status $status',
+          (tester) async {
+        final application = JobApplication.fromJson({
+          'id': 'application',
+          'status': status,
+          'contactShared': consent,
+          'applicant': {'id': 'worker', 'phoneNumber': '+919000000001'},
+          'jobPost': {'id': 'posting', 'title': 'Site electrician'},
+          'sharedProfile': {
+            'id': 'electric',
+            'name': 'Electrician',
+            'skills': ['Wiring', 'Fittings'],
+            'preferredLocations': ['Kollam'],
+          },
+        });
+        await tester.pumpWidget(_host(application));
+        expect(find.text('Electrician'), findsOneWidget);
+        expect(find.textContaining('Wiring, Fittings'), findsOneWidget);
+        expect(find.textContaining('Kollam'), findsOneWidget);
+        expect(find.textContaining('+919000000001'),
+            canCall ? findsOneWidget : findsNothing);
+        expect(find.text('Phone number not shared'),
+            canCall ? findsNothing : findsOneWidget);
+      });
+    }
+
     testWidgets('full application → name, status pill, cover letter, job & CTAs',
         (tester) async {
       await tester.pumpWidget(_host(_application(

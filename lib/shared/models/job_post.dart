@@ -10,6 +10,7 @@ class JobPost {
   final double? experienceMin;
   final String location;
   final bool isActive;
+  final bool isSaved;
   final String employerId;
   final String? employerName;
   final DateTime? createdAt;
@@ -20,6 +21,15 @@ class JobPost {
   final bool distanceExact;
   final bool businessVerified;
   final String? businessName;
+  final String? businessLogoUrl;
+  final String? businessCategory;
+  final String? businessDescription;
+  final String? businessLocation;
+  final String? matchedProfileId;
+  final String? matchedProfileName;
+  final String? matchedPosition;
+  final DateTime? expiresAt;
+  final int openings;
   final String workMode;
   final String? workSchedule;
   final String salaryPeriod;
@@ -43,6 +53,7 @@ class JobPost {
     this.experienceMin,
     required this.location,
     required this.isActive,
+    this.isSaved = false,
     required this.employerId,
     this.employerName,
     this.createdAt,
@@ -53,6 +64,15 @@ class JobPost {
     this.distanceExact = false,
     this.businessVerified = false,
     this.businessName,
+    this.businessLogoUrl,
+    this.businessCategory,
+    this.businessDescription,
+    this.businessLocation,
+    this.matchedProfileId,
+    this.matchedProfileName,
+    this.matchedPosition,
+    this.expiresAt,
+    this.openings = 1,
     this.workMode = 'ONSITE',
     this.workSchedule,
     this.salaryPeriod = 'MONTHLY',
@@ -69,6 +89,11 @@ class JobPost {
     // Older recommendation responses used zero for a missing pay bound.
     final min = _num(json['salaryMin']);
     final max = _num(json['salaryMax']);
+    // The detail endpoint nests matching fields, while feed items are flat.
+    final match = json['match'];
+    dynamic field(String key) =>
+        json[key] ?? (match is Map ? match[key] : null);
+    final openings = _num(field('openings'))?.toInt() ?? 1;
     return JobPost(
       id: json['id']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
@@ -84,21 +109,29 @@ class JobPost {
       experienceMin: _num(json['experienceMin']),
       location: json['location'] ?? '',
       isActive: json['isActive'] ?? true,
+      isSaved: field('isSaved') == true,
       employerId: json['employer']?['id'] ?? json['employerId'] ?? '',
       employerName: json['employer']?['fullName'] ??
           json['employer']?['name'] ??
           json['businessName'],
-      createdAt: json['createdAt'] != null ? DateTime.parse(json['createdAt']) : null,
-      matchScore: (json['matchScore'] as num?)?.toInt() ??
-          (json['match'] is Map ? (json['match']['matchScore'] as num?)?.toInt() : null),
-      matchReasons: _stringList(json['reasons'] ??
-          (json['match'] is Map ? json['match']['reasons'] : null)),
-      matchWarnings: _stringList(json['warnings'] ??
-          (json['match'] is Map ? json['match']['warnings'] : null)),
-      distanceKm: (json['distanceKm'] as num?)?.toDouble(),
-      distanceExact: json['distanceExact'] == true,
+      createdAt:
+          json['createdAt'] != null ? DateTime.parse(json['createdAt']) : null,
+      expiresAt: DateTime.tryParse(field('expiresAt')?.toString() ?? ''),
+      openings: openings > 0 ? openings : 1,
+      matchScore: _num(field('matchScore'))?.toInt(),
+      matchReasons: _stringList(field('reasons')),
+      matchWarnings: _stringList(field('warnings')),
+      matchedProfileId: field('matchedProfileId'),
+      matchedProfileName: field('matchedProfileName'),
+      matchedPosition: field('matchedPosition'),
+      distanceKm: _num(field('distanceKm')),
+      distanceExact: field('distanceExact') == true,
       businessVerified: json['businessVerified'] == true,
       businessName: json['businessName'] as String?,
+      businessLogoUrl: json['businessLogoUrl'] as String?,
+      businessCategory: json['businessCategory'] as String?,
+      businessDescription: json['businessDescription'] as String?,
+      businessLocation: json['businessLocation'] as String?,
       workMode: json['workMode']?.toString() ?? 'ONSITE',
       workSchedule: json['workSchedule'] as String?,
       salaryPeriod: json['salaryPeriod']?.toString() ?? 'MONTHLY',
@@ -119,10 +152,17 @@ class JobPost {
 
   static List<String> _stringList(dynamic raw) {
     if (raw is List) {
-      return raw.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList();
+      return raw
+          .map((e) => e.toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
     }
     if (raw is String && raw.trim().isNotEmpty) {
-      return raw.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+      return raw
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
     }
     return const [];
   }
@@ -136,6 +176,7 @@ class JobPost {
   Map<String, dynamic> toJson() {
     return {
       'title': title,
+      'openings': openings,
       'description': description,
       'requiredSkills': requiredSkills,
       'salaryMin': salaryMin,
@@ -149,10 +190,13 @@ class JobPost {
       if (lat != null) 'lat': lat,
       if (lng != null) 'lng': lng,
       if (sectorId != null && sectorId!.isNotEmpty) 'sectorId': sectorId,
-      if (positionId != null && positionId!.isNotEmpty) 'positionId': positionId,
+      if (positionId != null && positionId!.isNotEmpty)
+        'positionId': positionId,
       if (skillIds.isNotEmpty) 'skillIds': skillIds,
-      if (locationId != null && locationId!.isNotEmpty) 'locationId': locationId,
-      if (addressText != null && addressText!.isNotEmpty) 'addressText': addressText,
+      if (locationId != null && locationId!.isNotEmpty)
+        'locationId': locationId,
+      if (addressText != null && addressText!.isNotEmpty)
+        'addressText': addressText,
     };
   }
 }
@@ -214,11 +258,41 @@ enum ApplicationStatus {
   noShow,
 }
 
+/// The specific profile shared with the employer for this application.
+class SharedJobProfile {
+  final String id;
+  final String name;
+  final String position;
+  final List<String> skills;
+  final List<String> preferredLocations;
+  final double? experienceYears;
+  final String? employmentType;
+  final double? expectedSalary;
+  final String? expectedSalaryPeriod;
+  final String? noticePeriod;
+  final DateTime? availableOn;
+
+  SharedJobProfile.fromJson(Map<String, dynamic> json)
+      : id = json['id'] ?? '',
+        name = json['name'] ?? '',
+        position = json['position'] ?? '',
+        skills = JobPost._stringList(json['skills']),
+        preferredLocations = JobPost._stringList(json['preferredLocations']),
+        experienceYears = JobPost._num(json['experienceYears']),
+        employmentType = json['employmentType'],
+        expectedSalary = JobPost._num(json['expectedSalary']),
+        expectedSalaryPeriod = json['expectedSalaryPeriod'],
+        noticePeriod = json['noticePeriod'],
+        availableOn = DateTime.tryParse(json['availableOn']?.toString() ?? '');
+}
+
 class JobApplication {
   final String id;
   final JobPost jobPost;
   final String applicantId;
   final String? applicantName;
+  final String? applicantPhone;
+  final SharedJobProfile? sharedProfile;
   final String? coverLetter;
   final String? resumeUrl;
   final ApplicationStatus status;
@@ -229,6 +303,8 @@ class JobApplication {
     required this.jobPost,
     required this.applicantId,
     this.applicantName,
+    this.applicantPhone,
+    this.sharedProfile,
     this.coverLetter,
     this.resumeUrl,
     required this.status,
@@ -236,29 +312,52 @@ class JobApplication {
   });
 
   factory JobApplication.fromJson(Map<String, dynamic> json) {
+    final status = _statusFromString(json['status']);
+    final name = json['applicant']?['fullName']?.toString().trim() ?? '';
+    final shared = json['sharedProfile'];
+    final canContact =
+        json['contactShared'] == true && status != ApplicationStatus.withdrawn;
+    final phone = json['applicant']?['phoneNumber']
+            ?.toString()
+            .replaceAll(RegExp(r'[\s()-]'), '') ??
+        '';
     return JobApplication(
       id: json['id'],
       jobPost: JobPost.fromJson(json['jobPost'] is Map
           ? Map<String, dynamic>.from(json['jobPost'] as Map)
           : const {}),
       applicantId: json['applicant']?['id'] ?? '',
-      applicantName: json['applicant']?['fullName'],
+      applicantName: name.isEmpty ? null : name,
+      applicantPhone: canContact && RegExp(r'^\+?[0-9]{7,15}$').hasMatch(phone)
+          ? phone
+          : null,
+      sharedProfile: shared is Map
+          ? SharedJobProfile.fromJson(Map<String, dynamic>.from(shared))
+          : null,
       coverLetter: json['coverLetter'],
-      resumeUrl: json['resumeUrl'],
-      status: _statusFromString(json['status']),
-      createdAt: json['createdAt'] != null ? DateTime.parse(json['createdAt']) : null,
+      resumeUrl: shared == null || canContact ? json['resumeUrl'] : null,
+      status: status,
+      createdAt:
+          json['createdAt'] != null ? DateTime.parse(json['createdAt']) : null,
     );
   }
 
   static ApplicationStatus _statusFromString(String? status) {
     switch (status?.toUpperCase()) {
-      case 'APPLIED': return ApplicationStatus.applied;
-      case 'INTERVIEW': return ApplicationStatus.interview;
-      case 'SELECTED': return ApplicationStatus.selected;
-      case 'REJECTED': return ApplicationStatus.rejected;
-      case 'WITHDRAWN': return ApplicationStatus.withdrawn;
-      case 'NO_SHOW': return ApplicationStatus.noShow;
-      default: return ApplicationStatus.applied;
+      case 'APPLIED':
+        return ApplicationStatus.applied;
+      case 'INTERVIEW':
+        return ApplicationStatus.interview;
+      case 'SELECTED':
+        return ApplicationStatus.selected;
+      case 'REJECTED':
+        return ApplicationStatus.rejected;
+      case 'WITHDRAWN':
+        return ApplicationStatus.withdrawn;
+      case 'NO_SHOW':
+        return ApplicationStatus.noShow;
+      default:
+        return ApplicationStatus.applied;
     }
   }
 }

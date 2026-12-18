@@ -528,8 +528,7 @@ async fn record_receipt(
     Ok(())
 }
 
-// The job board still reads the account-level talent profile. Project the
-// primary career profile there without changing global pause or alert settings.
+// Keep shared talent details in sync. Availability belongs to each preference.
 async fn sync_primary_profile(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     uid: Uuid,
@@ -562,7 +561,7 @@ async fn sync_primary_profile(
         "expectedSalary"=$12, "expectedSalaryPeriod"=$13, "employmentTypes"=$14,
         "preferredWorkMode"=$15, experience=$16, availability=$17, "availableOn"=$18,
         "travelRadiusKm"=$19,
-        "profileStatus"=CASE WHEN t."profileStatus"='PAUSED' THEN 'PAUSED' ELSE 'ACTIVE' END,
+        "profileStatus"='ACTIVE',
         "updatedAt"=NOW()
         WHERE t."userId"=$1"#,
     )
@@ -614,26 +613,17 @@ pub(super) async fn update(
         if !paused {
             super::account_details::require_ready(&mut conn, uid).await?;
         }
-        let result = sqlx::query(
+        let row = sqlx::query(&format!(
             r#"UPDATE job_preferences SET "matchingPaused" = $1, "updatedAt" = NOW()
-               WHERE id = $2 AND "userId" = $3 AND "isActive" = true"#,
-        )
+               WHERE id = $2 AND "userId" = $3 AND "isActive" = true
+               RETURNING {JOB_PREFERENCE_COLS}"#
+        ))
         .bind(paused)
         .bind(pid)
         .bind(uid)
-        .execute(&mut *conn)
-        .await?;
-        if result.rows_affected() == 0 {
-            return Err(AppError::NotFound(
-                "Career profile not found on your account".into(),
-            ));
-        }
-        let row = sqlx::query(&format!(
-            "SELECT {JOB_PREFERENCE_COLS} FROM job_preferences WHERE id = $1"
-        ))
-        .bind(pid)
-        .fetch_one(&mut *conn)
-        .await?;
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Career profile not found on your account".into()))?;
         return Ok(super::pref_json(&row));
     }
     let mut tx = state.db.begin().await?;

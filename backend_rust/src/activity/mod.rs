@@ -167,7 +167,8 @@ async fn categories_available(state: &AppState, uid: Uuid) -> AppResult<Vec<&'st
         out.push("events");
     }
     let apps: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM job_applications WHERE "applicantId"=$1)"#,
+        r#"SELECT EXISTS(SELECT 1 FROM job_applications WHERE "applicantId"=$1
+            AND job_application_expiry("createdAt") > NOW())"#,
     )
     .bind(uid)
     .fetch_one(&state.db)
@@ -481,6 +482,7 @@ fn job_applications_union_sql(phase: Phase) -> String {
         JOIN job_posts j ON j.id = a."jobPostId"
         LEFT JOIN users emp ON emp.id = j."employerId"
         WHERE a."applicantId" = $4
+          AND job_application_expiry(a."createdAt") > NOW()
           AND ({phase_filter})"#,
         phase_filter = phase_filter,
     )

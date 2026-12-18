@@ -48,10 +48,6 @@ class TalentRepository {
     await _dio.post('/talent/skills/remove', data: {'skillId': skillId});
   }
 
-  Future<void> toggleAlerts(bool enabled) async {
-    await _dio.patch('/talent/alerts', data: {'enabled': enabled});
-  }
-
   /// "Later" bookmark in the job-alerts feed (v126 Find a Job). Toggles the
   /// job id in the profile's savedJobIds; backend returns the updated list.
   Future<void> toggleSavedJob(String jobId) async {

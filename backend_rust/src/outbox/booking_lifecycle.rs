@@ -29,14 +29,27 @@ pub async fn handle(state: &AppState, event_type: &str, payload: &Value) -> Resu
                 .map_err(|error| error.to_string())
         }
         "marketplace.notify" | "hiring.saved_offer_reminder" => {
-            if event_type == "hiring.saved_offer_reminder"
-                && !crate::matching::saved_offers::reminder_is_current(state, payload)
-                    .await
-                    .map_err(|error| error.to_string())?
-            {
+            let uid = str_field(payload, "userId")?;
+            let current = match (event_type, payload["data"]["type"].as_str()) {
+                ("hiring.saved_offer_reminder", _) => {
+                    crate::matching::saved_offers::reminder_is_current(state, payload).await
+                }
+                (_, Some("hiring_offer")) => {
+                    crate::matching::saved_offers::offer_is_current(state, payload).await
+                }
+                (_, Some("board_invite")) => {
+                    let job = uuid::Uuid::parse_str(&str_field(&payload["data"], "jobId")?)
+                        .map_err(|e| e.to_string())?;
+                    let user = uuid::Uuid::parse_str(&uid).map_err(|e| e.to_string())?;
+                    let mut db = state.db.acquire().await.map_err(|e| e.to_string())?;
+                    crate::match_engine::recommend::available_for_invite(&mut db, job, user).await
+                }
+                _ => Ok(true),
+            }
+            .map_err(|error| error.to_string())?;
+            if !current {
                 return Ok(());
             }
-            let uid = str_field(payload, "userId")?;
             if !dispatch::worker_push_is_current(state, &uid, &payload["data"]).await? {
                 return Ok(());
             }

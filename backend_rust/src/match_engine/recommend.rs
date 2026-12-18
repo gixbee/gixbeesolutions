@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use rust_decimal::prelude::ToPrimitive;
@@ -18,26 +18,31 @@ use super::skills::{self, SkillNeed};
 use super::structured;
 use super::weights::MatchingWeights;
 
-// The board follows the primary career profile, the same one projected
-// into talent_profiles by matching::profiles. Resolve its ranked places
-// on read so previously saved profiles and catalogue changes work too.
+// Keep paused profiles visible in the filter list with zero jobs. Never use
+// the account-level talent record to decide whether a position is available.
 const BOARD_PROFILES: &str = r#"
-    SELECT t.id, t."userId", u.name, t.skills, t."preferredRoles", t."expectedSalary",
-           t.experience, t.lat, t.lng, t.availability, t."profileStatus",
-           t."preferredWorkMode", t."employmentTypes", t."expectedSalaryPeriod", t."positionIds",
-           COALESCE((pref.details->>'travelRadiusKm')::float8, t."travelRadiusKm", 25) AS "travelRadiusKm",
-           (SELECT jsonb_agg(jsonb_build_array(h.lat, h.lng) ORDER BY place.priority)
-            FROM jsonb_array_elements(pref.details->'locations') WITH ORDINALITY AS place(item, priority)
-            JOIN hiring_locations h ON h.id = place.item->>'id'
-            WHERE h.lat IS NOT NULL AND h.lng IS NOT NULL) AS origins
-    FROM talent_profiles t
-    JOIN users u ON u.id = t."userId"
-    LEFT JOIN LATERAL (
-        SELECT p."seekerDetails" AS details
-        FROM job_preferences p
-        WHERE p."userId" = t."userId" AND p."isActive"
-        ORDER BY p."createdAt", p.id LIMIT 1
-    ) pref ON true"#;
+    SELECT COALESCE(t.id, p.id) AS id, p.id AS preference_id, p."userId", u.name,
+           (NOT p."matchingPaused"
+             AND (NOT p."isPaid" OR p."paidUntil" IS NULL OR p."paidUntil" > NOW())
+             AND (NOT p."requiresCareerPlan" OR EXISTS (
+                 SELECT FROM platform_plan_grants g WHERE g.user_id = p."userId"
+                   AND g.family = 'CAREER' AND g.valid_until > NOW()))) AS available,
+           p.skills, p."jobType" AS "preferredRoles", p."expectedSalary",
+           COALESCE(NULLIF(btrim(p."seekerDetails"->>'profileName'), ''), p."jobType") AS profile_name,
+           p."experienceYears"::text AS experience, h.lat, h.lng,
+           p."noticePeriod"::text AS availability, p."seekerDetails"->>'workMode' AS "preferredWorkMode",
+           p."employmentType"::text AS "employmentTypes", p."expectedSalaryPeriod",
+           p."positionId" AS "positionIds",
+           COALESCE((p."seekerDetails"->>'travelRadiusKm')::float8, 25) AS "travelRadiusKm",
+           (SELECT jsonb_agg(jsonb_build_array(place_location.lat, place_location.lng) ORDER BY place.priority)
+            FROM jsonb_array_elements(p."seekerDetails"->'locations') WITH ORDINALITY AS place(item, priority)
+            JOIN hiring_locations place_location ON place_location.id = place.item->>'id'
+            WHERE place_location.lat IS NOT NULL AND place_location.lng IS NOT NULL) AS origins
+    FROM job_preferences p
+    JOIN users u ON u.id = p."userId"
+    LEFT JOIN talent_profiles t ON t."userId" = p."userId"
+    LEFT JOIN hiring_locations h ON h.id = p."locationId"
+    WHERE p."isActive""#;
 
 // Preserve a precise pin when present. Place-only posts use catalogue
 // coordinates, including for jobs created before location pins were added.
@@ -51,10 +56,22 @@ const BOARD_JOBS: &str = r#"
            CASE WHEN j.lat IS NOT NULL AND j.lng IS NOT NULL THEN j.lng ELSE h.lng END AS lng
     FROM job_posts j
     LEFT JOIN businesses b ON b.id = j."businessId"
-    LEFT JOIN hiring_locations h ON h.id = j."locationId" AND (j.lat IS NULL OR j.lng IS NULL)"#;
+    LEFT JOIN hiring_locations h ON h.id = j."locationId" AND (j.lat IS NULL OR j.lng IS NULL)
+    WHERE j."createdAt" > NOW() - INTERVAL '24 hours'"#;
+
+// The feed and detail action must agree, even when the candidate opens an old link.
+const UNANSWERED: &str = r#"
+    AND NOT EXISTS (SELECT FROM job_applications a
+                    WHERE a."jobPostId"=j.id AND a."applicantId"=$1 AND a.status<>'WITHDRAWN')
+    AND NOT EXISTS (SELECT FROM matching_events e
+                    WHERE e."jobPostId"=j.id AND e."candidateId"=$1 AND e."eventType"='JOB_NOT_INTERESTED')"#;
 
 struct Seeker {
     profile_id: Option<Uuid>,
+    preference_id: Option<Uuid>,
+    position: Option<String>,
+    profile_name: Option<String>,
+    available: bool,
     skills: Vec<String>,
     roles: Vec<String>,
     employment: Option<String>,
@@ -64,7 +81,6 @@ struct Seeker {
     origins: Vec<(f64, f64)>,
     radius: f64,
     availability: String,
-    active: bool,
     work_mode: Option<String>,
     position_ids: String,
 }
@@ -153,6 +169,11 @@ impl Experience {
 pub struct MatchPage {
     page: Option<u32>,
     limit: Option<u32>,
+    profile_id: Option<Uuid>,
+    #[serde(default)]
+    profiles_only: bool,
+    #[serde(default)]
+    saved_only: bool,
     pub work_schedule: Option<String>,
     category: Option<String>,
     #[serde(default)]
@@ -162,7 +183,18 @@ pub struct MatchPage {
     experience: Option<Experience>,
 }
 
-type Ranked = (JobView, Card);
+type Ranked = (JobView, Card, usize);
+
+fn profile_filters(seekers: &[Seeker], counts: &[usize]) -> Vec<Value> {
+    seekers
+        .iter()
+        .zip(counts)
+        .filter_map(|(s, count)| {
+            let id = s.preference_id?;
+            Some(json!({"id":id,"name":s.position,"active":s.available,"count":count}))
+        })
+        .collect()
+}
 
 impl MatchOrder {
     fn compare(self, a: &Ranked, b: &Ranked) -> std::cmp::Ordering {
@@ -208,10 +240,30 @@ pub async fn jobs_for_seeker(
         return Err(AppError::BadRequest("Check the job search filters".into()));
     }
     let started = Instant::now();
-    let seeker = load_seeker(state, user_id).await?;
-    if seeker.profile_id.is_some() && !seeker.active {
-        return Ok(json!({"items": [], "page": page, "limit": limit, "total": 0}));
+    let allow_browse = !query.profiles_only && query.profile_id.is_none() && !query.saved_only;
+    let seekers = load_seekers(state, user_id, allow_browse).await?;
+    let mut counts = vec![0; seekers.len()];
+    let mut all_total = 0usize;
+    if !seekers.iter().any(|s| s.available) {
+        return Ok(
+            json!({"items": [], "page": page, "limit": limit, "total": 0,
+            "profiles":profile_filters(&seekers, &counts), "allTotal":0}),
+        );
     }
+    // Resolve bookmarks once for this candidate. The same eligibility, expiry,
+    // pagination and exclusion rules apply to every saved listing.
+    let bookmarks = sqlx::query_scalar::<_, Option<String>>(
+        r#"SELECT "savedJobIds" FROM talent_profiles WHERE "userId"=$1"#,
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await?
+    .flatten()
+    .unwrap_or_default();
+    let saved: Vec<Uuid> = bookmarks
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect();
     let weights = load_weights(state).await;
     let related = load_related(state).await;
     // Keyset batches bound the amount fetched from PostgreSQL. Rank every
@@ -226,10 +278,19 @@ pub async fn jobs_for_seeker(
     let mut total = 0;
     let mut ranked = Vec::new();
     let compare = |a: &Ranked, b: &Ranked| query.sort.compare(a, b);
-    let latitudes: Vec<_> = seeker.origins.iter().map(|&(lat, _)| lat).collect();
+    // A profile without a pin cannot be ruled out by the latitude prefilter.
+    let latitudes: Vec<_> = if seekers.iter().any(|s| s.origins.is_empty()) {
+        Vec::new()
+    } else {
+        seekers
+            .iter()
+            .flat_map(|s| s.origins.iter().map(|&(lat, _)| lat))
+            .collect()
+    };
+    let radius = seekers.iter().map(|s| s.radius).fold(0.0, f64::max);
     let jobs_sql = format!(
-        r#"{BOARD_JOBS}
-        WHERE j."isActive" AND COALESCE(j.status, 'PUBLISHED')='PUBLISHED' AND j."employerId"<>$1
+        r#"{BOARD_JOBS} {UNANSWERED}
+          AND j."isActive" AND COALESCE(j.status, 'PUBLISHED')='PUBLISHED' AND j."employerId"<>$1
           AND b.status='VERIFIED'
           AND ($2::text IS NULL OR j."workSchedule"=$2)
           AND ($3::text IS NULL OR strpos(lower(j.title),lower($3))>0
@@ -241,6 +302,7 @@ pub async fn jobs_for_seeker(
                     SELECT 1 FROM unnest($6::float8[]) AS origin(lat)
                     WHERE j.lat BETWEEN origin.lat-$7::float8 AND origin.lat+$7))
           AND ($8::uuid IS NULL OR j.id>$8)
+          AND ($10::uuid[] IS NULL OR j.id = ANY($10))
         ORDER BY j.id LIMIT $9"#
     );
     loop {
@@ -253,9 +315,10 @@ pub async fn jobs_for_seeker(
             .bind(query.pay_min)
             .bind(query.pay_max)
             .bind(&latitudes)
-            .bind(seeker.radius / 110.0)
+            .bind(radius / 110.0)
             .bind(cursor)
             .bind(BATCH as i64)
+            .bind(query.saved_only.then_some(saved.as_slice()))
             .fetch_all(&state.db)
             .await?;
         before += rows.len();
@@ -269,25 +332,48 @@ pub async fn jobs_for_seeker(
                     .as_ref()
                     .is_none_or(|band| band.includes(job.experience_min))
             })
-            .filter(|job| hard_filter::admit(&gate(&seeker, job, true)).is_ok())
+            .filter_map(|job| {
+                // Count every matching filter before pagination but rank each
+                // posting just once, using the requested profile when present.
+                let mut selected = None;
+                let mut matched = false;
+                for (i, seeker) in seekers.iter().enumerate() {
+                    if eligible(seeker, &job) {
+                        counts[i] += 1;
+                        matched = true;
+                        if query.profile_id.is_none() || seeker.preference_id == query.profile_id {
+                            selected.get_or_insert(i);
+                        }
+                    }
+                }
+                all_total += usize::from(matched);
+                selected.map(|i| (i, job))
+            })
             .collect();
         after_hard += jobs.len();
-        let sims = if weights.semantic > 0.0 {
-            let job_ids: Vec<_> = jobs.iter().map(|job| job.id).collect();
-            job_similarities(state, &job_ids, &seeker).await
-        } else {
-            HashMap::new()
-        };
-        for job in jobs {
+        let mut sims = HashMap::new();
+        if weights.semantic > 0.0 {
+            for (i, seeker) in seekers.iter().enumerate() {
+                let job_ids: Vec<_> = jobs
+                    .iter()
+                    .filter(|(index, _)| *index == i)
+                    .map(|(_, job)| job.id)
+                    .collect();
+                if !job_ids.is_empty() {
+                    sims.extend(job_similarities(state, &job_ids, seeker).await);
+                }
+            }
+        }
+        for (i, job) in jobs {
             if let Some(card) = score_pair(
-                &seeker,
+                &seekers[i],
                 &job,
                 &related,
                 &weights,
                 sims.get(&job.id).copied(),
             ) {
                 total += 1;
-                ranked.push((job, card));
+                ranked.push((job, card, i));
             }
         }
         if ranked.len() > keep {
@@ -304,12 +390,12 @@ pub async fn jobs_for_seeker(
         .skip(start)
         .take(limit as usize)
         .collect();
-    for (job, card) in &page_rows {
+    for (job, card, i) in &page_rows {
         events::record(
             state,
             Some(user_id),
             Some(job.id),
-            seeker.profile_id,
+            seekers[*i].profile_id,
             job.business_id,
             "JOB_IMPRESSION",
             Some(card.score),
@@ -324,7 +410,13 @@ pub async fn jobs_for_seeker(
         "job recommendation"
     );
     Ok(json!({
-        "items": page_rows.iter().map(|(job, card)| job_card(job, card)).collect::<Vec<_>>(),
+        "items": page_rows.iter().map(|(job, card, i)| {
+            let mut item = job_card(job, card, &seekers[*i]);
+            item["isSaved"] = json!(saved.contains(&job.id));
+            item
+        }).collect::<Vec<_>>(),
+        "profiles": profile_filters(&seekers, &counts),
+        "allTotal": all_total,
         "page": page,
         "limit": limit,
         "total": total,
@@ -338,7 +430,7 @@ pub async fn candidates_for_job(
 ) -> AppResult<Value> {
     let started = Instant::now();
     let job_row = sqlx::query(&format!(
-        "{BOARD_JOBS} WHERE j.id = $1 AND j.\"employerId\" = $2"
+        "{BOARD_JOBS} AND j.id = $1 AND j.\"employerId\" = $2"
     ))
     .bind(job_id)
     .bind(employer_id)
@@ -353,12 +445,10 @@ pub async fn candidates_for_job(
     const BATCH: i64 = 256;
     let people_sql = format!(
         r#"{BOARD_PROFILES}
-        WHERE t."userId" <> $1
-          AND COALESCE(t."profileStatus", 'ACTIVE') = 'ACTIVE'
-          AND ($2::uuid IS NULL OR t.id > $2)
-          AND ($3::text IS NULL OR NULLIF(trim(t."positionIds"), '') IS NULL
-               OR $3 = ANY(regexp_split_to_array(trim(t."positionIds"), '\s*,\s*')))
-        ORDER BY t.id LIMIT $4"#
+          AND p."userId" <> $1
+          AND ($2::uuid IS NULL OR p.id > $2)
+          AND ($3::text IS NULL OR nullif(btrim(p."positionId"), '') IS NULL OR p."positionId" = $3)
+        ORDER BY p.id LIMIT $4"#
     );
     let mut cursor: Option<Uuid> = None;
     let mut before = 0;
@@ -378,13 +468,12 @@ pub async fn candidates_for_job(
             .await?;
         let done = rows.len() < BATCH as usize;
         before += rows.len();
-        cursor = rows.last().map(|row| row.get("id"));
+        cursor = rows.last().map(|row| row.get("preference_id"));
         let people: Vec<_> = rows
             .into_iter()
             .filter_map(|row| {
                 let seeker = seeker_from_candidate_row(&row);
-                hard_filter::admit(&gate(&seeker, &job, false)).ok()?;
-                Some((row, seeker))
+                eligible(&seeker, &job).then_some((row, seeker))
             })
             .collect();
         let sims = if weights.semantic > 0.0 {
@@ -406,6 +495,8 @@ pub async fn candidates_for_job(
                 .cmp(&b.1.area)
                 .then_with(|| b.1.score.total_cmp(&a.1.score))
         });
+        let mut seen = HashSet::new();
+        ranked.retain(|(row, _)| seen.insert(row.get::<Uuid, _>("userId")));
         ranked.truncate(30);
         if done {
             break;
@@ -427,8 +518,8 @@ pub async fn annotate_job(
     user_id: Uuid,
     job_id: Uuid,
 ) -> AppResult<Option<Value>> {
-    let seeker = load_seeker(state, user_id).await?;
-    let row = sqlx::query(&format!("{BOARD_JOBS} WHERE j.id = $1"))
+    let row = sqlx::query(&format!("{BOARD_JOBS} {UNANSWERED} AND j.id = $2"))
+        .bind(user_id)
         .bind(job_id)
         .fetch_optional(&state.db)
         .await?;
@@ -437,40 +528,42 @@ pub async fn annotate_job(
     if job.employer_id == user_id {
         return Ok(None);
     }
+    let seekers = load_seekers(state, user_id, false).await?;
+    let matched = seekers.iter().find(|s| eligible(s, &job));
     events::record(
         state,
         Some(user_id),
         Some(job_id),
-        seeker.profile_id,
+        matched.and_then(|s| s.profile_id),
         job.business_id,
         "JOB_VIEW",
         None,
     )
     .await?;
-    let related = load_related(state).await;
-    let weights = load_weights(state).await;
-    if hard_filter::admit(&gate(&seeker, &job, true)).is_err() {
+    let Some(seeker) = matched else {
         return Ok(Some(
             json!({"matchScore": null, "reasons": [], "warnings": []}),
         ));
-    }
-    let sims = job_similarities(state, &[job.id], &seeker).await;
-    Ok(score_pair(
-        &seeker,
-        &job,
-        &related,
-        &weights,
-        sims.get(&job.id).copied(),
+    };
+    let related = load_related(state).await;
+    let weights = load_weights(state).await;
+    let sims = job_similarities(state, &[job.id], seeker).await;
+    Ok(
+        score_pair(seeker, &job, &related, &weights, sims.get(&job.id).copied()).map(|card| {
+            json!({
+                "matchedProfileId": seeker.preference_id,
+                "matchedProfileName": seeker.profile_name,
+                "matchedPosition": seeker.position,
+                "expiresAt": job.expires_at(),
+                "openings": job.openings,
+                "matchScore": card.score.round() as i32,
+                "reasons": card.reasons,
+                "warnings": card.warnings,
+                "distanceKm": card.distance_km,
+                "distanceExact": card.distance_exact,
+            })
+        }),
     )
-    .map(|card| {
-        json!({
-            "matchScore": card.score.round() as i32,
-            "reasons": card.reasons,
-            "warnings": card.warnings,
-            "distanceKm": card.distance_km,
-            "distanceExact": card.distance_exact,
-        })
-    }))
 }
 
 struct Card {
@@ -542,12 +635,69 @@ fn score_pair(
     })
 }
 
-fn gate(seeker: &Seeker, job: &JobView, seeker_side: bool) -> GateInput {
+// The same checks apply when an employer acts on an older recommendation
+// and when an invitation waits in the outbox past a profile change.
+pub(crate) async fn available_for_invite(
+    db: &mut sqlx::PgConnection,
+    job_id: Uuid,
+    user_id: Uuid,
+) -> AppResult<bool> {
+    Ok(matching_profile(db, job_id, user_id, None).await?.is_some())
+}
+
+/// Recheck the posting and lock the candidate's preferences in the caller's
+/// transaction. A stale filter must never silently share a different profile.
+pub(crate) async fn matching_profile(
+    db: &mut sqlx::PgConnection,
+    job_id: Uuid,
+    user_id: Uuid,
+    requested: Option<Uuid>,
+) -> AppResult<Option<Uuid>> {
+    let Some(row) = sqlx::query(&format!(
+        r#"{BOARD_JOBS} AND j.id = $1 AND j."employerId" <> $2
+          AND NOT EXISTS (SELECT FROM matching_events e WHERE e."jobPostId"=j.id
+                          AND e."candidateId"=$2 AND e."eventType"='JOB_NOT_INTERESTED')
+          FOR SHARE OF j"#
+    ))
+    .bind(job_id)
+    .bind(user_id)
+    .fetch_optional(&mut *db)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let job = job_from_row(&row);
+    Ok(saved_profiles(db, user_id, true)
+        .await?
+        .iter()
+        .find(|s| (requested.is_none() || s.preference_id == requested) && eligible(s, &job))
+        .and_then(|s| s.preference_id))
+}
+
+fn eligible(seeker: &Seeker, job: &JobView) -> bool {
+    if !seeker.available {
+        return false;
+    }
+    // Older posts and preferences may lack a catalogue id. Match their
+    // position by title rather than treating an unknown id as a wildcard.
+    if seeker.preference_id.is_some()
+        && (seeker.position_ids.trim().is_empty()
+            || job
+                .position_id
+                .as_deref()
+                .is_none_or(|id| id.trim().is_empty()))
+        && !seeker
+            .position
+            .as_deref()
+            .is_some_and(|role| role.trim().eq_ignore_ascii_case(job.title.trim()))
+    {
+        return false;
+    }
     let (distance_km, _) = seeker.distance(job);
-    GateInput {
+    hard_filter::admit(&GateInput {
         job_published: job.published,
         business_verified: job.business_ok,
-        profile_active: if seeker_side { true } else { seeker.active },
+        profile_active: true,
         work_mode: job.work_mode.clone(),
         seeker_work_mode: seeker.work_mode.clone(),
         job_employment: job.employment.clone(),
@@ -556,10 +706,17 @@ fn gate(seeker: &Seeker, job: &JobView, seeker_side: bool) -> GateInput {
         travel_radius_km: seeker.radius,
         job_position_id: job.position_id.clone(),
         seeker_position_ids: Some(seeker.position_ids.clone()),
+    })
+    .is_ok()
+}
+
+impl JobView {
+    fn expires_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.created_at.map(|at| at + chrono::Duration::hours(24))
     }
 }
 
-fn job_card(job: &JobView, card: &Card) -> Value {
+fn job_card(job: &JobView, card: &Card, seeker: &Seeker) -> Value {
     json!({
         "id": job.id.to_string(),
         "employerId": job.employer_id.to_string(),
@@ -580,6 +737,10 @@ fn job_card(job: &JobView, card: &Card) -> Value {
         "openings": job.openings,
         "isActive": job.published,
         "createdAt": job.created_at.map(|value| value.to_rfc3339()),
+        "expiresAt": job.expires_at(),
+        "matchedProfileId": seeker.preference_id,
+        "matchedProfileName": seeker.profile_name,
+        "matchedPosition": seeker.position,
         "matchScore": card.score.round() as i32,
         "reasons": card.reasons,
         "warnings": card.warnings,
@@ -620,66 +781,49 @@ pub fn public_name(full: &str) -> String {
     }
 }
 
-async fn load_seeker(state: &AppState, user_id: Uuid) -> AppResult<Seeker> {
-    let row = sqlx::query(&format!("{BOARD_PROFILES} WHERE t.\"userId\" = $1"))
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await?;
-    let pref = sqlx::query(
-        r#"SELECT "jobType", skills, "employmentType"::text AS "employmentType", "experienceYears", "expectedSalary"
-           FROM job_preferences p WHERE p."userId" = $1 AND p."isActive" = true
-             AND (NOT p."isPaid" OR p."paidUntil" IS NULL OR p."paidUntil" > NOW())
-             AND (NOT p."requiresCareerPlan" OR EXISTS (
-                 SELECT 1 FROM platform_plan_grants g WHERE g.user_id=p."userId"
-                     AND g.family='CAREER' AND g.valid_until>NOW()
-             ))
-           ORDER BY p."createdAt" DESC LIMIT 1"#,
-    )
+async fn saved_profiles(
+    db: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    lock_profiles: bool,
+) -> AppResult<Vec<Seeker>> {
+    // Serialize the invite and inbox insert with availability changes.
+    // Browsing the Jobs tab only needs a snapshot.
+    let lock = if lock_profiles { "FOR SHARE OF p" } else { "" };
+    let rows = sqlx::query(&format!(
+        r#"{BOARD_PROFILES} AND p."userId" = $1 ORDER BY p."createdAt", p.id {lock}"#
+    ))
     .bind(user_id)
-    .fetch_optional(&state.db)
+    .fetch_all(db)
     .await?;
-    let mut seeker = if let Some(row) = row {
-        seeker_from_candidate_row(&row)
-    } else {
-        Seeker {
-            profile_id: None,
-            skills: vec![],
-            roles: vec![],
-            employment: None,
-            expected_salary: 0.0,
-            expected_period: "MONTHLY".into(),
-            years: 0.0,
-            origins: Vec::new(),
-            radius: 25.0,
-            availability: "IMMEDIATE".into(),
-            active: true,
-            work_mode: None,
-            position_ids: String::new(),
-        }
-    };
-    if let Some(pref) = pref {
-        if seeker.roles.is_empty() {
-            if let Some(job_type) = pref.try_get::<String, _>("jobType").ok() {
-                seeker.roles.push(job_type);
-            }
-        }
-        if seeker.skills.is_empty() {
-            seeker.skills = crate::common::pg::string_list(&pref, "skills");
-        }
-        if seeker.employment.is_none() {
-            seeker.employment = pref
-                .try_get::<Option<String>, _>("employmentType")
-                .ok()
-                .flatten();
-        }
-        if seeker.years <= 0.0 {
-            seeker.years = pref.try_get::<i32, _>("experienceYears").unwrap_or(0) as f32;
-        }
-        if seeker.expected_salary <= 0.0 {
-            seeker.expected_salary = num(&pref, "expectedSalary");
+    Ok(rows.iter().map(seeker_from_candidate_row).collect())
+}
+
+async fn load_seekers(
+    state: &AppState,
+    user_id: Uuid,
+    allow_browse: bool,
+) -> AppResult<Vec<Seeker>> {
+    let mut db = state.db.acquire().await?;
+    let mut seekers = saved_profiles(&mut db, user_id, false).await?;
+    if allow_browse && seekers.is_empty() {
+        // New users can still browse the board. Never resurrect a paused,
+        // expired or deleted preference from the legacy account projection.
+        let row = sqlx::query(
+            r#"SELECT t.id, t.skills, t."preferredRoles", t."expectedSalary", t.experience,
+                      t.lat, t.lng, t.availability, t."preferredWorkMode", t."employmentTypes",
+                      t."expectedSalaryPeriod", t."positionIds", t."travelRadiusKm",
+                      NULL::jsonb AS origins, NULL::uuid AS preference_id, NULL::text AS profile_name, true AS available
+               FROM users u LEFT JOIN talent_profiles t ON t."userId" = u.id
+               WHERE u.id = $1 AND NOT EXISTS (SELECT FROM job_preferences p WHERE p."userId" = u.id)"#,
+        )
+        .bind(user_id)
+        .fetch_optional(&mut *db)
+        .await?;
+        if let Some(row) = row {
+            seekers.push(seeker_from_candidate_row(&row));
         }
     }
-    Ok(seeker)
+    Ok(seekers)
 }
 
 fn employment_list(row: &sqlx::postgres::PgRow) -> Option<String> {
@@ -692,8 +836,13 @@ fn employment_list(row: &sqlx::postgres::PgRow) -> Option<String> {
 }
 
 fn seeker_from_candidate_row(row: &sqlx::postgres::PgRow) -> Seeker {
+    let preference_id: Option<Uuid> = row.get("preference_id");
     Seeker {
-        profile_id: Some(row.get("id")),
+        profile_id: row.get("id"),
+        preference_id,
+        position: preference_id.map(|_| text_col(row, "preferredRoles")),
+        profile_name: row.get("profile_name"),
+        available: row.get::<Option<bool>, _>("available").unwrap_or(false),
         skills: crate::common::pg::string_list(row, "skills"),
         roles: crate::common::pg::string_list(row, "preferredRoles"),
         employment: employment_list(row),
@@ -724,9 +873,6 @@ fn seeker_from_candidate_row(row: &sqlx::postgres::PgRow) -> Seeker {
         availability: row
             .try_get::<String, _>("availability")
             .unwrap_or_else(|_| "IMMEDIATE".into()),
-        active: row
-            .try_get::<String, _>("profileStatus")
-            .map_or(true, |s| s == "ACTIVE"),
         work_mode: row
             .try_get::<Option<String>, _>("preferredWorkMode")
             .ok()
@@ -792,9 +938,7 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
         business_ok: row.try_get::<bool, _>("business_ok").unwrap_or(false),
         published: active && status == "PUBLISHED",
         openings: row.try_get::<i32, _>("openings").unwrap_or(1),
-        created_at: row
-            .try_get::<chrono::DateTime<chrono::Utc>, _>("createdAt")
-            .ok(),
+        created_at: crate::common::pg::timestamp_utc(row, "createdAt"),
         position_id: row
             .try_get::<Option<String>, _>("positionId")
             .ok()

@@ -757,9 +757,14 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
     ]);
   }
 
+  String get _specializationLabel {
+    final label = _text(_position?['typeLabel']) ?? 'Specializations';
+    return label.toLowerCase() == 'type' ? 'Specialization' : label;
+  }
+
   List<Widget> _requirements() => [
         if (_rows(_position?['specializations']).isNotEmpty) ...[
-          _heading(_text(_position?['typeLabel']) ?? 'Specializations'),
+          _heading(_specializationLabel),
           _catalogueChips('specializations', _specializations),
         ],
         const SizedBox(height: 12),
@@ -1151,6 +1156,23 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
                       key: ValueKey(_step),
                       padding: const EdgeInsets.all(20),
                       children: [
+                        if (_step == 2 && _positionLabel != null) ...[
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              _positionLabel!,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(
+                                    color:
+                                        Theme.of(context).colorScheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
                         Row(
                           spacing: 6,
                           children: [

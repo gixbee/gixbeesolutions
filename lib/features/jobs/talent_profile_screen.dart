@@ -4,7 +4,6 @@ import '../../repositories/auth_repository.dart'; // currentUserProvider
 import '../../repositories/talent_repository.dart';
 import '../../shared/widgets/gx_glass_card.dart';
 import '../../shared/widgets/gx_pressable.dart';
-import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_fade.dart';
 import '../../theme.dart';
@@ -223,8 +222,6 @@ class _TalentProfileScreenState extends ConsumerState<TalentProfileScreen> {
                             text: 'Set the areas where you accept work.',
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        _buildAvailabilityCard(cs),
                       ],
                     ),
                   ),
@@ -481,66 +478,6 @@ class _TalentProfileScreenState extends ConsumerState<TalentProfileScreen> {
                 ),
               ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ── AVAILABILITY TOGGLE (logic unchanged) ──
-  Widget _buildAvailabilityCard(ColorScheme cs) {
-    const green = GixbeeTheme.accentGreen;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: green.withValues(alpha: 0.06),
-        border: Border.all(color: green.withValues(alpha: 0.2)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: green.withValues(alpha: 0.12),
-            ),
-            child: const Icon(Icons.circle, size: 12, color: green),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Available for Work',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                ),
-                Text(
-                  'Customers can see you in search results',
-                  style:
-                      TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-          Switch(
-            value: _profile?['jobAlertsEnabled'] ??
-                _profile?['alertsEnabled'] ??
-                true,
-            onChanged: (val) async {
-              final messenger = ScaffoldMessenger.of(context);
-              try {
-                await ref.read(talentRepositoryProvider).toggleAlerts(val);
-                await _fetchProfile(); // Refresh
-              } catch (e) {
-                if (mounted) {
-                  messenger.showSnackBar(
-                      gxSnackBar('Failed: $e', type: GxSnackType.error));
-                }
-              }
-            },
-            activeThumbColor: GixbeeTheme.accentGreen,
           ),
         ],
       ),

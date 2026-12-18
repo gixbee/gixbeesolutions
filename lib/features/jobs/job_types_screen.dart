@@ -1,19 +1,18 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'pending_payments_screen.dart';
-import '../billing/platform_plans_screen.dart';
-import '../../repositories/events_repository.dart' show eventDate;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../repositories/matching_repository.dart';
 import '../../repositories/talent_repository.dart';
-import 'hiring_catalog.dart';
-import 'job_matching_details_screen.dart';
-import 'seeker_profile_wizard.dart';
-import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_empty.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
-import '../business/hiring_location_pay.dart' show workScheduleLabels;
+import '../billing/platform_plans_screen.dart';
+import 'hiring_catalog.dart';
+import 'job_matching_details_screen.dart';
+import 'job_profile_card.dart';
+import 'pending_payments_screen.dart';
+import 'seeker_profile_wizard.dart';
 
 /// Candidate career profiles (FRD: first 2 free Job Types, +₹50/mo after).
 /// These prefs power Hire Employee matching — without them, employers cannot
@@ -28,7 +27,6 @@ class JobTypesScreen extends ConsumerStatefulWidget {
 
 class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
   List<Map<String, dynamic>> _prefs = [];
-  Map<String, dynamic>? _talent;
   bool _loading = true;
   bool _openingMatchingDetails = false;
   bool? _matchingDetailsReady;
@@ -52,14 +50,9 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
         final details = await repository.jobMatchingDetails();
         detailsReady = details['ready'] == true;
       } catch (_) {}
-      Map<String, dynamic>? talent;
-      try {
-        talent = await ref.read(talentRepositoryProvider).getProfile();
-      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _prefs = list;
-        _talent = talent;
         _matchingDetailsReady = detailsReady;
         _loading = false;
       });
@@ -114,6 +107,16 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
   Future<void> _openForm({Map<String, dynamic>? existing}) async {
     final wasEmpty = _prefs.isEmpty;
     var profile = existing;
+    // Legacy custom dates were saved on the shared talent profile.
+    if (existing != null &&
+        existing['noticePeriod'] == 'CUSTOM_DATE' &&
+        existing['seekerDetails']?['availableOn'] == null &&
+        existing['availableOn'] == null) {
+      try {
+        final talent = await ref.read(talentRepositoryProvider).getProfile();
+        profile = {...existing, 'availableOn': talent['availableOn']};
+      } catch (_) {}
+    }
     while (true) {
       if (!mounted) return;
       final saved = profile;
@@ -121,12 +124,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
         context,
         MaterialPageRoute(
           builder: (_) => SeekerProfileWizard(
-            existing: saved == null
-                ? null
-                : {
-                    ...saved,
-                    'availableOn': _talent?['availableOn'],
-                  },
+            existing: saved,
             freeSlotsLeft: (2 - _freeProfiles).clamp(0, 2),
           ),
         ),
@@ -170,48 +168,29 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
     }
   }
 
-  Future<void> _setOpenToWork(bool open) async {
-    if (!_canMatch) return;
-    try {
-      await ref.read(talentRepositoryProvider).updateProfile({
-        'profileStatus': open ? 'ACTIVE' : 'PAUSED',
-      });
-      await _load();
-      if (!mounted) return;
-      showGxSnack(
-        context,
-        open
-            ? 'You are open to work — all active profiles can match'
-            : 'Open to work is off — no profiles will match until you turn it back on',
-        type: GxSnackType.success,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      showGxSnack(context, 'Could not update profile: $e',
-          type: GxSnackType.error);
-    }
-  }
-
   Future<void> _setPreferencePaused(
       Map<String, dynamic> pref, bool paused) async {
     final id = pref['id']?.toString();
     if (!_canMatch || id == null || _updatingPreferences.contains(id)) return;
     setState(() => _updatingPreferences.add(id));
     try {
-      await ref.read(matchingRepositoryProvider).updatePreference(id, {
+      final saved =
+          await ref.read(matchingRepositoryProvider).updatePreference(id, {
         'matchingPaused': paused,
       });
       if (!mounted) return;
       setState(() {
-        for (final profile in _prefs) {
-          if (profile['id']?.toString() == id) {
-            profile['matchingPaused'] = paused;
-          }
-        }
+        _prefs = [
+          for (final profile in _prefs)
+            if (profile['id']?.toString() == id)
+              {...profile, 'matchingPaused': saved['matchingPaused'] ?? paused}
+            else
+              profile,
+        ];
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
-      showGxSnack(context, 'Could not update profile: $e',
+      showGxSnack(context, 'Could not update availability. Please try again.',
           type: GxSnackType.error);
     } finally {
       if (mounted) setState(() => _updatingPreferences.remove(id));
@@ -247,29 +226,6 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
     if (ok == true) await _delete(pref);
   }
 
-  int get _strength {
-    final talent = _talent;
-    if (talent == null) return 0;
-    var filled = 0;
-    const total = 8;
-    if (_stringsOf(talent['preferredRoles']).isNotEmpty) filled++;
-    if (_stringsOf(talent['employmentTypes']).isNotEmpty || _prefs.isNotEmpty) {
-      filled++;
-    }
-    if (_stringsOf(talent['skills']).isNotEmpty) filled++;
-    if ((talent['experience']?.toString() ?? '').isNotEmpty) filled++;
-    if (talent['expectedSalary'] != null) filled++;
-    if (talent['lat'] != null && talent['lng'] != null) filled++;
-    if ((talent['travelRadiusKm'] as num?) != null) filled++;
-    if ((talent['availability']?.toString() ?? '').isNotEmpty) filled++;
-    return ((filled / total) * 100).round();
-  }
-
-  List<String> _stringsOf(dynamic raw) {
-    if (raw is! List) return const [];
-    return raw.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
-  }
-
   int _daysUntilDeletable(Map<String, dynamic> pref) {
     final created = DateTime.tryParse(pref['createdAt']?.toString() ?? '');
     if (created == null) return 7;
@@ -278,440 +234,170 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
     return left < 0 ? 0 : left + (unlock.isAfter(DateTime.now()) ? 1 : 0);
   }
 
+  Future<void> _openBilling(_BillingPage page) async {
+    await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => page == _BillingPage.plans
+              ? const PlatformPlansScreen(family: 'CAREER')
+              : const PendingPaymentsScreen(),
+        ));
+    if (mounted) await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final catalog =
         ref.watch(hiringCatalogProvider).value ?? HiringCatalog.fallback;
-    return SafeArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Job Profiles',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                      color: context.gx.ink,
-                    ),
-                  ),
-                ),
-                Text(
-                  '$_freeProfiles/2 free',
-                  style: TextStyle(
+    final compact = MediaQuery.sizeOf(context).width < 380 ||
+        MediaQuery.textScalerOf(context).scale(12) > 14;
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        titleSpacing: Navigator.canPop(context) ? 0 : 16,
+        title: const Text('Job Profiles',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+        actions: [
+          if (!_loading)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: context.gxSuccessSurface,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Text(
+                compact || _prefs.length > _freeProfiles
+                    ? '$_freeProfiles/2 free'
+                    : '$_freeProfiles/2 Profiles Used',
+                semanticsLabel: '$_freeProfiles of 2 free profiles used',
+                style: TextStyle(
+                    color: context.gxSuccessInk,
                     fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: context.gx.ink.withValues(alpha: 0.5),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Career plans',
-                  icon: const Icon(Icons.workspace_premium_outlined),
-                  onPressed: () async {
-                    await Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              const PlatformPlansScreen(family: 'CAREER'),
-                        ));
-                    if (mounted) await _load();
-                  },
-                ),
-                IconButton(
-                    tooltip: 'Pending payments',
-                    icon: const Icon(Icons.receipt_long),
-                    onPressed: () async {
-                      await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const PendingPaymentsScreen()));
-                      if (mounted) _load();
-                    }),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Text(
-              'Create different profiles for different kinds of work.',
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.35,
-                color: context.gx.ink.withValues(alpha: 0.55),
+                    fontWeight: FontWeight.w800),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          if (!_loading && _matchingDetailsReady == false)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Card(
-                margin: EdgeInsets.zero,
-                color: Theme.of(context).colorScheme.tertiaryContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Complete your job matching details to turn on matching and get alerts.',
-                        style: TextStyle(
-                          color:
-                              Theme.of(context).colorScheme.onTertiaryContainer,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      FilledButton(
-                        onPressed: _openingMatchingDetails
-                            ? null
-                            : () => _editMatchingDetails(allowEdit: false),
-                        child: const Text('Complete now'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            )
-          else if (!_loading)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.manage_accounts_outlined),
-                title: Text(_matchingDetailsReady == true
-                    ? 'Edit my details'
-                    : 'Check matching details'),
-                subtitle: const Text('Details shared across career profiles'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _openingMatchingDetails ? null : _editMatchingDetails,
-              ),
-            ),
-          if (_talent != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Open to work'),
-                subtitle: Text(
-                  !_canMatch
-                      ? 'Finish matching details to go open to work'
-                      : _talent?['profileStatus'] == 'PAUSED'
-                          ? 'Off — employers cannot match any of your profiles'
-                          : 'On — active profiles can receive matches and invites',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: context.gx.ink.withValues(alpha: 0.55),
-                  ),
-                ),
-                value: _canMatch && _talent?['profileStatus'] != 'PAUSED',
-                activeThumbColor: GixbeeTheme.accentGreen,
-                onChanged: _canMatch ? _setOpenToWork : null,
-              ),
-            ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : RefreshIndicator(
-                    onRefresh: _load,
-                    child: _prefs.isEmpty
-                        ? ListView(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            children: [
-                              const SizedBox(height: 80),
-                              GxEmptyState(
-                                icon: Icons.badge_outlined,
-                                title: 'No job profile yet',
-                                message:
-                                    'Create a profile so Gixbee can match you with suitable jobs.',
-                                actionLabel: 'Create Profile',
-                                onAction: () => _openForm(),
-                              ),
-                            ],
-                          )
-                        : ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                            itemCount: _prefs.length,
-                            itemBuilder: (_, i) {
-                              final p = _prefs[i];
-                              final details = p['seekerDetails'] as Map? ?? {};
-                              final locations =
-                                  (details['locations'] as List? ?? [])
-                                      .whereType<Map>()
-                                      .map((row) => row['label'])
-                                      .whereType<String>()
-                                      .toList();
-                              final days = _daysUntilDeletable(p);
-                              final prefPaused = p['matchingPaused'] == true;
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: Material(
-                                  color: context.gx.card,
-                                  borderRadius: BorderRadius.circular(16),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(16),
-                                    onTap: () => _openForm(existing: p),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(16),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  '${details['profileName'] ?? p['jobType'] ?? ''}',
-                                                  style: TextStyle(
-                                                    fontWeight: FontWeight.w800,
-                                                    fontSize: 16,
-                                                    color: context.gx.ink,
-                                                  ),
-                                                ),
-                                              ),
-                                              if (prefPaused)
-                                                Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 3),
-                                                  decoration: BoxDecoration(
-                                                    color: context.gx.ink
-                                                        .withValues(
-                                                            alpha: 0.08),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            8),
-                                                  ),
-                                                  child: Text(
-                                                    'PAUSED',
-                                                    style: TextStyle(
-                                                      fontSize: 10,
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                      color: context.gx.ink
-                                                          .withValues(
-                                                              alpha: 0.55),
-                                                    ),
-                                                  ),
-                                                ),
-                                              if (p['requiresCareerPlan'] ==
-                                                  true)
-                                                Text(p['careerPlanUntil'] ==
-                                                        null
-                                                    ? 'Pro expired · renew to resume matching'
-                                                    : 'Pro access until ${eventDate(p['careerPlanUntil'])}'),
-                                              if (p['isPaid'] == true)
-                                                Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 3),
-                                                  decoration: BoxDecoration(
-                                                    color: GixbeeTheme
-                                                        .accentGreen
-                                                        .withValues(
-                                                            alpha: 0.15),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            8),
-                                                  ),
-                                                  child: const Text(
-                                                    'PAID',
-                                                    style: TextStyle(
-                                                      fontSize: 10,
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                      color: GixbeeTheme
-                                                          .accentGreen,
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                          SwitchListTile(
-                                            key: ValueKey(
-                                                'job-profile-switch-${p['id']}'),
-                                            contentPadding: EdgeInsets.zero,
-                                            title: Text(!_canMatch
-                                                ? 'Finish matching details'
-                                                : prefPaused
-                                                    ? 'Matching off'
-                                                    : 'Matching on'),
-                                            subtitle: _canMatch &&
-                                                    _talent?['profileStatus'] ==
-                                                        'PAUSED' &&
-                                                    !prefPaused
-                                                ? const Text(
-                                                    'Turn on Open to work to receive matches')
-                                                : null,
-                                            value: _canMatch && !prefPaused,
-                                            activeThumbColor:
-                                                GixbeeTheme.accentPurple,
-                                            onChanged: !_canMatch ||
-                                                    _updatingPreferences
-                                                        .contains(
-                                                            p['id']?.toString())
-                                                ? null
-                                                : (enabled) =>
-                                                    _setPreferencePaused(
-                                                        p, !enabled),
-                                          ),
-                                          const SizedBox(height: 6),
-                                          if (p['isPaid'] == true)
-                                            Text(
-                                                '${DateTime.tryParse('${p['paidUntil']}')?.isAfter(DateTime.now()) == true ? 'Active until' : 'Matching paused · expired'} ${eventDate(p['paidUntil'])}. Tap to renew.'),
-                                          Text(
-                                            'Profile strength $_strength%',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                              color: context.gxSuccessInk,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 6),
-                                          Text(
-                                            [
-                                              if (details['profileName'] !=
-                                                  null)
-                                                '${p['jobType']}',
-                                              if (p['employmentType'] != null)
-                                                catalog.labelForCode(
-                                                    p['employmentType']
-                                                        ?.toString()),
-                                              if (locations.isNotEmpty)
-                                                locations
-                                                    .asMap()
-                                                    .entries
-                                                    .map((entry) =>
-                                                        '${entry.key + 1}. ${entry.value}')
-                                                    .join(' → ')
-                                              else if ((p['preferredLocation'] ??
-                                                      '')
-                                                  .toString()
-                                                  .isNotEmpty)
-                                                '${p['preferredLocation']}',
-                                              if (p['expectedSalary'] != null)
-                                                '₹${p['expectedSalary']} ${p['expectedSalaryPeriod'] ?? 'MONTHLY'}${p['salaryNegotiable'] == true ? ' negotiable' : ''}',
-                                              if (workScheduleLabels[
-                                                  details['workSchedule']]
-                                                  case final String schedule)
-                                                schedule,
-                                              if (p['noticePeriod'] ==
-                                                      'CUSTOM_DATE' &&
-                                                  details['availableOn'] !=
-                                                      null)
-                                                'Joining ${details['availableOn']}'
-                                              else
-                                                '${p['noticePeriod'] ?? 'IMMEDIATE'}',
-                                            ]
-                                                .where((s) => s.isNotEmpty)
-                                                .join(' · '),
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: context.gx.ink
-                                                  .withValues(alpha: 0.55),
-                                            ),
-                                          ),
-                                          if ((p['skills'] as List?)
-                                                  ?.isNotEmpty ==
-                                              true) ...[
-                                            const SizedBox(height: 8),
-                                            Wrap(
-                                              spacing: 6,
-                                              runSpacing: 6,
-                                              children: [
-                                                for (final s
-                                                    in (p['skills'] as List)
-                                                        .take(6))
-                                                  Chip(
-                                                    label: Text('$s'),
-                                                    visualDensity:
-                                                        VisualDensity.compact,
-                                                    materialTapTargetSize:
-                                                        MaterialTapTargetSize
-                                                            .shrinkWrap,
-                                                  ),
-                                              ],
-                                            ),
-                                          ],
-                                          const SizedBox(height: 10),
-                                          Wrap(
-                                            spacing: 4,
-                                            runSpacing: 0,
-                                            crossAxisAlignment:
-                                                WrapCrossAlignment.center,
-                                            children: [
-                                              TextButton(
-                                                onPressed: () =>
-                                                    _openForm(existing: p),
-                                                child: const Text('Edit'),
-                                              ),
-                                              TextButton.icon(
-                                                onPressed: () =>
-                                                    _confirmDelete(p),
-                                                icon: Icon(
-                                                  Icons.delete_outline,
-                                                  size: 18,
-                                                  color: days > 0
-                                                      ? context.gx.ink
-                                                          .withValues(
-                                                              alpha: 0.35)
-                                                      : Colors.red.shade700,
-                                                ),
-                                                label: Text(
-                                                  days > 0
-                                                      ? 'Delete ($days d)'
-                                                      : 'Delete',
-                                                  style: TextStyle(
-                                                    color: days > 0
-                                                        ? context.gx.ink
-                                                            .withValues(
-                                                                alpha: 0.45)
-                                                        : Colors.red.shade700,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          if (days > 0)
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.only(top: 4),
-                                              child: Text(
-                                                'Delete unlocks $days day${days == 1 ? '' : 's'} after this profile was created.',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  color: context.gx.ink
-                                                      .withValues(alpha: 0.45),
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                  ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            child: GxButton(
-              label: '+ Add another job profile',
-              accent: GixbeeTheme.accentGreen,
-              onTap: () => _openForm(),
-            ),
+          PopupMenuButton<_BillingPage>(
+            tooltip: 'Plans and payments',
+            onSelected: _openBilling,
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                  value: _BillingPage.plans, child: Text('Career plans')),
+              PopupMenuItem(
+                  value: _BillingPage.payments,
+                  child: Text('Pending payments')),
+            ],
           ),
         ],
       ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              notificationPredicate: (notification) =>
+                  _updatingPreferences.isEmpty &&
+                  defaultScrollNotificationPredicate(notification),
+              onRefresh: _load,
+              child: ListView.builder(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                itemCount: _prefs.length + 2,
+                itemBuilder: (_, index) {
+                  if (index == 0) return _intro();
+                  if (index > _prefs.length) {
+                    return _prefs.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 48),
+                            child: GxEmptyState(
+                              icon: Icons.badge_outlined,
+                              title: 'No job profile yet',
+                              message:
+                                  'Create a profile to find suitable jobs.',
+                              actionLabel: 'Create Profile',
+                              onAction: () => _openForm(),
+                            ),
+                          )
+                        : OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: context.gxSuccessInk,
+                              backgroundColor: context.gxSuccessSurface,
+                              side: BorderSide(color: context.gxSuccessInk),
+                              minimumSize: const Size.fromHeight(52),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14)),
+                            ),
+                            icon: const Icon(Icons.add),
+                            label: const Text('Add Another Job Profile',
+                                style: TextStyle(
+                                    fontSize: 16, fontWeight: FontWeight.w800)),
+                            onPressed: () => _openForm(),
+                          );
+                  }
+                  final profile = _prefs[index - 1];
+                  final id = profile['id']?.toString();
+                  final saving = _updatingPreferences.contains(id);
+                  return JobProfileCard(
+                    key: ValueKey(id),
+                    profile: profile,
+                    catalog: catalog,
+                    ready: _canMatch,
+                    deleteInDays: _daysUntilDeletable(profile),
+                    onChanged: saving || id == null || !_canMatch
+                        ? null
+                        : (enabled) => _setPreferencePaused(profile, !enabled),
+                    onEdit: saving ? null : () => _openForm(existing: profile),
+                    onDelete: saving ? null : () => _confirmDelete(profile),
+                  );
+                },
+              ),
+            ),
+    );
+  }
+
+  Widget _intro() {
+    final incomplete = _matchingDetailsReady == false;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+            'Create and manage your job profiles to get matching work opportunities.',
+            style: TextStyle(
+                fontSize: 13, height: 1.35, color: context.gxMutedInk)),
+        const SizedBox(height: 12),
+        Material(
+          color: context.gxSuccessSurface,
+          shape: RoundedRectangleBorder(
+            side:
+                BorderSide(color: context.gxSuccessInk.withValues(alpha: .15)),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+            leading: Icon(Icons.manage_accounts_outlined,
+                color: context.gxSuccessInk, size: 30),
+            title: Text(
+                incomplete
+                    ? 'Complete now'
+                    : _canMatch
+                        ? 'Edit my details'
+                        : 'Check matching details',
+                style: const TextStyle(fontWeight: FontWeight.w800)),
+            subtitle: Text(
+                incomplete
+                    ? 'Complete your job matching details to turn on matching and get alerts.'
+                    : 'Personal information shared across all profiles',
+                style: TextStyle(fontSize: 12, color: context.gxMutedInk)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _openingMatchingDetails
+                ? null
+                : () => _editMatchingDetails(allowEdit: !incomplete),
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
     );
   }
 }
+
+enum _BillingPage { plans, payments }

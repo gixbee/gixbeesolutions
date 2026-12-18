@@ -38,6 +38,9 @@ pub async fn run_scheduler(state: AppState) {
         if let Err(e) = poll_due(&state).await {
             warn!("hiring scheduler: {}", e);
         }
+        if let Err(e) = crate::hiring::cleanup_applications(&state).await {
+            warn!("job application cleanup: {}", e);
+        }
     }
 }
 
@@ -184,10 +187,16 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         );
     }
 
+    let mut notified = 0;
     for m in &matches {
-        sqlx::query(
+        // Ranking ran outside this transaction. Recheck and lock the specific
+        // preference until both the invitation and its notification commit.
+        let inserted = sqlx::query(
             r#"INSERT INTO hiring_interests (id, "requestId", "candidateId", "preferenceId", response, "notifiedAt")
-               VALUES ($1, $2, $3, $4, 'PENDING', NOW())
+               SELECT $1, $2, p."userId", p.id, 'PENDING', NOW()
+               FROM job_preferences p
+               WHERE p."userId"=$3 AND p.id=$4 AND p."isActive" AND NOT p."matchingPaused"
+               FOR SHARE OF p
                ON CONFLICT ("requestId", "candidateId") DO NOTHING"#,
         )
         .bind(Uuid::new_v4())
@@ -196,6 +205,10 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         .bind(m.preference_id)
         .execute(&mut *tx)
         .await?;
+        if inserted.rows_affected() == 0 {
+            continue;
+        }
+        notified += 1;
         crate::outbox::notify(
             &mut tx,
             rid,
@@ -221,9 +234,7 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
 
     info!(
         "[Hiring {}] batch {}: notified {} candidates",
-        request_id,
-        batch_index,
-        matches.len()
+        request_id, batch_index, notified
     );
     Ok(())
 }
@@ -453,7 +464,6 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
                     BETWEEN ($20::jsonb->>'minimumAge')::int AND ($20::jsonb->>'maximumAge')::int
               ))
           AND (NOT p."isPaid" OR p."paidUntil" IS NULL OR p."paidUntil" > NOW())
-          AND (t.id IS NULL OR (t."profileStatus" <> 'PAUSED' AND t."jobAlertsEnabled" = true))
           AND ($6::text IS NULL OR p."employmentType" IS NULL OR p."employmentType"::text = $6
                OR (p."seekerDetails" IS NULL AND t."employmentTypes" IS NOT NULL
                    AND $6 = ANY(string_to_array(t."employmentTypes", ','))))

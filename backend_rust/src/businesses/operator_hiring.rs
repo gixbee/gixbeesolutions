@@ -47,7 +47,8 @@ async fn openings(
             FROM hiring_requests r JOIN businesses b ON b.id=r."businessId" AND b."ownerId"=r."employerId"
             WHERE b.id=$1
             UNION ALL
-            SELECT j.id, 'board', j.title, CASE WHEN j."isActive" THEN j.status::text ELSE 'CLOSED' END,
+            SELECT j.id, 'board', j.title, CASE WHEN j."isActive" AND j."createdAt" > NOW() - INTERVAL '24 hours'
+                THEN j.status::text ELSE 'CLOSED' END,
                    j."createdAt", j.openings, j.location
             FROM job_posts j JOIN businesses b ON b.id=j."businessId" AND b."ownerId"=j."employerId"
             WHERE b.id=$1
@@ -61,6 +62,8 @@ async fn openings(
                     AND i.response='INTERESTED' AND i."candidateId"<>$2
                     AND i.progress->>'stage' IS DISTINCT FROM 'WITHDRAWN')
                 ELSE (SELECT count(*) FROM job_applications a WHERE a."jobPostId"=o.id
+                    AND job_application_expiry(a."createdAt") > NOW()
+                    AND (a."sharedWith" IS NULL OR a."sharedWith"=(SELECT "ownerId" FROM businesses WHERE id=$1))
                     AND a.status<>'WITHDRAWN' AND a."applicantId"<>$2) END)
         FROM openings o ORDER BY o."createdAt" DESC, o.id DESC, o.kind"#,
     )
@@ -109,6 +112,8 @@ async fn applicants(
                FROM job_applications a JOIN job_posts j ON j.id=a."jobPostId"
                JOIN businesses b ON b.id=j."businessId" AND b."ownerId"=j."employerId"
                WHERE b.id=$1 AND j.id=$2 AND a.status<>'WITHDRAWN' AND a."applicantId"<>$3
+                 AND job_application_expiry(a."createdAt") > NOW()
+                 AND (a."sharedWith" IS NULL OR a."sharedWith"=j."employerId")
                ORDER BY a."createdAt" DESC, a.id DESC LIMIT $4 OFFSET $5"#,
         )
         .bind(business)

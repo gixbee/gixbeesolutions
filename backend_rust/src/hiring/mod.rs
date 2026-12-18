@@ -8,12 +8,18 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::common::pg::{JOB_APPLICATION_COLS, JOB_POST_COLS};
+mod applications;
+mod privacy;
+
+use crate::common::pg::JOB_POST_COLS;
 use crate::error::{AppError, AppResult};
 use crate::match_engine::recommend::{salary_amount, MatchPage};
 use crate::matching::{id_list, validate_job_mapping};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
+pub(crate) use applications::cleanup_applications;
+use applications::{apply, job_applications, my_applications};
+pub(crate) use privacy::redact_job;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -30,7 +36,7 @@ pub fn routes() -> Router<AppState> {
             post(not_suitable),
         )
         .route("/jobs/{id}/matches", get(job_matches))
-        .route("/jobs/{id}/interest", post(job_interest))
+        .route("/jobs/{id}/interest", post(apply))
         .route("/jobs/{id}/not-interested", post(job_not_interested))
         .route("/jobs/{id}", get(get_job).patch(close_job))
         .route("/jobs/{id}/apply", post(apply))
@@ -55,7 +61,8 @@ async fn list_jobs(
 ) -> AppResult<Json<Vec<Value>>> {
     let schedule = checked_schedule(q.work_schedule.as_deref())?;
     let rows = sqlx::query(&format!(
-        r#"SELECT {JOB_POST_COLS} FROM job_posts WHERE "isActive" = true
+        r#"SELECT {JOB_POST_COLS} FROM job_posts WHERE "isActive" AND status='PUBLISHED'
+        AND "createdAt" > NOW() - INTERVAL '24 hours'
         AND ($1::text IS NULL OR "workSchedule" = $1)
         AND (job_posts."businessId" IS NULL OR EXISTS(
             SELECT 1 FROM businesses b
@@ -65,7 +72,15 @@ async fn list_jobs(
     .bind(schedule)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows.iter().map(post_json).collect()))
+    Ok(Json(
+        rows.iter()
+            .map(|row| {
+                let mut job = post_json(row);
+                redact_job(&mut job);
+                job
+            })
+            .collect(),
+    ))
 }
 
 async fn matched_jobs(
@@ -74,9 +89,10 @@ async fn matched_jobs(
     Query(q): Query<MatchPage>,
 ) -> AppResult<Json<Value>> {
     checked_schedule(q.work_schedule.as_deref())?;
-    let body =
+    let mut body =
         crate::match_engine::recommend::jobs_for_seeker(&state, Uuid::parse_str(&user.user_id)?, q)
             .await?;
+    redact_job(&mut body);
     Ok(Json(body))
 }
 
@@ -143,6 +159,14 @@ async fn create_job(
             "Provide a valid monthly salary range".into(),
         ));
     }
+    let openings = match body.get("openings") {
+        None => 1,
+        Some(n) => n
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .filter(|v| *v > 0)
+            .ok_or_else(|| AppError::BadRequest("Provide a positive number of openings".into()))?,
+    };
     validate_job_mapping(&state, &body).await?;
     let skills: Vec<String> = body
         .get("requiredSkills")
@@ -158,7 +182,7 @@ async fn create_job(
     sqlx::query(
         r#"INSERT INTO job_posts (id, "employerId", title, description, "requiredSkills", "jobType", experience, location, "salaryMin", "salaryMax", "isActive","businessId","workMode","salaryPeriod",lat,lng,"experienceMin",status,openings,
               "sectorId","positionId","specializationIds","skillIds","qualificationId","qualificationRequired","locationId","addressText","locationMatchStatus","workSchedule")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true,$11,$12,$13,$14,$15,$16,'PUBLISHED',1,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true,$11,$12,$13,$14,$15,$16,'PUBLISHED',$26,
               $17,$18,$19,$20,$21,$22,$23,$24,CASE WHEN $23 IS NULL THEN 'UNRESOLVED' ELSE 'MAPPED' END,$25)"#,
     )
     .bind(id)
@@ -190,6 +214,7 @@ async fn create_job(
     .bind(body.get("locationId").and_then(|v| v.as_str()))
     .bind(body.get("addressText").and_then(|v| v.as_str()))
     .bind(schedule)
+    .bind(openings)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -214,152 +239,32 @@ async fn get_job(
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let pid = Uuid::parse_str(&id)?;
+    let uid = Uuid::parse_str(&user.user_id)?;
     let row = sqlx::query(&format!(
-        r#"SELECT {JOB_POST_COLS} FROM job_posts WHERE id = $1"#
+        r#"SELECT {JOB_POST_COLS},
+          (SELECT name FROM businesses WHERE id=job_posts."businessId") AS "businessName"
+        FROM job_posts WHERE id = $1 AND ("employerId"=$2 OR (
+          "isActive" AND status='PUBLISHED' AND "createdAt" > NOW() - INTERVAL '24 hours'
+          AND ("businessId" IS NULL OR EXISTS(
+              SELECT FROM businesses b WHERE b.id=job_posts."businessId" AND b.status='VERIFIED'))
+          AND NOT EXISTS(SELECT FROM matching_events e WHERE e."jobPostId"=$1
+              AND e."candidateId"=$2 AND e."eventType"='JOB_NOT_INTERESTED')
+        ))"#
     ))
     .bind(pid)
+    .bind(uid)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Job post not found".into()))?;
     let mut value = post_json(&row);
-    if let Ok(uid) = Uuid::parse_str(&user.user_id) {
-        if let Ok(Some(block)) =
-            crate::match_engine::recommend::annotate_job(&state, uid, pid).await
-        {
+    value["businessName"] = json!(row.get::<Option<String>, _>("businessName"));
+    if row.get::<Uuid, _>("employerId") != uid {
+        if let Some(block) = crate::match_engine::recommend::annotate_job(&state, uid, pid).await? {
             value["match"] = block;
         }
+        redact_job(&mut value);
     }
     Ok(Json(value))
-}
-
-async fn apply(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<String>,
-    Json(body): Json<Value>,
-) -> AppResult<Json<Value>> {
-    let uid = Uuid::parse_str(&user.user_id)?;
-    let pid = Uuid::parse_str(&id)?;
-    let app_id = Uuid::new_v4();
-    let mut tx = state.db.begin().await?;
-    let employer = sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT j."employerId" FROM job_posts j
-        WHERE j.id=$1 AND j."isActive"=true
-          AND (j."businessId" IS NULL OR EXISTS (
-            SELECT 1 FROM businesses b WHERE b.id = j."businessId" AND b.status::text = 'VERIFIED'
-          ))
-        FOR UPDATE"#,
-    )
-    .bind(pid)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("This job is no longer accepting applications".into()))?;
-    if employer == uid {
-        return Err(AppError::BadRequest(
-            "You cannot apply to your own job".into(),
-        ));
-    }
-    let existing=sqlx::query(r#"SELECT id,status::text AS status FROM job_applications WHERE "jobPostId"=$1 AND "applicantId"=$2 ORDER BY "createdAt" DESC LIMIT 1"#)
-        .bind(pid).bind(uid).fetch_optional(&mut *tx).await?;
-    if body
-        .get("coverLetter")
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.len() > 10000)
-        || body
-            .get("resumeUrl")
-            .and_then(Value::as_str)
-            .is_some_and(|s| s.len() > 2000)
-    {
-        return Err(AppError::BadRequest(
-            "Application text or document reference is too long".into(),
-        ));
-    }
-    let cover = body.get("coverLetter").and_then(|v| v.as_str());
-    let resume = body.get("resumeUrl").and_then(|v| v.as_str());
-    if let Some(existing) = existing {
-        let status: String = existing.get("status");
-        if status == "WITHDRAWN" {
-            sqlx::query(
-                r#"UPDATE job_applications SET status='APPLIED',
-                "coverLetter"=CASE WHEN $2::text IS NULL THEN "coverLetter" ELSE $2 END,
-                "resumeUrl"=CASE WHEN $3::text IS NULL THEN "resumeUrl" ELSE $3 END,
-                "updatedAt"=NOW() WHERE id=$1"#,
-            )
-            .bind(existing.get::<Uuid, _>("id"))
-            .bind(cover)
-            .bind(resume)
-            .execute(&mut *tx)
-            .await?;
-            crate::outbox::notify(
-                &mut tx,
-                pid,
-                employer,
-                "New job application",
-                "A candidate applied to your job post.",
-                json!({"type":"board_application","jobId":pid,"audience":"employer"}),
-            )
-            .await?;
-            tx.commit().await?;
-            return Ok(Json(
-                json!({"id":existing.get::<Uuid,_>("id"),"status":"APPLIED"}),
-            ));
-        }
-        return Ok(Json(
-            json!({"id":existing.get::<Uuid,_>("id"),"status":status}),
-        ));
-    }
-    sqlx::query(
-        r#"INSERT INTO job_applications (id, "jobPostId", "applicantId", status, "coverLetter", "resumeUrl") VALUES ($1, $2, $3, 'APPLIED', $4, $5)"#,
-    )
-    .bind(app_id)
-    .bind(pid)
-    .bind(uid)
-    .bind(body.get("coverLetter").and_then(|v| v.as_str()))
-    .bind(body.get("resumeUrl").and_then(|v| v.as_str()))
-    .execute(&mut *tx)
-    .await?;
-    crate::outbox::notify(
-        &mut tx,
-        pid,
-        employer,
-        "New job application",
-        "A candidate applied to your job post.",
-        json!({"type":"board_application","jobId":pid,"audience":"employer"}),
-    )
-    .await?;
-    tx.commit().await?;
-    let _ = crate::match_engine::events::record(
-        &state,
-        Some(uid),
-        Some(pid),
-        None,
-        None,
-        "CANDIDATE_INTEREST",
-        None,
-    )
-    .await;
-    Ok(Json(
-        json!({ "id": app_id.to_string(), "status": "APPLIED" }),
-    ))
-}
-
-async fn my_applications(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Query(q): Query<PageQuery>,
-) -> AppResult<Json<Vec<Value>>> {
-    let uid = Uuid::parse_str(&user.user_id)?;
-    let (limit, offset) = q.bounds();
-    let rows = sqlx::query(&format!(
-        r#"SELECT a.*,a.status::text AS status,to_jsonb(j) AS "jobPost" FROM job_applications a
-            JOIN job_posts j ON j.id=a."jobPostId" WHERE a."applicantId"=$1 ORDER BY a."createdAt" DESC, a.id DESC LIMIT $2 OFFSET $3"#
-    ))
-    .bind(uid)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(&state.db)
-    .await?;
-    Ok(Json(rows.iter().map(app_json).collect()))
 }
 
 #[derive(Deserialize)]
@@ -381,39 +286,6 @@ impl PageQuery {
     }
 }
 
-async fn job_applications(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<String>,
-    Query(q): Query<PageQuery>,
-) -> AppResult<Json<Vec<Value>>> {
-    let pid = Uuid::parse_str(&id)?;
-    let (limit, offset) = q.bounds();
-    let owns: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM job_posts WHERE id=$1 AND "employerId"=$2)"#,
-    )
-    .bind(pid)
-    .bind(Uuid::parse_str(&user.user_id)?)
-    .fetch_one(&state.db)
-    .await?;
-    if !owns {
-        return Err(AppError::NotFound(
-            "Job post not found on your account".into(),
-        ));
-    }
-    let rows = sqlx::query(&format!(
-        r#"SELECT a.*,a.status::text AS status,to_jsonb(j) AS "jobPost",jsonb_build_object('id',u.id,'fullName',u.name) AS applicant
-            FROM job_applications a JOIN job_posts j ON j.id=a."jobPostId" JOIN users u ON u.id=a."applicantId"
-            WHERE a."jobPostId"=$1 ORDER BY a."createdAt" DESC, a.id DESC LIMIT $2 OFFSET $3"#
-    ))
-    .bind(pid)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(&state.db)
-    .await?;
-    Ok(Json(rows.iter().map(app_json).collect()))
-}
-
 async fn withdraw(
     State(state): State<AppState>,
     user: AuthUser,
@@ -421,8 +293,9 @@ async fn withdraw(
 ) -> AppResult<Json<Value>> {
     let aid = Uuid::parse_str(&id)?;
     let mut tx = state.db.begin().await?;
-    let changed=sqlx::query_scalar::<_,Uuid>(r#"UPDATE job_applications SET status='WITHDRAWN',"updatedAt"=NOW()
-        WHERE id=$1 AND "applicantId"=$2 AND status IN ('APPLIED','INTERVIEW','SELECTED') RETURNING "jobPostId""#)
+    let changed=sqlx::query_scalar::<_,Uuid>(r#"UPDATE job_applications SET status='WITHDRAWN',"updatedAt"=NOW(),
+            "sharedProfile"=NULL,"contactShared"=false
+        WHERE id=$1 AND "applicantId"=$2 AND job_application_expiry("createdAt") > NOW() AND status IN ('APPLIED','INTERVIEW','SELECTED') RETURNING "jobPostId""#)
         .bind(aid)
         .bind(Uuid::parse_str(&user.user_id)?).fetch_optional(&mut *tx).await?
         .ok_or_else(||AppError::Conflict("Your application cannot be withdrawn at this stage".into()))?;
@@ -473,7 +346,8 @@ async fn update_application_status(
     let mut tx = state.db.begin().await?;
     let changed = sqlx::query(
         r#"UPDATE job_applications a SET status=$1::job_applications_status_enum,"updatedAt"=NOW()
-        WHERE a.id=$2 AND EXISTS (
+        WHERE a.id=$2 AND job_application_expiry(a."createdAt") > NOW()
+          AND (a."sharedWith" IS NULL OR a."sharedWith"=$3) AND EXISTS (
             SELECT 1 FROM job_posts j WHERE j.id=a."jobPostId" AND j."employerId"=$3 FOR SHARE
         )
         AND (a.status::text=$1 OR (a.status='APPLIED' AND $1 IN ('INTERVIEW','REJECTED'))
@@ -507,7 +381,11 @@ async fn update_application_status(
 }
 
 fn post_json(row: &sqlx::postgres::PgRow) -> Value {
+    let expires = crate::common::pg::timestamp_utc(row, "createdAt")
+        .map(|dt| dt + chrono::Duration::hours(24));
+    let expired = expires.is_some_and(|dt| dt <= chrono::Utc::now());
     json!({
+        "expiresAt":expires,
         "id": row.get::<Uuid, _>("id").to_string(),
         "employerId": row.get::<Uuid, _>("employerId").to_string(),
         "title": row.get::<String, _>("title"),
@@ -523,7 +401,7 @@ fn post_json(row: &sqlx::postgres::PgRow) -> Value {
         "location": row.get::<Option<String>, _>("location"),
         "salaryMin": salary_amount(row, "salaryMin"),
         "salaryMax": salary_amount(row, "salaryMax"),
-        "isActive": row.get::<bool, _>("isActive"),
+        "isActive": !expired && row.get::<bool, _>("isActive"),
         "workMode": row.try_get::<String, _>("workMode").unwrap_or_else(|_| "ONSITE".into()),
         "workSchedule": row.get::<Option<String>, _>("workSchedule"),
         "salaryPeriod": row.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
@@ -532,51 +410,10 @@ fn post_json(row: &sqlx::postgres::PgRow) -> Value {
         "lat": row.try_get::<Option<f64>, _>("lat").ok().flatten(),
         "lng": row.try_get::<Option<f64>, _>("lng").ok().flatten(),
         "openings": row.try_get::<i32, _>("openings").unwrap_or(1),
-        "status": row.try_get::<String, _>("status").unwrap_or_else(|_| "PUBLISHED".into()),
+        "status": if expired { "CLOSED".into() } else { row.try_get::<String, _>("status").unwrap_or_else(|_| "PUBLISHED".into()) },
         "createdAt": crate::common::pg::date_json(row,"createdAt"),
         "updatedAt": crate::common::pg::date_json(row,"updatedAt"),
     })
-}
-
-fn app_json(row: &sqlx::postgres::PgRow) -> Value {
-    json!({
-        "id": row.get::<Uuid, _>("id").to_string(),
-        "jobPostId": row.get::<Uuid, _>("jobPostId").to_string(),
-        "applicantId": row.get::<Uuid, _>("applicantId").to_string(),
-        "status": row.get::<String, _>("status"),
-        "coverLetter": row.get::<Option<String>, _>("coverLetter"),
-        "resumeUrl": row.get::<Option<String>, _>("resumeUrl"),
-        "createdAt": crate::common::pg::date_json(row,"createdAt"),
-        "jobPost": row.try_get::<Value,_>("jobPost").ok().map(normalize_job_value),
-        "applicant": row.try_get::<Value,_>("applicant").ok(),
-    })
-}
-
-fn normalize_job_value(mut job: Value) -> Value {
-    let skills = match job.get("requiredSkills") {
-        Some(Value::String(raw)) => raw
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .collect(),
-        _ => Vec::new(),
-    };
-    job["requiredSkills"] = json!(skills);
-    for key in ["salaryMin", "salaryMax"] {
-        let parsed = match job.get(key) {
-            Some(Value::Number(n)) => n.as_f64(),
-            Some(Value::String(s)) => s.parse::<f64>().ok(),
-            _ => None,
-        };
-        if let Some(amount) = parsed {
-            job[key] = json!(amount);
-        }
-    }
-    job
 }
 
 async fn close_job(
@@ -599,12 +436,13 @@ async fn job_matches(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
-    let body = crate::match_engine::recommend::candidates_for_job(
+    let mut body = crate::match_engine::recommend::candidates_for_job(
         &state,
         Uuid::parse_str(&user.user_id)?,
         Uuid::parse_str(&id)?,
     )
     .await?;
+    redact_job(&mut body);
     Ok(Json(body))
 }
 
@@ -613,46 +451,68 @@ struct ReasonBody {
     reason: String,
 }
 
-async fn job_interest(
-    state: State<AppState>,
-    user: AuthUser,
-    path: Path<String>,
-    body: Json<Value>,
-) -> AppResult<Json<Value>> {
-    apply(state, user, path, body).await
+#[derive(Deserialize, Default)]
+struct Dismissal {
+    reason: Option<String>,
 }
 
 async fn job_not_interested(
     State(state): State<AppState>,
     user: AuthUser,
-    Path(id): Path<String>,
-    Json(body): Json<ReasonBody>,
+    Path(job_id): Path<Uuid>,
+    body: Option<Json<Dismissal>>,
 ) -> AppResult<Json<Value>> {
-    if !crate::match_engine::events::allowed_seeker_reason(&body.reason) {
+    let input = body.map(|Json(body)| body).unwrap_or_default();
+    let reason = input
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    if reason.is_some_and(|r| !crate::match_engine::events::allowed_seeker_reason(r)) {
         return Err(AppError::BadRequest("Unsupported reason".into()));
     }
     let uid = Uuid::parse_str(&user.user_id)?;
-    let job_id = Uuid::parse_str(&id)?;
-    crate::match_engine::events::feedback(
-        &state,
-        uid,
-        job_id,
-        Some(uid),
-        "CANDIDATE",
-        &body.reason,
+    let mut tx = state.db.begin().await?;
+    applications::lock_open_job(&mut tx, job_id, uid).await?;
+    let applied: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS(SELECT FROM job_applications
+           WHERE "jobPostId"=$1 AND "applicantId"=$2 AND status <> 'WITHDRAWN')"#,
     )
+    .bind(job_id)
+    .bind(uid)
+    .fetch_one(&mut *tx)
     .await?;
-    crate::match_engine::events::record(
-        &state,
-        Some(uid),
-        Some(job_id),
-        Some(uid),
-        None,
-        "JOB_NOT_INTERESTED",
-        None,
+    if applied {
+        return Err(AppError::Conflict(
+            "You have already applied to this job.".into(),
+        ));
+    }
+    // Feedback is optional. The event is the durable per-candidate exclusion.
+    let inserted = sqlx::query(
+        r#"INSERT INTO matching_events (id,"userId","jobPostId","candidateId","eventType")
+           SELECT $1,$2,$3,$2,'JOB_NOT_INTERESTED'
+           WHERE NOT EXISTS (SELECT FROM matching_events WHERE "candidateId"=$2
+                             AND "jobPostId"=$3 AND "eventType"='JOB_NOT_INTERESTED')"#,
     )
+    .bind(Uuid::new_v4())
+    .bind(uid)
+    .bind(job_id)
+    .execute(&mut *tx)
     .await?;
-    Ok(Json(json!({"ok": true})))
+    if let Some(reason) = reason.filter(|_| inserted.rows_affected() > 0) {
+        sqlx::query(
+            r#"INSERT INTO matching_feedback (id,"userId","jobPostId","candidateId",side,reason)
+               VALUES ($1,$2,$3,$2,'CANDIDATE',$4)"#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(uid)
+        .bind(job_id)
+        .bind(reason)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
 }
 
 async fn invite_candidate(
@@ -671,6 +531,7 @@ async fn invite_candidate(
            LEFT JOIN businesses b ON b.id = j."businessId"
            WHERE j.id = $1 AND j."employerId" = $2
              AND j."isActive" = true AND j.status = 'PUBLISHED'
+             AND j."createdAt" > NOW() - INTERVAL '24 hours'
              AND (j."businessId" IS NULL OR b.status::text = 'VERIFIED')
            FOR UPDATE OF j"#,
     )
@@ -679,6 +540,21 @@ async fn invite_candidate(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Job post not found on your account".into()))?;
+    let dismissed: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS(SELECT FROM matching_events WHERE "candidateId"=$1
+           AND "jobPostId"=$2 AND "eventType"='JOB_NOT_INTERESTED')"#,
+    )
+    .bind(candidate)
+    .bind(job_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if dismissed
+        || !crate::match_engine::recommend::available_for_invite(&mut tx, job_id, candidate).await?
+    {
+        return Err(AppError::Conflict(
+            "This candidate is no longer available for this position.".into(),
+        ));
+    }
     let mutual: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM job_applications WHERE "jobPostId"=$1 AND "applicantId"=$2 AND status::text <> 'WITHDRAWN')"#,
     )
@@ -709,12 +585,14 @@ async fn invite_candidate(
     .execute(&mut *tx)
     .await?;
     if inserted.rows_affected() > 0 {
+        let mut message = json!(format!("{business} invited you to discuss {title}"));
+        redact_job(&mut message);
         crate::outbox::notify(
             &mut tx,
             job_id,
             candidate,
             "Job invite",
-            &format!("{business} invited you to discuss {title}"),
+            message.as_str().unwrap_or("You received a job invitation."),
             json!({"type":"board_invite","jobId":job_id,"audience":"candidate"}),
         )
         .await?;

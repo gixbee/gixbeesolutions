@@ -113,13 +113,7 @@ pub fn pipeline_event(status: &str) -> Option<&'static str> {
 pub fn allowed_seeker_reason(reason: &str) -> bool {
     matches!(
         reason,
-        "SALARY_TOO_LOW"
-            | "TOO_FAR"
-            | "WRONG_ROLE"
-            | "WRONG_SCHEDULE"
-            | "COMPANY"
-            | "ALREADY_FOUND_WORK"
-            | "OTHER"
+        "UNCLEAR" | "INCORRECT" | "DUPLICATE" | "SUSPICIOUS" | "FOUND_WORK" | "OTHER"
     )
 }
 

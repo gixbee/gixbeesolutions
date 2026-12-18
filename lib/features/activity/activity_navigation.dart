@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/booking_repository.dart';
 import '../business/hiring_requests_screen.dart';
 import '../events/event_plan_detail_screen.dart';
-import '../jobs/application_tracker_screen.dart';
+import '../jobs/find_job_module.dart';
 import '../jobs/booking_detail_screen.dart';
 import '../jobs/my_bookings_screen.dart';
 import '../rentals/my_rentals_screen.dart';
@@ -82,7 +82,7 @@ Future<bool> openActivityDetail(
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => ApplicationTrackerScreen(focusApplicationId: id),
+          builder: (_) => FindJobModule(initialIndex: 1, focusApplicationId: id),
         ),
       );
       return true;

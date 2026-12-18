@@ -175,14 +175,11 @@ import { JobMatchingStatus, UserService, User } from '../../core/services/user.s
               <p class="mb-1">Matching details: {{ status.detailsComplete ? 'Complete' : 'Incomplete' }}</p>
               <ul class="small mb-0">
                 @if (!status.detailsComplete) { <li>Finish job matching details to receive matches.</li> }
-                @if (!status.openToWork) { <li>Open to work is off.</li> }
-                @if (!status.alertsEnabled) { <li>Job alerts are turned off.</li> }
                 @if (status.profileCount === 0) { <li>No active career profiles.</li> }
                 @if (status.pausedProfileCount > 0) { <li>Paused profiles: {{ status.pausedProfileCount }}</li> }
                 @if (status.expiredProfileCount > 0) { <li>Profiles with expired matching access: {{ status.expiredProfileCount }}</li> }
-                @if (status.detailsComplete && status.openToWork && status.alertsEnabled &&
-                     status.profileCount > 0 && !status.pausedProfileCount && !status.expiredProfileCount) {
-                  <li>Matching is enabled for {{ status.profileCount }} active career profile(s).</li>
+                @if (status.detailsComplete && status.profileCount > status.pausedProfileCount + status.expiredProfileCount) {
+                  <li>Profiles available for matching: {{ status.profileCount - status.pausedProfileCount - status.expiredProfileCount }}</li>
                 }
               </ul>
             } @else {

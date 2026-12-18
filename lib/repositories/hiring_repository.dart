@@ -9,11 +9,42 @@ final hiringRepositoryProvider = Provider<HiringRepository>((ref) {
   return HiringRepository(dio);
 });
 
+class JobProfileFilter {
+  final String id;
+  final String name;
+  final int count;
+  final bool active;
+
+  const JobProfileFilter({
+    required this.id,
+    required this.name,
+    required this.count,
+    this.active = true,
+  });
+
+  factory JobProfileFilter.fromJson(Map<String, dynamic> json) =>
+      JobProfileFilter(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        count: (json['count'] as num?)?.toInt() ?? 0,
+        active: json['active'] as bool? ?? true,
+      );
+}
+
 class MatchedJobsPage {
   final List<JobPost> items;
   final int total;
   final int page;
-  const MatchedJobsPage({required this.items, required this.total, required this.page});
+  final List<JobProfileFilter> profiles;
+  final int allTotal;
+
+  const MatchedJobsPage({
+    required this.items,
+    required this.total,
+    required this.page,
+    this.profiles = const [],
+    int? allTotal,
+  }) : allTotal = allTotal ?? total;
 }
 
 class HiringRepository {
@@ -40,6 +71,8 @@ class HiringRepository {
   Future<MatchedJobsPage> getMatchedJobsPage({
     int page = 1,
     int limit = 20,
+    String? profileId,
+    bool savedOnly = false,
     String? workSchedule,
     String? category,
     String? sort,
@@ -50,6 +83,9 @@ class HiringRepository {
     final res = await _dio.get('/hiring/jobs/matched', queryParameters: {
       'page': page,
       'limit': limit,
+      'profilesOnly': true,
+      if (savedOnly) 'savedOnly': true,
+      if (profileId != null && profileId.isNotEmpty) 'profileId': profileId,
       if (workSchedule != null) 'workSchedule': workSchedule,
       if (category != null) 'category': category,
       if (sort != null) 'sort': sort,
@@ -58,15 +94,29 @@ class HiringRepository {
       if (experience != null) 'experience': experience,
     });
     final data = res.data;
-    final total = data is Map ? (data['total'] as num?)?.toInt() ?? 0 : 0;
-    return MatchedJobsPage(items: _jobList(data), total: total, page: page);
+    final items = _jobList(data);
+    final metadata = data is Map ? data : const {};
+    final profiles = metadata['profiles'];
+    return MatchedJobsPage(
+      items: items,
+      total: (metadata['total'] as num?)?.toInt() ?? items.length,
+      page: (metadata['page'] as num?)?.toInt() ?? page,
+      allTotal: (metadata['allTotal'] as num?)?.toInt(),
+      profiles: profiles is List
+          ? profiles
+              .whereType<Map<String, dynamic>>()
+              .map(JobProfileFilter.fromJson)
+              .toList()
+          : const [],
+    );
   }
 
   Future<List<JobApplication>> getApplicationsForJob(String jobId) async {
     return _allApplications('/hiring/jobs/$jobId/applications');
   }
 
-  Future<void> updateApplicationStatus(String applicationId, ApplicationStatus status) async {
+  Future<void> updateApplicationStatus(
+      String applicationId, ApplicationStatus status) async {
     await _dio.patch('/hiring/applications/$applicationId/status', data: {
       'status': status.name.toUpperCase(),
     });
@@ -92,7 +142,7 @@ class HiringRepository {
   Future<List<JobApplication>> _allApplications(String path) async {
     const pageSize = 100;
     final applications = <String, JobApplication>{};
-    for (var page = 1; ; page++) {
+    for (var page = 1;; page++) {
       final res = await _dio.get(path, queryParameters: {
         'page': page,
         'limit': pageSize,
@@ -100,7 +150,8 @@ class HiringRepository {
       final rows = res.data as List;
       var added = 0;
       for (final row in rows) {
-        final application = JobApplication.fromJson(Map<String, dynamic>.from(row as Map));
+        final application =
+            JobApplication.fromJson(Map<String, dynamic>.from(row as Map));
         if (!applications.containsKey(application.id)) added++;
         applications[application.id] = application;
       }
@@ -141,17 +192,27 @@ class HiringRepository {
         .toList();
   }
 
-  Future<String> expressInterest(String jobId, {String? resumeUrl}) async {
+  Future<String> expressInterest(
+    String jobId, {
+    String? profileId,
+    bool shareContact = false,
+    String? resumeUrl,
+  }) async {
     final res = await _dio.post('/hiring/jobs/$jobId/interest', data: {
-      if (resumeUrl != null && resumeUrl.isNotEmpty) 'resumeUrl': resumeUrl,
+      if (profileId != null && profileId.isNotEmpty) 'profileId': profileId,
+      'shareContact': shareContact,
+      if (shareContact && resumeUrl != null && resumeUrl.isNotEmpty)
+        'resumeUrl': resumeUrl,
     });
     final data = res.data;
     if (data is Map && data['status'] != null) return data['status'].toString();
     return 'APPLIED';
   }
 
-  Future<void> notInterested(String jobId, String reason) async {
-    await _dio.post('/hiring/jobs/$jobId/not-interested', data: {'reason': reason});
+  Future<void> notInterested(String jobId, String? reason) async {
+    await _dio.post('/hiring/jobs/$jobId/not-interested', data: {
+      if (reason != null && reason.isNotEmpty) 'reason': reason,
+    });
   }
 
   Future<void> inviteCandidate(String jobId, String candidateId) async {
@@ -159,17 +220,11 @@ class HiringRepository {
   }
 
   List<JobPost> _jobList(dynamic data) {
-    final raw = data is List
-        ? data
-        : (data is Map ? data['items'] : null);
+    final raw = data is List ? data : (data is Map ? data['items'] : null);
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
         .map((json) => JobPost.fromJson(Map<String, dynamic>.from(json)))
         .toList();
-  }
-
-  Future<void> toggleJobAlerts(bool enabled) async {
-    await _dio.patch('/talent/alerts', data: {'enabled': enabled});
   }
 }

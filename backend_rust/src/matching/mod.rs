@@ -24,6 +24,8 @@ mod progress;
 pub(crate) mod saved_offers;
 mod terms;
 pub use engine::run_scheduler;
+#[cfg(test)]
+pub(crate) use engine::send_batch as send_batch_for_tests;
 pub(crate) use terms::valid_schedule;
 #[cfg(test)]
 pub async fn poll_for_tests(state: &AppState) -> AppResult<()> {
@@ -214,23 +216,20 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
     let board = sqlx::query(
         r#"SELECT e."jobPostId", e."createdAt", j.title, j."jobType", j.location, j."salaryMin", j."salaryMax", j."salaryPeriod",
                   j."employerId", j."isActive", b.name AS "businessName",
-                  (
-                    j."isActive" = true
-                    AND NOT EXISTS (
+                  NOT EXISTS (
                       SELECT 1 FROM job_applications a
                       WHERE a."jobPostId" = j.id AND a."applicantId" = $1
                         AND a.status::text <> 'WITHDRAWN'
-                    )
-                    AND NOT EXISTS (
-                      SELECT 1 FROM matching_events n
-                      WHERE n."eventType" = 'JOB_NOT_INTERESTED'
-                        AND n."jobPostId" = j.id AND n."candidateId" = $1
-                    )
                   ) AS open
            FROM matching_events e
            JOIN job_posts j ON j.id = e."jobPostId"
            LEFT JOIN businesses b ON b.id = j."businessId"
            WHERE e."eventType" = 'EMPLOYER_INVITE' AND e."candidateId" = $1
+             AND j."isActive" AND j.status='PUBLISHED'
+             AND j."createdAt" > NOW() - INTERVAL '24 hours'
+             AND (j."businessId" IS NULL OR b.status='VERIFIED')
+             AND NOT EXISTS (SELECT FROM matching_events n
+                 WHERE n."eventType"='JOB_NOT_INTERESTED' AND n."jobPostId"=j.id AND n."candidateId"=$1)
            ORDER BY e."createdAt" DESC"#,
     )
     .bind(uid)
@@ -238,7 +237,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
     .await?;
     for row in board {
         let job_id = row.get::<Uuid, _>("jobPostId");
-        offers.insert(0, json!({
+        let mut invite = json!({
             "id": format!("board-{}", job_id),
             "jobId": job_id.to_string(),
             "requestId": Value::Null,
@@ -256,7 +255,9 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
             "salaryMax": crate::match_engine::recommend::salary_amount(&row, "salaryMax"),
             "salaryPeriod": row.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
             "notifiedAt": crate::common::pg::date_json(&row, "createdAt"),
-        }));
+        });
+        crate::hiring::redact_job(&mut invite);
+        offers.insert(0, invite);
     }
     Ok(Json(offers))
 }

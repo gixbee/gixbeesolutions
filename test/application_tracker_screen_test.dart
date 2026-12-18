@@ -1,31 +1,3 @@
-// Gixbee 2026 — composed-screen widget test (Pass 124).
-//
-// Extends the ProviderScope-override + fake-repository pattern (Passes 119–122)
-// to `ApplicationTrackerScreen`, the talent-side "My Applications" tracker
-// (Find-a-Job tab 2, accentGreen quad). Like `HiringPipelineScreen`, this
-// screen has NO public `FutureProvider` seam: its `initState` reads
-// `ref.read(hiringRepositoryProvider).getMyApplications()` and keeps its own
-// `_isLoading` / `_applications` local state.
-//
-// We swap in a `_FakeHiringRepo extends HiringRepository` whose
-// `getMyApplications` returns whatever the test seeds — no mock package (none is
-// installed and none may be added), no Dio call, no network. The fake still
-// calls `super(Dio())` to satisfy the base constructor, but that Dio is never
-// used because the only method the screen hits is overridden.
-//
-// TWO DIFFERENCES from the pipeline suite worth noting:
-//   1. This screen is NOT its own `Scaffold` — it returns a `SafeArea`/`Column`
-//      — so the host wraps it in a `Scaffold(body: ...)` (which also supplies
-//      the `ScaffoldMessenger` the error path's `showGxSnack` needs).
-//   2. There is NO `GxFade`/`AnimatedSwitcher` here: the loading→data swap is a
-//      plain conditional, so no fade duration must elapse. But the loading
-//      `GxSkeleton`s drive a `..repeat()` controller that never settles, so this
-//      suite still pumps explicit, bounded frames instead of `pumpAndSettle`.
-//
-// The header (title + stats row + segmented pills) renders in EVERY state, so
-// its copy is asserted independent of the load branch. Only the current tab
-// ("All") of the `TabBarView` builds on frame 1, and every tab merely filters
-// the already-loaded in-memory list — no per-tab Dio, hence no pending timers.
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -37,183 +9,244 @@ import 'package:gixbee/repositories/hiring_repository.dart';
 import 'package:gixbee/shared/models/job_post.dart';
 import 'package:gixbee/shared/widgets/gx_skeleton.dart';
 
-/// A hand-rolled fake `HiringRepository`. Only `getMyApplications` is exercised
-/// by the screen's `initState`; every other method is inherited (and never
-/// hit). `super(Dio())` satisfies the base ctor without opening any connection.
-class _FakeHiringRepo extends HiringRepository {
-  _FakeHiringRepo(this._getMyApplications) : super(Dio());
+class _Hiring extends HiringRepository {
+  _Hiring(this.load, this.withdraw) : super(Dio());
 
-  final Future<List<JobApplication>> Function() _getMyApplications;
+  final Future<List<JobApplication>> Function() load;
+  final void Function(String)? withdraw;
 
   @override
-  Future<List<JobApplication>> getMyApplications() => _getMyApplications();
+  Future<List<JobApplication>> getMyApplications() => load();
+
+  @override
+  Future<void> withdrawApplication(String applicationId) async {
+    withdraw!(applicationId);
+  }
 }
 
-/// Builds a minimal `JobPost` with a distinct [title] so each card is
-/// individually findable. `createdAt` is left null on the application (below) so
-/// the card never touches `DateFormat`.
-JobPost _job(String id, String title) => JobPost(
-      id: id,
-      title: title,
-      description: 'desc',
-      requiredSkills: const ['Plumbing'],
-      jobType: 'Full Time',
-      experience: 'Fresher',
-      location: 'Kochi',
-      isActive: true,
-      employerId: 'emp-$id',
-    );
+JobApplication _app(String position, DateTime submitted, {int openings = 1}) =>
+    JobApplication.fromJson({
+      'id': position,
+      'createdAt': submitted.toUtc().toIso8601String(),
+      'status': 'INTERVIEW',
+      'contactShared': true,
+      'applicant': {'id': 'candidate', 'phoneNumber': '9000000001'},
+      'jobPost': {
+        'id': 'job-$position',
+        'title': 'Original posting title',
+        'matchedPosition': position,
+        'createdAt': submitted
+            .subtract(const Duration(days: 1))
+            .toUtc()
+            .toIso8601String(),
+        'openings': openings,
+        'businessName': 'GreenBuild',
+        'businessCategory': 'Construction',
+        'businessDescription': 'We build homes across Kerala.',
+        'businessLocation': 'Kollam, Kerala',
+        'location': 'Job site',
+        'employer': {'fullName': 'Private owner', 'phoneNumber': '9000000002'},
+      },
+    });
 
-/// Builds a `JobApplication` in a given stage. `createdAt: null` avoids the
-/// card's `DateFormat.yMMMd()` branch entirely.
-JobApplication _app(String id, String title, ApplicationStatus status) =>
-    JobApplication(
-      id: id,
-      jobPost: _job(id, title),
-      applicantId: 'appl-$id',
-      status: status,
-    );
-
-/// Hosts the screen under a `ProviderScope` whose `hiringRepositoryProvider` is
-/// replaced by a [_FakeHiringRepo] built from [getMyApplications]. The screen is
-/// NOT its own `Scaffold`, so it is wrapped in one (which also provides the
-/// `ScaffoldMessenger` used by the error path). A plain dark [ThemeData] is used
-/// (not `GixbeeTheme`) so `Theme.of(context)` resolves without pulling in
-/// google_fonts' runtime font fetch.
-Widget _host(Future<List<JobApplication>> Function() getMyApplications) =>
-    ProviderScope(
-      overrides: [
-        hiringRepositoryProvider
-            .overrideWithValue(_FakeHiringRepo(getMyApplications)),
-      ],
-      child: MaterialApp(
-        theme: ThemeData(brightness: Brightness.dark),
-        home: const Scaffold(body: ApplicationTrackerScreen()),
+Future<void> _open(
+  WidgetTester tester,
+  Future<List<JobApplication>> Function() load, {
+  String? focus,
+  void Function(String)? withdraw,
+  DateTime Function() now = DateTime.now,
+  double width = 390,
+  double scale = 1,
+}) async {
+  await tester.binding.setSurfaceSize(Size(width, 880));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      hiringRepositoryProvider.overrideWithValue(_Hiring(load, withdraw))
+    ],
+    child: MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
       ),
-    );
+      home: Scaffold(
+          body: ApplicationTrackerScreen(focusApplicationId: focus, now: now)),
+    ),
+  ));
+  await tester.pump();
+}
+
+void _expectCounts(WidgetTester tester, int recent, int old) {
+  for (final entry in {'Recent': recent, 'Old': old}.entries) {
+    final key = ValueKey('${entry.key}-count');
+    expect(tester.widget<Text>(find.byKey(key)).data, entry.value.toString());
+  }
+}
+
+Future<void> _tap(WidgetTester tester, String text) async {
+  final action = find.text(text).first;
+  await tester.ensureVisible(action);
+  await tester.pumpAndSettle();
+  await tester.tap(action);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _pickDate(WidgetTester tester, String label, DateTime day) async {
+  await _tap(tester, label);
+  final dialog = find.byType(DatePickerDialog);
+  expect(dialog, findsOneWidget);
+  Navigator.of(tester.element(dialog)).pop(day);
+  await tester.pumpAndSettle();
+}
 
 void main() {
-  group('ApplicationTrackerScreen', () {
-    testWidgets('loading → renders skeletons, header present, no cards',
-        (tester) async {
-      // A future that never completes keeps `_isLoading` true.
-      final never = Completer<List<JobApplication>>();
-      await tester.pumpWidget(_host(() => never.future));
-      await tester.pump(); // build (loading branch)
-      await tester.pump(const Duration(milliseconds: 300)); // skeleton frame
+  late DateTime today;
+  late DateTime yesterday;
+  setUp(() {
+    today = DateUtils.dateOnly(DateTime.now());
+    yesterday = DateUtils.addDaysToDate(today, -1);
+  });
 
-      expect(find.byType(GxSkeleton), findsWidgets);
-      // The header renders in every state.
-      expect(find.text('My Applications'), findsOneWidget);
-      // No application card has been built yet.
-      expect(find.text('Plumber'), findsNothing);
-    });
+  testWidgets('loading, failure, retry and empty state remain distinct',
+      (tester) async {
+    final pending = Completer<List<JobApplication>>();
+    var attempts = 0;
+    await _open(
+        tester, () => attempts++ == 0 ? pending.future : Future.value([]));
+    expect(find.byType(GxSkeleton), findsWidgets);
+    pending.completeError(StateError('Offline'));
+    await tester.pumpAndSettle();
+    expect(find.text('No applications today'), findsNothing);
+    await _tap(tester, 'Retry');
+    expect(attempts, 2);
+    expect(find.text('No applications today'), findsOneWidget);
+    _expectCounts(tester, 0, 0);
+  });
 
-    testWidgets('data → renders a card per application on the "All" tab',
-        (tester) async {
-      await tester.pumpWidget(_host(() async => [
-            _app('1', 'Plumber', ApplicationStatus.applied),
-            _app('2', 'Electrician', ApplicationStatus.interview),
-            _app('3', 'Cleaner', ApplicationStatus.selected),
-          ]));
-      await tester.pump(); // loading
-      await tester.pump(); // getMyApplications resolves → data branch
-      await tester.pump(const Duration(milliseconds: 400)); // press-scale settles
+  testWidgets('Recent uses the local day, newest first, with no status tracker',
+      (tester) async {
+    await _open(
+        tester,
+        () async => [
+              _app('Electrician', today),
+              _app('Painter', today.subtract(const Duration(seconds: 1))),
+              _app('Plumber', today.add(const Duration(minutes: 15)),
+                  openings: 10),
+            ]);
+    await tester.pumpAndSettle();
+    _expectCounts(tester, 2, 1);
+    expect(tester.getTopLeft(find.text('Plumber')).dy,
+        lessThan(tester.getTopLeft(find.text('Electrician')).dy));
+    expect(find.text('Painter'), findsNothing);
+    expect(find.text('Hiring 10 Employees'), findsOneWidget);
+    expect(find.text('Hiring 1 Employee'), findsOneWidget);
+    expect(find.textContaining('Applied'), findsNWidgets(2));
+    expect(find.text('Interview'), findsNothing);
+    expect(find.textContaining('Withdraw'), findsNothing);
+    await _tap(tester, 'Old');
+    expect(find.text('Electrician'), findsNothing);
+    expect(find.text('Painter'), findsOneWidget);
+    expect(find.textContaining('Yesterday'), findsWidgets);
+  });
 
-      // Each seeded job title renders on its own card (tab 0 = "All").
-      expect(find.text('Plumber'), findsOneWidget);
-      expect(find.text('Electrician'), findsOneWidget);
-      // Scroll the ListView so the 3rd card is built in the 800x600 test viewport.
-      await tester.drag(find.byType(ListView), const Offset(0, -300));
-      await tester.pump();
-      expect(find.text('Cleaner'), findsOneWidget);
+  testWidgets('Old excludes expired submissions and orders the rest by date',
+      (tester) async {
+    await _open(
+        tester,
+        () async => [
+              _app('Expired', DateUtils.addDaysToDate(today, -95)),
+              _app('Older', DateUtils.addDaysToDate(today, -87)),
+              _app('Newest', yesterday),
+            ]);
+    await tester.pumpAndSettle();
+    _expectCounts(tester, 0, 2);
+    await _tap(tester, 'Old');
+    expect(find.text('Expired'), findsNothing);
+    expect(tester.getTopLeft(find.text('Newest')).dy,
+        lessThan(tester.getTopLeft(find.text('Older')).dy));
+  });
 
-      // Header subtitle and total stat bubble reflect the loaded state.
-      expect(
-          find.text('Track applications you send from Jobs.'), findsOneWidget);
-      expect(find.text('3'), findsOneWidget);
+  testWidgets('three calendar months clamp to February and expire in place',
+      (tester) async {
+    var now = DateTime.utc(2027, 2, 28, 10);
+    await _open(
+        tester,
+        () async => [
+              _app('Expired', DateTime.utc(2026, 11, 30, 9, 59)),
+              _app('At cutoff', DateTime.utc(2026, 11, 30, 10)),
+              _app('Still visible', DateTime.utc(2026, 11, 30, 10, 1)),
+            ],
+        now: () => now);
+    await tester.pumpAndSettle();
+    _expectCounts(tester, 0, 1);
+    await _tap(tester, 'Old');
+    expect(find.text('Still visible'), findsOneWidget);
+    now = now.add(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    _expectCounts(tester, 0, 0);
+    expect(find.text('Still visible'), findsNothing);
+  });
 
-      // Skeletons are gone once loading finished.
-      expect(find.byType(GxSkeleton), findsNothing);
-    });
+  testWidgets('inclusive date bounds affect both tabs until cleared',
+      (tester) async {
+    await _open(
+        tester,
+        () async => [
+              _app('Electrician', today),
+              _app('Painter', yesterday.add(const Duration(hours: 14))),
+              _app('Plumber', DateUtils.addDaysToDate(today, -2)),
+            ]);
+    await tester.pumpAndSettle();
+    expect(find.text('From Date'), findsNothing);
+    await _tap(tester, 'Filter by Date');
+    await _pickDate(tester, 'From Date', yesterday);
+    _expectCounts(tester, 1, 1);
+    await _pickDate(tester, 'To Date', yesterday);
+    _expectCounts(tester, 0, 1);
+    expect(find.text('Electrician'), findsNothing);
+    await _tap(tester, 'Old');
+    expect(find.text('Painter'), findsOneWidget);
+    expect(find.text('Plumber'), findsNothing);
+    await _tap(tester, 'Clear Filter');
+    _expectCounts(tester, 1, 2);
+    expect(find.text('Plumber'), findsOneWidget);
+    await _tap(tester, 'Filter by Date');
+    expect(find.text('To Date'), findsNothing);
+  });
 
-    testWidgets('empty data → "All" tab shows the empty state, header 0-count',
-        (tester) async {
-      await tester.pumpWidget(_host(() async => <JobApplication>[]));
-      await tester.pump(); // loading
-      await tester.pump(); // data branch (empty)
-      await tester.pump(const Duration(milliseconds: 400));
+  testWidgets('company sheet contains only public details on a narrow device',
+      (tester) async {
+    await _open(tester, () async => [_app('Exterior Painter', today)],
+        width: 320, scale: 1.4);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Company Details'), 240);
+    expect(find.text('GreenBuild'), findsOneWidget);
+    expect(find.text('Kollam, Kerala'), findsOneWidget);
+    expect(find.text('Job site'), findsNothing);
+    await _tap(tester, 'Company Details');
+    expect(find.textContaining('Construction'), findsOneWidget);
+    expect(
+        find.textContaining('We build homes across Kerala.'), findsOneWidget);
+    expect(find.textContaining('Kollam, Kerala'), findsWidgets);
+    expect(find.textContaining('900000000'), findsNothing);
+    expect(find.textContaining('Private owner'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
-      expect(find.text('No applications here'), findsOneWidget);
-      expect(
-          find.text('Track applications you send from Jobs.'), findsOneWidget);
-      // All four stat bubbles show a '0' count.
-      expect(find.text('0'), findsNWidgets(4));
-      // Skeletons must be gone once loading finished.
-      expect(find.byType(GxSkeleton), findsNothing);
-    });
-
-    testWidgets('getMyApplications throws → caught, empty state shown',
-        (tester) async {
-      await tester.pumpWidget(_host(
-          () => Future<List<JobApplication>>.error(StateError('boom'))));
-      await tester.pump(); // loading
-      await tester.pump(); // errors → caught, _isLoading=false, list empty
-      await tester.pump(const Duration(milliseconds: 400));
-
-      // The catch block leaves an empty tracker rather than a crash.
-      expect(find.text('No applications here'), findsOneWidget);
-      // Skeletons must be gone once loading finished.
-      expect(find.byType(GxSkeleton), findsNothing);
-
-      // The catch also fires `showGxSnack`, which queues a SnackBar with a 4 s
-      // auto-dismiss Timer. Drain it (fire the timer + let the exit transition
-      // run) so the test doesn't fail teardown with "a Timer is still pending".
-      // Safe to pump fixed durations: the empty state (`GxEmptyState`) is a pure
-      // StatelessWidget with no repeating animation.
-      await tester.pump(const Duration(seconds: 4)); // fire auto-dismiss timer
-      await tester.pump(const Duration(milliseconds: 500)); // exit transition
-    });
-
-    testWidgets('closed filter → withdrawn/rejected land on the "Closed" tab',
-        (tester) async {
-      await tester.pumpWidget(_host(() async => [
-            _app('1', 'Plumber', ApplicationStatus.applied),
-            _app('2', 'Painter', ApplicationStatus.rejected),
-          ]));
-      await tester.pump(); // loading
-      await tester.pump(); // data branch
-      await tester.pump(const Duration(milliseconds: 400));
-
-      // Tab 0 ("All") shows both applications.
-      expect(find.text('Plumber'), findsOneWidget);
-      expect(find.text('Painter'), findsOneWidget);
-
-      // Switch to the "Closed" segment (tab 3): filters to rejected/withdrawn.
-      await tester.tap(find.text('Closed'));
-      await tester.pump(); // start tab animation
-      await tester.pump(const Duration(milliseconds: 400)); // finish swap
-
-      // The rejected application remains; the active one is filtered out.
-      expect(find.text('Painter'), findsOneWidget);
-      expect(find.text('Plumber'), findsNothing);
-    });
-
-    testWidgets('header → title, subtitle and the four segmented pills render',
-        (tester) async {
-      await tester.pumpWidget(_host(() async => <JobApplication>[]));
-      await tester.pump();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-
-      expect(find.text('My Applications'), findsOneWidget);
-      // Segmented pill labels (distinct from the uppercased stat labels).
-      expect(find.text('All'), findsOneWidget);
-      expect(find.text('Active'), findsOneWidget);
-      expect(find.text('Closed'), findsOneWidget);
-      // Uppercased stat-bubble labels.
-      expect(find.text('INTERVIEW'), findsOneWidget);
-      expect(find.text('TOTAL'), findsOneWidget);
-    });
+  testWidgets(
+      'an existing application deep link opens the right day and company',
+      (tester) async {
+    final withdrawn = <String>[];
+    await _open(tester, () async => [_app('Painter', yesterday)],
+        focus: 'Painter', withdraw: withdrawn.add);
+    await tester.pumpAndSettle();
+    expect(
+        find.textContaining('We build homes across Kerala.'), findsOneWidget);
+    expect(find.text('Painter'), findsOneWidget);
+    await _tap(tester, 'Withdraw application');
+    await _tap(tester, 'Cancel');
+    expect(withdrawn, isEmpty);
+    expect(find.text('Painter'), findsOneWidget);
   });
 }

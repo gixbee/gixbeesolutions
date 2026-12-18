@@ -12,7 +12,7 @@
 
 | Layer | Owned paths |
 |---|---|
-| **Flutter** | `lib/features/jobs/` (14 screens) |
+| **Flutter** | `lib/features/jobs/` |
 | **Repositories** | `matching_repository.dart` (Smart Hiring), `hiring_repository.dart` (classic board), `talent_repository.dart` (seeker profile + Register Pro) |
 | **Backend** | `backend_rust/src/hiring/` (board), `backend_rust/src/matching/`, `backend_rust/src/hiring_catalogue/`, `backend_rust/src/talent/` |
 
@@ -23,7 +23,7 @@
 | Path | Flutter | API | Prototype analogue |
 |---|---|---|---|
 | **Smart Hiring** | Job Types → Offers → Interested | `/hiring/match/*` | Profiles → Alerts → Status |
-| **Classic board** | Jobs tab → Apps tracker | `/hiring/posts`, `/hiring/applications` | De-emphasized in v147 |
+| **Classic board** | Jobs → Interested → Applications | `/hiring/jobs/matched`, `/hiring/my-applications` | Job board |
 
 Do not merge DB tables or repositories across paths ([PROTOTYPE §8](../architecture/PROTOTYPE_v147_HIRING_FLOWS.md)).
 
@@ -41,6 +41,14 @@ The API reads `users` and `job_preferences` directly. It requires neither a curr
 
 The admin portal sends filters and pagination in the JSON body of `POST /admin-user-list/job-seekers/search`. The location picker uses `GET /admin-user-list/job-seekers/locations` with optional `stateId` and `districtId`. The profile dialog uses `GET /admin-user-list/job-seekers/{userId}`.
 
+### Availability by job profile
+
+In **Find a Job → Profile**, use **Available for Work** on each card. Turning off Painter stops new Painter matches, invitations and reminders while Electrician can stay on. Previously received offers and applications remain accessible. Profile Strength shows how many of eight profile details are complete. It does not affect matching.
+
+The app sends `matchingPaused` to `PATCH /hiring/match/preferences/{id}`. Pausing keeps the saved profile and its slot. Each profile still needs completed matching details and valid plan access where applicable. The Jobs tab and employer matching use the enabled profiles. Queued alerts recheck availability before delivery. Older clients attempting account-wide changes receive HTTP 409 and instructions to use the individual cards.
+
+Apply `scripts/job_profile_availability.sql` with the API release. It converts previous account-wide opt-outs into paused profiles. Replaying the migration preserves later individual choices. The deployment script includes this step.
+
 ### Managing sectors, positions and skills
 
 Staff with **Master entries** permission can open **Master data → Hiring catalogue** in the admin portal.
@@ -57,16 +65,21 @@ For rollout, apply `scripts/azure_hiring_migrations.sql` before the Rust API, th
 
 ### 2.1 Module shell (`find_job_module.dart`)
 
-Bottom nav (shipped): **Jobs · Offers · Job Types · Apps**
+| Tab | Screen | File |
+|---|---|---|
+| 0 Jobs | Matches for all enabled profiles or one selected position | `job_alerts_screen.dart` |
+| 1 Applications | Today's submissions and previous submissions, with inclusive date filters | `application_tracker_screen.dart` |
+| 2 Profile | Career profiles and availability | `job_types_screen.dart` |
 
-| Tab | Screen | File | v147 target (ADR-008) |
-|---|---|---|---|
-| 0 Jobs | Classic job board browse/apply | `job_alerts_screen.dart` | **Board** (not smart alerts — naming gap V147-01) |
-| 1 Offers | Smart match offers + status filters | `hiring_offers_screen.dart` | **Alerts** |
-| 2 Job Types | Career profile slots (2 free + paid) | `job_types_screen.dart` | **Profiles** |
-| 3 Apps | Classic application tracker | `application_tracker_screen.dart` | Apps (unchanged) |
+The bell opens existing invitations and Smart Hiring offers. The profile wizard guides new seekers through setup. Application links can open the relevant company details directly.
 
-**First-run gate:** incomplete `TalentProfile` → `seeker_profile_wizard.dart` (classic path). Job Types nudged separately on Offers / Job Types empty states.
+**Job board rules**
+
+- The app requests `GET /hiring/jobs/matched?profilesOnly=true`. Optional `profileId` and `savedOnly` filters apply before pagination. Paused profiles show zero matches. A posting appears once in All Profiles and expires exactly 24 hours after creation.
+- Interested submits the matching `profileId` and an optional `shareContact` boolean. The API stores a snapshot of that position and its work details. Only the employer who received that submission can read the candidate's phone number, and only with explicit consent. Older applications default to private. Withdrawal clears the share.
+- Not Interested accepts an empty object or one reason. The dismissal applies only to the current candidate. Cancelling the sheet sends nothing.
+- Recent uses the device's current day. Old covers prior days. The API excludes applications three calendar months after submission in UTC, clamping to the last day of shorter months. The hiring scheduler deletes expired records in batches of 500.
+- Apply `scripts/job_board_applications.sql` after `scripts/job_profile_availability.sql` before deploying the API. The test schema and deployment script include both migrations.
 
 ### 2.2 Other screens (`lib/features/jobs/`)
 
@@ -86,28 +99,28 @@ Bottom nav (shipped): **Jobs · Offers · Job Types · Apps**
 | Smart Hiring (seeker) | `/hiring/match/preferences` | Job Types CRUD (maps to `JobPreference`) |
 | Smart Hiring (seeker) | `/hiring/match/offers`, `.../respond` | Alerts + Interested gate |
 | Smart Hiring (payments) | `/payments/extra-job-type/order` | ₹50/mo 3rd+ slot (`EXTRA_JOB_TYPE_FEE`) |
-| Classic board | `/hiring/posts`, `/hiring/applications` | Board browse + apply |
+| Classic board | `/hiring/jobs`, `/hiring/my-applications` | Matches, feedback and applications |
 | Talent | `/talent/profile`, `/talent/aadhaar/*` | Seeker profile + Register Pro eKYC |
 
 **Entity mapping (v147 → shipped):** prototype career profile = `JobPreference`; alert = `HiringInterest` + FCM `hiring_offer`; Interested = `respond(INTERESTED)`.
 
 ---
 
-## 3. Shipped flows (2026-08-17 baseline)
+## 3. Module flows
 
 | Flow | Status | Entry |
 |---|---|---|
-| Module shell (4 tabs) | Done | Home intent → Find a Job |
-| Job Types CRUD (2 free, 3rd+ ₹50 Razorpay) | Done | Tab Job Types |
-| Smart offers + Interested / Not Interested | Done | Tab Offers |
-| Employer decision filters (Pending/Shortlisted/Rejected/Hired) | Done | Offers tab filters |
+| Module shell (3 tabs) | Done | Home intent → Find a Job |
+| Job Types CRUD (2 free, 3rd+ ₹50 Razorpay) | Done | Profile tab |
+| Smart offers + Interested / Not Interested | Done | Bell → Offers |
+| Employer decision filters (Pending/Shortlisted/Rejected/Hired) | Done | Offers filters |
 | FCM `hiring_offer` / `hiring_status` | Done | Push → Offers |
 | Classic board browse + apply | Done | Tab Jobs |
-| Application tracker (classic) | Done | Tab Apps |
+| Application tracker (classic) | Done | Applications tab |
 | Seeker first-run wizard | Done | Gate on module open |
 | Loop UX copy (↔ Hire Employee) | Done | Empty states cross-link |
 | Register Pro + Aadhaar OTP sheet | Done (code) | Blocked on EC2 Surepass creds |
-| `jobAlertsEnabled` field fix | Done | Job Types form |
+| Individual availability and profile strength | Implemented | Job Profiles cards |
 
 **Gates:** Smart match requires seeker `JobPreference` rows; employers need VERIFIED HIRING business (Jan path). Wallet stays OFF.
 
@@ -127,23 +140,25 @@ Use when Docker stack is up (`http://localhost:3000/health`). Dwight owns execut
 
 **Precondition:** VERIFIED HIRING employer has posted via Hire Employee (Jan path §4.2).
 
-1. **Job Types:** create preference (job type name, skills, expected salary, location) → appears in list.
+1. In **Profile**, create a preference (job type name, skills, expected salary, location) → appears in list.
 2. Attempt 3rd profile → Razorpay ₹50 flow (or skip if test env gates payment).
-3. **Offers:** matching offer appears (or seed via employer match run) → tap **Interested**.
+3. Open the bell. A matching offer appears (or seed via employer match run) → tap **Interested**.
 4. Confirm status filter updates; FCM `hiring_status` on employer shortlist/hire (device optional).
 5. **Privacy:** before Interested, employer sees limited offer data only.
 
-### 4.3 Classic board (secondary)
+### 4.3 Jobs and Applications
 
-1. **Jobs** tab → browse posts → apply to one.
-2. **Apps** tab → application shows with status.
-3. Withdraw application if supported → status updates.
+1. Create two profiles. Check both filters and All Profiles. Pause one profile and verify its matches disappear.
+2. Save a listing, open the bookmark filter and confirm listings expire after 24 hours.
+3. Cancel a dismissal, then submit one with no reason. Sign in as a different matching candidate and confirm the listing remains visible.
+4. Submit interest once without phone sharing and once on another job with sharing enabled. Verify the employer sees the selected profile and can call only on the second application.
+5. Check Recent, Old, the date range and Clear Filter. Open Company Details, confirm contact numbers are hidden, and test withdrawal.
 
 ### 4.4 Negative / edge
 
 | Case | Expected |
 |---|---|
-| No Job Types → Offers empty | Empty state nudges Job Types tab |
+| No Job Types → Offers empty | Empty state links to Profile |
 | Delete Job Type within 7-day lock | Blocked with message |
 | Job Type name edit after create | Immutable (FRD) |
 | Respond Not Interested | Offer removed from active list |
@@ -172,7 +187,6 @@ Sourced from Jim v147 study ([GAPS.md](../architecture/GAPS.md) V147-01–07) + 
 
 | ID | Gap | Owner | Notes |
 |---|---|---|---|
-| — | No v147-style profile dashboard (strength score, per-profile alert toggle cards) | **Pam** | ADR-008 phase 2 on existing `JobPreference` rows |
 | — | No dedicated status timeline (`status-detail`) | **Pam** | Offers filters partial substitute |
 | — | Unified Settings/edit screen | **Pam** | Inline edit on Job Types today |
 | **V147-07** | Ranked match % on seeker offer cards | **Pam** | Employer side in Jan module; optional backend score |

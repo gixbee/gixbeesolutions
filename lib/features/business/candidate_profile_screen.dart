@@ -1,5 +1,6 @@
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/app_config.dart';
 import '../../shared/models/job_post.dart';
@@ -8,7 +9,9 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
+import '../jobs/hiring_catalog.dart';
 import '../messages/chat_thread_screen.dart';
+import 'hiring_location_pay.dart';
 
 class CandidateProfileScreen extends StatelessWidget {
   final JobApplication application;
@@ -21,6 +24,8 @@ class CandidateProfileScreen extends StatelessWidget {
 
   Widget _buildWorkspace(BuildContext context) {
     final gx = context.gx;
+    final profile = application.sharedProfile;
+    final phone = application.applicantPhone;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Candidate Profile'),
@@ -46,7 +51,9 @@ class CandidateProfileScreen extends StatelessWidget {
                       radius: 50,
                       backgroundColor: gx.accent.withValues(alpha: 0.18),
                       child: Text(
-                        application.applicantName != null ? application.applicantName![0] : 'U',
+                        application.applicantName != null
+                            ? application.applicantName![0]
+                            : 'U',
                         style: TextStyle(
                           fontSize: 40,
                           fontWeight: FontWeight.w800,
@@ -58,15 +65,22 @@ class CandidateProfileScreen extends StatelessWidget {
                   const SizedBox(height: 16),
                   Text(
                     application.applicantName ?? 'Unknown Candidate',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+                    style: Theme.of(context)
+                        .textTheme
+                        .headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 4),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                     decoration: BoxDecoration(
-                      color: _getStatusColor(application.status).withValues(alpha: 0.1),
+                      color: _getStatusColor(application.status)
+                          .withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: _getStatusColor(application.status).withValues(alpha: 0.3)),
+                      border: Border.all(
+                          color: _getStatusColor(application.status)
+                              .withValues(alpha: 0.3)),
                     ),
                     child: Text(
                       application.status.name.toUpperCase(),
@@ -81,16 +95,36 @@ class CandidateProfileScreen extends StatelessWidget {
               ),
             ),
 
-            const SizedBox(height: 40),
-
-            // Cover Letter / Bio
-            _buildSection(
-              context,
-              'Cover Letter',
-              application.coverLetter ?? 'No cover letter provided for this application.',
-            ),
-
             const SizedBox(height: 24),
+            if (profile != null) ...[
+              _buildSection(
+                context,
+                'Shared job profile',
+                profile.name.isNotEmpty ? profile.name : profile.position,
+                subtitle: _profileDetails(profile),
+              ),
+              const SizedBox(height: 16),
+              if (phone == null)
+                Text('Phone number not shared',
+                    style: TextStyle(color: context.gxMutedInk))
+              else
+                OutlinedButton.icon(
+                  onPressed: () => _callCandidate(context, phone),
+                  icon: const Icon(Icons.phone_outlined),
+                  label: Text('Call $phone'),
+                ),
+              const SizedBox(height: 24),
+            ],
+            if (profile == null ||
+                application.coverLetter?.isNotEmpty == true) ...[
+              _buildSection(
+                context,
+                'Cover Letter',
+                application.coverLetter ??
+                    'No cover letter provided for this application.',
+              ),
+              const SizedBox(height: 24),
+            ],
 
             // Job Details
             _buildSection(
@@ -105,16 +139,19 @@ class CandidateProfileScreen extends StatelessWidget {
             // Action Buttons
             Row(
               children: [
-                Expanded(
-                  child: GxButton(
-                    label: 'Resume',
-                    icon: Icons.download,
-                    onTap: () => _downloadResume(context),
-                    filled: false,
-                    accent: gx.accent,
+                if (profile == null ||
+                    application.resumeUrl?.isNotEmpty == true) ...[
+                  Expanded(
+                    child: GxButton(
+                      label: 'Resume',
+                      icon: Icons.download,
+                      onTap: () => _downloadResume(context),
+                      filled: false,
+                      accent: gx.accent,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 16),
+                  const SizedBox(width: 16),
+                ],
                 Expanded(
                   child: GxPressable(
                     onTap: () => _messageCandidate(context),
@@ -128,7 +165,8 @@ class CandidateProfileScreen extends StatelessWidget {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.chat_bubble_outline, color: context.gx.onAccent, size: 20),
+                          Icon(Icons.chat_bubble_outline,
+                              color: context.gx.onAccent, size: 20),
                           const SizedBox(width: 8),
                           Text(
                             'Message',
@@ -149,6 +187,46 @@ class CandidateProfileScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  String _profileDetails(SharedJobProfile profile) {
+    final format = NumberFormat.decimalPattern('en_IN');
+    final years = profile.experienceYears;
+    final employment =
+        HiringCatalog.fallback.labelForCode(profile.employmentType);
+    final salary = profile.expectedSalary;
+    final period = hiringSalaryUnitLabel(profile.expectedSalaryPeriod ?? '');
+    final notice = profile.noticePeriod ?? '';
+    return [
+      if (profile.name.isNotEmpty &&
+          profile.position.isNotEmpty &&
+          profile.position != profile.name)
+        profile.position,
+      if (employment.isNotEmpty) employment,
+      if (years != null)
+        years == 0
+            ? 'Fresher'
+            : '${format.format(years)} ${years == 1 ? 'year' : 'years'} of experience',
+      if (profile.skills.isNotEmpty) 'Skills: ${profile.skills.join(', ')}',
+      if (profile.preferredLocations.isNotEmpty)
+        'Preferred locations: ${profile.preferredLocations.join(', ')}',
+      if (salary != null && salary > 0)
+        'Expected pay: ₹${format.format(salary)}${period.isEmpty ? '' : '/$period'}',
+      if (notice == 'IMMEDIATE') 'Available immediately',
+      if (notice.startsWith('DAYS_'))
+        'Available within ${notice.substring(5)} days',
+      if (notice == 'CUSTOM_DATE' && profile.availableOn != null)
+        'Available from ${DateFormat('d MMM yyyy').format(profile.availableOn!)}',
+    ].join('\n');
+  }
+
+  Future<void> _callCandidate(BuildContext context, String phone) async {
+    try {
+      if (await launchUrl(Uri(scheme: 'tel', path: phone))) return;
+    } catch (_) {
+      // Devices without a dialler can still display the shared number.
+    }
+    if (context.mounted) showGxSnack(context, 'Could not open the phone app');
   }
 
   Future<void> _downloadResume(BuildContext context) async {
@@ -196,7 +274,8 @@ class CandidateProfileScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildSection(BuildContext context, String title, String content, {String? subtitle}) {
+  Widget _buildSection(BuildContext context, String title, String content,
+      {String? subtitle}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -222,7 +301,9 @@ class CandidateProfileScreen extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   subtitle,
-                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13),
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 13),
                 ),
               ],
             ],

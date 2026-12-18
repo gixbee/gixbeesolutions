@@ -18,6 +18,7 @@ import 'features/profile/profile_screen.dart';
 import 'features/jobs/booking_detail_screen.dart';
 import 'features/activity/activity_screen.dart';
 import 'features/jobs/find_job_module.dart';
+import 'features/jobs/job_module_header.dart' show openJobInvites;
 import 'features/business/hiring_requests_screen.dart';
 import 'features/business/hiring_pipeline_screen.dart';
 import 'features/events/event_plan_detail_screen.dart';
@@ -505,7 +506,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       }
       return;
     }
-    if (type == 'board_application' || type == 'board_invite') {
+    if (type == 'board_application') {
       final jobId = data['jobId']?.toString() ?? '';
       final audience = data['audience']?.toString() ?? '';
       if (fromUserGesture && mounted) {
@@ -520,20 +521,27 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
           await Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (_) => FindJobModule(initialIndex: type == 'board_invite' ? 1 : 3),
+              builder: (_) => FindJobModule(
+                initialIndex: 1,
+                focusApplicationId: data['applicationId']?.toString(),
+              ),
             ),
           );
         }
       }
       return;
     }
-    if (type == 'hiring_offer' || type == 'hiring_status') {
+    if (type == 'hiring_offer' || type == 'hiring_status' || type == 'board_invite') {
       if (fromUserGesture && mounted) {
-        await Navigator.push(
+        await openJobInvites(
           context,
-          MaterialPageRoute(
-            builder: (_) => const FindJobModule(initialIndex: 1),
-          ),
+          onGoToProfiles: () {
+            if (!mounted) return;
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const FindJobModule(initialIndex: 2)),
+            );
+          },
         );
       }
       return;
