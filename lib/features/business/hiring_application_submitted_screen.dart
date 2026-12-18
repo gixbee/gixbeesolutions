@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import '../../shared/models/business.dart';
@@ -129,7 +130,7 @@ class HiringApplicationSubmittedScreen extends StatelessWidget {
                   filled: false,
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(
+                    ModuleRoute.business(
                       builder: (_) =>
                           HiringApplicationStatusScreen(business: business!),
                     ),

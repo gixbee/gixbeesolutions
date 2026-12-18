@@ -23,6 +23,7 @@ pub(crate) use privacy::redact_job;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/businesses", get(hiring_businesses))
         .route("/jobs", get(list_jobs).post(create_job))
         .route("/jobs/matched", get(matched_jobs))
         .route("/my-jobs", get(my_jobs))
@@ -55,14 +56,33 @@ fn checked_schedule(value: Option<&str>) -> AppResult<Option<&str>> {
     Ok(value)
 }
 
+// Hire Service can operate independently of the business management screens.
+// Only include the identity of employers this user may hire for.
+async fn hiring_businesses(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Vec<Value>>> {
+    let rows = sqlx::query_scalar(
+        r#"SELECT jsonb_build_object('id',id,'name',name,'type',type,'status',status)
+           FROM businesses WHERE "ownerId"=$1 AND type='HIRING' AND status='VERIFIED'
+           ORDER BY name,id"#,
+    )
+    .bind(Uuid::parse_str(&user.user_id)?)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(rows))
+}
+
 async fn list_jobs(
     State(state): State<AppState>,
+    _user: AuthUser,
     Query(q): Query<MatchPage>,
 ) -> AppResult<Json<Vec<Value>>> {
     let schedule = checked_schedule(q.work_schedule.as_deref())?;
     let rows = sqlx::query(&format!(
         r#"SELECT {JOB_POST_COLS} FROM job_posts WHERE "isActive" AND status='PUBLISHED'
         AND "createdAt" > NOW() - INTERVAL '24 hours'
+        AND NOT user_access_blocked("employerId",'hire_service')
         AND ($1::text IS NULL OR "workSchedule" = $1)
         AND (job_posts."businessId" IS NULL OR EXISTS(
             SELECT 1 FROM businesses b
@@ -245,6 +265,7 @@ async fn get_job(
           (SELECT name FROM businesses WHERE id=job_posts."businessId") AS "businessName"
         FROM job_posts WHERE id = $1 AND ("employerId"=$2 OR (
           "isActive" AND status='PUBLISHED' AND "createdAt" > NOW() - INTERVAL '24 hours'
+          AND NOT user_access_blocked("employerId",'hire_service')
           AND ("businessId" IS NULL OR EXISTS(
               SELECT FROM businesses b WHERE b.id=job_posts."businessId" AND b.status='VERIFIED'))
           AND NOT EXISTS(SELECT FROM matching_events e WHERE e."jobPostId"=$1

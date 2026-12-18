@@ -5,7 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/business/recommended_candidates_screen.dart';
 import 'package:gixbee/features/jobs/hiring_catalog.dart';
 import 'package:gixbee/repositories/hiring_repository.dart';
+import 'package:gixbee/services/journey_tracker.dart';
 import 'package:gixbee/shared/models/job_post.dart';
+
+import '../../recording_journey_tracker.dart';
 
 class _FakeHiringRepository extends HiringRepository {
   _FakeHiringRepository() : super(Dio());
@@ -60,8 +63,12 @@ void main() {
       'A failed switch to job B must never allow inviting candidates from job A',
       (tester) async {
     final repo = _FakeHiringRepository();
+    final log = RecordingJourneyTracker();
     await tester.pumpWidget(ProviderScope(
-      overrides: [hiringRepositoryProvider.overrideWithValue(repo)],
+      overrides: [
+        hiringRepositoryProvider.overrideWithValue(repo),
+        journeyTrackerProvider.overrideWithValue(log),
+      ],
       child: const MaterialApp(
           home: RecommendedCandidatesScreen(businessId: 'sample')),
     ));
@@ -81,6 +88,16 @@ void main() {
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
     expect(repo.lookups, ['A', 'B', 'B']);
+    expect(log.calls.every((e) => e.module == 'hire_service'), isTrue);
+    expect(log.calls.map((e) => (e.event, e.selection, e.failed)), [
+      ('entered', null, false),
+      ('search_started', 'A', false),
+      ('search_completed', 'A', false),
+      ('search_started', 'B', false),
+      ('search_failed', 'B', true),
+      ('search_started', 'B', false),
+      ('search_completed', 'B', false),
+    ]);
     expect(find.text('Second candidate'), findsOneWidget);
     expect(find.text('Expected ₹100/hour'), findsOneWidget);
     await tester.tap(find.text('Invite to Chat'));

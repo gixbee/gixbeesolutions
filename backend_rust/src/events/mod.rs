@@ -1,5 +1,5 @@
 use crate::{
-    businesses::{require_catering_verification, OFFERS_CATERING},
+    businesses::{require_service_verification, OFFERS_CATERING, OFFERS_HALL},
     error::{AppError, AppResult},
     middleware::auth::AuthUser,
     state::AppState,
@@ -343,7 +343,7 @@ async fn vendor_inbox(
     let uid = Uuid::parse_str(&user.user_id)?;
     let business = sqlx::query(&format!(
         r#"SELECT "serviceType"::text AS service,"eventServices","cityId",status::text AS status,
-               {OFFERS_CATERING} AS catering
+               {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall
         FROM businesses b WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'"#,
     ))
     .bind(q.business_id)
@@ -352,8 +352,7 @@ async fn vendor_inbox(
     .await?
     .ok_or_else(|| AppError::NotFound("Service business not found on your account".into()))?;
     let status = business.get::<String, _>("status");
-    require_catering_verification(&status, business.get("catering"))?;
-    let verified = status == "VERIFIED";
+    require_service_verification(&status, business.get("catering"), business.get("hall"))?;
     let mut services = business
         .get::<Value, _>("eventServices")
         .as_array()
@@ -365,16 +364,18 @@ async fn vendor_inbox(
     if let Some(service) = business.get::<Option<String>, _>("service") {
         services.push(service);
     }
-    let rows=sqlx::query(r#"SELECT to_jsonb(p) || jsonb_build_object('bookingStatus',
-        (SELECT q.status::text FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=$2
+    let vendor_visible = vendor_quote_visible_sql();
+    let rows = sqlx::query(&format!(r#"SELECT to_jsonb(p) || jsonb_build_object('bookingStatus',
+        (SELECT q.status::text FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=$2 AND {vendor_visible}
          AND q.status IN ('CONFIRMED','COMPLETED','CANCEL_REQUESTED')
-         ORDER BY q."updatedAt" DESC LIMIT 1)) AS data FROM event_plans p WHERE p."customerId"<>$1
+         ORDER BY q."updatedAt" DESC LIMIT 1)) AS data
+        FROM event_plans p JOIN businesses b ON b.id=$2 AND b."ownerId"=$1 WHERE p."customerId"<>$1
         AND (p."targetBusinessId" IS NULL OR p."targetBusinessId"=$2)
-        AND (EXISTS(SELECT 1 FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=$2)
-        OR ($5 AND p."cancelledAt" IS NULL AND p."startTime">NOW()
+        AND (EXISTS(SELECT 1 FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=$2 AND {vendor_visible})
+        OR (b.status='VERIFIED' AND p."cancelledAt" IS NULL AND p."startTime">NOW()
           AND (p."cityId" IS NULL OR p."cityId"=$3 OR p."targetBusinessId"=$2) AND p.services ?| $4))
-        ORDER BY p."startTime" DESC LIMIT 100"#)
-        .bind(uid).bind(q.business_id).bind(business.get::<Option<Uuid>,_>("cityId")).bind(services).bind(verified).fetch_all(&state.db).await?;
+        ORDER BY p."startTime" DESC LIMIT 100"#))
+        .bind(uid).bind(q.business_id).bind(business.get::<Option<Uuid>,_>("cityId")).bind(services).fetch_all(&state.db).await?;
     Ok(Json(
         rows.iter()
             .map(|r| {
@@ -386,6 +387,15 @@ async fn vendor_inbox(
     ))
 }
 
+/// Applies to the vendor side only. A hall quote stays protected even if
+/// the hall service was later removed from the listing.
+pub(crate) fn vendor_quote_visible_sql() -> String {
+    format!(
+        r#"(b.status='VERIFIED' OR (NOT {OFFERS_HALL}
+            AND q."serviceType"<>'HALL' AND q."hallId" IS NULL))"#
+    )
+}
+
 async fn detail(
     State(state): State<AppState>,
     user: AuthUser,
@@ -393,22 +403,23 @@ async fn detail(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let id = Uuid::parse_str(&id)?;
-    let row=sqlx::query(r#"SELECT to_jsonb(p) AS data FROM event_plans p WHERE p.id=$1 AND (p."customerId"=$2
+    let vendor_visible = vendor_quote_visible_sql();
+    let row=sqlx::query(&format!(r#"SELECT to_jsonb(p) AS data FROM event_plans p WHERE p.id=$1 AND (p."customerId"=$2
         OR EXISTS(SELECT 1 FROM businesses b WHERE b."ownerId"=$2 AND b.type='SERVICE'
             AND (p."targetBusinessId" IS NULL OR p."targetBusinessId"=b.id)
-            AND (EXISTS(SELECT 1 FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=b.id)
+            AND (EXISTS(SELECT 1 FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=b.id AND {vendor_visible})
                 OR (b.status='VERIFIED' AND p."cancelledAt" IS NULL AND p."startTime">NOW()
                     AND (p."cityId" IS NULL OR p."cityId"=b."cityId" OR p."targetBusinessId"=b.id)
-                    AND (p.services ? b."serviceType"::text OR p.services ?| ARRAY(SELECT jsonb_array_elements_text(b."eventServices")))))))"#)
+                    AND (p.services ? b."serviceType"::text OR p.services ?| ARRAY(SELECT jsonb_array_elements_text(b."eventServices")))))))"#))
         .bind(id).bind(uid).fetch_optional(&state.db).await?.ok_or_else(||AppError::NotFound("Event not found".into()))?;
     let mut plan: Value = row.get("data");
     let is_customer = plan["customerId"].as_str() == Some(user.user_id.as_str());
-    let quotes=sqlx::query(r#"SELECT to_jsonb(q) || jsonb_build_object('businessName',b.name,'vendorId',b."ownerId",
+    let quotes=sqlx::query(&format!(r#"SELECT to_jsonb(q) || jsonb_build_object('businessName',b.name,'vendorId',b."ownerId",
         'vendorPhone',CASE WHEN q.status IN ('CONFIRMED','COMPLETED','CANCEL_REQUESTED','CANCELLED') THEN b.phone ELSE NULL END,
         'cancellationRequestedByMe',q."cancellationRequestedBy"=$3,
         'expired',q."expiresAt"<=NOW() AND q.status='OFFERED') AS data
         FROM event_quotes q JOIN businesses b ON b.id=q."businessId"
-        WHERE q."planId"=$1 AND ($2 OR b."ownerId"=$3) ORDER BY q."createdAt" DESC"#)
+        WHERE q."planId"=$1 AND ($2 OR (b."ownerId"=$3 AND {vendor_visible})) ORDER BY q."createdAt" DESC"#))
         .bind(id).bind(is_customer).bind(uid).fetch_all(&state.db).await?;
     plan["quotes"] = json!(quotes
         .iter()
@@ -435,7 +446,7 @@ async fn detail(
                            'proposedStartAt', e."proposedStartAt", 'proposedEndAt', e."proposedEndAt")
                    FROM hall_enquiries e JOIN businesses b ON b.id=e."businessId"
                    LEFT JOIN business_halls h ON h.id=e."assignedHallId"
-                   WHERE e."eventPlanId"=$1 AND b."ownerId"=$2"#,
+                   WHERE e."eventPlanId"=$1 AND b."ownerId"=$2 AND b.status='VERIFIED'"#,
             )
             .bind(id)
             .bind(uid)
@@ -443,11 +454,17 @@ async fn detail(
             .await?;
             plan["hallEnquiries"] = json!(enquiries);
         }
-        let contact=sqlx::query_scalar::<_,Value>(r#"SELECT jsonb_build_object('name',u.name,'phoneNumber',u."phoneNumber")
+        let contact = sqlx::query_scalar::<_, Value>(&format!(
+            r#"SELECT jsonb_build_object('name',u.name,'phoneNumber',u."phoneNumber")
             FROM users u JOIN event_plans p ON p."customerId"=u.id WHERE p.id=$1 AND EXISTS(
                 SELECT 1 FROM event_quotes q JOIN businesses b ON b.id=q."businessId"
-                WHERE q."planId"=p.id AND b."ownerId"=$2 AND q.status IN ('CONFIRMED','COMPLETED','CANCEL_REQUESTED','CANCELLED'))"#)
-            .bind(id).bind(uid).fetch_optional(&state.db).await?;
+                WHERE q."planId"=p.id AND b."ownerId"=$2 AND {vendor_visible}
+                  AND q.status IN ('CONFIRMED','COMPLETED','CANCEL_REQUESTED','CANCELLED'))"#
+        ))
+        .bind(id)
+        .bind(uid)
+        .fetch_optional(&state.db)
+        .await?;
         plan["customerContact"] = json!(contact);
         plan.as_object_mut().unwrap().remove("customerId");
     }

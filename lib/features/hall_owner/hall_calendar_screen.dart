@@ -7,6 +7,7 @@ import 'hall_month_grid.dart';
 import 'hall_booking_settings_screen.dart';
 import 'hall_enquiries_inbox_screen.dart';
 import '../../shared/models/business.dart';
+import 'hall_access.dart';
 import '../../shared/utils/api_error_message.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_network_error.dart';
@@ -38,9 +39,26 @@ DateTime _venueMidnightUtc(String tz, int year, int month, [int day = 1]) {
 }
 
 /// Interval calendar for a hall. Month bounds and blocks use the venue timezone.
-class HallCalendarScreen extends ConsumerStatefulWidget {
+class HallCalendarScreen extends HallAccessScreen {
   const HallCalendarScreen({
     super.key,
+    required super.business,
+    required this.hallId,
+    this.operatorHallName,
+  });
+  final String hallId;
+  final String? operatorHallName;
+
+  @override
+  String? get operatorHallId => operatorHallName == null ? null : hallId;
+
+  @override
+  Widget buildVerified(Business current) =>
+      _HallCalendar(business: current, hallId: hallId, operatorHallName: operatorHallName);
+}
+
+class _HallCalendar extends ConsumerStatefulWidget {
+  const _HallCalendar({
     required this.business,
     required this.hallId,
     this.operatorHallName,
@@ -50,10 +68,10 @@ class HallCalendarScreen extends ConsumerStatefulWidget {
   final String? operatorHallName;
 
   @override
-  ConsumerState<HallCalendarScreen> createState() => _HallCalendarScreenState();
+  ConsumerState<_HallCalendar> createState() => _HallCalendarScreenState();
 }
 
-class _HallCalendarScreenState extends ConsumerState<HallCalendarScreen> {
+class _HallCalendarScreenState extends ConsumerState<_HallCalendar> {
   late DateTime _month;
   Map<String, dynamic>? _data;
   bool _loading = true;

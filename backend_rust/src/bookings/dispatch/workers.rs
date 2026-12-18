@@ -72,6 +72,8 @@ impl Job {
                JOIN bookings b ON b.id = $2
                LEFT JOIN job_credits c ON c."userId" = w."userId"
                WHERE w."userId" = ANY($1) AND w."userId" <> b."customerId"
+                 AND NOT user_access_blocked(w."userId", 'earn_hourly')
+                 AND NOT user_access_blocked(b."customerId", 'instant_help')
                  AND w."userId" IS DISTINCT FROM b."operatorId"
                  AND coalesce(c.balance, 0) >= $4
                  AND EXISTS (

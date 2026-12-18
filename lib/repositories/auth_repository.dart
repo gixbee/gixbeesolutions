@@ -12,6 +12,7 @@ import '../services/auth_token_service.dart';
 import '../services/location_service.dart';
 import '../services/notification_service.dart';
 import '../services/socket_service.dart';
+import '../services/user_access.dart';
 import '../shared/models/user.dart';
 import '../features/worker/worker_instant_eligibility.dart';
 import 'booking_repository.dart';
@@ -173,6 +174,26 @@ final dioProvider = Provider<Dio>((ref) {
       final session = options.extra['authSession'] as int?;
       if (session != tokenService.session || session == null) {
         return handler.reject(stale(options));
+      }
+      final data = e.response?.data;
+      if (e.response?.statusCode == 403 &&
+          data is Map &&
+          data['code'] == 'ACCESS_RESTRICTED') {
+        final scope = data['scope'];
+        if (scope == 'account' || accessModules.containsKey(scope)) {
+          final account = scope == 'account';
+          e.response!.data = <String, dynamic>{
+            'code': 'ACCESS_RESTRICTED',
+            'scope': scope,
+            'message': account
+                ? 'Account suspended. Contact support for help.'
+                : 'Access restricted. Contact support for help.',
+          };
+          if (ref.mounted) {
+            ref.read(userAccessProvider.notifier).denied(scope as String);
+          }
+        }
+        return handler.next(e);
       }
       if (e.response?.statusCode != 401 || options.extra['retried'] == true) {
         return handler.next(e);

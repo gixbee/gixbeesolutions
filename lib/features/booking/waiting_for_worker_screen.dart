@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -289,7 +290,7 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
   void _showNoWorkers() {
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(builder: (_) => NoWorkersScreen(skill: widget.skill)),
+      ModuleRoute.instantHelp(builder: (_) => NoWorkersScreen(skill: widget.skill)),
     );
   }
 
@@ -309,7 +310,7 @@ class _WaitingForWorkerScreenState extends ConsumerState<WaitingForWorkerScreen>
     if (!mounted) return;
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(
+      ModuleRoute.instantHelp(
         builder: (_) => LiveTrackingMapScreen(
           bookingId: widget.bookingId,
           worker: _effectiveWorker,

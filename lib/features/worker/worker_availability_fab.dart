@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -56,7 +57,7 @@ class WorkerAvailabilityFab extends ConsumerWidget {
               onLongPress: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const GoLiveScreen()),
+                  ModuleRoute.earnHourly(builder: (_) => const GoLiveScreen()),
                 );
               },
               child: busy

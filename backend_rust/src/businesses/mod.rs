@@ -45,7 +45,14 @@ fn venue_calendar_sql() -> String {
     )
 }
 
-pub(crate) fn require_catering_verification(status: &str, offers_catering: bool) -> AppResult<()> {
+pub(crate) fn require_service_verification(
+    status: &str,
+    offers_catering: bool,
+    offers_hall: bool,
+) -> AppResult<()> {
+    if offers_hall {
+        crate::halls::require_hall_verification(status)?;
+    }
     if offers_catering && status != "VERIFIED" {
         return Err(AppError::Forbidden(
             "Catering management is available after business verification".into(),
@@ -136,7 +143,7 @@ async fn list(
                  AND r.status IN ('PENDING','PENDING_OWNER_CONFIRMATION')
                  AND (r."ownerConfirmationDueAt" IS NULL OR r."ownerConfirmationDueAt" > NOW())
              )
-             WHEN type::text = 'SERVICE' AND "serviceType"::text = 'HALL' THEN (
+             WHEN type::text = 'SERVICE' AND "serviceType"::text = 'HALL' AND status = 'VERIFIED' THEN (
                SELECT count(*) FROM hall_enquiries e
                JOIN event_plans p ON p.id = e."eventPlanId"
                WHERE e."businessId" = businesses.id AND e.status = 'PENDING_OWNER'
@@ -169,6 +176,23 @@ async fn list(
         .collect();
     overlay_offline_days(&state.db, &mut items).await?;
     Ok(Json(items))
+}
+
+// Rejected listings no longer count toward the plan. Recheck capacity under
+// the same account lock when returning one to the review queue.
+async fn check_service_capacity(db: &mut sqlx::PgConnection, uid: Uuid) -> AppResult<()> {
+    let limit = match crate::plans::capacity(db, uid, "SERVICE").await? {
+        Some(limit) => limit,
+        None => crate::master_admin::plan_value(&mut *db, "service_basic_limit").await?,
+    };
+    let count: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM businesses WHERE "ownerId"=$1 AND type='SERVICE'
+           AND status <> 'REJECTED'"#,
+    )
+    .bind(uid)
+    .fetch_one(db)
+    .await?;
+    crate::plans::check_limit(count, limit)
 }
 
 async fn create(
@@ -225,19 +249,8 @@ async fn create(
         crate::uploads::validate_business_document(&mut tx, uid, url).await?;
     }
     if biz_type == "SERVICE" {
-        let basic = crate::master_admin::plan_value(&state.db, "service_basic_limit").await?;
         crate::plans::lock_account(&mut tx, uid).await?;
-        let limit = crate::plans::capacity(&mut tx, uid, "SERVICE")
-            .await?
-            .unwrap_or(basic);
-        let count: i64 = sqlx::query_scalar(
-            r#"SELECT COUNT(*) FROM businesses WHERE "ownerId"=$1 AND type::text='SERVICE'
-               AND status::text <> 'REJECTED'"#,
-        )
-        .bind(uid)
-        .fetch_one(&mut *tx)
-        .await?;
-        crate::plans::check_limit(count, limit)?;
+        check_service_capacity(&mut tx, uid).await?;
     }
     sqlx::query(
         r#"INSERT INTO businesses (id, "ownerId", name, type, location, status,
@@ -308,9 +321,13 @@ async fn update(
     let bid = Uuid::parse_str(&id)?;
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
+    let hall_resubmission = body["resubmitVerification"] == true;
+    if hall_resubmission {
+        crate::plans::lock_account(&mut tx, uid).await?;
+    }
     let owned = sqlx::query(&format!(
         r#"SELECT name, type::text AS type, status::text AS status,
-        "serviceType"::text AS primary_service, {OFFERS_CATERING} AS catering
+        "serviceType"::text AS primary_service, {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall
         FROM businesses b WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#
     ))
     .bind(bid)
@@ -320,8 +337,34 @@ async fn update(
     .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
     let current_status = owned.get::<String, _>("status");
     let biz_type = owned.get::<String, _>("type");
-    if biz_type == "SERVICE" && body.get("eventServices").is_some() {
-        require_catering_verification(&current_status, owned.get("catering"))?;
+    let hall = owned.get::<bool, _>("hall");
+    if hall_resubmission {
+        if !hall || !matches!(current_status.as_str(), "REJECTED" | "NEEDS_CHANGES") {
+            return Err(AppError::Forbidden(
+                "This registration is not awaiting corrections".into(),
+            ));
+        }
+        // Correction is a registration-only operation. In particular, never
+        // accept a new service mix, operational settings or a review decision.
+        if !body.as_object().is_some_and(|fields| {
+            fields.len() > 1
+                && fields.iter().all(|(key, value)| match key.as_str() {
+                    "resubmitVerification" => true,
+                    "name" | "address" | "description" | "specialty" | "phone" => value.is_string(),
+                    "locationId" | "cityId" | "documentUrl" => value.is_null() || value.is_string(),
+                    "pinLat" | "pinLng" => value.is_null() || value.is_number(),
+                    _ => false,
+                })
+        }) {
+            return Err(AppError::BadRequest(
+                "Submit only corrected registration details".into(),
+            ));
+        }
+        if current_status == "REJECTED" {
+            check_service_capacity(&mut tx, uid).await?;
+        }
+    } else if hall || body.get("eventServices").is_some() {
+        require_service_verification(&current_status, owned.get("catering"), hall)?;
     }
     if let Some(name) = body.get("name").and_then(|v| v.as_str()) {
         let name = name.trim();
@@ -348,8 +391,12 @@ async fn update(
         ("specialty", "specialty"),
     ] {
         if let Some(value) = body.get(field).and_then(Value::as_str) {
-            if field == "address" && value.trim().is_empty() {
-                return Err(AppError::BadRequest("Address cannot be empty".into()));
+            if field == "address"
+                && (value.trim().is_empty() || value.trim().chars().count() > 1000)
+            {
+                return Err(AppError::BadRequest(
+                    "A valid business address is required".into(),
+                ));
             }
             sqlx::query(&format!(
                 "UPDATE businesses SET {column} = $1 WHERE id = $2"
@@ -455,7 +502,7 @@ async fn update(
             .await?;
         resubmit = true;
     }
-    if resubmit && current_status == "NEEDS_CHANGES" {
+    if hall_resubmission || (resubmit && current_status == "NEEDS_CHANGES") {
         sqlx::query(
             r#"UPDATE businesses SET status='PENDING'::businesses_status_enum,
                "hiringProfile" = COALESCE("hiringProfile", '{}'::jsonb) - 'reviewNote'
@@ -575,10 +622,10 @@ async fn admin_status(
     }
     let bid = Uuid::parse_str(&id)?;
     let mut tx = state.db.begin().await?;
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         r#"SELECT "ownerId", name, type::text AS type, "serviceType"::text AS service,
-                  status::text AS status FROM businesses WHERE id=$1 FOR UPDATE"#,
-    )
+                  status::text AS status, {OFFERS_HALL} AS hall FROM businesses b WHERE id=$1 FOR UPDATE"#,
+    ))
     .bind(bid)
     .fetch_optional(&mut *tx)
     .await?
@@ -587,8 +634,15 @@ async fn admin_status(
     if let Some(staff) = reviewer {
         verification::require_assignment(&mut tx, staff, bid).await?;
         if !matches!(previous.as_str(), "PENDING" | "NEEDS_CHANGES") || status == "PENDING" {
-            return Err(AppError::Forbidden("Only open assignments can be reviewed".into()));
+            return Err(AppError::Forbidden(
+                "Only open assignments can be reviewed".into(),
+            ));
         }
+    }
+    if status == "REJECTED" && row.get::<bool, _>("hall") && review_note.is_empty() {
+        return Err(AppError::BadRequest(
+            "Provide a reason for rejecting this hall".into(),
+        ));
     }
     let status_changed = previous != status;
     if status_changed {
@@ -838,6 +892,7 @@ async fn overlay_offline_days<'e>(
     let rows = sqlx::query(&format!(
         r#"WITH calendars AS (
              SELECT b.id, {venue_calendar} AS venue FROM businesses b WHERE b.id=ANY($1)
+               AND (b.status='VERIFIED' OR NOT {OFFERS_HALL})
            )
            SELECT "businessId", day FROM (
              SELECT e."businessId",

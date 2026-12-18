@@ -1,0 +1,352 @@
+<header class="gx-page-heading">
+  <div class="d-flex gap-3 align-items-center">
+    <i class="bi bi-bar-chart-line title-icon d-none d-sm-grid" aria-hidden="true"></i>
+    <div>
+      <h1 class="gx-page-title">User Journey Tracking</h1>
+      <p class="gx-page-sub">See where users start, finish or stop across Gixbee.</p>
+    </div>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    @if (tab !== 'Settings') {
+      <select class="form-select w-auto" aria-label="Journey start period in India" [(ngModel)]="days" (ngModelChange)="refresh()">
+        <option [ngValue]="1">Today (IST)</option>
+        @for (n of [7,30,90,180,365]; track n) {
+          <option [ngValue]="n">Last {{ n }} days</option>
+        }
+      </select>
+      <button class="btn btn-outline-secondary" (click)="refresh()" aria-label="Refresh analytics" title="Refresh">
+        <i class="bi bi-arrow-clockwise"></i>
+      </button>
+      @if (!showLogs) {
+        <button class="btn btn-outline-primary" [disabled]="!report" (click)="exportReport()">
+          <i class="bi bi-download me-1"></i> Export summary
+        </button>
+      }
+    } @else {
+      <button class="btn btn-primary" (click)="open('Overview')">View Analytics <i class="bi bi-arrow-right ms-1"></i></button>
+    }
+  </div>
+</header>
+
+<nav class="tabs mb-3" aria-label="User journey views">
+  @for (t of tabs; track t.name) {
+    <button class="btn" [class.btn-primary]="tab === t.name" [attr.aria-pressed]="tab === t.name" (click)="open(t.name)">
+      <i class="bi me-2" [ngClass]="t.icon"></i>{{ t.name }}
+    </button>
+  }
+</nav>
+
+@if (settingsError) {
+  <div class="alert alert-danger" role="alert">
+    {{ settingsError }}
+    @if (!settings) { <button class="btn btn-sm btn-outline-danger ms-1" (click)="loadSettings()">Retry</button> }
+  </div>
+}
+@if (message && !changed) { <div class="alert alert-success py-2" role="status">{{ message }}</div> }
+@if (settings && (changed || tab === 'Settings' || saving)) {
+  <div class="save-bar mb-3">
+    <div class="me-auto">
+      @if (validation) { <span class="text-danger" role="alert">{{ validation }}</span> }
+      @else if (changed) { <span role="status">Unsaved tracking settings</span> }
+      @else { <strong>Tracking settings</strong> }
+    </div>
+    @if (changed) { <button class="btn btn-sm btn-light" (click)="discard()" [disabled]="saving">Discard</button> }
+    @if (tab === 'Settings') {
+      <button class="btn btn-sm btn-outline-secondary" (click)="confirm = 'reset'" [disabled]="saving">Reset to Default</button>
+    }
+    <button class="btn btn-sm btn-primary" [disabled]="saving || !changed || !!validation" (click)="save()">
+      <i class="bi bi-check2 me-1"></i>{{ saving ? 'Saving…' : 'Save Settings' }}
+    </button>
+  </div>
+}
+
+@if (settings && (tab === 'Overview' || tab === 'Settings')) {
+  <fieldset class="card p-3 d-flex flex-row gap-3 align-items-center justify-content-between flex-wrap mb-3" [disabled]="saving">
+    <label class="form-check form-switch mb-0">
+      <input type="checkbox" class="form-check-input" role="switch" [(ngModel)]="settings.enabled">
+      <strong>Enable User Journey Tracking</strong>
+      <span class="text-muted d-block small">Applies to all modules. Disabling stops new activity from being recorded.</span>
+    </label>
+    <label class="d-flex align-items-center flex-wrap gap-2">
+      <span class="fw-semibold">Inactivity threshold</span>
+      <span class="input-group threshold">
+        <input type="number" class="form-control" min="1" max="10080" required [(ngModel)]="settings.inactivityMinutes" aria-label="Inactivity threshold in minutes">
+        <span class="input-group-text">minutes</span>
+      </span>
+    </label>
+  </fieldset>
+}
+
+<ng-template #switches>
+  @if (settings) {
+    <fieldset class="card p-3" [disabled]="saving">
+      <h2><i class="bi bi-sliders me-2"></i>Tracking by module</h2>
+      @for (m of settings.modules; track m.key) {
+        <label class="module-toggle d-flex align-items-center gap-2 py-2 form-switch">
+          <i class="bi" [ngClass]="icons[m.key]"></i>
+          {{ m.label }}
+          <input class="form-check-input ms-auto mt-0" role="switch" type="checkbox" [(ngModel)]="m.enabled">
+        </label>
+      }
+      @if (tab === 'Overview') {
+        <button class="btn btn-outline-primary mt-3" (click)="open('Settings')">Configure events <i class="bi bi-chevron-right ms-1"></i></button>
+      }
+    </fieldset>
+  }
+</ng-template>
+
+@if (tab === 'Settings') {
+  @if (settings) {
+    <div class="split">
+      <section class="card p-3">
+        <h2><i class="bi bi-toggles me-2"></i>Tracking events</h2>
+        <p class="text-muted">Choose what each module records when tracking is enabled. Disabled events leave gaps in the timeline and can affect completion and drop-off rates.</p>
+        <fieldset [disabled]="saving">
+          @for (m of settings.modules; track m.key; let first = $first) {
+            <details class="border-top" [open]="first">
+              <summary class="py-3 fw-semibold">
+                <i class="bi mx-2" [ngClass]="icons[m.key]"></i>{{ m.label }}
+                @if (!m.enabled || !settings.enabled) { <span class="badge bg-secondary ms-1">Tracking off</span> }
+              </summary>
+              <div class="events pb-3">
+                @for (event of m.events; track event.key) {
+                  <label class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" role="switch" [(ngModel)]="event.enabled">
+                    {{ event.label }}
+                  </label>
+                }
+              </div>
+            </details>
+          }
+        </fieldset>
+      </section>
+      <aside>
+        <ng-container *ngTemplateOutlet="switches"></ng-container>
+        <fieldset class="card p-3 mt-3" [disabled]="saving">
+          <h2><i class="bi bi-shield-lock me-2"></i>Data retention</h2>
+          <label class="form-label" for="retain">Keep journeys for</label>
+          <div class="input-group mb-2">
+            <input id="retain" class="form-control" type="number" min="1" max="365" required [(ngModel)]="settings.retentionDays">
+            <span class="input-group-text">days</span>
+          </div>
+          <p class="small text-muted mb-0">Journeys and events are deleted after this period from the last activity. Shortening it can permanently remove older records.</p>
+        </fieldset>
+      </aside>
+    </div>
+  } @else if (!settingsError) { <p role="status">Loading tracking settings…</p> }
+} @else if (showLogs) {
+  <section class="card">
+    <div class="gx-toolbar">
+      <h2 class="mb-0">{{ tab }} @if (logs) { <span class="badge bg-secondary">{{ logs.total | number }}</span> }</h2>
+      <div class="d-flex flex-wrap gap-2">
+        <select class="form-select w-auto" aria-label="Filter journeys by module" [(ngModel)]="listModule" (ngModelChange)="loadLogs()">
+          <option value="">All modules</option>
+          @for (m of settings?.modules; track m.key) { <option [value]="m.key">{{ m.label }}</option> }
+        </select>
+        @if (tab === 'Journey Logs') {
+          <select class="form-select w-auto" aria-label="Filter journeys by status" [(ngModel)]="listStatus" (ngModelChange)="loadLogs()">
+            <option value="">All statuses</option>
+            @for (status of statuses | keyvalue; track status.key) { <option [value]="status.key">{{ status.value }}</option> }
+          </select>
+        }
+      </div>
+    </div>
+    <p class="px-3 text-muted small">Journeys started during the selected period, shown in India time.
+      @if (tab === 'Drop-offs') { Only inactive journeys appear here. Failed submissions are listed separately in Journey Logs. }
+    </p>
+    @if (logsError) {
+      <p class="px-3 text-danger" role="alert">Could not load journeys. <button class="btn btn-outline-secondary" (click)="loadLogs()">Retry</button></p>
+    } @else if (logs) {
+      <ng-container *ngTemplateOutlet="rows; context: {$implicit: logs.items}"></ng-container>
+      @if (logs.total > logs.limit || logs.page > 1) {
+        <div class="gx-toolbar border-top">
+          <button class="btn btn-outline-secondary" (click)="loadLogs(logs.page-1)" [disabled]="logs.page <= 1">Previous</button>
+          <span>Page {{ logs.page }} · {{ logs.total | number }} journeys</span>
+          <button class="btn btn-outline-primary" (click)="loadLogs(logs.page+1)" [disabled]="logs.page * logs.limit >= logs.total">Next</button>
+        </div>
+      }
+    } @else { <p class="px-3" role="status">Loading journeys…</p> }
+  </section>
+} @else if (reportError) {
+  <div class="alert alert-danger" role="alert">Could not load journey analytics. <button class="btn btn-sm btn-outline-danger" (click)="loadReport()">Retry</button></div>
+} @else if (!report) {
+  <p role="status">Loading analytics…</p>
+} @else {
+  @if (tab === 'Overview') {
+    @let all = report.overall;
+    <div class="stats mb-3">
+      @for (metric of [
+        {label:'Module visits',value:all.visits,icon:'bi-people'},
+        {label:'Journeys started',value:all.started,icon:'bi-signpost-split'},
+        {label:'Completed',value:all.completed,icon:'bi-check-circle'},
+        {label:'Incomplete',value:all.incomplete,icon:'bi-hourglass-split'},
+        {label:'Completion rate',value:all.completionRate,icon:'bi-bar-chart'},
+        {label:'Drop-off rate',value:all.dropoffRate,icon:'bi-box-arrow-right'}
+      ]; track metric.label; let index = $index) {
+        <div class="card p-3">
+          <span class="small text-muted"><i class="bi me-1" [ngClass]="metric.icon"></i>{{ metric.label }}</span>
+          <strong>{{ metric.value | number:'1.0-1' }}{{ index >= 4 ? '%' : '' }}</strong>
+        </div>
+      }
+    </div>
+    <div class="split">
+      <div class="d-grid gap-3">
+        <section class="card p-3">
+          <div class="d-flex justify-content-between align-items-center flex-wrap mb-3 gap-2">
+            <h2 class="mb-0"><i class="bi bi-layers me-2"></i>Module performance</h2>
+            <button class="link-action" (click)="open('Module Analytics')">View detailed analytics <i class="bi bi-arrow-right"></i></button>
+          </div>
+          <div class="modules">
+            @for (m of report.modules; track m.module) {
+              <button class="module" (click)="open('Module Analytics', m.module)">
+                <span class="fw-semibold"><i class="bi me-1" [ngClass]="icons[m.module]"></i>{{ moduleLabel(m.module) }}</span>
+                <strong>{{ m.completionRate | number:'1.0-1' }}%</strong>
+                <div class="meter"><div [style.width.%]="m.completionRate"></div></div>
+                <small>{{ m.completed | number }} of {{ m.started | number }} completed</small>
+                <small>{{ m.visits | number }} visits</small>
+              </button>
+            }
+          </div>
+        </section>
+        <app-journey-charts [data]="report"></app-journey-charts>
+      </div>
+      <aside>
+        <ng-container *ngTemplateOutlet="switches"></ng-container>
+        <section class="card p-3 mt-3">
+          <h2><i class="bi bi-funnel me-2"></i>How to read this</h2>
+          <p class="text-muted small mb-2">Rates use journeys started in the selected period (IST). Incomplete journeys are in progress or inactive.</p>
+          <p class="text-muted small mb-0">After {{ report.thresholdMinutes | number }} minutes without activity, unfinished journeys count as drop-offs. Failures stay separate.</p>
+        </section>
+      </aside>
+    </div>
+    <section class="card mt-3">
+      <div class="gx-toolbar">
+        <h2 class="mb-0"><i class="bi bi-clock-history me-2"></i>Recent drop-offs</h2>
+        <button class="link-action" (click)="open('Drop-offs')">View All <i class="bi bi-arrow-right"></i></button>
+      </div>
+      <ng-container *ngTemplateOutlet="rows; context: {$implicit: report.recent}"></ng-container>
+    </section>
+  } @else {
+    <section class="card">
+      <div class="gx-toolbar">
+        <select class="form-select" aria-label="Choose a module" [(ngModel)]="selectedModule">
+          @for (m of report.modules; track m.module) { <option [value]="m.module">{{ moduleLabel(m.module) }}</option> }
+        </select>
+        <div class="d-flex gap-2 flex-wrap">
+          <button class="btn btn-outline-primary" (click)="open('Drop-offs', selectedModule)">View drop-offs</button>
+          <button class="btn btn-primary" (click)="open('Journey Logs', selectedModule)">View journeys</button>
+        </div>
+      </div>
+      @if (performance; as m) {
+        <div class="d-flex flex-wrap gap-3 px-3 mb-3">
+          <span><strong>{{ m.users | number }}</strong> users entered</span>
+          <span><strong>{{ m.completedUsers | number }}</strong> users completed</span>
+          <span><strong>{{ m.started | number }}</strong> started</span>
+          <span><strong>{{ m.incomplete | number }}</strong> incomplete</span>
+          <span><strong>{{ m.failed | number }}</strong> failed</span>
+          <span><strong>{{ m.completionRate | number:'1.0-1' }}%</strong> completion</span>
+          <span><strong>{{ m.dropoffRate | number:'1.0-1' }}%</strong> drop-off</span>
+        </div>
+        <p class="small text-muted px-3">Conversion shows the share of journeys that advanced or completed after reaching a step. Drop-off shows the share now inactive there. Failures include journeys that later recovered.</p>
+        <div class="gx-records">
+          <table class="table table-hover">
+            <thead><tr><th>Step</th><th>Users</th><th>Reached</th><th>Advanced</th><th>Conversion</th><th>Inactive</th><th>Drop-off</th><th>Failures</th></tr></thead>
+            <tbody>
+              @for (step of m.steps; track step.event) {
+                <tr>
+                  <td class="gx-record-title">{{ eventLabel(m.module, step.event) }}</td>
+                  <td data-label="Users">{{ step.users | number }}</td>
+                  <td data-label="Reached">{{ step.reached | number }}</td>
+                  <td data-label="Advanced">{{ step.advanced | number }}</td>
+                  <td data-label="Conversion">{{ step.reached ? (step.conversionRate | number:'1.0-1') + '%' : '—' }}
+                    <div class="meter"><div [style.width.%]="step.conversionRate"></div></div>
+                  </td>
+                  <td data-label="Inactive">{{ step.inactive | number }}</td>
+                  <td data-label="Drop-off">{{ step.reached ? (step.dropoffRate | number:'1.0-1') + '%' : '—' }}</td>
+                  <td data-label="Failures">{{ step.failed | number }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
+  }
+}
+
+<ng-template #rows let-items>
+  <div class="gx-records">
+    <table class="table table-hover">
+      <thead><tr><th>User</th><th>Module</th><th>Last completed step</th><th>Last recorded step</th><th>Last activity (IST)</th><th>Inactivity</th><th>Status</th><th>Journey</th></tr></thead>
+      <tbody>
+        @for (item of items; track item.id) {
+          <tr>
+            <td class="gx-record-title">{{ item.userName || item.userId || 'Anonymous' }}</td>
+            <td data-label="Module">{{ moduleLabel(item.module) }}</td>
+            <td data-label="Completed">{{ eventLabel(item.module, item.lastCompletedStep) }}</td>
+            <td data-label="Last step">{{ eventLabel(item.module, item.currentStep) }}</td>
+            <td data-label="Activity (IST)">{{ item.lastActivity | date:'d MMM y, h:mm a':'+0530' }}</td>
+            <td data-label="Inactivity">{{ item.status === 'COMPLETED' ? '—' : duration(item.inactivityMinutes) }}</td>
+            <td data-label="Status"><span class="badge" [ngClass]="badges[item.status]">{{ statuses[item.status] }}</span></td>
+            <td class="gx-record-actions"><button class="btn btn-sm btn-outline-primary" (click)="inspect(item)"><i class="bi bi-eye me-1"></i> View</button></td>
+          </tr>
+        } @empty {
+          <tr><td colspan="8" class="text-center text-muted">{{ tab === 'Journey Logs' ? 'No matching journeys.' : 'No inactive journeys in this period.' }}</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</ng-template>
+
+@if (confirm) {
+  <dialog gxReviewDialog class="gx-dialog" aria-labelledby="confirm-title" (cancel)="confirm = undefined">
+    <div class="modal-header">
+      <h2 id="confirm-title" class="mb-0">{{ confirm === 'reset' ? 'Reset tracking settings?' : 'Shorten data retention?' }}</h2>
+    </div>
+    <div class="modal-body">
+      @if (confirm === 'reset') {
+        <p>This replaces your settings and unsaved edits with the defaults, including a 30-minute threshold and 90-day retention period.</p>
+      }
+      Journeys whose last activity falls outside the new retention period will be permanently deleted.
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline-secondary" (click)="confirm = undefined">Cancel</button>
+      <button class="btn btn-primary" (click)="persist()">{{ confirm === 'reset' ? 'Reset to Default' : 'Save Settings' }}</button>
+    </div>
+  </dialog>
+}
+
+@if (selected) {
+  <dialog gxReviewDialog class="gx-dialog timeline" aria-labelledby="timeline-title" (cancel)="inspect()">
+    <div class="modal-header">
+      <h2 class="mb-0" id="timeline-title">{{ moduleLabel(selected.module) }} · Journey details</h2>
+      <button class="btn-close" aria-label="Close" (click)="inspect()"></button>
+    </div>
+    <div class="modal-body">
+      @if (detailError) {
+        <div class="text-danger" role="alert">Could not load this journey. <button class="btn btn-outline-secondary" (click)="inspect(selected)">Retry</button></div>
+      } @else if (detail) {
+        <div class="d-flex gap-2 align-items-center flex-wrap">
+          <strong>{{ detail.userName || detail.userId || 'Anonymous' }}</strong>
+          <span class="badge" [ngClass]="badges[detail.status]">{{ statuses[detail.status] }}</span>
+        </div>
+        <p class="small text-muted">
+          @if (detail.userName && detail.userId) { User ID {{ detail.userId }}<br> }
+          Journey ID {{ detail.id }}<br>
+          Last completed step · {{ eventLabel(detail.module,detail.lastCompletedStep) }}
+        </p>
+        <ol class="list-unstyled mb-0">
+          @for (e of detail.events; track $index) {
+            <li class="border-start ps-3 pb-3">
+              <strong>{{ eventLabel(detail.module,e.event) }}</strong>
+              <span class="badge ms-2" [class.bg-danger]="e.failed" [class.bg-secondary]="!e.failed">{{ e.failed ? 'API failure' : statuses[e.status] || e.status }}</span>
+              @if (e.selection) { <div>Selection · {{ e.selection }}</div> }
+              <div class="small text-muted">{{ e.timestamp | date:'d MMM y, h:mm:ss a':'+0530' }} IST · {{ e.device }} · {{ e.platform }}</div>
+              <div class="small text-muted">Session {{ e.sessionId }}</div>
+            </li>
+          }
+        </ol>
+      } @else { <p role="status">Loading journey…</p> }
+    </div>
+  </dialog>
+}

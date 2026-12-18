@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::businesses::{OFFERS_CATERING, OFFERS_HALL};
+use crate::businesses::OFFERS_HALL;
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
@@ -79,27 +79,35 @@ enum Perm {
     HallRead,
 }
 
-async fn require_hall_business(
-    db: &sqlx::PgPool,
+pub(crate) fn require_hall_verification(status: &str) -> AppResult<()> {
+    if status != "VERIFIED" {
+        return Err(AppError::Forbidden(
+            "Hall management is available after business verification".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Keep the owner and verification decision stable when initializing a venue.
+pub(crate) async fn require_hall_owner<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
     business_id: Uuid,
-    user_id: Uuid,
-) -> AppResult<(Uuid, bool)> {
-    let row = sqlx::query(&format!(
-        r#"SELECT "ownerId", {OFFERS_HALL} AS hall, {OFFERS_CATERING} AS catering,
-           status::text AS status FROM businesses b WHERE id = $1"#,
+    uid: Uuid,
+) -> AppResult<()> {
+    let (owner, status): (Uuid, String) = sqlx::query_as(&format!(
+        r#"SELECT "ownerId", status::text FROM businesses b
+           WHERE id = $1 AND {OFFERS_HALL} FOR SHARE"#,
     ))
     .bind(business_id)
     .fetch_optional(db)
     .await?
-    .ok_or_else(|| AppError::NotFound("Business not found".into()))?;
-    if !row.get::<bool, _>("hall") {
-        return Err(AppError::BadRequest(
-            "This business does not offer hall services".into(),
+    .ok_or_else(|| AppError::NotFound("Hall business not found".into()))?;
+    if owner != uid {
+        return Err(AppError::Forbidden(
+            "Only the business owner may manage this venue".into(),
         ));
     }
-    crate::businesses::require_catering_verification(row.get("status"), row.get("catering"))?;
-    let owner: Uuid = row.get("ownerId");
-    Ok((owner, owner == user_id))
+    require_hall_verification(&status)
 }
 
 /// A hall assignment is independent of a business-wide operator invitation.
@@ -130,7 +138,7 @@ async fn require_perm<'e>(
 ) -> AppResult<bool> {
     let access = sqlx::query(&format!(
         r#"SELECT b."ownerId" = $3 AS owner, b.status::text AS status,
-                  {OFFERS_CATERING} AS catering, o."userId" IS NOT NULL AS assigned
+                  o."userId" IS NOT NULL AS assigned
            FROM businesses b
            LEFT JOIN business_halls h ON h."businessId" = b.id
                 AND h.id = $2 AND h."archivedAt" IS NULL
@@ -143,15 +151,13 @@ async fn require_perm<'e>(
     .fetch_optional(db)
     .await?
     .ok_or_else(|| AppError::NotFound("Hall or venue not found".into()))?;
-    let status = access.get::<&str, _>("status");
-    crate::businesses::require_catering_verification(status, access.get("catering"))?;
     let owner = access.get::<bool, _>("owner");
-    if !owner && (perm == Perm::Owner || status != "VERIFIED" || !access.get::<bool, _>("assigned"))
-    {
+    if !owner && (perm == Perm::Owner || !access.get::<bool, _>("assigned")) {
         return Err(AppError::Forbidden(
             "You cannot perform this action for this hall".into(),
         ));
     }
+    require_hall_verification(access.get("status"))?;
     Ok(owner)
 }
 
@@ -170,20 +176,22 @@ async fn get_venue(
     Path(business_id): Path<Uuid>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    require_perm(&state.db, business_id, None, uid, Perm::Owner).await?;
+    let mut tx = state.db.begin().await?;
+    require_hall_owner(&mut *tx, business_id, uid).await?;
     sqlx::query(
         r#"INSERT INTO business_hall_venue ("businessId") VALUES ($1)
            ON CONFLICT ("businessId") DO NOTHING"#,
     )
     .bind(business_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
     let row = sqlx::query(
         r#"SELECT to_jsonb(v) AS data FROM business_hall_venue v WHERE v."businessId" = $1"#,
     )
     .bind(business_id)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(row.get("data")))
 }
 
@@ -217,13 +225,8 @@ async fn patch_venue(
     }
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut tx, business_id, Some(&[])).await?;
-    sqlx::query(
-        r#"INSERT INTO business_hall_venue ("businessId") VALUES ($1)
-           ON CONFLICT ("businessId") DO NOTHING"#,
-    )
-    .bind(business_id)
-    .execute(&mut *tx)
-    .await?;
+    // Verification or ownership may have changed while waiting for the row lock.
+    require_hall_owner(&mut *tx, business_id, uid).await?;
     sqlx::query(
         r#"UPDATE business_hall_venue SET
            "plannedHallCount" = COALESCE($2, "plannedHallCount"),
@@ -264,30 +267,32 @@ async fn list_halls(
     Path(business_id): Path<Uuid>,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let (owner, is_owner) = require_hall_business(&state.db, business_id, uid).await?;
-    let rows = if is_owner || owner == uid {
-        sqlx::query(
-            r#"SELECT to_jsonb(h) AS data FROM business_halls h
-               WHERE h."businessId" = $1 AND h."archivedAt" IS NULL
-               ORDER BY h."hallNumber""#,
-        )
-        .bind(business_id)
-        .fetch_all(&state.db)
-        .await?
-    } else {
-        sqlx::query(
-            r#"SELECT to_jsonb(h) AS data FROM business_halls h
-               JOIN business_hall_operators o ON o."hallId" = h.id
-               JOIN businesses b ON b.id = h."businessId" AND b.status = 'VERIFIED'
-               WHERE h."businessId" = $1 AND h."archivedAt" IS NULL AND o."userId" = $2
-               ORDER BY h."hallNumber""#,
-        )
-        .bind(business_id)
-        .bind(uid)
-        .fetch_all(&state.db)
-        .await?
-    };
-    Ok(Json(rows.iter().map(|r| r.get("data")).collect()))
+    // Evaluate verification, ownership and assignments in one snapshot. An
+    // approved owner can start with an empty venue, an operator cannot.
+    let rows = sqlx::query(&format!(
+        r#"SELECT b.status::text AS status, b."ownerId" = $2 AS owner, to_jsonb(h) AS data
+           FROM businesses b
+           LEFT JOIN business_halls h ON h."businessId" = b.id AND h."archivedAt" IS NULL
+             AND b.status = 'VERIFIED'
+             AND (b."ownerId" = $2 OR EXISTS (
+                 SELECT 1 FROM business_hall_operators o WHERE o."hallId" = h.id AND o."userId" = $2
+             ))
+           WHERE b.id = $1 AND {OFFERS_HALL}
+           ORDER BY h."hallNumber""#,
+    ))
+    .bind(business_id)
+    .bind(uid)
+    .fetch_all(&state.db)
+    .await?;
+    let business = rows
+        .first()
+        .ok_or_else(|| AppError::NotFound("Hall business not found".into()))?;
+    require_hall_verification(business.get("status"))?;
+    let halls: Vec<Value> = rows.iter().filter_map(|row| row.get("data")).collect();
+    if halls.is_empty() && !business.get::<bool, _>("owner") {
+        return Err(AppError::Forbidden("You have no assigned halls".into()));
+    }
+    Ok(Json(halls))
 }
 
 #[derive(Deserialize)]
@@ -325,13 +330,7 @@ async fn create_hall(
     }
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, None).await?;
-    sqlx::query(
-        r#"INSERT INTO business_hall_venue ("businessId") VALUES ($1)
-           ON CONFLICT ("businessId") DO NOTHING"#,
-    )
-    .bind(business_id)
-    .execute(&mut *tx)
-    .await?;
+    require_hall_owner(&mut *tx, business_id, uid).await?;
     let venue = sqlx::query(
         r#"SELECT "plannedHallCount" FROM business_hall_venue WHERE "businessId" = $1"#,
     )
@@ -437,6 +436,7 @@ async fn patch_hall(
     }
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[hall_id])).await?;
+    require_perm(&mut *tx, business_id, Some(hall_id), uid, Perm::Owner).await?;
     sqlx::query(
         r#"UPDATE business_halls SET
            name = COALESCE($3, name),
@@ -481,6 +481,7 @@ async fn archive_hall(
     require_perm(&state.db, business_id, Some(hall_id), uid, Perm::Owner).await?;
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[hall_id])).await?;
+    require_perm(&mut *tx, business_id, Some(hall_id), uid, Perm::Owner).await?;
     let active: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(
             SELECT 1 FROM hall_reservations
@@ -575,16 +576,7 @@ async fn put_package(
     }
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[hall_id])).await?;
-    let exists: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM business_halls WHERE id=$1 AND "businessId"=$2 AND "archivedAt" IS NULL)"#,
-    )
-    .bind(hall_id)
-    .bind(business_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if !exists {
-        return Err(AppError::NotFound("Hall not found".into()));
-    }
+    require_perm(&mut *tx, business_id, Some(hall_id), uid, Perm::Owner).await?;
     let next_rev: i32 = sqlx::query_scalar(
         r#"SELECT COALESCE(MAX(revision), 0) + 1 FROM business_hall_package_revisions WHERE "hallId" = $1"#,
     )

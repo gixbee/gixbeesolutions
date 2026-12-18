@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../repositories/auth_repository.dart';
 import '../../repositories/business_repository.dart';
+import '../../services/journey_tracker.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_sheet.dart';
@@ -13,6 +15,8 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../booking/location_pin_screen.dart';
 import '../profile/addresses/address_place_picker.dart';
 import 'business_listing_page.dart';
+import 'business_registration_tracking.dart';
+import 'hiring_listing.dart' show hiringReviewNote;
 import 'list_business_type_screen.dart';
 import 'shop_offers_screen.dart';
 
@@ -20,11 +24,13 @@ import 'shop_offers_screen.dart';
 class ListBusinessDetailsScreen extends ConsumerStatefulWidget {
   final BusinessType type;
   final String? shopCategory;
+  final Business? existing;
 
   const ListBusinessDetailsScreen({
     super.key,
     required this.type,
     this.shopCategory,
+    this.existing,
   });
 
   @override
@@ -34,6 +40,8 @@ class ListBusinessDetailsScreen extends ConsumerStatefulWidget {
 
 class _ListBusinessDetailsScreenState
     extends ConsumerState<ListBusinessDetailsScreen> {
+  late final _journey =
+      BusinessRegistrationTracking(ref.read(journeyTrackerProvider));
   final _nameCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
@@ -56,26 +64,27 @@ class _ListBusinessDetailsScreenState
   String? _serviceType;
   PinnedLocation? _pin;
   AddressPlace? _place;
+  bool _changeLocation = false;
   bool _isSubmitting = false;
 
-  // ── Optional registration/tax-ID document upload (image_picker → /uploads/image) ──
   bool _uploadingDoc = false;
   String? _docUrl;
 
   Future<void> _pickDocument() async {
     final messenger = ScaffoldMessenger.of(context);
+    final repository = ref.read(businessRepositoryProvider);
     try {
       final x = await ImagePicker().pickImage(
         source: ImageSource.gallery,
         maxWidth: 1600,
         imageQuality: 85,
       );
-      if (x == null) return;
+      if (!mounted || x == null) return;
+      _journey.startDetails();
       setState(() => _uploadingDoc = true);
       final bytes = await x.readAsBytes();
-      final url = await ref
-          .read(businessRepositoryProvider)
-          .uploadVerificationDocument(bytes, x.name);
+      final url = await _journey
+          .upload(() => repository.uploadVerificationDocument(bytes, x.name));
       if (!mounted) return;
       setState(() {
         _docUrl = url;
@@ -94,10 +103,18 @@ class _ListBusinessDetailsScreenState
   @override
   void initState() {
     super.initState();
-    final existing = ref.read(currentUserProvider).value?.phone;
-    if (existing != null && existing.isNotEmpty) {
-      _phoneCtrl.text = existing;
+    _journey.detailsViewed();
+    final existing = widget.existing;
+    if (existing == null) {
+      _phoneCtrl.text = ref.read(currentUserProvider).value?.phone ?? '';
+      return;
     }
+    _nameCtrl.text = existing.name;
+    _descCtrl.text = existing.description ?? '';
+    _specialtyCtrl.text = existing.specialty ?? '';
+    _addressCtrl.text = existing.address ?? '';
+    _phoneCtrl.text = existing.phone ?? '';
+    _docUrl = existing.documentUrl;
   }
 
   @override
@@ -111,7 +128,10 @@ class _ListBusinessDetailsScreenState
   }
 
   void _submit() async {
-    if (_place == null) {
+    if (_isSubmitting || _uploadingDoc) return;
+    final existing = widget.existing;
+    final place = _place;
+    if ((existing == null || _changeLocation) && place == null) {
       showGxSnack(context, 'Choose a town or confirm the map locality');
       return;
     }
@@ -124,16 +144,51 @@ class _ListBusinessDetailsScreenState
       showGxSnack(context, 'Enter a valid 10-digit business phone number');
       return;
     }
-    if (widget.type == BusinessType.service && _serviceType == null) {
+    if (existing == null &&
+        widget.type == BusinessType.service &&
+        _serviceType == null) {
       showGxSnack(context, 'Select a service category (Hall, Catering, …)');
       return;
     }
 
+    _journey.detailsSubmitted();
     setState(() => _isSubmitting = true);
 
     try {
-      final place = _place!;
-      final address = _addressCtrl.text.trim();
+      final repository = ref.read(businessRepositoryProvider);
+      final phone = phoneDigits.length == 10 ? phoneDigits : '+$phoneDigits';
+      var address = _addressCtrl.text.trim();
+      if (place != null &&
+          place.id != null &&
+          !address
+              .toLowerCase()
+              .contains(place.label.split(',').first.toLowerCase())) {
+        address = '$address, ${place.label}';
+      }
+      if (existing != null) {
+        // Only patch registration fields, preserving the original service mix.
+        await _journey.submit(() => repository.updateBusiness(existing.id, {
+              'resubmitVerification': true,
+              'name': _nameCtrl.text.trim(),
+              'description': _descCtrl.text,
+              'specialty': _specialtyCtrl.text,
+              'phone': phone,
+              'address': address,
+              if (_docUrl != existing.documentUrl) 'documentUrl': _docUrl,
+              if (place != null &&
+                  (place.id != existing.locationId || _pin != null)) ...{
+                'locationId': place.id,
+                'pinLat': _pin?.lat,
+                'pinLng': _pin?.lng,
+              },
+            }));
+        if (!mounted) return;
+        ref.invalidate(myBusinessesProvider);
+        showGxSnack(context, 'Business resubmitted for verification.',
+            type: GxSnackType.success);
+        Navigator.of(context).pop();
+        return;
+      }
       final business = Business(
         id: '', // Backend generates this
         name: _nameCtrl.text.trim(),
@@ -142,13 +197,8 @@ class _ListBusinessDetailsScreenState
         specialty: widget.type == BusinessType.shop
             ? (widget.shopCategory ?? '')
             : _specialtyCtrl.text,
-        phone: phoneDigits.length == 10 ? phoneDigits : '+$phoneDigits',
-        address: place.id == null ||
-                address
-                    .toLowerCase()
-                    .contains(place.label.split(',').first.toLowerCase())
-            ? address
-            : '$address, ${place.label}',
+        phone: phone,
+        address: address,
         documentUrl: _docUrl,
         serviceType: widget.type == BusinessType.service &&
                 ['HALL', 'CATERING', 'DECORATION', 'PHOTOGRAPHY']
@@ -159,7 +209,7 @@ class _ListBusinessDetailsScreenState
             widget.type == BusinessType.service && _serviceType != null
                 ? [_serviceType!]
                 : const [],
-        locationId: place.id,
+        locationId: place?.id,
         pinLat: _pin?.lat,
         pinLng: _pin?.lng,
         ownerId: '', // Backend extracts this from JWT
@@ -170,7 +220,7 @@ class _ListBusinessDetailsScreenState
       );
 
       final created =
-          await ref.read(businessRepositoryProvider).registerBusiness(business);
+          await _journey.submit(() => repository.registerBusiness(business));
 
       if (!mounted) return;
       await _showSuccessSheet(
@@ -229,7 +279,7 @@ class _ListBusinessDetailsScreenState
     if (shop != null) {
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (_) => ShopOffersScreen(business: shop)),
+        ModuleRoute.business(builder: (_) => ShopOffersScreen(business: shop)),
       );
       return;
     }
@@ -245,23 +295,41 @@ class _ListBusinessDetailsScreenState
   Widget build(BuildContext context) {
     final type = widget.type;
     final shop = type == BusinessType.shop;
+    final existing = widget.existing;
+    final note = hiringReviewNote(existing?.hiringProfile);
     return BusinessListingPage(
-      title: 'Business Details',
-      step: shop ? 'Step 3 of 3' : 'Step 2 of 2',
-      actionLabel: 'Submit Application',
+      title: existing == null ? 'Business Details' : 'Correct business details',
+      step: existing != null
+          ? 'Hall service'
+          : shop
+              ? 'Step 3 of 3'
+              : 'Step 2 of 2',
+      actionLabel:
+          existing == null ? 'Submit Application' : 'Resubmit verification',
       busy: _isSubmitting,
       onContinue: _uploadingDoc ? null : _submit,
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 16,
         children: [
-          BusinessSectionHeading(
-            icon: type.icon,
-            title: shop && widget.shopCategory != null
-                ? 'Shop · ${widget.shopCategory}'
-                : type.title,
-            subtitle: 'Fields marked * are required.',
-          ),
+          if (existing != null)
+            BusinessSectionHeading(
+              icon: Icons.rate_review_outlined,
+              title: existing.status == 'REJECTED'
+                  ? 'Verification rejected'
+                  : 'Changes requested',
+              subtitle: note.isEmpty
+                  ? 'Review your details and submit them again.'
+                  : note,
+            )
+          else
+            BusinessSectionHeading(
+              icon: type.icon,
+              title: shop && widget.shopCategory != null
+                  ? 'Shop · ${widget.shopCategory}'
+                  : type.title,
+              subtitle: 'Fields marked * are required.',
+            ),
           _FormSection(
             title: 'Business information',
             children: [
@@ -270,7 +338,7 @@ class _ListBusinessDetailsScreenState
                 label: 'Business / Company Name *',
                 icon: Icons.business_rounded,
               ),
-              if (type == BusinessType.service)
+              if (existing == null && type == BusinessType.service)
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 6,
@@ -284,8 +352,14 @@ class _ListBusinessDetailsScreenState
                           ChoiceChip(
                             label: Text(label),
                             selected: _serviceType == value,
-                            onSelected: (_) =>
-                                setState(() => _serviceType = value),
+                            onSelected: (_) {
+                              if (_serviceType == value) return;
+                              setState(() => _serviceType = value);
+                              ref.read(journeyTrackerProvider).track(
+                                  'business', 'category_selected',
+                                  selection: value);
+                              _journey.startDetails();
+                            },
                           ),
                       ],
                     ),
@@ -328,20 +402,40 @@ class _ListBusinessDetailsScreenState
                 icon: Icons.location_on_outlined,
                 maxLines: 4,
               ),
-              AddressPlacePicker(
-                pin: _pin,
-                onChanged: (value) => setState(() => _place = value),
-                onPin: (pin) => setState(() {
-                  _pin = pin;
-                  _place = null;
-                  _addressCtrl.text = pin.address;
-                }),
-              ),
-              if (_place == null)
-                Text(
-                  '* Choose a town from the suggestions or confirm the map locality.',
-                  style: Theme.of(context).textTheme.bodySmall,
+              if (existing != null)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Change town or map pin'),
+                  value: _changeLocation,
+                  onChanged: (value) => setState(() {
+                    _journey.startDetails();
+                    if (_addressCtrl.text == _pin?.address) {
+                      _addressCtrl.text = existing.address ?? '';
+                    }
+                    _changeLocation = value == true;
+                    _place = null;
+                    _pin = null;
+                  }),
                 ),
+              if (existing == null || _changeLocation) ...[
+                AddressPlacePicker(
+                  pin: _pin,
+                  onChanged: (value) {
+                    _journey.startDetails();
+                    setState(() => _place = value);
+                  },
+                  onPin: (pin) => setState(() {
+                    _pin = pin;
+                    _place = null;
+                    _addressCtrl.text = pin.address;
+                  }),
+                ),
+                if (_place == null)
+                  Text(
+                    '* Choose a town from the suggestions or confirm the map locality.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
             ],
           ),
           _FormSection(
@@ -405,6 +499,7 @@ class _ListBusinessDetailsScreenState
             label: label,
             child: TextField(
               controller: controller,
+              onChanged: (_) => _journey.startDetails(),
               keyboardType:
                   maxLines > 1 ? TextInputType.multiline : keyboardType,
               inputFormatters: inputFormatters,

@@ -19,6 +19,7 @@ use crate::state::AppState;
 const LOG_COLS: &str = r#"id, level, type, method, path, "statusCode", "durationMs", "userId", ip, message, detail, "createdAt""#;
 
 const SKIP_PREFIXES: &[&str] = &[
+    "/journeys/",
     "/system-logs",
     "/system-metrics",
     "/uploads",
@@ -174,7 +175,16 @@ pub async fn api_logging_middleware(
     let log_detail = failure.as_ref().and_then(|f| f.detail.clone());
 
     let state = state.clone();
-    let path = clip(Some(uri), 500);
+    // Access searches may contain names and phone numbers. Keep queries out
+    // of the operational logs, which have a different permission boundary.
+    let path = clip(
+        Some(if path_only.starts_with("/admin/access-control/") {
+            path_only
+        } else {
+            uri
+        }),
+        500,
+    );
     tokio::spawn(async move {
         record_log(
             &state,

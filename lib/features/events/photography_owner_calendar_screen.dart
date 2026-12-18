@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -177,7 +178,7 @@ class _PhotographyOwnerCalendarScreenState
   }
 
   Future<void> _openOutsideBookings() async {
-    await Navigator.of(context).push<void>(MaterialPageRoute(
+    await Navigator.of(context).push<void>(ModuleRoute.business(
       builder: (_) => EventVendorCalendarScreen(
         businessId: widget.business.id),
     ));
@@ -187,7 +188,7 @@ class _PhotographyOwnerCalendarScreenState
   Future<void> _openPlan(Map<String, dynamic> item) async {
     final id = item['planId'];
     if (id is! String || id.isEmpty) return;
-    await Navigator.of(context).push<void>(MaterialPageRoute(
+    await Navigator.of(context).push<void>(ModuleRoute.business(
       builder: (_) => EventPlanDetailScreen(planId: id),
     ));
     if (mounted) await _refresh();
@@ -397,7 +398,7 @@ class _PhotographyOwnerCalendarScreenState
           _bookingCard(row),
         const SizedBox(height: 9),
         OutlinedButton(
-          onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+          onPressed: () => Navigator.of(context).push<void>(ModuleRoute.business(
             builder: (_) =>
               EventPlansScreen(business: widget.business, bookingsOnly: true),
           )),
@@ -438,7 +439,7 @@ class _PhotographyOwnerCalendarScreenState
                 tooltip: 'Change history',
                 onPressed: () => Navigator.push<void>(
                   context,
-                  MaterialPageRoute(builder: (_) => CalendarBookingHistoryScreen(
+                  ModuleRoute.business(builder: (_) => CalendarBookingHistoryScreen(
                     businessId: widget.business.id,
                     entryId: item['id'] as String,
                     title: title,

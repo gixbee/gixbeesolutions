@@ -118,6 +118,10 @@ class SocketService {
       if (_userId != null) {
         _socket!.emit('joinUserRoom', {'userId': _userId});
         _userRoomJoined = true;
+      } else {
+        // The server resolves this room from the JWT. Suspended users have
+        // no profile payload but still need the reinstatement signal.
+        _socket!.emit('joinUserRoom', const <String, dynamic>{});
       }
       if (_activeJobId != null) {
         _socket!.emit('joinJobRoom', {'jobId': _activeJobId});
@@ -151,6 +155,18 @@ class SocketService {
       debugPrint('[Socket] Reconnected');
       if (!_connectionController.isClosed) {
         _connectionController.add(true);
+      }
+    });
+
+    _socket!.on('access_changed', (_) {
+      if (!_notificationController.isClosed) {
+        _notificationController.add({'_event': 'access_changed'});
+      }
+    });
+
+    _socket!.on('business_status', (_) {
+      if (!_notificationController.isClosed) {
+        _notificationController.add({'_event': 'business_status'});
       }
     });
 

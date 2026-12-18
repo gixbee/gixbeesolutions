@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../repositories/business_repository.dart';
+import '../../services/journey_tracker.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_pressable.dart';
@@ -13,6 +15,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
 import '../../theme.dart';
 import '../profile/addresses/address_line.dart';
+import 'business_registration_tracking.dart';
 import 'hiring_application_submitted_screen.dart';
 import 'hiring_listing.dart';
 
@@ -28,6 +31,8 @@ class HiringBusinessVerificationScreen extends ConsumerStatefulWidget {
 
 class _HiringBusinessVerificationScreenState
     extends ConsumerState<HiringBusinessVerificationScreen> {
+  late final _journey =
+      BusinessRegistrationTracking(ref.read(journeyTrackerProvider));
   final _regNumberCtrl = TextEditingController();
   final _workEmailCtrl = TextEditingController();
   final _roleCtrl = TextEditingController();
@@ -41,6 +46,7 @@ class _HiringBusinessVerificationScreenState
   @override
   void initState() {
     super.initState();
+    ref.read(journeyTrackerProvider).track('business', 'verification_viewed');
     _regNumberCtrl.text = draft.registrationNumber;
     _workEmailCtrl.text = draft.workEmail;
     _roleCtrl.text = draft.roleInBusiness ?? '';
@@ -162,16 +168,17 @@ class _HiringBusinessVerificationScreenState
   }
 
   Future<void> _uploadBytes(List<int> bytes, String name) async {
+    if (!mounted) return;
     if (bytes.length > 5 * 1024 * 1024) {
-      if (!mounted) return;
       showGxSnack(context, 'Document must be 5MB or smaller',
           type: GxSnackType.error);
       return;
     }
     setState(() => _uploadingDoc = true);
     try {
-      final url =
-          await ref.read(businessRepositoryProvider).uploadVerificationDocument(bytes, name);
+      final url = await _journey.upload(() => ref
+          .read(businessRepositoryProvider)
+          .uploadVerificationDocument(bytes, name));
       if (!mounted) return;
       setState(() {
         draft.documentUrl = url;
@@ -217,44 +224,47 @@ class _HiringBusinessVerificationScreenState
     try {
       Business saved;
       if (draft.isResubmit) {
-        saved = await ref.read(businessRepositoryProvider).updateBusiness(
-          draft.existingBusinessId!,
-          {
-            'documentUrl': draft.documentUrl,
-            'hiringProfile': draft.toProfileJson(),
-          },
-        );
+        saved = await _journey
+            .submit(() => ref.read(businessRepositoryProvider).updateBusiness(
+                  draft.existingBusinessId!,
+                  {
+                    'documentUrl': draft.documentUrl,
+                    'hiringProfile': draft.toProfileJson(),
+                  },
+                ));
       } else {
         var address = draft.address;
         final cityLabel = draft.city;
         final cityName = cityLabel.split(',').first.trim().toLowerCase();
-        if (draft.locationId != null && cityLabel.isNotEmpty &&
+        if (draft.locationId != null &&
+            cityLabel.isNotEmpty &&
             !address.toLowerCase().contains(cityName)) {
           address = ensureCityInAddress(address, cityLabel);
         }
-        saved = await ref.read(businessRepositoryProvider).registerBusiness(
-              Business(
-                id: '',
-                name: draft.name,
-                type: 'HIRING',
-                description: draft.description,
-                specialty: draft.industries.join(', '),
-                phone: draft.phone,
-                address: address,
-                documentUrl: draft.documentUrl,
-                locationId: draft.locationId,
-                pinLat: draft.lat,
-                pinLng: draft.lng,
-                ownerId: '',
-                status: 'PENDING',
-                hiringProfile: draft.toProfileJson(),
-              ),
-            );
+        saved = await _journey
+            .submit(() => ref.read(businessRepositoryProvider).registerBusiness(
+                  Business(
+                    id: '',
+                    name: draft.name,
+                    type: 'HIRING',
+                    description: draft.description,
+                    specialty: draft.industries.join(', '),
+                    phone: draft.phone,
+                    address: address,
+                    documentUrl: draft.documentUrl,
+                    locationId: draft.locationId,
+                    pinLat: draft.lat,
+                    pinLng: draft.lng,
+                    ownerId: '',
+                    status: 'PENDING',
+                    hiringProfile: draft.toProfileJson(),
+                  ),
+                ));
       }
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(
+        ModuleRoute.business(
           builder: (_) => HiringApplicationSubmittedScreen(business: saved),
         ),
       );
@@ -448,7 +458,8 @@ class _HiringBusinessVerificationScreenState
                       child: uploaded
                           ? _uploadedDoc(context)
                           : GxPressable(
-                              onTap: _uploadingDoc ? null : _chooseDocumentSource,
+                              onTap:
+                                  _uploadingDoc ? null : _chooseDocumentSource,
                               child: Container(
                                 width: double.infinity,
                                 padding:
@@ -622,8 +633,7 @@ class _HiringBusinessVerificationScreenState
                         color: businessAccent(context).withValues(alpha: 0.06),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                            color:
-                                businessActionGreen.withValues(alpha: 0.18)),
+                            color: businessActionGreen.withValues(alpha: 0.18)),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -840,8 +850,7 @@ class _HiringBusinessVerificationScreenState
                         fontSize: 19,
                         fontWeight: FontWeight.w900)),
                 Text('Step 3 of 3',
-                    style:
-                        TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
+                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
               ],
             ),
           ),

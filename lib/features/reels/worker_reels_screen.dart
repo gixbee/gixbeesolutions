@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../theme.dart';
@@ -138,7 +139,7 @@ class _WorkerReelsScreenState extends State<WorkerReelsScreen> {
                       onTap: () {
                         Navigator.push(
                           context,
-                          MaterialPageRoute(
+                          ModuleRoute.instantHelp(
                             builder: (_) => InstantHelpScreen(
                               tradeHints: [widget.role],
                             ),

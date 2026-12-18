@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -177,7 +178,7 @@ class _HiringListState extends ConsumerState<_HiringList> {
         onTap: () async {
           await Navigator.push<void>(
               context,
-              MaterialPageRoute(
+              ModuleRoute.hireService(
                 builder: (_) => _HiringList(
                   businessId: widget.businessId,
                   title: row['title'] as String,

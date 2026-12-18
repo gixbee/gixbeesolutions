@@ -366,6 +366,27 @@ pub(super) async fn admin_retry(
     Ok(Json(json!({"status":"queued"})))
 }
 
+// A checkout created before a restriction must not expose its workflow data
+// or resume the restricted flow. Webhooks and reconciliation remain independent.
+fn blocked_checkout(user: &AuthUser, order: &sqlx::postgres::PgRow) -> Option<&'static str> {
+    let scope = match order.get::<&str, _>("purpose") {
+        PURPOSE_HIRING_MATCH => "hire_service",
+        PURPOSE_EXTRA_JOB_TYPE => "find_job",
+        PURPOSE_PERIOD_FEE => "earn_hourly",
+        PURPOSE_LATE_CANCEL => "instant_help",
+        crate::plans::PURPOSE => {
+            let meta = order.get::<Option<Value>, _>("meta").unwrap_or_default();
+            match meta["family"].as_str() {
+                Some("CAREER") => "find_job",
+                Some("HIRING") => "hire_service",
+                _ => "business",
+            }
+        }
+        _ => return None,
+    };
+    user.blocked(scope).then_some(scope)
+}
+
 pub(super) async fn pending(
     State(state): State<AppState>,
     user: AuthUser,
@@ -380,7 +401,7 @@ pub(super) async fn pending(
     .bind(Uuid::parse_str(&user.user_id)?)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows.iter().map(|r|json!({"orderId":r.get::<String,_>("razorpayOrderId"),"amount":(r.get::<Decimal,_>("amount")*Decimal::from(100)).to_i64(),
+    Ok(Json(rows.iter().filter(|row| blocked_checkout(&user, row).is_none()).map(|r|json!({"orderId":r.get::<String,_>("razorpayOrderId"),"amount":(r.get::<Decimal,_>("amount")*Decimal::from(100)).to_i64(),
         "currency":"INR","keyId":state.config.razorpay_key_id,"purpose":r.get::<String,_>("purpose"),
         "meta":r.get::<Option<Value>,_>("meta"),"createdAt":crate::common::pg::date_json(r,"createdAt")})).collect()))
 }
@@ -506,7 +527,7 @@ pub(super) async fn verify(
 }
 
 async fn owned(state: &AppState, user: &AuthUser, id: &str) -> AppResult<sqlx::postgres::PgRow> {
-    sqlx::query(
+    let row = sqlx::query(
         r#"SELECT id,amount,status::text AS status,purpose::text AS purpose,meta,
             "creditReleasedAt" IS NOT NULL AS "creditReleased",
             ("razorpayPaymentId" IS NOT NULL OR EXISTS (
@@ -521,5 +542,9 @@ async fn owned(state: &AppState, user: &AuthUser, id: &str) -> AppResult<sqlx::p
     .bind(Uuid::parse_str(&user.user_id)?)
     .fetch_optional(&state.db)
     .await?
-    .ok_or_else(|| AppError::NotFound("Payment order not found on your account".into()))
+    .ok_or_else(|| AppError::NotFound("Payment order not found on your account".into()))?;
+    if let Some(scope) = blocked_checkout(user, &row) {
+        return Err(AppError::AccessRestricted(scope));
+    }
+    Ok(row)
 }

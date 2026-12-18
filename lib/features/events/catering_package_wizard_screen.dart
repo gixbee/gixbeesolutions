@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import '../../repositories/events_repository.dart';
@@ -806,7 +807,7 @@ class _CateringPackageWizardScreenState
   Future<void> _openModule(
       CateringMenuGroup group, List<Map<String, dynamic>> dishes) async {
     final picked = await Navigator.of(context).push<Set<String>>(
-      MaterialPageRoute(
+      ModuleRoute.business(
         builder: (_) => CateringModulePickerScreen(
           title: group.title,
           emoji: group.emoji,

@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../theme.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
+import 'hall_access.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
@@ -39,9 +40,21 @@ const _facilitiesOutdoor = [
   'Parking',
 ];
 
-class HallPackageWizardScreen extends ConsumerStatefulWidget {
+class HallPackageWizardScreen extends HallAccessScreen {
   const HallPackageWizardScreen({
     super.key,
+    required super.business,
+    required this.hallId,
+  });
+  final String hallId;
+
+  @override
+  Widget buildVerified(Business current) =>
+      _HallPackageWizard(business: current, hallId: hallId);
+}
+
+class _HallPackageWizard extends ConsumerStatefulWidget {
+  const _HallPackageWizard({
     required this.business,
     required this.hallId,
   });
@@ -49,12 +62,12 @@ class HallPackageWizardScreen extends ConsumerStatefulWidget {
   final String hallId;
 
   @override
-  ConsumerState<HallPackageWizardScreen> createState() =>
+  ConsumerState<_HallPackageWizard> createState() =>
       _HallPackageWizardScreenState();
 }
 
 class _HallPackageWizardScreenState
-    extends ConsumerState<HallPackageWizardScreen> {
+    extends ConsumerState<_HallPackageWizard> {
   int _step = 1;
   bool _saving = false;
   bool _advancing = false;

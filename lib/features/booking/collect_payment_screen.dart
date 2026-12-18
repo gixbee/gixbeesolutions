@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme.dart';
@@ -162,7 +163,7 @@ class _CollectPaymentScreenState extends ConsumerState<CollectPaymentScreen> {
     final name = _billing?.counterpartName ?? widget.customerName;
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(
+      ModuleRoute.earnHourly(
         builder: (_) => RateCustomerScreen(
           bookingId: widget.bookingId,
           customerName: name,

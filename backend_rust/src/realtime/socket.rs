@@ -81,10 +81,10 @@ pub async fn build_socket_layer(
     Ok((layer, io))
 }
 
-pub async fn register_handlers(io: &Io) -> anyhow::Result<()> {
+pub async fn register_handlers(io: &Io, db: sqlx::PgPool) -> anyhow::Result<()> {
     // With the Redis adapter, namespace registration is async (subscribes Redis channels).
     io.ns("/", on_connect).await?;
-    RealtimeHub::bind(io.clone());
+    RealtimeHub::bind(io.clone(), db);
     tracing::info!("Socket.IO namespace / registered");
     Ok(())
 }
@@ -133,6 +133,18 @@ async fn on_update_location<A: Adapter>(
     }
     let lat = lat.unwrap();
     let lng = lng.unwrap();
+    // A socket can predate the block. Recheck on incoming GPS writes.
+    let Ok(uid) = Uuid::parse_str(&user_id) else {
+        return;
+    };
+    if sqlx::query_scalar::<_, bool>("SELECT user_access_blocked($1,'earn_hourly')")
+        .bind(uid)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(true)
+    {
+        return;
+    }
     let _ = state.redis.update_worker_location(&user_id, lat, lng).await;
 
     let payload = json!({
@@ -218,12 +230,14 @@ async fn booking_participant(
     let uid = Uuid::parse_str(user_id).map_err(|_| "Unauthorized".to_string())?;
     let row = sqlx::query(
         r#"SELECT "customerId", "operatorId" FROM bookings WHERE id = $1
-        AND status NOT IN ('CANCELLED','REJECTED','COMPLETED')"#,
+        AND status NOT IN ('CANCELLED','REJECTED','COMPLETED')
+        AND NOT user_access_blocked("customerId",'instant_help')
+        AND NOT user_access_blocked("operatorId",'earn_hourly')"#,
     )
     .bind(bid)
     .fetch_optional(&state.db)
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|_| "Job unavailable".to_string())?;
     let row = row.ok_or_else(|| "Invalid job".to_string())?;
     let customer = row.get::<Uuid, _>("customerId");
     let operator = row.try_get::<Option<Uuid>, _>("operatorId").ok().flatten();

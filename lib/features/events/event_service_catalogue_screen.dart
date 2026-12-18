@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -248,7 +249,7 @@ class _EventServiceCatalogueScreenState
         (original?['kind'] == 'ITEM' || (index == null && !createPackage));
     final dishes = _items.where((item) => item['kind'] == 'ITEM').toList();
     final updated = await Navigator.of(context).push<Map<String, dynamic>>(
-      MaterialPageRoute(
+      ModuleRoute.business(
         builder: (_) => _decoration
             ? DecorationEntryScreen(
                 item: original,
@@ -705,7 +706,7 @@ class _EventServiceCatalogueScreenState
                 : () async {
                     final picked = await Navigator.push<Set<String>>(
                       context,
-                      MaterialPageRoute(
+                      ModuleRoute.business(
                         builder: (_) => ServiceAreasFlowScreen(
                           business: widget.business,
                           service: widget.service,

@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../../core/config/app_config.dart';
 import '../../providers/hiring_catalogue_provider.dart';
 import '../../repositories/auth_repository.dart';
 import '../../repositories/matching_repository.dart';
+import '../../services/journey_tracker.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../business/hiring_employment_cards.dart';
@@ -105,6 +107,33 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   Razorpay? _razorpay;
 
   bool get _editing => widget.existing != null;
+  bool _qualificationEntered = false;
+
+  void _track(String event, {String? selection, bool failed = false}) {
+    // Edits and renewals should not count as new profile registrations.
+    if (_editing) return;
+    ref
+        .read(journeyTrackerProvider)
+        .track('find_job', event, selection: selection, failed: failed);
+  }
+
+  void _qualificationChanged({String? skill}) {
+    if (_qualificationEntered && skill == null) return;
+    _qualificationEntered = true;
+    _track('qualification_entered', selection: skill);
+  }
+
+  void _showStep(int step) {
+    setState(() => _step = step);
+    _track(const [
+      'sector_viewed',
+      'position_viewed',
+      'qualification_viewed',
+      'location_viewed',
+      'review_viewed',
+    ][step]);
+  }
+
   bool get _isIntern => _employment == 'INTERN';
   bool get _unpaidInternship => _isIntern && !_paidInternship;
   bool get _needsMarks =>
@@ -227,7 +256,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       if (details['ready'] != true) {
         final saved = await Navigator.push<Map<String, dynamic>>(
           context,
-          MaterialPageRoute(
+          ModuleRoute.findJob(
               builder: (_) => JobMatchingDetailsScreen(
                     details: details,
                     languages: _rows(data['languages']),
@@ -242,8 +271,10 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       }
       _languages = _strings(details['languageIds']);
       _applyCatalogue(ref.read(hiringCatalogueSnapshotProvider).value ?? data);
+      _track('sector_viewed');
     } catch (_) {
       if (mounted) {
+        _track('sector_viewed', failed: true);
         setState(() => _loadError =
             'Could not load job matching details or the hiring catalogue.');
       }
@@ -283,6 +314,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
 
   void _chooseSector(String id) {
     if (_sectorId == id) return;
+    _track('sector_selected', selection: id);
     setState(() {
       _sectorId = id;
       _clearPosition();
@@ -332,6 +364,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       }
     } catch (error) {
       if (!mounted || seq != _positionLoad) return;
+      _track('position_selected', selection: id, failed: true);
       if (error is DioException && error.response?.statusCode == 404) {
         _positionUnavailable();
         return;
@@ -403,9 +436,10 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       return;
     }
     if (_step < 4) {
-      setState(() => _step++);
+      _showStep(_step + 1);
       return;
     }
+    _track('save_clicked');
     await _save();
   }
 
@@ -479,7 +513,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
     for (var step = 0; step < 4; step++) {
       final issue = _issue(step);
       if (issue != null) {
-        setState(() => _step = step);
+        _showStep(step);
         _message(issue);
         return;
       }
@@ -529,18 +563,22 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
           return;
         }
       }
-      if (mounted) {
-        setState(() {
-          _saved = true;
-          _saving = false;
-        });
-      }
+      if (mounted) _profileSaved();
     } catch (e) {
       if (mounted) {
+        _track('profile_failed', failed: true);
         setState(() => _saving = false);
         _message(_errorMessage(e));
       }
     }
+  }
+
+  void _profileSaved() {
+    _track('profile_saved');
+    setState(() {
+      _saved = true;
+      _saving = false;
+    });
   }
 
   String _errorMessage(Object e) {
@@ -579,17 +617,22 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       if (result.orderId != _orderId || result.paymentId == null) {
         throw StateError('Missing payment reference');
       }
-      await ref
+      final status = await ref
           .read(matchingRepositoryProvider)
           .verifyPayment(_orderId!, result.paymentId!);
-      if (mounted) {
-        setState(() {
-          _saved = true;
-          _saving = false;
-        });
+      if (!mounted) return;
+      if (status == 'CREDITED') {
+        _profileSaved();
+      } else {
+        if (status != 'PROCESSING' && status != 'CREATED') {
+          _track('profile_failed', failed: true);
+        }
+        setState(() => _saving = false);
+        _message(paymentStateMessage(status));
       }
     } catch (_) {
       if (mounted) {
+        _track('profile_failed', failed: true);
         setState(() => _saving = false);
         _message('Payment confirmation is pending. Check Pending payments.');
       }
@@ -598,6 +641,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
 
   void _onPayFail(PaymentFailureResponse result) {
     if (!mounted) return;
+    if (result.code != Razorpay.PAYMENT_CANCELLED) {
+      _track('profile_failed', failed: true);
+    }
     setState(() => _saving = false);
     _message('Payment did not complete. Resume it from Pending payments.');
   }
@@ -686,12 +732,14 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         HiringEmploymentCards(
           types: _catalogueRows('employmentTypes'),
           selectedCode: _employment,
-          onSelect: (code) => setState(() {
-            if (_employment != code) {
+          onSelect: (code) {
+            if (_employment == code) return;
+            _track('job_type_selected', selection: code);
+            setState(() {
               _employment = code;
               _qualificationCourseStatus = null;
-            }
-          }),
+            });
+          },
           showMinimumHours: true,
           includeInactiveSelection: true,
         ),
@@ -724,6 +772,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
 
   void _pickPosition(HiringPositionPick pick) {
     if (_positionId == pick.id) return;
+    _track('position_selected', selection: pick.id);
     setState(() {
       _clearPosition();
       _positionId = pick.id;
@@ -748,6 +797,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             final id = '${row['id']}';
             if (key == 'skills') _legacySkills = [];
             if (on) {
+              _qualificationChanged(skill: key == 'skills' ? id : null);
               selected.add(id);
             } else {
               selected.remove(id);
@@ -777,6 +827,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             _qualification ?? '', (value) {
           final qualification = _text(value);
           if (_qualification == qualification) return;
+          if (qualification != null) _qualificationChanged();
           setState(() {
             _qualification = qualification;
             _qualificationCourseStatus = null;
@@ -824,6 +875,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         const SizedBox(height: 12),
         TextField(
             controller: _experience,
+            onChanged: (_) => _qualificationChanged(),
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: 'Experience (years)')),
         _heading('Skills'),
@@ -835,6 +887,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         _heading('Short bio (optional)'),
         TextField(
             controller: _bio,
+            onChanged: (_) => _qualificationChanged(),
             maxLength: 1000,
             minLines: 2,
             maxLines: 4,
@@ -879,7 +932,10 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   List<Widget> _locationAndPay() => [
         HiringWorkModeCards(
           selected: _mode,
-          onSelect: (mode) => setState(() => _mode = mode),
+          onSelect: (mode) {
+            if (mode == 'REMOTE' && _mode != mode) _track('location_selected');
+            setState(() => _mode = mode);
+          },
         ),
         const SizedBox(height: 12),
         if (_mode != 'REMOTE') ...[
@@ -924,6 +980,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
                   _message('That location is already selected.');
                   return;
                 }
+                _track('location_selected');
                 setState(() {
                   _locations.add((id: pick.id, label: pick.label));
                   _locationPickerKey++;
@@ -1073,7 +1130,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
           const Text(
               'Additional profiles need an active Pro plan or a one-time payment.'),
         TextButton(
-            onPressed: () => setState(() => _step = 0),
+            onPressed: () => _showStep(0),
             child: const Text('Edit profile details')),
       ];
 
@@ -1117,7 +1174,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
     return PopScope<SeekerProfileResult>(
       canPop: _step == 0 && !_saving,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !_saving && _step > 0) setState(() => _step--);
+        if (!didPop && !_saving && _step > 0) _showStep(_step - 1);
       },
       child: Scaffold(
         appBar: AppBar(
@@ -1129,7 +1186,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
                       if (_step == 0) {
                         Navigator.pop(context);
                       } else {
-                        setState(() => _step--);
+                        _showStep(_step - 1);
                       }
                     }),
           actions: [

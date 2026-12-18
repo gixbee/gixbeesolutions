@@ -2,6 +2,7 @@ import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/hiring_repository.dart';
+import '../../services/journey_tracker.dart';
 import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -14,8 +15,23 @@ import 'hiring_location_pay.dart'
 // Keep candidates and their invite target tied to the same job, even if a
 // different selection fails or a previous lookup finishes late.
 final _recommendations = FutureProvider.autoDispose
-    .family<List<CandidateMatch>, String>((ref, jobId) {
-  return ref.watch(hiringRepositoryProvider).recommendedCandidates(jobId);
+    .family<List<CandidateMatch>, String>((ref, jobId) async {
+  final repo = ref.watch(hiringRepositoryProvider);
+  final tracker = ref.read(journeyTrackerProvider);
+  tracker.track('hire_service', 'search_started', selection: jobId);
+  try {
+    final candidates = await repo.recommendedCandidates(jobId);
+    if (ref.mounted) {
+      tracker.track('hire_service', 'search_completed', selection: jobId);
+    }
+    return candidates;
+  } catch (_) {
+    if (ref.mounted) {
+      tracker.track('hire_service', 'search_failed',
+          selection: jobId, failed: true);
+    }
+    rethrow;
+  }
 });
 
 class RecommendedCandidatesScreen extends ConsumerStatefulWidget {
@@ -36,6 +52,7 @@ class _RecommendedCandidatesScreenState
   @override
   void initState() {
     super.initState();
+    ref.read(journeyTrackerProvider).track('hire_service', 'entered');
     _loadJobs();
   }
 
@@ -52,6 +69,11 @@ class _RecommendedCandidatesScreenState
       });
     } catch (e) {
       if (!mounted) return;
+      ref.read(journeyTrackerProvider).track(
+            'hire_service',
+            'search_failed',
+            failed: true,
+          );
       setState(() => _loading = false);
       showGxSnack(context, 'Could not load jobs: $e', type: GxSnackType.error);
     }

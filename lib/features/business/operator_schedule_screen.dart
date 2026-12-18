@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -132,7 +133,7 @@ class _OperatorScheduleScreenState
                               : () async {
                                   await Navigator.push<void>(
                                     context,
-                                    MaterialPageRoute(
+                                    ModuleRoute.business(
                                         builder: (_) =>
                                             EventVendorCalendarScreen(
                                                 businessId: widget.businessId)),

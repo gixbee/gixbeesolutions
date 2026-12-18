@@ -126,7 +126,7 @@ async fn limit_otp(
         .and_then(|v| v.to_str().ok())
         .and_then(|ip| ip.parse::<std::net::IpAddr>().ok());
     let ip_key = ip.map(|ip| format!("otp-limit:{action}:ip:{ip}"));
-    if with_otp_store(state.redis.allow_otp_attempt(
+    if with_otp_store(state.redis.allow_attempt(
         &phone_key,
         ip_key.as_deref(),
         phone_limit,
@@ -654,7 +654,7 @@ async fn admin_login(
             .unwrap_or_else(|| "admin-login:ip:unknown".into());
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            state.redis.allow_otp_attempt(&account, Some(&ip), 8, 40),
+            state.redis.allow_attempt(&account, Some(&ip), 8, 40),
         )
         .await;
         match result {
@@ -801,6 +801,8 @@ pub(crate) fn admin_portal_pages() -> Vec<String> {
         "master-entries".into(),
         "pricing-policies".into(),
         "operational-settings".into(),
+        "user-journeys".into(),
+        "access-control".into(),
         "cities".into(),
         "advertisements".into(),
         "support".into(),

@@ -72,7 +72,7 @@ impl FcmService {
         body: &str,
         data: Option<&[(&str, &str)]>,
     ) -> bool {
-        let token = match resolve_fcm_token(state, user_id).await {
+        let token = match resolve_fcm_token(state, user_id, data.unwrap_or_default()).await {
             Some(t) => t,
             None => {
                 warn!("[FCM] No token for user {}", user_id);
@@ -100,7 +100,7 @@ impl FcmService {
 
     pub async fn test_push(&self, state: &AppState, user_id: &str) -> Value {
         let mut steps: Vec<String> = Vec::new();
-        let token = match resolve_fcm_token(state, user_id).await {
+        let token = match resolve_fcm_token(state, user_id, &[]).await {
             Some(t) => {
                 steps.push(format!(
                     "token found ({}...)",
@@ -405,13 +405,28 @@ fn build_credentials(
     })
 }
 
-async fn resolve_fcm_token(state: &AppState, user_id: &str) -> Option<String> {
+async fn resolve_fcm_token(
+    state: &AppState,
+    user_id: &str,
+    data: &[(&str, &str)],
+) -> Option<String> {
     let uid = Uuid::parse_str(user_id).ok()?;
-    sqlx::query_scalar::<_, Option<String>>(r#"SELECT "fcmToken" FROM users WHERE id = $1"#)
-        .bind(uid)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten()
-        .flatten()
+    let field = |key: &str| data.iter().find_map(|(k, v)| (*k == key).then_some(*v));
+    let booking = field("bookingId").and_then(|v| Uuid::parse_str(v).ok());
+    sqlx::query_scalar::<_, Option<String>>(
+        r#"SELECT "fcmToken" FROM users WHERE id = $1
+        AND NOT user_access_blocked($1, COALESCE(
+          (SELECT CASE WHEN "customerId"=$1 THEN 'instant_help' ELSE 'earn_hourly' END
+           FROM bookings WHERE id=$2 AND type='INSTANT'),
+          user_notification_scope($3,$4)))"#,
+    )
+    .bind(uid)
+    .bind(booking)
+    .bind(field("type"))
+    .bind(field("audience"))
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten()
+    .flatten()
 }

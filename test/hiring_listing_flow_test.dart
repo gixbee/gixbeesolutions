@@ -7,7 +7,10 @@ import 'package:gixbee/features/business/hiring_business_verification_screen.dar
 import 'package:gixbee/features/business/hiring_employer_type_screen.dart';
 import 'package:gixbee/features/business/hiring_listing.dart';
 import 'package:gixbee/features/business/list_business_type_screen.dart';
+import 'package:gixbee/services/journey_tracker.dart';
 import 'package:gixbee/shared/models/business.dart';
+
+import 'recording_journey_tracker.dart';
 
 Widget _host(Widget child) => MaterialApp(
       theme: ThemeData(brightness: Brightness.light),
@@ -97,7 +100,11 @@ void main() {
 
   testWidgets('Add Business carries the workspace style into hiring setup',
       (tester) async {
-    await tester.pumpWidget(_host(const ListBusinessTypeScreen()));
+    final journey = RecordingJourneyTracker();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [journeyTrackerProvider.overrideWithValue(journey)],
+      child: _host(const ListBusinessTypeScreen()),
+    ));
     await tester.pump();
     expect(find.text('Add Business'), findsOneWidget);
     expect(find.text('Hiring Business'), findsOneWidget);
@@ -111,6 +118,8 @@ void main() {
     final workspacePrimary = Theme.of(selectType).colorScheme.primary;
     await tester.tap(find.text('Hiring Business'));
     await tester.pump();
+    expect(journey.calls.single.event, 'category_selected');
+    expect(journey.calls.single.selection, 'HIRING');
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.byType(HiringEmployerTypeScreen), findsOneWidget);
@@ -157,7 +166,9 @@ void main() {
 
   testWidgets('verification screen is Step 3 and hides Business Verified',
       (tester) async {
+    final journey = RecordingJourneyTracker();
     await tester.pumpWidget(ProviderScope(
+      overrides: [journeyTrackerProvider.overrideWithValue(journey)],
       child: _host(HiringBusinessVerificationScreen(
         draft: HiringListingDraft(
           employerKind: HiringEmployerKind.direct,
@@ -171,6 +182,7 @@ void main() {
     ));
     await tester.pump();
     expect(find.text('Verify Your Business'), findsOneWidget);
+    expect(journey.calls.single.event, 'verification_viewed');
     expect(find.text('Step 3 of 3'), findsOneWidget);
     expect(find.text('HIRING'), findsOneWidget);
     expect(find.text('Verify your business'), findsOneWidget);

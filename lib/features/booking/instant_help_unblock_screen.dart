@@ -10,6 +10,7 @@ import '../../repositories/payments_repository.dart';
 import '../../shared/widgets/dribbble_background.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../../shared/widgets/module_route.dart';
 import '../../theme.dart';
 
 /// Shown when Instant Help is blocked after repeated late cancels.
@@ -257,6 +258,6 @@ bool isInstantHelpBlockedError(Object error) {
 Future<bool?> openInstantHelpUnblockScreen(BuildContext context) {
   return Navigator.push<bool>(
     context,
-    MaterialPageRoute(builder: (_) => const InstantHelpUnblockScreen()),
+    ModuleRoute.instantHelp(builder: (_) => const InstantHelpUnblockScreen()),
   );
 }

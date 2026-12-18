@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme.dart';
+import '../../shared/widgets/access_guard.dart';
 import '../../services/location_service.dart';
+import '../../services/journey_tracker.dart';
 import '../../services/location_bootstrap.dart';
 import '../../repositories/auth_repository.dart'; // currentUserProvider
 import '../booking/book_services_split_screen.dart';
@@ -173,7 +175,8 @@ class HomeScreen extends ConsumerWidget {
       child: Semantics(
         button: true,
         child: GxPressable(
-          onTap: () => _go(context, const InstantHelpScreen()),
+          onTap: () => _go(context, const AccessGuard(
+              scope: 'instant_help', child: InstantHelpScreen())),
           child: Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(colors: context.gxActionGradient),
@@ -223,7 +226,8 @@ class HomeScreen extends ConsumerWidget {
         tag: 'Full-time & gigs',
         icon: Icons.work_outline_rounded,
         accent: context.gxSuccessInk,
-        onTap: () => _go(context, const FindJobModule()),
+        onTap: () => _go(context, const AccessGuard(
+            scope: 'find_job', child: FindJobModule())),
       ),
       _QuadData(
         title: 'Earn Hourly',
@@ -235,12 +239,17 @@ class HomeScreen extends ConsumerWidget {
         // the full register + verify flow again (hasWorkerProfile fix pairs
         // with this on the backend).
         onTap: () {
+          if (!allowModuleAccess(context, ref, 'earn_hourly')) return;
+          ref.read(journeyTrackerProvider).track('earn_hourly', 'entered');
           final user = ref.read(currentUserProvider).value;
           _go(
             context,
-            (user?.isWorker ?? false)
-                ? const GoLiveScreen()
-                : const RegisterProScreen(),
+            AccessGuard(
+              scope: 'earn_hourly',
+              child: (user?.isWorker ?? false)
+                  ? const GoLiveScreen()
+                  : const RegisterProScreen(),
+            ),
           );
         },
       ),
@@ -317,7 +326,8 @@ class HomeScreen extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 9),
       child: GxPressable(
-        onTap: () => _go(context, const BusinessUnitDashboard()),
+        onTap: () => _go(context, const AccessGuard(
+            scope: 'business', child: BusinessUnitDashboard())),
         child: Container(
           padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
           decoration: BoxDecoration(

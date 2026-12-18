@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../shared/widgets/gx_pressable.dart';
@@ -317,7 +318,7 @@ class ProfileScreen extends ConsumerWidget {
                             trailingText: '$savedCount',
                             onTap: () => Navigator.push(
                               context,
-                              MaterialPageRoute(
+                              ModuleRoute.instantHelp(
                                   builder: (_) => const SavedVendorsScreen()),
                             ),
                           ),
@@ -343,7 +344,7 @@ class ProfileScreen extends ConsumerWidget {
                             title: 'Strikes & Appeals',
                             onTap: () => Navigator.push(
                               context,
-                              MaterialPageRoute(
+                              ModuleRoute.earnHourly(
                                   builder: (_) => const StrikesScreen()),
                             ),
                           ),
@@ -357,9 +358,20 @@ class ProfileScreen extends ConsumerWidget {
                             title: 'List My Business',
                             onTap: () => Navigator.push(
                               context,
-                              MaterialPageRoute(
+                              ModuleRoute.business(
                                   builder: (_) =>
                                       const BusinessUnitDashboard()),
+                            ),
+                          ),
+                          _buildMenuItem(
+                            context,
+                            icon: Icons.person_search_outlined,
+                            color: context.gxSuccessInk,
+                            title: 'Hire Service',
+                            onTap: () => Navigator.push(
+                              context,
+                              ModuleRoute.hireService(
+                                  builder: (_) => const BusinessUnitDashboard.hiring()),
                             ),
                           ),
                           _buildMenuItem(
@@ -369,7 +381,7 @@ class ProfileScreen extends ConsumerWidget {
                             title: 'Post a Job',
                             onTap: () => Navigator.push(
                               context,
-                              MaterialPageRoute(
+                              ModuleRoute.hireService(
                                   builder: (_) => const PostJobScreen()),
                             ),
                           ),

@@ -16,6 +16,7 @@ pub(super) async fn save(
                   LEAST(NOW()+INTERVAL '24 hours', hr."deadlineAt") AS "saveUntil"
            FROM hiring_interests hi JOIN hiring_requests hr ON hr.id=hi."requestId"
            WHERE hi."requestId"=$1 AND hi."candidateId"=$2
+             AND NOT user_access_blocked(hr."employerId",'hire_service')
            FOR UPDATE OF hi"#,
     )
     .bind(request_id)
@@ -104,6 +105,8 @@ async fn can_notify(state: &AppState, payload: &Value, reminder: bool) -> AppRes
              SELECT 1 FROM hiring_interests hi JOIN hiring_requests hr ON hr.id=hi."requestId"
              JOIN job_preferences p ON p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
              WHERE hi."requestId"=$1 AND hi."candidateId"=$2 AND p."isActive" AND NOT p."matchingPaused"
+               AND NOT user_access_blocked(hi."candidateId",'find_job')
+               AND NOT user_access_blocked(hr."employerId",'hire_service')
                AND ($3::uuid IS NULL OR (hi.id=$3 AND hi."savedOfferReminderId"=$4 AND hi."savedOfferUntil">NOW()))
                AND hi.response::text='PENDING'
                AND hr.status::text='COLLECTING' AND hr."deadlineAt">NOW()

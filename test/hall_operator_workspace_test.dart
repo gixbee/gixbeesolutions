@@ -5,16 +5,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/hall_owner/hall_operator_workspace.dart';
 import 'package:gixbee/features/hall_owner/hall_operators_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/repositories/business_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
 
 const _hall = '/businesses/venue/halls/first';
 
 Future<void> _open(WidgetTester tester, Object Function(RequestOptions) respond,
-    {Widget? ownerScreen}) async {
+    {HallOperatorsScreen? ownerScreen,
+    Map<String, dynamic> assignment = const {}}) async {
   await tester.binding.setSurfaceSize(const Size(390, 1250));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final dio = Dio();
   dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
+    if (request.path == '/businesses/my-operator-access') {
+      return handler.resolve(Response(requestOptions: request, data: [
+        {
+          'businessId': 'venue',
+          'hallId': 'first',
+          'hallName': 'Main hall',
+          'businessName': 'Venue',
+          'role': 'HALL_OPERATOR',
+          'status': 'ACTIVE',
+          'verified': true,
+          ...assignment,
+        }
+      ]));
+    }
     final data = respond(request);
     if (data == 403) {
       handler.reject(DioException.badResponse(
@@ -31,7 +47,12 @@ Future<void> _open(WidgetTester tester, Object Function(RequestOptions) respond,
     }
   }));
   await tester.pumpWidget(ProviderScope(
-    overrides: [dioProvider.overrideWithValue(dio)],
+    overrides: [
+      dioProvider.overrideWithValue(dio),
+      if (ownerScreen != null)
+        myBusinessesProvider
+            .overrideWith((ref) async => [ownerScreen.business]),
+    ],
     child: MaterialApp(
       home: ownerScreen ??
           const HallOperatorWorkspace(
@@ -46,6 +67,23 @@ Future<void> _open(WidgetTester tester, Object Function(RequestOptions) respond,
 }
 
 void main() {
+  for (final assignment in [
+    {'verified': false},
+    {'hallId': 'other'},
+    {'status': 'REMOVED'},
+  ]) {
+    testWidgets('direct operator access denied for $assignment',
+        (tester) async {
+      final requests = <String>[];
+      await _open(tester, (request) {
+        requests.add(request.path);
+        return 403;
+      }, assignment: assignment);
+      expect(find.text('Hall access unavailable'), findsOneWidget);
+      expect(requests, isEmpty);
+    });
+  }
+
   testWidgets('owner adds and removes an operator for a single hall',
       (tester) async {
     var assigned = false;
@@ -78,6 +116,7 @@ void main() {
               id: 'venue',
               name: 'Venue',
               type: 'SERVICE',
+              serviceType: 'HALL',
               ownerId: 'owner',
               status: 'VERIFIED'),
           hallId: 'first',

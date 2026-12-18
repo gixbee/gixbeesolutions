@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -102,6 +103,7 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(currentUserProvider).value;
+    final access = ref.watch(userAccessProvider);
     final activeAsync = ref.watch(activeBookingProvider);
 
     if (user == null) return const SizedBox.shrink();
@@ -113,6 +115,11 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
           return const SizedBox.shrink();
         }
 
+        final assigned = bookingOperator(activeBooking, null)?['id'] ??
+            activeBooking['operatorId'];
+        if (!access.allows(user.id == assigned ? 'earn_hourly' : 'instant_help')) {
+          return const SizedBox.shrink();
+        }
         final bookingId = activeBooking['id']?.toString() ?? '';
 
         // Shared status poll (one per booking, app-wide) — no local timer.
@@ -157,7 +164,7 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
               if (bStatus == 'REQUESTED' || bStatus == 'PENDING') {
                 await Navigator.push(
                   context,
-                  MaterialPageRoute(
+                  ModuleRoute.booking(isWorker: isOperator,
                       builder: (_) =>
                           BookingDetailScreen(booking: activeBooking)),
                 );
@@ -171,7 +178,7 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
                 final otp = (polled?['arrivalOtp'] ?? activeBooking['arrivalOtp'])?.toString();
                 await Navigator.push(
                   context,
-                  MaterialPageRoute(
+                  ModuleRoute.booking(isWorker: isOperator,
                     builder: (_) => LiveTrackingMapScreen(
                       bookingId: bookingId,
                       worker: Worker.forBooking(
@@ -191,7 +198,7 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
               } else if (bStatus == 'ACTIVE' || bStatus == 'IN_PROGRESS') {
                 await Navigator.push(
                   context,
-                  MaterialPageRoute(
+                  ModuleRoute.booking(isWorker: isOperator,
                     builder: (_) => CompletionOtpScreen(
                       bookingId: activeBooking['id'],
                       workerName:
@@ -229,7 +236,7 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
                 if (isOperator) {
                   await Navigator.push(
                     context,
-                    MaterialPageRoute(
+                    ModuleRoute.booking(isWorker: isOperator,
                       builder: (_) => CollectPaymentScreen(
                         bookingId: bookingId,
                         amount: amount,
@@ -249,7 +256,7 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
                 } else {
                   await Navigator.push(
                     context,
-                    MaterialPageRoute(
+                    ModuleRoute.booking(isWorker: isOperator,
                       builder: (_) => CustomerPayScreen(
                         bookingId: bookingId,
                         amount: amount,
@@ -270,7 +277,7 @@ class _ActiveBookingCardState extends ConsumerState<ActiveBookingCard> {
               } else {
                 await Navigator.push(
                   context,
-                  MaterialPageRoute(
+                  ModuleRoute.booking(isWorker: isOperator,
                       builder: (_) =>
                           BookingDetailScreen(booking: activeBooking)),
                 );

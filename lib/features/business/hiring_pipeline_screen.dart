@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -271,7 +272,7 @@ class _HiringPipelineScreenState extends ConsumerState<HiringPipelineScreen> {
                                 onTap: () {
                                   Navigator.push(
                                     context,
-                                    MaterialPageRoute(
+                                    ModuleRoute.hireService(
                                       builder: (_) => CandidateProfileScreen(application: candidate),
                                     ),
                                   );

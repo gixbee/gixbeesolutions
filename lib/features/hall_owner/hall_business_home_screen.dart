@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
+import 'hall_access.dart';
 import '../../shared/widgets/glass_container.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_network_error.dart';
@@ -12,17 +13,25 @@ import 'hall_enquiries_inbox_screen.dart';
 import 'hall_manage_screen.dart';
 import 'hall_venue_settings_screen.dart';
 
-class HallBusinessHomeScreen extends ConsumerStatefulWidget {
-  const HallBusinessHomeScreen({super.key, required this.business});
+class HallBusinessHomeScreen extends HallAccessScreen {
+  const HallBusinessHomeScreen({super.key, required super.business});
+
+  @override
+  Widget buildVerified(Business current) =>
+      _HallBusinessHome(business: current);
+}
+
+class _HallBusinessHome extends ConsumerStatefulWidget {
+  const _HallBusinessHome({required this.business});
   final Business business;
 
   @override
-  ConsumerState<HallBusinessHomeScreen> createState() =>
+  ConsumerState<_HallBusinessHome> createState() =>
       _HallBusinessHomeScreenState();
 }
 
 class _HallBusinessHomeScreenState
-    extends ConsumerState<HallBusinessHomeScreen> {
+    extends ConsumerState<_HallBusinessHome> {
   late Future<List<Map<String, dynamic>>> _future;
 
   @override

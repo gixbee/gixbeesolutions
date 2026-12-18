@@ -1,0 +1,94 @@
+<dialog class="gx-dialog" gxReviewDialog aria-labelledby="change-title" (cancel)="close($event)">
+  <header class="modal-header">
+    <h2 id="change-title" class="h5 mb-0">{{ title }}</h2>
+    <button class="btn-close" aria-label="Close" [disabled]="busy" (click)="close()"></button>
+  </header>
+  <div class="modal-body">
+    <p><strong>{{ draft.user.name || 'Unnamed user' }}</strong>
+      @if (draft.user.mobile) { · {{ draft.user.mobile }} }
+      <small class="text-muted d-block">{{ draft.user.id }}</small>
+    </p>
+    <fieldset [disabled]="busy">
+      @if (!restoring) {
+        <div class="d-flex gap-3 flex-wrap">
+          <label class="form-check mb-0">
+            <input type="radio" name="scope" class="form-check-input" [value]="false" [(ngModel)]="account"> Selected modules
+          </label>
+          <label class="form-check mb-0">
+            <input type="radio" name="scope" class="form-check-input" [value]="true" [(ngModel)]="account"> Entire account
+          </label>
+        </div>
+      }
+      @if (!account) {
+        <div class="modules">
+          @for (module of modules; track module.key) {
+            @let existing = count(module.key);
+            @if (!restoring || existing) {
+              <label class="module">
+                <input type="checkbox" class="form-check-input m-0" [checked]="selected.has(module.key)" (change)="toggle(module.key)">
+                <span>{{ module.label }}
+                  @if (existing) { <small class="d-block text-danger">{{ existing }} active {{ existing === 1 ? 'block' : 'blocks' }}</small> }
+                </span>
+              </label>
+            }
+          }
+        </div>
+        <p class="small text-muted mb-0">
+          @if (restoring) {
+            This clears all active blocks on the selected modules.
+            @if (draft.user.suspended) { The account will remain suspended. }
+          } @else {
+            Each block is applied separately. Any existing restrictions remain in effect.
+          }
+        </p>
+      } @else {
+        <div class="alert mb-0" [ngClass]="restoring ? 'alert-warning' : 'alert-danger'">
+          @if (restoring) {
+            This clears all account suspensions. Existing module restrictions will remain in effect.
+          } @else {
+            Suspension blocks access to the entire account, including all five modules.
+          }
+        </div>
+      }
+      @if (!restoring) {
+        <label class="form-label">Reason (required)
+          <select class="form-select" [(ngModel)]="reason" required>
+            <option value="">Select a reason</option>
+            @for (item of reasons; track item.code) { <option [value]="item.code">{{ item.label }}</option> }
+          </select>
+        </label>
+        <div class="d-flex gap-3 flex-wrap">
+          <label class="form-check mb-0">
+            <input type="radio" class="form-check-input" name="type" value="temporary" [(ngModel)]="type"> Temporary
+          </label>
+          <label class="form-check mb-0">
+            <input type="radio" class="form-check-input" name="type" value="permanent" [(ngModel)]="type"> Permanent
+          </label>
+        </div>
+        @if (type === 'temporary') {
+          <div>
+            <label class="form-label">Duration in minutes
+              <input class="form-control" type="number" min="1" max="5256000" step="1" required [(ngModel)]="duration">
+            </label>
+            <div class="d-flex gap-2 flex-wrap mt-2">
+              @for (option of [{label:'1 hour',value:60},{label:'24 hours',value:1440},{label:'7 days',value:10080},{label:'30 days',value:43200}]; track option.value) {
+                <button class="btn btn-sm btn-outline-primary" [class.active]="duration === option.value" [attr.aria-pressed]="duration === option.value" (click)="duration = option.value">{{ option.label }}</button>
+              }
+            </div>
+          </div>
+        } @else { <p class="text-danger small mb-0">This restriction stays active until an administrator removes it.</p> }
+      }
+      <label class="form-label">Private admin remarks (optional)
+        <textarea class="form-control" maxlength="1000" rows="2" [(ngModel)]="remarks"></textarea>
+      </label>
+    </fieldset>
+    @if (failure) { <p role="alert" class="text-danger m-0 mt-2">{{ failure }}</p> }
+  </div>
+  <footer class="modal-footer">
+    @if (validation) { <small class="me-auto text-muted" role="status">{{ validation }}</small> }
+    <button class="btn btn-outline-secondary" [disabled]="busy" (click)="close()">Cancel</button>
+    <button class="btn" [ngClass]="restoring ? 'btn-primary' : 'btn-danger'" [disabled]="busy || !!validation || !!failure" (click)="submit()">
+      {{ busy ? 'Saving…' : restoring ? 'Confirm restore' : account ? 'Confirm suspension' : 'Confirm block' }}
+    </button>
+  </footer>
+</dialog>

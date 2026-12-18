@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'dart:async';
 
@@ -128,7 +129,7 @@ class _HiringRequestsScreenState extends ConsumerState<HiringRequestsScreen> {
                                 onTap: () async {
                                   await Navigator.push(
                                     context,
-                                    MaterialPageRoute(
+                                    ModuleRoute.hireService(
                                       builder: (_) => HiringRequestDetailScreen(
                                         requestId: r['id'].toString(),
                                       ),
@@ -642,7 +643,7 @@ class _CandidateCard extends StatelessWidget {
                   accent: context.gxSuccessInk,
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(
+                    ModuleRoute.hireService(
                       builder: (_) =>
                           HiringProgressScreen(interestId: interestId),
                     ),

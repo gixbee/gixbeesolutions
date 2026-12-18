@@ -1,6 +1,6 @@
 use super::{
-    require_catering_verification, AppError, AppResult, AppState, AuthUser, Json, Path, Row, State,
-    Uuid, OFFERS_CATERING,
+    require_service_verification, AppError, AppResult, AppState, AuthUser, Json, Path, Row, State,
+    Uuid, OFFERS_CATERING, OFFERS_HALL,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -107,8 +107,8 @@ async fn owned_kind(
     business: Uuid,
     owner: Uuid,
 ) -> AppResult<String> {
-    let (kind, status, catering): (String, String, bool) = sqlx::query_as(&format!(
-        r#"SELECT b.type::text, status::text, {OFFERS_CATERING}
+    let (kind, status, catering, hall): (String, String, bool, bool) = sqlx::query_as(&format!(
+        r#"SELECT b.type::text, status::text, {OFFERS_CATERING}, {OFFERS_HALL}
            FROM businesses b WHERE id=$1 AND "ownerId"=$2 FOR UPDATE"#,
     ))
     .bind(business)
@@ -116,7 +116,7 @@ async fn owned_kind(
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
-    require_catering_verification(&status, catering)?;
+    require_service_verification(&status, catering, hall)?;
     Ok(kind)
 }
 
@@ -150,14 +150,18 @@ async fn lock_owned(
     business: Uuid,
     owner: Uuid,
 ) -> AppResult<()> {
-    sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT id FROM businesses WHERE id=$1 AND "ownerId"=$2 FOR UPDATE"#,
-    )
+    let (status, hall): (String, bool) = sqlx::query_as(&format!(
+        r#"SELECT b.status::text, {OFFERS_HALL} FROM businesses b
+           WHERE id=$1 AND "ownerId"=$2 FOR UPDATE"#,
+    ))
     .bind(business)
     .bind(owner)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
+    if hall {
+        crate::halls::require_hall_verification(&status)?;
+    }
     Ok(())
 }
 
@@ -265,8 +269,8 @@ pub(super) async fn list(
     Path(business): Path<Uuid>,
 ) -> AppResult<Json<Vec<Value>>> {
     let owner = Uuid::parse_str(&user.user_id)?;
-    let (status, catering): (String, bool) = sqlx::query_as(&format!(
-        r#"SELECT status::text, {OFFERS_CATERING}
+    let (status, catering, hall): (String, bool, bool) = sqlx::query_as(&format!(
+        r#"SELECT status::text, {OFFERS_CATERING}, {OFFERS_HALL}
            FROM businesses b WHERE id=$1 AND "ownerId"=$2"#,
     ))
     .bind(business)
@@ -274,7 +278,7 @@ pub(super) async fn list(
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
-    require_catering_verification(&status, catering)?;
+    require_service_verification(&status, catering, hall)?;
     let rows = sqlx::query(
         r#"SELECT o."userId",o.role,o.status,u.name
            FROM business_operators o JOIN users u ON u.id=o."userId"
@@ -355,12 +359,14 @@ pub(super) async fn respond(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    let exists = sqlx::query_scalar::<_, Uuid>(
+    let exists = sqlx::query_scalar::<_, Uuid>(&format!(
         r#"SELECT b.id FROM businesses b JOIN business_operators o ON o."businessId"=b.id
-           WHERE b.id=$1 AND o."userId"=$2 FOR UPDATE OF b"#,
-    )
+           WHERE b.id=$1 AND o."userId"=$2
+             AND (NOT $3 OR NOT {OFFERS_HALL} OR b.status='VERIFIED') FOR UPDATE OF b"#,
+    ))
     .bind(business)
     .bind(uid)
+    .bind(body.accept)
     .fetch_optional(&mut *tx)
     .await?;
     if exists.is_none() {

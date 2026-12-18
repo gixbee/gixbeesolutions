@@ -15,6 +15,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+mod access_control;
 mod admin_dispatch;
 mod advertisements;
 mod availability;
@@ -28,6 +29,7 @@ mod hall_operators;
 mod instant_skills;
 mod job_seekers;
 mod jobs_feed;
+mod journeys;
 mod operator_access;
 mod operator_hiring;
 mod operator_rentals;

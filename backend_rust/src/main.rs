@@ -1,3 +1,4 @@
+mod access_control;
 mod activity;
 mod addresses;
 mod admin_staff;
@@ -19,6 +20,7 @@ mod halls;
 mod hiring;
 mod hiring_catalogue;
 mod jobs;
+mod journeys;
 #[cfg(test)]
 mod marketplace_tests;
 mod master_admin;
@@ -116,6 +118,8 @@ async fn main() -> anyhow::Result<()> {
     });
     tokio::spawn(matching::run_scheduler(state.clone()));
     tokio::spawn(jobs::run_scheduler(state.clone()));
+    tokio::spawn(journeys::maintain(state.db.clone()));
+    tokio::spawn(access_control::maintain(state.clone()));
     tokio::spawn(payments::run_reconciliation(state.clone()));
     let embed_state = state.clone();
     tokio::spawn(async move {
@@ -148,7 +152,7 @@ async fn main() -> anyhow::Result<()> {
             let setup = async {
                 let (layer, io) =
                     realtime::build_socket_layer(&state.config.redis_url, state.clone()).await?;
-                realtime::register_handlers(&io).await?;
+                realtime::register_handlers(&io, state.db.clone()).await?;
                 Ok::<_, anyhow::Error>(layer)
             };
             if let Ok(Ok(layer)) =

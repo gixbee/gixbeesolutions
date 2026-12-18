@@ -61,7 +61,7 @@ async fn ensure_talent_profile(state: &AppState, user_id: Uuid) -> AppResult<Uui
     Ok(id)
 }
 
-async fn load_profile(state: &AppState, user_id: Uuid) -> AppResult<Value> {
+async fn load_profile(state: &AppState, user_id: Uuid, user: &AuthUser) -> AppResult<Value> {
     let profile_id = ensure_talent_profile(state, user_id).await?;
     let row = sqlx::query(
         r#"SELECT tp.id, tp."userId",
@@ -98,7 +98,7 @@ async fn load_profile(state: &AppState, user_id: Uuid) -> AppResult<Value> {
     .fetch_all(&state.db)
     .await?;
 
-    Ok(json!({
+    let mut profile = json!({
         "id": row.get::<Uuid, _>("id").to_string(),
         "photoUrl": row.get::<Option<String>, _>("photoUrl"),
         "certificates": parse_list(row.try_get::<Option<String>, _>("certificates").ok().flatten()),
@@ -139,12 +139,34 @@ async fn load_profile(state: &AppState, user_id: Uuid) -> AppResult<Value> {
             "profileImageUrl": row.get::<Option<String>, _>("profileImageUrl"),
             "approvalStatus": row.get::<String, _>("approvalStatus"),
         },
-    }))
+    });
+    // The worker wizard and job-seeker wizard share this legacy API. Each can
+    // still read its own fields when the other module is restricted.
+    if let Some(fields) = profile.as_object_mut() {
+        if user.blocked("find_job") {
+            fields.retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "id" | "user"
+                        | "photoUrl"
+                        | "certificates"
+                        | "professionalSkills"
+                        | "hourlyRate"
+                )
+            });
+        }
+        if user.blocked("earn_hourly") {
+            fields.remove("certificates");
+            fields.remove("professionalSkills");
+            fields.remove("hourlyRate");
+        }
+    }
+    Ok(profile)
 }
 
 async fn get_profile(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    Ok(Json(load_profile(&state, uid).await?))
+    Ok(Json(load_profile(&state, uid, &user).await?))
 }
 
 async fn update_profile(
@@ -153,6 +175,18 @@ async fn update_profile(
     Json(body): Json<Value>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
+    if user.blocked("find_job")
+        && body.as_object().is_some_and(|fields| {
+            fields
+                .keys()
+                .any(|key| !matches!(key.as_str(), "photoUrl" | "certificates"))
+        })
+    {
+        return Err(AppError::AccessRestricted("find_job"));
+    }
+    if user.blocked("earn_hourly") && body.get("certificates").is_some() {
+        return Err(AppError::AccessRestricted("earn_hourly"));
+    }
     // Older clients used two account switches. A global write must never
     // overwrite the user's individual choices or report a misleading success.
     if body.get("profileStatus").is_some() || body.get("jobAlertsEnabled").is_some() {
@@ -473,7 +507,7 @@ async fn update_profile(
     .bind(profile_id)
     .execute(&state.db)
     .await?;
-    Ok(Json(load_profile(&state, uid).await?))
+    Ok(Json(load_profile(&state, uid, &user).await?))
 }
 
 fn string_array(value: Option<&Value>) -> Option<Vec<String>> {

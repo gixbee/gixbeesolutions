@@ -1,5 +1,7 @@
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/events_repository.dart';
 import '../../shared/models/business.dart';
@@ -22,6 +24,7 @@ class EventPlanDetailScreen extends ConsumerStatefulWidget {
 
 class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
   Map<String, dynamic>? _plan;
+  bool _vendorAccessDenied = false;
   String? _error;
   bool _busy = false;
 
@@ -38,11 +41,18 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
       if (mounted) {
         setState(() {
           _plan = plan;
+          _vendorAccessDenied = false;
           _error = null;
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = eventError(e));
+      if (!mounted) return;
+      final body = e is DioException ? e.response?.data : null;
+      setState(() {
+        _vendorAccessDenied = body is Map &&
+            body['code'] == 'ACCESS_RESTRICTED' && body['scope'] == 'business';
+        _error = eventError(e);
+      });
     }
   }
 
@@ -90,7 +100,7 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
     if (_busy || business == null) return;
     final result = await Navigator.push<Map<String, dynamic>>(
         context,
-        MaterialPageRoute(
+        ModuleRoute.business(
             builder: (_) => BusinessWorkspace(
                   builder: (_) => _QuoteForm(
                     service: service, request: _plan?['serviceRequest'] as Map?,
@@ -294,8 +304,19 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      BusinessWorkspace(enabled: widget.business != null, builder: _buildWorkspace);
+  Widget build(BuildContext context) {
+    if (_vendorAccessDenied || widget.business != null || _plan?['isCustomer'] == false) {
+      ref.listen(userAccessProvider.select((s) => s.allows('business')),
+          (_, allowed) {
+        if (allowed) _refresh();
+      });
+      if (!ref.watch(userAccessProvider.select((s) => s.allows('business')))) {
+        return const RestrictedAccessScreen(scope: 'business');
+      }
+    }
+    return BusinessWorkspace(
+        enabled: widget.business != null, builder: _buildWorkspace);
+  }
 
   Widget _buildWorkspace(BuildContext context) {
     final plan = _plan;
@@ -443,7 +464,7 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
                       'Open my business to send a quote',
                       () => Navigator.push(
                           context,
-                          MaterialPageRoute(
+                          ModuleRoute.business(
                               builder: (_) => const BusinessUnitDashboard()))),
                 const SizedBox(height: 20),
                 Text(

@@ -1,6 +1,8 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/business_repository.dart';
+import '../../services/journey_tracker.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../repositories/events_repository.dart';
 import '../../repositories/hall_repository.dart';
@@ -37,20 +39,47 @@ import 'business_operators_screen.dart';
 import 'business_transfer_screen.dart';
 import '../../repositories/matching_repository.dart';
 import '../hall_owner/hall_entry.dart';
+import '../hall_owner/hall_access.dart';
 import '../hall_owner/hall_enquiries_inbox_screen.dart';
 
 export '../../repositories/business_repository.dart' show myBusinessesProvider;
 
-class BusinessUnitDashboard extends ConsumerWidget {
-  const BusinessUnitDashboard({super.key});
+class BusinessUnitDashboard extends ConsumerStatefulWidget {
+  const BusinessUnitDashboard({super.key}) : hiringOnly = false;
+  const BusinessUnitDashboard.hiring({super.key}) : hiringOnly = true;
+
+  final bool hiringOnly;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => BusinessWorkspace(
-        builder: (context) => _buildWorkspace(context, ref),
-      );
+  ConsumerState<BusinessUnitDashboard> createState() =>
+      _BusinessUnitDashboardState();
+}
 
-  Widget _buildWorkspace(BuildContext context, WidgetRef ref) {
-    final businesses = ref.watch(myBusinessesProvider);
+class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.hiringOnly) {
+      ref.read(journeyTrackerProvider).track('business', 'entered');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.hiringOnly) {
+      ref.listen(myBusinessesProvider, (_, next) {
+        if (!next.isLoading && !next.hasValue && next.hasError) {
+          ref.read(journeyTrackerProvider)
+              .track('business', 'entered', failed: true);
+        }
+      });
+    }
+    return BusinessWorkspace(builder: _buildWorkspace);
+  }
+
+  Widget _buildWorkspace(BuildContext context) {
+    final provider = widget.hiringOnly ? hiringBusinessesProvider : myBusinessesProvider;
+    final businesses = ref.watch(provider);
     final unread = ref.watch(hasUnreadNotificationsProvider).value == true;
     final green = businessAccent(context);
     Future<void> open(Widget page) =>
@@ -61,10 +90,10 @@ class BusinessUnitDashboard extends ConsumerWidget {
         backgroundColor: context.gx.card,
         surfaceTintColor: Colors.transparent,
         titleSpacing: Navigator.of(context).canPop() ? 0 : 16,
-        title: const FittedBox(
+        title: FittedBox(
             fit: BoxFit.scaleDown,
-            child:
-                Text('Gixbee', style: TextStyle(fontWeight: FontWeight.w900))),
+            child: Text(widget.hiringOnly ? 'Hire Service' : 'Gixbee',
+                style: const TextStyle(fontWeight: FontWeight.w900))),
         actions: [
           IconButton(
             tooltip: unread ? 'Unread notifications' : 'Notifications',
@@ -73,11 +102,13 @@ class BusinessUnitDashboard extends ConsumerWidget {
                 child: const Icon(Icons.notifications_none)),
             onPressed: () => open(const NotificationsScreen()),
           ),
-          IconButton(
-            tooltip: 'Operator access',
-            icon: const Icon(Icons.badge_outlined),
-            onPressed: () => open(const OperatorAccessScreen()),
-          ),
+          if (!widget.hiringOnly)
+            IconButton(
+              tooltip: 'Operator access',
+              icon: const Icon(Icons.badge_outlined),
+              onPressed: () => open(const AccessGuard(
+                  scope: 'business', child: OperatorAccessScreen())),
+            ),
           IconButton(
             tooltip: 'Help and support',
             icon: const Icon(Icons.help_outline),
@@ -102,16 +133,18 @@ class BusinessUnitDashboard extends ConsumerWidget {
             child: RefreshIndicator(
               onRefresh: () {
                 ref.invalidate(notificationsProvider);
-                return ref.refresh(myBusinessesProvider.future);
+                return ref.refresh(provider.future);
               },
               child: CustomScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
-                  SliverToBoxAdapter(
-                    child: _BusinessHero(
-                      onTransfers: () => open(const BusinessTransferScreen()),
+                  if (!widget.hiringOnly)
+                    SliverToBoxAdapter(
+                      child: _BusinessHero(
+                        onTransfers: () => open(const AccessGuard(
+                            scope: 'business', child: BusinessTransferScreen())),
+                      ),
                     ),
-                  ),
                   SliverPadding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
                     sliver: businesses.when(
@@ -131,11 +164,15 @@ class BusinessUnitDashboard extends ConsumerWidget {
                         ),
                       ),
                       data: (items) => items.isEmpty
-                          ? const SliverToBoxAdapter(
+                          ? SliverToBoxAdapter(
                               child: GxEmptyState(
                                 icon: Icons.storefront_outlined,
-                                title: 'No businesses yet',
-                                message: 'Add a business to manage it here.',
+                                title: widget.hiringOnly
+                                    ? 'No verified hiring businesses'
+                                    : 'No businesses yet',
+                                message: widget.hiringOnly
+                                    ? 'Hire Service requires a verified employer listing.'
+                                    : 'Add a business to manage it here.',
                               ),
                             )
                           : SliverList.builder(
@@ -143,6 +180,7 @@ class BusinessUnitDashboard extends ConsumerWidget {
                               itemBuilder: (_, index) => _BusinessCard(
                                 key: ValueKey(items[index].id),
                                 business: items[index],
+                                hiringOnly: widget.hiringOnly,
                               ),
                             ),
                     ),
@@ -153,7 +191,7 @@ class BusinessUnitDashboard extends ConsumerWidget {
           ),
         ),
       ),
-      bottomNavigationBar: businesses.hasValue
+      bottomNavigationBar: !widget.hiringOnly && businesses.hasValue
           ? SafeArea(
               top: false,
               child: Padding(
@@ -162,7 +200,8 @@ class BusinessUnitDashboard extends ConsumerWidget {
                   heightFactor: 1,
                   child: FilledButton.icon(
                     onPressed: () async {
-                      await open(const ListBusinessTypeScreen());
+                      await open(const AccessGuard(
+                          scope: 'business', child: ListBusinessTypeScreen()));
                       if (context.mounted) ref.invalidate(myBusinessesProvider);
                     },
                     icon: const Icon(Icons.add_rounded, size: 24),
@@ -249,11 +288,13 @@ class _BusinessHero extends StatelessWidget {
 typedef _Action = ({IconData icon, String label, VoidCallback run, int count});
 
 class _BusinessCard extends ConsumerWidget {
-  const _BusinessCard({super.key, required this.business});
+  const _BusinessCard({super.key, required this.business, required this.hiringOnly});
 
   final Business business;
+  final bool hiringOnly;
   bool get _verified => business.status == 'VERIFIED';
   bool get _isHiring => business.type == 'HIRING';
+  bool get _hallLocked => business.offersHall && !_verified;
   bool get _cateringLocked =>
       business.type == 'SERVICE' && _offers('CATERING') && !_verified;
   bool _offers(String service) =>
@@ -279,13 +320,21 @@ class _BusinessCard extends ConsumerWidget {
           {int count = 0}) =>
       (icon: icon, label: label, run: run, count: count);
 
-  Future<void> _open(BuildContext context, WidgetRef ref, Widget page) async {
+  Future<void> _open(BuildContext context, WidgetRef ref, Widget page,
+      {bool hiring = false}) async {
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
-          builder: (_) => BusinessWorkspace(builder: (_) => page)),
+          builder: (_) => AccessGuard(
+              scope: hiring ? 'hire_service' : 'business',
+              child: BusinessWorkspace(
+                  builder: (_) => hiring
+                      ? page
+                      : HallAccessScreen.guard(business, page)))),
     );
-    if (context.mounted) ref.invalidate(myBusinessesProvider);
+    if (context.mounted) {
+      ref.invalidate(hiringOnly ? hiringBusinessesProvider : myBusinessesProvider);
+    }
   }
 
   @override
@@ -412,7 +461,10 @@ class _BusinessCard extends ConsumerWidget {
                   ? 'Business registration document needs review.'
                   : note),
             ],
-            if (_cateringLocked) ...[
+            if (_hallLocked) ...[
+              const SizedBox(height: 12),
+              HallVerificationNotice(business: business),
+            ] else if (_cateringLocked) ...[
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -436,8 +488,8 @@ class _BusinessCard extends ConsumerWidget {
                 ),
               ),
             ],
-            if (business.status == 'REJECTED' ||
-                (!_isHiring && business.status == 'NEEDS_CHANGES')) ...[
+            if (!_hallLocked && (business.status == 'REJECTED' ||
+                (!_isHiring && business.status == 'NEEDS_CHANGES'))) ...[
               const SizedBox(height: 10),
               Text(note.isEmpty
                   ? 'Contact support to review your business documents.'
@@ -491,12 +543,13 @@ class _BusinessCard extends ConsumerWidget {
   }
 
   (List<_Action>, List<_Action>) _actions(BuildContext context, WidgetRef ref) {
-    if (_cateringLocked) return (const [], const []);
+    if (_hallLocked || _cateringLocked) return (const [], const []);
     void open(Widget page) => _open(context, ref, page);
+    void hire(Widget page) => _open(context, ref, page, hiring: true);
     final operators = _action(Icons.group_outlined, 'Operators',
         () => open(BusinessOperatorsScreen(business: business)));
     final menu = <_Action>[
-      if (_verified) ...[
+      if (_verified && !hiringOnly) ...[
         _action(Icons.workspace_premium_outlined, 'Plans & billing',
             () => open(PlatformPlansScreen(family: business.type))),
         _action(
@@ -515,12 +568,12 @@ class _BusinessCard extends ConsumerWidget {
         final status = _action(
             Icons.assignment_outlined,
             'Hire Employee Status',
-            () => open(HiringRequestsScreen(businessId: business.id)),
+            () => hire(HiringRequestsScreen(businessId: business.id)),
             count: pending);
         menu.addAll([
           if (_verified)
             _action(Icons.post_add_outlined, 'Post on board',
-                () => open(PostJobScreen(businessId: business.id))),
+                () => hire(PostJobScreen(businessId: business.id))),
           _action(Icons.people_outline, 'Board applications',
               () => _openClassicCandidates(context, ref, business.id)),
           if (_verified)
@@ -528,15 +581,15 @@ class _BusinessCard extends ConsumerWidget {
                 Icons.recommend_outlined,
                 'Recommended candidates',
                 () =>
-                    open(RecommendedCandidatesScreen(businessId: business.id))),
+                    hire(RecommendedCandidatesScreen(businessId: business.id))),
         ]);
         return (
           [
             if (_verified) ...[
               _action(Icons.bolt_outlined, 'Hire Employee',
-                  () => open(HireEmployeeScreen(businessId: business.id))),
+                  () => hire(HireEmployeeScreen(businessId: business.id))),
               status,
-              operators,
+              if (!hiringOnly) operators,
             ] else ...[
               status,
               if (business.status == 'NEEDS_CHANGES')
@@ -588,7 +641,8 @@ class _BusinessCard extends ConsumerWidget {
         () => open(EventBusinessSettingsScreen(business: business))));
     // Keep the main buttons tied to the primary service while making every
     // additional service available, including halls on older mixed listings.
-    final primaryHall = business.serviceType == 'HALL';
+    final primaryHall = business.serviceType == 'HALL' ||
+        (business.serviceType == null && business.offersHall);
     final hasOtherServices =
         business.eventServices.any((service) => service != 'HALL');
     menu.addAll([
@@ -600,7 +654,7 @@ class _BusinessCard extends ConsumerWidget {
               () => _openServiceCalendar(context, ref)),
       ] else if (_offers('HALL')) ...[
         _action(Icons.account_balance_outlined, 'Manage halls',
-            () => openHallOwnerFlow(context, ref, business)),
+            () => open(HallEntry(business: business))),
         _action(Icons.calendar_month_outlined, 'Hall calendar',
             () => _openHallCalendar(context, ref)),
         _action(Icons.inbox_outlined, 'Hall enquiries',
@@ -644,7 +698,7 @@ class _BusinessCard extends ConsumerWidget {
               () => open(HallEnquiriesInboxScreen(business: business)),
               count: pending),
           _action(Icons.settings_outlined, 'Manage',
-              () => openHallOwnerFlow(context, ref, business)),
+              () => open(HallEntry(business: business))),
         ],
         menu
       );
@@ -684,12 +738,13 @@ class _BusinessCard extends ConsumerWidget {
   }
 
   Future<void> _openHallCalendar(BuildContext context, WidgetRef ref) async {
+    if (!_verified || !business.offersHall) return;
     try {
       final halls =
           await ref.read(hallRepositoryProvider).listHalls(business.id);
       if (!context.mounted) return;
       if (halls.isEmpty) {
-        await openHallOwnerFlow(context, ref, business);
+        await _open(context, ref, HallEntry(business: business));
         return;
       }
       final hall = halls.length == 1
@@ -757,6 +812,7 @@ class _BusinessCard extends ConsumerWidget {
   /// Classic job-board applications — pick a real job id (never `all`).
   Future<void> _openClassicCandidates(
       BuildContext context, WidgetRef ref, String businessId) async {
+    if (!allowModuleAccess(context, ref, 'hire_service')) return;
     try {
       final jobs = await ref
           .read(matchingRepositoryProvider)
@@ -774,7 +830,7 @@ class _BusinessCard extends ConsumerWidget {
         final j = jobs.first;
         await Navigator.push(
           context,
-          MaterialPageRoute(
+          ModuleRoute.hireService(
             builder: (_) => HiringPipelineScreen(
               jobId: j['id'].toString(),
               jobTitle: '${j['title'] ?? 'Job'}',
@@ -802,7 +858,7 @@ class _BusinessCard extends ConsumerWidget {
       if (picked == null || !context.mounted) return;
       await Navigator.push(
         context,
-        MaterialPageRoute(
+        ModuleRoute.hireService(
           builder: (_) => HiringPipelineScreen(
             jobId: picked['id'].toString(),
             jobTitle: '${picked['title'] ?? 'Job'}',

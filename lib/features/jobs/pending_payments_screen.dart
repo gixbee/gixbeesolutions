@@ -4,8 +4,10 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../repositories/auth_repository.dart';
 import '../../repositories/matching_repository.dart';
 import '../../repositories/events_repository.dart' show eventMoney, eventError, eventDate;
+import '../../services/journey_tracker.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../../shared/widgets/access_guard.dart';
 import '../business/hiring_location_pay.dart' show workScheduleLabels;
 
 String paymentStateMessage(String status) => switch (status) {
@@ -29,6 +31,38 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
   String? _error;
   bool _busy = false;
   Razorpay? _razorpay;
+  final _confirmedOrders = <String>{};
+  Map<String, dynamic>? _resumedOrder;
+
+  // Only an explicit check or verification may complete a journey. Refreshing
+  // the list or resuming a subscription/renewal must never create a new one.
+  void _recordConfirmation(
+      Map<String, dynamic> order, Map<String, dynamic> result) {
+    if (!mounted || result['status'] != 'CREDITED') return;
+    final id = order['orderId'];
+    if (id is! String || !_confirmedOrders.add(id)) return;
+    final request = result['hiringRequestId'];
+    if (order['purpose'] == 'HIRING_MATCH_FEE' &&
+        request is String &&
+        request.isNotEmpty) {
+      ref.read(journeyTrackerProvider)
+        ..track('hire_service', 'request_submitted', selection: request)
+        ..track('hire_service', 'search_started', selection: request);
+    } else if (order['purpose'] == 'EXTRA_JOB_TYPE_FEE' &&
+        order['meta'] is Map &&
+        order['meta']['renewPreferenceId'] == null) {
+      ref.read(journeyTrackerProvider).track('find_job', 'profile_saved');
+    }
+  }
+
+  Future<String> _checkStatus(Map<String, dynamic> order) async {
+    final result = await ref
+        .read(matchingRepositoryProvider)
+        .paymentStatusDetails('${order['orderId']}');
+    _recordConfirmation(order, result);
+    return '${result['status']}';
+  }
+
   @override
   void initState() { super.initState(); _load(); }
   @override
@@ -78,6 +112,19 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
   Future<void> _resume(Map<String, dynamic> order) async {
     if (_busy) return;
     final meta = order['meta'] as Map? ?? {};
+    // Status checks and settlement remain available for prior payments.
+    // Opening a saved checkout must match the access check for a new order.
+    final scope = switch (order['purpose']) {
+      'HIRING_MATCH_FEE' => 'hire_service',
+      'EXTRA_JOB_TYPE_FEE' => 'find_job',
+      'PLATFORM_PLAN' => switch (meta['family']) {
+        'CAREER' => 'find_job',
+        'HIRING' => 'hire_service',
+        _ => 'business',
+      },
+      _ => null,
+    };
+    if (scope != null && !allowModuleAccess(context, ref, scope)) return;
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
       title: const Text('Resume saved payment?'), content: SingleChildScrollView(child: Text(
         '${meta['jobType'] ?? meta['planName'] ?? ''}\nPay ${eventMoney((num.tryParse('${order['amount']}') ?? 0) / 100)}\n\n'
@@ -89,7 +136,7 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      final status = await ref.read(matchingRepositoryProvider).paymentStatus('${order['orderId']}');
+      final status = await _checkStatus(order);
       if (status != 'CREATED') {
         await _load();
         if (mounted) showGxSnack(context, paymentStateMessage(status));
@@ -97,6 +144,10 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
         return;
       }
       if (!mounted) return;
+      if (scope != null && !allowModuleAccess(context, ref, scope)) {
+        setState(() => _busy = false);
+        return;
+      }
       final user = ref.read(currentUserProvider).value;
       _razorpay ??= Razorpay()
         ..on(Razorpay.EVENT_PAYMENT_SUCCESS, _paid)
@@ -104,6 +155,7 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
           if (mounted) { setState(() => _busy = false); showGxSnack(context, 'Payment was not completed. The order is saved.'); }
         })
         ..on(Razorpay.EVENT_EXTERNAL_WALLET, (_) { if (mounted) setState(() => _busy = false); });
+      _resumedOrder = order;
       _razorpay!.open({'key': order['keyId'], 'order_id': order['orderId'], 'amount': order['amount'],
         'currency': 'INR', 'name': 'Gixbee', 'description': '${meta['jobType'] ?? meta['planName'] ?? 'Saved payment'}',
         'prefill': {'contact': user?.phone ?? '', 'email': user?.email ?? ''}});
@@ -117,7 +169,14 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
     try {
       final order = response.orderId; final payment = response.paymentId;
       if (order == null || payment == null) throw StateError('Missing payment reference');
-      final status = await ref.read(matchingRepositoryProvider).verifyPayment(order, payment);
+      final result = await ref
+          .read(matchingRepositoryProvider)
+          .verifyPaymentDetails(order, payment);
+      final status = result['status'];
+      final resumed = _resumedOrder;
+      if (resumed != null && resumed['orderId'] == order) {
+        _recordConfirmation(resumed, result);
+      }
       if (mounted) {
         showGxSnack(context, switch (status) {
           'CREDITED' => 'Payment confirmed. Your purchase is ready.',
@@ -151,7 +210,7 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
           GxButton(label: 'Resume payment', onTap: _busy ? null : () => _resume(order)),
           TextButton(onPressed: _busy ? null : () async {
             try {
-              final status = await ref.read(matchingRepositoryProvider).paymentStatus('${order['orderId']}');
+              final status = await _checkStatus(order);
               if (context.mounted) showGxSnack(context, paymentStateMessage(status));
               await _load();
             } catch (e) { if (context.mounted) showGxSnack(context, eventError(e)); }

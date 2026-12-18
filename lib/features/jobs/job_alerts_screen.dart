@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -176,7 +177,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
   Future<void> _details(JobPost job) async {
     final shared = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(
+      ModuleRoute.findJob(
           builder: (_) => MatchedJobDetailScreen(
               job: job,
               now: widget.now,

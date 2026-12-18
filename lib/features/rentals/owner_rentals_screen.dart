@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -652,7 +653,7 @@ class _OwnerRentalsScreenState extends ConsumerState<OwnerRentalsScreen> {
                       final city = ref.read(currentCityProvider);
                       final result = await Navigator.push<PinnedLocation>(
                         ctx,
-                        MaterialPageRoute(
+                        ModuleRoute.business(
                           builder: (_) => LocationPinScreen(
                             initialLat: pickupLat ?? loc?.lat ?? city?.lat ?? LocationPinScreen.overviewLat,
                             initialLng: pickupLng ?? loc?.lng ?? city?.lng ?? LocationPinScreen.overviewLng,

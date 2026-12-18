@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -197,7 +198,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
           if (mounted) {
             Navigator.pushReplacement(
               context,
-              MaterialPageRoute(
+              ModuleRoute.booking(isWorker: widget.isWorker,
                 builder: (_) => CompletionOtpScreen(
                   bookingId: widget.bookingId,
                   workerName: _worker.name,
@@ -421,6 +422,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
             : 'Gixbee user');
     await VoiceCallScreen.startOutgoing(
       context,
+      isWorker: widget.isWorker,
       bookingId: widget.bookingId,
       callerName: callerName,
       peerName: peerName,
@@ -494,7 +496,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
         if (!mounted) return;
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(
+          ModuleRoute.booking(isWorker: widget.isWorker,
             builder: (_) => CompletionOtpScreen(
               bookingId: widget.bookingId,
               workerName: _worker.name,
@@ -804,7 +806,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
   Future<void> _cancelFree() async {
     final done = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(
+      ModuleRoute.booking(isWorker: widget.isWorker,
         builder: (_) => CancelBookingScreen(bookingId: widget.bookingId),
       ),
     );
@@ -816,7 +818,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
   void _goToCompletionScreen() {
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(
+      ModuleRoute.booking(isWorker: widget.isWorker,
         builder: (_) => CompletionOtpScreen(
           bookingId: widget.bookingId,
           workerName: _worker.name,
@@ -829,7 +831,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
   void _goToWorkerArrivalScreen() {
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(
+      ModuleRoute.booking(isWorker: widget.isWorker,
         builder: (_) => ArrivalOtpScreen(
           bookingId: widget.bookingId,
           workerName: _worker.name,
@@ -844,7 +846,7 @@ class _LiveTrackingMapScreenState extends ConsumerState<LiveTrackingMapScreen> {
     if (!mounted || _arrivalOtp == null) return;
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(
+      ModuleRoute.booking(isWorker: widget.isWorker,
         builder: (_) => ArrivalOtpScreen(
           bookingId: widget.bookingId,
           workerName: _worker.name,

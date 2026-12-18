@@ -1,3 +1,4 @@
+import 'shared/widgets/module_route.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -14,6 +15,7 @@ import 'features/messages/messages_list_screen.dart';
 import 'features/notifications/notifications_screen.dart';
 import 'features/business/business_transfer_screen.dart';
 import 'features/business/business_unit_dashboard.dart';
+import 'repositories/business_repository.dart' show myOperatorAccessProvider;
 import 'features/profile/profile_screen.dart';
 import 'features/jobs/booking_detail_screen.dart';
 import 'features/activity/activity_screen.dart';
@@ -215,6 +217,8 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       unawaited(_reconcilePendingBookings());
       unawaited(refreshWorkerAvailabilityFromServerWidget(ref));
       ref.invalidate(myBookingsProvider);
+      ref.invalidate(myBusinessesProvider);
+      ref.invalidate(myOperatorAccessProvider);
       ref.invalidate(notificationsProvider);
     }
   }
@@ -315,7 +319,10 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       final event = data['_event'] as String?;
       final id = data['id'] as String?;
 
-      if (event == 'new_booking_request') {
+      if (event == 'business_status') {
+        ref.invalidate(myBusinessesProvider);
+        ref.invalidate(notificationsProvider);
+      } else if (event == 'new_booking_request') {
         if (id != null &&
             !_shownBookingIds.contains(id) &&
             !_declinedBookingIds.contains(id)) {
@@ -347,7 +354,22 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         ctrl.phase != VoiceCallPhase.ended) {
       return;
     }
-    await VoiceCallScreen.showIncoming(context, invite: invite);
+    // A delayed push can predate a block or reassignment. Only ring for a
+    // currently accessible booking and use its server-side participant role.
+    final id = invite['bookingId']?.toString();
+    if (id == null || id.isEmpty) return;
+    final booking = await ref.read(bookingRepositoryProvider).getBookingById(id);
+    if (!mounted || booking == null ||
+        (ctrl.phase != VoiceCallPhase.idle &&
+            ctrl.phase != VoiceCallPhase.ended)) {
+      return;
+    }
+    final userId = ref.read(currentUserProvider).value?.id;
+    final operator = booking['operator'];
+    final operatorId = booking['operatorId'] ?? (operator is Map ? operator['id'] : null);
+    final isWorker = userId != null && userId == operatorId;
+    if (!ref.read(userAccessProvider).allows(isWorker ? 'earn_hourly' : 'instant_help')) return;
+    await VoiceCallScreen.showIncoming(context, invite: invite, isWorker: isWorker);
   }
 
   // ── One-shot worker queue reconciliation (FCM + Socket fallback) ────────
@@ -355,12 +377,13 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   Future<void> _checkWorkerPendingOnce() async {
     // await .future to get the resolved value — .value is null at initState time
     final user = await ref.read(currentUserProvider.future);
-    if (user?.isWorker == true) {
+    if (mounted && user?.isWorker == true) {
       await _reconcilePendingBookings();
     }
   }
 
   Future<void> _reconcilePendingBookings() async {
+    if (!ref.read(userAccessProvider).allows('earn_hourly')) return;
     try {
       final pending =
           await ref.read(bookingRepositoryProvider).getPendingBookings();
@@ -423,7 +446,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     if (type == 'business_status') {
       ref.invalidate(myBusinessesProvider);
       if (fromUserGesture) {
-        await Navigator.push(context, MaterialPageRoute(
+        await Navigator.push(context, ModuleRoute.business(
           builder: (_) => const BusinessUnitDashboard(),
         ));
       }
@@ -431,6 +454,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     }
 
     if (type == 'new_booking') {
+      if (fromUserGesture && !allowModuleAccess(context, ref, 'earn_hourly')) return;
       // Dedup auto-delivery only. Taps always open the popup — workers often
       // see the tray banner while backgrounded and expect the accept screen.
       // Never reopen after this worker already declined/dismissed.
@@ -487,14 +511,22 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     if (type == 'rental_request' || type == 'rental_status') {
       if (fromUserGesture && mounted) {
         await Navigator.push(context, MaterialPageRoute(builder: (_) =>
-          data['audience'] == 'owner' || type == 'rental_request' ? const OwnerRentalsScreen() : const MyRentalsScreen()));
+          data['audience'] == 'owner' || type == 'rental_request'
+              ? const AccessGuard(scope: 'business', child: OwnerRentalsScreen())
+              : const MyRentalsScreen()));
       }
       return;
     }
     if (type == 'hiring_progress') {
       final interestId = data['interestId'];
       if (fromUserGesture && mounted && interestId != null && interestId.isNotEmpty) {
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => HiringProgressScreen(interestId: interestId)));
+        final page = HiringProgressScreen(interestId: interestId);
+        await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+            switch (data['audience']) {
+              'employer' => AccessGuard(scope: 'hire_service', child: page),
+              'candidate' => AccessGuard(scope: 'find_job', child: page),
+              _ => page, // Older notifications resolve the role from the API.
+            }));
       }
       return;
     }
@@ -513,14 +545,14 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         if (audience == 'employer' && jobId.isNotEmpty) {
           await Navigator.push(
             context,
-            MaterialPageRoute(
+            ModuleRoute.hireService(
               builder: (_) => HiringPipelineScreen(jobId: jobId, jobTitle: 'Applications'),
             ),
           );
         } else {
           await Navigator.push(
             context,
-            MaterialPageRoute(
+            ModuleRoute.findJob(
               builder: (_) => FindJobModule(
                 initialIndex: 1,
                 focusApplicationId: data['applicationId']?.toString(),
@@ -539,7 +571,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
             if (!mounted) return;
             Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const FindJobModule(initialIndex: 2)),
+              ModuleRoute.findJob(builder: (_) => const FindJobModule(initialIndex: 2)),
             );
           },
         );
@@ -553,7 +585,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         if (requestId != null && requestId.isNotEmpty) {
           await Navigator.push(
             context,
-            MaterialPageRoute(
+            ModuleRoute.hireService(
               builder: (_) =>
                   HiringRequestDetailScreen(requestId: requestId),
             ),
@@ -561,7 +593,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         } else {
           await Navigator.push(
             context,
-            MaterialPageRoute(builder: (_) => const HiringRequestsScreen()),
+            ModuleRoute.hireService(builder: (_) => const HiringRequestsScreen()),
           );
         }
       }
@@ -635,7 +667,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   // ── Incoming Job Screen ──────────────────────────────────────────────────
 
   Future<void> _showIncomingJobScreen(Map<String, dynamic> bookingData) async {
-    if (!mounted) return;
+    if (!mounted || !ref.read(userAccessProvider).allows('earn_hourly')) return;
     final id = bookingData['id']?.toString();
 
     // Don't stack multiple incoming screens; keep the ID unmarked so a later
@@ -651,7 +683,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     try {
       final result = await Navigator.push<Map<String, dynamic>>(
         context,
-        MaterialPageRoute(
+        ModuleRoute.earnHourly(
           builder: (_) => IncomingJobScreen(bookingData: bookingData),
           fullscreenDialog: true,
         ),
@@ -677,7 +709,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         if (result?['openJobPack'] == true && mounted) {
           Navigator.push(
             context,
-            MaterialPageRoute(builder: (_) => const JobPackScreen()),
+            ModuleRoute.earnHourly(builder: (_) => const JobPackScreen()),
           );
         }
       }
@@ -705,8 +737,13 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final canEarn = ref.watch(userAccessProvider.select((s) => s.allows('earn_hourly')));
     final showAvailabilityControl =
-        ref.watch(workerShowAvailabilityControlProvider);
+        canEarn && ref.watch(workerShowAvailabilityControlProvider);
+    ref.listen(userAccessProvider.select((s) => s.allows('earn_hourly')),
+        (_, allowed) {
+      if (allowed) unawaited(_checkWorkerPendingOnce());
+    });
     ref.listen(workerShellDashboardProvider, (prev, next) {
       next.whenData((dash) {
         syncWorkerLiveFromDashboardWidget(ref, dash);
@@ -782,7 +819,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     // An admin can assign a worker without the incoming-offer screen.
     // Only a server-confirmed assignment for this worker can start job GPS.
     final user = userAsync.asData?.value;
-    if (user != null && user.isWorker) {
+    if (canEarn && user != null && user.isWorker) {
       ref.listen(myBookingsProvider, (_, next) {
         if (!_hasSession) return;
         for (final booking in next.asData?.value ?? const []) {

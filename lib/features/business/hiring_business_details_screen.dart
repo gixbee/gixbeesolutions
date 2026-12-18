@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import '../profile/addresses/address_place_picker.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/config/app_config.dart';
 import '../../repositories/auth_repository.dart';
 import '../../repositories/business_repository.dart';
+import '../../services/journey_tracker.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_text_field.dart';
@@ -14,6 +16,7 @@ import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../booking/location_pin_screen.dart';
+import 'business_registration_tracking.dart';
 import 'hiring_business_verification_screen.dart';
 import 'hiring_listing.dart';
 
@@ -30,6 +33,8 @@ class HiringBusinessDetailsScreen extends ConsumerStatefulWidget {
 
 class _HiringBusinessDetailsScreenState
     extends ConsumerState<HiringBusinessDetailsScreen> {
+  late final _journey =
+      BusinessRegistrationTracking(ref.read(journeyTrackerProvider));
   final _nameCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
@@ -49,6 +54,7 @@ class _HiringBusinessDetailsScreenState
   @override
   void initState() {
     super.initState();
+    _journey.detailsViewed();
     final existing = ref.read(currentUserProvider).value?.phone;
     if (existing != null && existing.isNotEmpty) {
       _phoneCtrl.text = existing;
@@ -75,8 +81,8 @@ class _HiringBusinessDetailsScreenState
     _phoneCtrl.dispose();
     _emailCtrl.dispose();
     _addressCtrl.dispose();
-      _employerTypeCtrl.dispose();
-      super.dispose();
+    _employerTypeCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _pickLogo() async {
@@ -86,7 +92,8 @@ class _HiringBusinessDetailsScreenState
         maxWidth: 1200,
         imageQuality: 85,
       );
-      if (x == null) return;
+      if (!mounted || x == null) return;
+      _journey.startDetails();
       setState(() => _uploadingLogo = true);
       final bytes = await x.readAsBytes();
       if (bytes.length > 5 * 1024 * 1024) {
@@ -181,13 +188,13 @@ class _HiringBusinessDetailsScreenState
   }
 
   void _continue() {
+    ref.read(journeyTrackerProvider).track('business', 'verification_clicked');
     if (_place == null) {
       showGxSnack(context, 'Choose a town or confirm the map locality');
       return;
     }
     final phoneDigits = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
-    if (_nameCtrl.text.trim().isEmpty ||
-        _addressCtrl.text.trim().isEmpty) {
+    if (_nameCtrl.text.trim().isEmpty || _addressCtrl.text.trim().isEmpty) {
       showGxSnack(context, 'Please fill all required fields');
       return;
     }
@@ -232,9 +239,10 @@ class _HiringBusinessDetailsScreenState
       pinSub: _pin!.address,
     );
 
+    _journey.detailsSubmitted();
     Navigator.push(
       context,
-      MaterialPageRoute(
+      ModuleRoute.business(
         builder: (_) => HiringBusinessVerificationScreen(draft: draft),
       ),
     );
@@ -353,6 +361,7 @@ class _HiringBusinessDetailsScreenState
                                   label: Text(industry),
                                   selected: _industries.contains(industry),
                                   onSelected: (on) => setState(() {
+                                    _journey.startDetails();
                                     if (on) {
                                       _industries.add(industry);
                                     } else {
@@ -381,8 +390,10 @@ class _HiringBusinessDetailsScreenState
                                 ChoiceChip(
                                   label: Text(size),
                                   selected: _companySize == size,
-                                  onSelected: (_) =>
-                                      setState(() => _companySize = size),
+                                  onSelected: (_) {
+                                    _journey.startDetails();
+                                    setState(() => _companySize = size);
+                                  },
                                 ),
                             ],
                           ),
@@ -452,6 +463,7 @@ class _HiringBusinessDetailsScreenState
                         children: [
                           GxTextField(
                             controller: _phoneCtrl,
+                            onChanged: (_) => _journey.startDetails(),
                             label: 'Business Phone Number *',
                             prefixIcon: Icons.phone_outlined,
                             keyboardType: TextInputType.phone,
@@ -509,7 +521,10 @@ class _HiringBusinessDetailsScreenState
                           const SizedBox(height: 14),
                           AddressPlacePicker(
                             pin: _pin,
-                            onChanged: (value) => setState(() => _place = value),
+                            onChanged: (value) {
+                              _journey.startDetails();
+                              setState(() => _place = value);
+                            },
                             onPin: (pin) => setState(() {
                               _pin = pin;
                               _place = null;
@@ -582,8 +597,7 @@ class _HiringBusinessDetailsScreenState
                         fontSize: 19,
                         fontWeight: FontWeight.w900)),
                 Text('Step 2 of 3',
-                    style: TextStyle(
-                        color: cs.onSurfaceVariant, fontSize: 11)),
+                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
               ],
             ),
           ),
@@ -647,6 +661,7 @@ class _HiringBusinessDetailsScreenState
   }) {
     return GxTextField(
       controller: controller,
+      onChanged: (_) => _journey.startDetails(),
       label: label,
       hint: hint,
       prefixIcon: icon,

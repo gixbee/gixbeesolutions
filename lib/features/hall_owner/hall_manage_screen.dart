@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
+import 'hall_access.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import 'hall_calendar_screen.dart';
 import 'hall_enquiries_inbox_screen.dart';
@@ -10,9 +11,21 @@ import 'hall_operators_screen.dart';
 import 'hall_package_wizard_screen.dart';
 import 'hall_photos_screen.dart';
 
-class HallManageScreen extends ConsumerStatefulWidget {
+class HallManageScreen extends HallAccessScreen {
   const HallManageScreen({
     super.key,
+    required super.business,
+    required this.hallId,
+  });
+  final String hallId;
+
+  @override
+  Widget buildVerified(Business current) =>
+      _HallManage(business: current, hallId: hallId);
+}
+
+class _HallManage extends ConsumerStatefulWidget {
+  const _HallManage({
     required this.business,
     required this.hallId,
   });
@@ -20,10 +33,10 @@ class HallManageScreen extends ConsumerStatefulWidget {
   final String hallId;
 
   @override
-  ConsumerState<HallManageScreen> createState() => _HallManageScreenState();
+  ConsumerState<_HallManage> createState() => _HallManageScreenState();
 }
 
-class _HallManageScreenState extends ConsumerState<HallManageScreen> {
+class _HallManageScreenState extends ConsumerState<_HallManage> {
   Map<String, dynamic>? _hall;
   bool _loading = true;
 

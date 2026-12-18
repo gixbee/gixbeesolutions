@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
+import '../../shared/widgets/access_guard.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/matching_repository.dart';
 import '../../repositories/events_repository.dart' show eventDate, eventMoney, eventError;
@@ -20,14 +22,24 @@ class HiringProgressScreen extends ConsumerStatefulWidget {
 class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
   Map<String, dynamic>? _data;
   String? _error;
+  String? _deniedScope;
   bool _busy = false;
   @override
   void initState() { super.initState(); _load(); }
   Future<void> _load() async {
     try {
       final data = await ref.read(matchingRepositoryProvider).applicationProgress(widget.interestId);
-      if (mounted) setState(() { _data = data; _error = null; });
-    } catch (e) { if (mounted) setState(() => _error = eventError(e)); }
+      if (mounted) setState(() { _data = data; _error = null; _deniedScope = null; });
+    } catch (e) {
+      if (!mounted) return;
+      final body = e is DioException ? e.response?.data : null;
+      setState(() {
+        _error = eventError(e);
+        if (body is Map && body['code'] == 'ACCESS_RESTRICTED') {
+          _deniedScope = body['scope']?.toString();
+        }
+      });
+    }
   }
 
   Future<void> _send(String action, Map<String, dynamic> input) async {
@@ -54,7 +66,9 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
 
   Future<void> _form(String action) async {
     final result = await Navigator.push<Map<String, dynamic>>(context, MaterialPageRoute(
-      builder: (_) => _ApplicationForm(action: action, initial: Map<String, dynamic>.from(_data!['progress'] as Map))));
+      builder: (_) => AccessGuard(
+          scope: _data!['isEmployer'] == true ? 'hire_service' : 'find_job',
+          child: _ApplicationForm(action: action, initial: Map<String, dynamic>.from(_data!['progress'] as Map)))));
     if (result != null && mounted) await _send(action, result);
   }
 
@@ -86,6 +100,16 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
   @override
   Widget build(BuildContext context) {
     final data = _data;
+    final scope = _deniedScope ?? (data == null ? null :
+        data['isEmployer'] == true ? 'hire_service' : 'find_job');
+    if (scope != null) {
+      ref.listen(userAccessProvider.select((s) => s.allows(scope)), (_, allowed) {
+        if (allowed) _load();
+      });
+      if (!ref.watch(userAccessProvider.select((s) => s.allows(scope)))) {
+        return RestrictedAccessScreen(scope: scope);
+      }
+    }
     final p = data?['progress'] as Map? ?? {};
     final employer = data?['isEmployer'] == true;
     final response = '${data?['response'] ?? 'PENDING'}';

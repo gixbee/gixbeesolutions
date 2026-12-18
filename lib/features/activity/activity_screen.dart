@@ -6,6 +6,7 @@ import '../../core/main_tab_provider.dart';
 import '../../repositories/activity_repository.dart';
 import '../../repositories/auth_repository.dart';
 import '../../repositories/booking_repository.dart';
+import '../../services/user_access.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_skeleton.dart';
@@ -238,6 +239,12 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(userAccessProvider, (previous, next) {
+      if (previous != null &&
+          accessModules.keys.any((key) => previous.allows(key) != next.allows(key))) {
+        _load(reset: true);
+      }
+    });
     ref.listen<int>(mainTabIndexProvider, (prev, next) {
       if (next == 1 && prev != 1) {
         _load(reset: true);

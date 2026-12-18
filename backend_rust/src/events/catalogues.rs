@@ -1,5 +1,4 @@
 use super::*;
-use crate::businesses::{require_catering_verification, OFFERS_CATERING};
 use sqlx::PgConnection;
 
 // Package choices are shared across caterers. They are never independently
@@ -73,22 +72,23 @@ async fn get_catalogue(
     Path((business, service)): Path<(Uuid, String)>,
 ) -> AppResult<Json<Value>> {
     validate_service(&service)?;
-    let (status, catering, mut value): (String, bool, Value) = sqlx::query_as(&format!(
-        r#"SELECT b.status::text, {OFFERS_CATERING},
+    let (status, catering, hall, mut value): (String, bool, bool, Value) =
+        sqlx::query_as(&format!(
+            r#"SELECT b.status::text, {OFFERS_CATERING}, {OFFERS_HALL},
                jsonb_build_object('revision', COALESCE(c.revision,0),
                  'catalogue', COALESCE(c.catalogue, '{{"items":[],"photos":[]}}'::jsonb))
            FROM businesses b LEFT JOIN event_service_catalogues c
              ON c."businessId"=b.id AND c."serviceType"=$3
            WHERE b.id=$1 AND b."ownerId"=$2 AND b.type='SERVICE'
              AND (b."serviceType"::text=$3 OR b."eventServices" ? $3)"#,
-    ))
-    .bind(business)
-    .bind(Uuid::parse_str(&user.user_id)?)
-    .bind(&service)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
-    require_catering_verification(&status, catering)?;
+        ))
+        .bind(business)
+        .bind(Uuid::parse_str(&user.user_id)?)
+        .bind(&service)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
+    require_service_verification(&status, catering, hall)?;
     if service == "CATERING" {
         value["packageDishes"] = PACKAGE_DISHES.clone();
     }
@@ -110,8 +110,8 @@ async fn save_catalogue(
         }
     }
     let mut tx = state.db.begin().await?;
-    let (status, catering): (String, bool) = sqlx::query_as(&format!(
-        r#"SELECT status::text, {OFFERS_CATERING}
+    let (status, catering, hall): (String, bool, bool) = sqlx::query_as(&format!(
+        r#"SELECT status::text, {OFFERS_CATERING}, {OFFERS_HALL}
            FROM businesses b WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'
            AND ("serviceType"::text=$3 OR "eventServices" ? $3) FOR UPDATE"#,
     ))
@@ -121,7 +121,7 @@ async fn save_catalogue(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
-    require_catering_verification(&status, catering)?;
+    require_service_verification(&status, catering, hall)?;
     let revision: i32 = sqlx::query_scalar(
         r#"SELECT revision FROM event_service_catalogues WHERE "businessId"=$1 AND "serviceType"=$2"#,
     )

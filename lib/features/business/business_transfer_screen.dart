@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -34,7 +35,7 @@ Future<void> handleBusinessTransferNotification(
   if (!fromUserGesture) return;
   await Navigator.push<void>(
     context,
-    MaterialPageRoute(
+    ModuleRoute.business(
       builder: (_) => BusinessTransferScreen(
         filterBusinessId: businessId?.isNotEmpty == true ? businessId : null,
       ),

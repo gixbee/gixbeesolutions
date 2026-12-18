@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/business/business_unit_dashboard.dart';
+import 'package:gixbee/features/business/business_registration_tracking.dart';
 import 'package:gixbee/features/business/list_business_type_screen.dart';
 import 'package:gixbee/features/notifications/notifications_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/services/journey_tracker.dart';
 import 'package:gixbee/shared/models/business.dart';
 
-Future<void> _open(WidgetTester tester, Widget screen,
+import 'recording_journey_tracker.dart';
+
+Future<RecordingJourneyTracker> _open(WidgetTester tester, Widget screen,
     {Business? business,
     double scale = 2,
     double width = 320,
@@ -16,8 +20,10 @@ Future<void> _open(WidgetTester tester, Widget screen,
   tester.view.physicalSize = Size(width, 680);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  final journey = RecordingJourneyTracker();
   await tester.pumpWidget(ProviderScope(
     overrides: [
+      journeyTrackerProvider.overrideWithValue(journey),
       currentUserProvider.overrideWith((ref) async => null),
       hasUnreadNotificationsProvider.overrideWith((ref) async => false),
       if (business != null)
@@ -34,6 +40,7 @@ Future<void> _open(WidgetTester tester, Widget screen,
     ),
   ));
   await tester.pumpAndSettle();
+  return journey;
 }
 
 Future<void> _tap(WidgetTester tester, String label) async {
@@ -45,6 +52,60 @@ Future<void> _tap(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets('business viewing, editing and validation are distinct',
+      (tester) async {
+    final journey = await _open(tester, const BusinessUnitDashboard(),
+        scale: 1,
+        business: Business(
+            id: 'shop',
+            name: 'Shop',
+            ownerId: 'owner',
+            type: 'SHOP',
+            status: 'PENDING'));
+    await _tap(tester, 'Add Business');
+    await _tap(tester, 'Service Business');
+    await _tap(tester, 'Continue');
+    expect(journey.calls.map((e) => e.event),
+        ['entered', 'category_selected', 'details_viewed']);
+    await tester.enterText(find.byType(TextField).first, 'Private');
+    await tester.enterText(find.byType(TextField).first, 'Private name');
+    await _tap(tester, 'Photography');
+    await _tap(tester, 'Submit Application');
+    expect(journey.calls.every((e) => e.module == 'business' && !e.failed),
+        isTrue);
+    expect(journey.calls.map((e) => e.event), [
+      'entered',
+      'category_selected',
+      'details_viewed',
+      'details_started',
+      'category_selected'
+    ]);
+    expect(journey.calls.map((e) => e.selection).whereType<String>(),
+        ['SERVICE', 'PHOTOGRAPHY']);
+  });
+
+  test('business upload and submission report errors without exposing content',
+      () async {
+    final log = RecordingJourneyTracker();
+    final journey = BusinessRegistrationTracking(log);
+    await expectLater(journey.upload(() async => throw StateError('private')),
+        throwsStateError);
+    expect(await journey.upload(() async => '/private-document'),
+        '/private-document');
+    await expectLater(journey.submit(() async => throw StateError('private')),
+        throwsStateError);
+    expect(await journey.submit(() async => 'private-id'), 'private-id');
+    expect(log.calls.every((e) => e.selection == null), isTrue);
+    expect(log.calls.map((e) => (e.event, e.failed)), [
+      ('upload_started', false),
+      ('documents_uploaded', true),
+      ('upload_started', false),
+      ('documents_uploaded', false),
+      ('verification_submitted', true),
+      ('verification_submitted', false),
+    ]);
+  });
+
   testWidgets(
       'large text keeps the review state and address readable on narrow phones',
       (tester) async {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/hall_owner/hall_package_wizard_screen.dart';
+import 'package:gixbee/repositories/business_repository.dart';
 import 'package:gixbee/repositories/hall_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
 
@@ -61,21 +62,29 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final repository = SavedHallRepository();
-    await tester.pumpWidget(ProviderScope(
-        overrides: [
-          hallRepositoryProvider.overrideWithValue(repository),
-        ],
-        child: MaterialApp(
-            home: HallPackageWizardScreen(
-          business: Business(
-              id: 'business',
-              name: 'Venue',
-              type: 'SERVICE',
-              ownerId: 'owner',
-              status: 'VERIFIED'),
-          hallId: 'hall',
-        ))));
-    await tester.pumpAndSettle();
+    final venue = Business(
+      id: 'business',
+      name: 'Venue',
+      type: 'SERVICE',
+      serviceType: 'HALL',
+      ownerId: 'owner',
+      status: 'VERIFIED',
+    );
+    Future<void> openWizard() async {
+      await tester.pumpWidget(ProviderScope(
+          overrides: [
+            hallRepositoryProvider.overrideWithValue(repository),
+            myBusinessesProvider.overrideWith((ref) async => [venue]),
+          ],
+          child: MaterialApp(
+              home: HallPackageWizardScreen(
+            business: venue,
+            hallId: 'hall',
+          ))));
+      await tester.pumpAndSettle();
+    }
+
+    await openWizard();
     Future<void> next() async {
       await tester.scrollUntilVisible(find.text('Continue'), 500,
           scrollable: find.byType(Scrollable).first);
@@ -100,21 +109,7 @@ void main() {
     expect(slot['acFrom'], '11:00');
     expect(slot['acTo'], '13:00');
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpWidget(ProviderScope(
-        overrides: [
-          hallRepositoryProvider.overrideWithValue(repository),
-        ],
-        child: MaterialApp(
-            home: HallPackageWizardScreen(
-          business: Business(
-              id: 'business',
-              name: 'Venue',
-              type: 'SERVICE',
-              ownerId: 'owner',
-              status: 'VERIFIED'),
-          hallId: 'hall',
-        ))));
-    await tester.pumpAndSettle();
+    await openWizard();
     await next();
     await next();
     expect(find.text('AC operating schedule'), findsWidgets);

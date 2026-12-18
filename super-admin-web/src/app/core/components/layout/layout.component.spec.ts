@@ -40,6 +40,22 @@ describe('Admin navigation rendering', () => {
     expect(document.activeElement).toBe(link);
   });
 
+  it('keeps access controls separate from the existing user directory permission', () => {
+    const access = spyOn(TestBed.inject(AuthService), 'canAccess');
+    access.and.callFake(page => page === 'users');
+    const directory = TestBed.createComponent(LayoutComponent);
+    directory.detectChanges();
+    expect(directory.nativeElement.querySelector('a[href="/users"]')).not.toBeNull();
+    expect(directory.nativeElement.querySelector('a[href="/access-control"]')).toBeNull();
+    directory.destroy();
+
+    access.and.callFake(page => page === 'access-control');
+    const controls = TestBed.createComponent(LayoutComponent);
+    controls.detectChanges();
+    expect(controls.nativeElement.querySelector('a[href="/access-control"]')).not.toBeNull();
+    expect(controls.nativeElement.querySelector('a[href="/users"]')).toBeNull();
+  });
+
   it('keeps focus in the mobile drawer and clears the filter when Escape closes it', async () => {
     const fixture = TestBed.createComponent(LayoutComponent);
     fixture.detectChanges();

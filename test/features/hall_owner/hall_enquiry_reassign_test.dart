@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/hall_owner/hall_enquiries_inbox_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/repositories/business_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
 
 void main() {
@@ -12,7 +13,8 @@ void main() {
   const hallId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const planId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
-  testWidgets('reassign shows the server booking conflict, not a raw network dump',
+  testWidgets(
+      'reassign shows the server booking conflict, not a raw network dump',
       (tester) async {
     tester.view.physicalSize = const Size(440, 960);
     tester.view.devicePixelRatio = 1;
@@ -71,19 +73,21 @@ void main() {
       ));
     }));
 
+    final venue = Business(
+      id: businessId,
+      name: 'Venue',
+      type: 'SERVICE',
+      serviceType: 'HALL',
+      ownerId: 'owner',
+      status: 'VERIFIED',
+    );
     await tester.pumpWidget(ProviderScope(
-      overrides: [dioProvider.overrideWithValue(dio)],
+      overrides: [
+        dioProvider.overrideWithValue(dio),
+        myBusinessesProvider.overrideWith((ref) async => [venue]),
+      ],
       child: MaterialApp(
-        home: HallEnquiriesInboxScreen(
-          business: Business(
-            id: businessId,
-            name: 'Venue',
-            type: 'SERVICE',
-            serviceType: 'HALL',
-            ownerId: 'owner',
-            status: 'APPROVED',
-          ),
-        ),
+        home: HallEnquiriesInboxScreen(business: venue),
       ),
     ));
     await tester.pumpAndSettle();
@@ -97,8 +101,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text(
-          'This hall already has a booking or hold in that time window'),
+      find.text('This hall already has a booking or hold in that time window'),
       findsOneWidget,
     );
     expect(find.textContaining('DioException'), findsNothing);

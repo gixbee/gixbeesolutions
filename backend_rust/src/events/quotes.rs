@@ -482,10 +482,10 @@ pub(super) async fn action(
             other => other,
         });
     }
-    let business = sqlx::query(
-        r#"SELECT id,"ownerId",status::text AS status
-           FROM businesses WHERE id=$1"#,
-    )
+    let business = sqlx::query(&format!(
+        r#"SELECT id,"ownerId",status::text AS status, {OFFERS_HALL} AS offers_hall
+           FROM businesses b WHERE id=$1"#,
+    ))
     .bind(business_id)
     .fetch_one(&mut *tx)
     .await?;
@@ -524,6 +524,10 @@ pub(super) async fn action(
     let status = quote.get::<String, _>("status");
     let hall_id: Option<Uuid> = quote.try_get("hallId").ok().flatten();
     let service_type: String = quote.get("serviceType");
+    if !is_customer && (hall_id.is_some() || service_type == "HALL" || business.get("offers_hall"))
+    {
+        crate::halls::require_hall_verification(business.get("status"))?;
+    }
     if (hall_id.is_some() || service_type == "HALL") && hall_id != preview_hall {
         // The event lock blocks other quote writers, so this is a stale preview.
         return Err(AppError::Conflict(

@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -113,7 +114,7 @@ class _ArrivalOtpScreenState extends ConsumerState<ArrivalOtpScreen>
     _navigatingAway = true;
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(
+      ModuleRoute.booking(isWorker: widget.isWorker,
         builder: (_) => CompletionOtpScreen(
           bookingId: widget.bookingId,
           workerName: _workerName,
@@ -189,7 +190,7 @@ class _ArrivalOtpScreenState extends ConsumerState<ArrivalOtpScreen>
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(
+        ModuleRoute.booking(isWorker: widget.isWorker,
           builder: (_) => CompletionOtpScreen(
             bookingId: widget.bookingId,
             workerName: widget.workerName,

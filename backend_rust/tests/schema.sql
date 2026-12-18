@@ -55,3 +55,5 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 \ir ../../scripts/instant_job_dispatch.sql
 \ir ../../scripts/job_profile_availability.sql
 \ir ../../scripts/job_board_applications.sql
+\ir ../../scripts/user_journeys.sql
+\ir ../../scripts/user_access_control.sql

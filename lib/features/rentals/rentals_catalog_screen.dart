@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/rentals_repository.dart';
@@ -59,7 +60,7 @@ class RentalsCatalogScreen extends ConsumerWidget {
                           color: context.gx.ink.withValues(alpha: 0.7), size: 21),
                       onPressed: () => Navigator.push(
                           context,
-                          MaterialPageRoute(
+                          ModuleRoute.business(
                               builder: (_) => const OwnerRentalsScreen())),
                     ),
                   ],

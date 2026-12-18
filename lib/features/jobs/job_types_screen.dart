@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,7 +83,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
       if (!mounted) return;
       final saved = await Navigator.push<Map<String, dynamic>>(
         context,
-        MaterialPageRoute(
+        ModuleRoute.findJob(
             builder: (_) => JobMatchingDetailsScreen(
                   details: details,
                   languages: (catalogue['languages'] as List? ?? [])
@@ -122,7 +123,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
       final saved = profile;
       final changed = await Navigator.push<SeekerProfileResult>(
         context,
-        MaterialPageRoute(
+        ModuleRoute.findJob(
           builder: (_) => SeekerProfileWizard(
             existing: saved,
             freeSlotsLeft: (2 - _freeProfiles).clamp(0, 2),
@@ -300,38 +301,19 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
               onRefresh: _load,
               child: ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                itemCount: _prefs.length + 2,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                itemCount: _prefs.isEmpty ? 2 : _prefs.length + 1,
                 itemBuilder: (_, index) {
                   if (index == 0) return _intro();
-                  if (index > _prefs.length) {
-                    return _prefs.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.only(top: 48),
-                            child: GxEmptyState(
-                              icon: Icons.badge_outlined,
-                              title: 'No job profile yet',
-                              message:
-                                  'Create a profile to find suitable jobs.',
-                              actionLabel: 'Create Profile',
-                              onAction: () => _openForm(),
-                            ),
-                          )
-                        : OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: context.gxSuccessInk,
-                              backgroundColor: context.gxSuccessSurface,
-                              side: BorderSide(color: context.gxSuccessInk),
-                              minimumSize: const Size.fromHeight(52),
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14)),
-                            ),
-                            icon: const Icon(Icons.add),
-                            label: const Text('Add Another Job Profile',
-                                style: TextStyle(
-                                    fontSize: 16, fontWeight: FontWeight.w800)),
-                            onPressed: () => _openForm(),
-                          );
+                  if (_prefs.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.only(top: 24),
+                      child: GxEmptyState(
+                        icon: Icons.badge_outlined,
+                        title: 'No job profile yet',
+                        message: 'Create a profile to find suitable jobs.',
+                      ),
+                    );
                   }
                   final profile = _prefs[index - 1];
                   final id = profile['id']?.toString();
@@ -351,6 +333,28 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
                 },
               ),
             ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: context.gxSuccessInk,
+            backgroundColor: context.gxSuccessSurface,
+            side: BorderSide(color: context.gxSuccessInk),
+            minimumSize: const Size.fromHeight(48),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          icon: const Icon(Icons.add),
+          label: Text(
+            _prefs.isEmpty ? 'Create Profile' : 'Add Another Job Profile',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          onPressed: _loading ? null : () => _openForm(),
+        ),
+      ),
     );
   }
 
@@ -363,7 +367,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
             'Create and manage your job profiles to get matching work opportunities.',
             style: TextStyle(
                 fontSize: 13, height: 1.35, color: context.gxMutedInk)),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         Material(
           color: context.gxSuccessSurface,
           shape: RoundedRectangleBorder(
@@ -373,16 +377,18 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
           ),
           clipBehavior: Clip.antiAlias,
           child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
             leading: Icon(Icons.manage_accounts_outlined,
-                color: context.gxSuccessInk, size: 30),
+                color: context.gxSuccessInk, size: 26),
             title: Text(
                 incomplete
                     ? 'Complete now'
                     : _canMatch
                         ? 'Edit my details'
                         : 'Check matching details',
-                style: const TextStyle(fontWeight: FontWeight.w800)),
+                style:
+                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
             subtitle: Text(
                 incomplete
                     ? 'Complete your job matching details to turn on matching and get alerts.'
@@ -394,7 +400,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
                 : () => _editMatchingDetails(allowEdit: !incomplete),
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
       ],
     );
   }

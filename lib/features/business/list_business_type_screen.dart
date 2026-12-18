@@ -1,5 +1,8 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../services/journey_tracker.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../home/offer_categories.dart';
 import 'business_listing_page.dart';
@@ -7,14 +10,16 @@ import 'hiring_employer_type_screen.dart';
 import 'list_business_details_screen.dart';
 
 /// Choose the business type before opening its listing form.
-class ListBusinessTypeScreen extends StatefulWidget {
+class ListBusinessTypeScreen extends ConsumerStatefulWidget {
   const ListBusinessTypeScreen({super.key});
 
   @override
-  State<ListBusinessTypeScreen> createState() => _ListBusinessTypeScreenState();
+  ConsumerState<ListBusinessTypeScreen> createState() =>
+      _ListBusinessTypeScreenState();
 }
 
-class _ListBusinessTypeScreenState extends State<ListBusinessTypeScreen> {
+class _ListBusinessTypeScreenState
+    extends ConsumerState<ListBusinessTypeScreen> {
   BusinessType? _selectedType;
 
   void _proceed() {
@@ -22,7 +27,7 @@ class _ListBusinessTypeScreenState extends State<ListBusinessTypeScreen> {
     if (_selectedType == BusinessType.hiring) {
       Navigator.push(
         context,
-        MaterialPageRoute(
+        ModuleRoute.business(
           builder: (_) => const HiringEmployerTypeScreen(),
         ),
       );
@@ -31,13 +36,13 @@ class _ListBusinessTypeScreenState extends State<ListBusinessTypeScreen> {
     if (_selectedType == BusinessType.shop) {
       Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => const _ShopCategoryScreen()),
+        ModuleRoute.business(builder: (_) => const _ShopCategoryScreen()),
       );
       return;
     }
     Navigator.push(
       context,
-      MaterialPageRoute(
+      ModuleRoute.business(
         builder: (_) => ListBusinessDetailsScreen(type: _selectedType!),
       ),
     );
@@ -63,7 +68,13 @@ class _ListBusinessTypeScreenState extends State<ListBusinessTypeScreen> {
                 title: type.title,
                 subtitle: type.subtitle,
                 isSelected: _selectedType == type,
-                onTap: () => setState(() => _selectedType = type),
+                onTap: () {
+                  if (_selectedType == type) return;
+                  setState(() => _selectedType = type);
+                  ref.read(journeyTrackerProvider).track(
+                      'business', 'category_selected',
+                      selection: type.name.toUpperCase());
+                },
               ),
           ],
         ),
@@ -86,11 +97,11 @@ enum BusinessType {
   final String subtitle;
 }
 
-class _ShopCategoryScreen extends StatelessWidget {
+class _ShopCategoryScreen extends ConsumerWidget {
   const _ShopCategoryScreen();
 
   @override
-  Widget build(BuildContext context) => BusinessListingPage(
+  Widget build(BuildContext context, WidgetRef ref) => BusinessListingPage(
         title: 'Shop category',
         step: 'Step 2 of 3',
         content: Card(
@@ -103,15 +114,20 @@ class _ShopCategoryScreen extends StatelessWidget {
                 ListTile(
                   title: Text(category.chip),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ListBusinessDetailsScreen(
-                        type: BusinessType.shop,
-                        shopCategory: category.id,
+                  onTap: () {
+                    ref.read(journeyTrackerProvider).track(
+                        'business', 'category_selected',
+                        selection: category.id);
+                    Navigator.push(
+                      context,
+                      ModuleRoute.business(
+                        builder: (_) => ListBusinessDetailsScreen(
+                          type: BusinessType.shop,
+                          shopCategory: category.id,
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ],
             ],

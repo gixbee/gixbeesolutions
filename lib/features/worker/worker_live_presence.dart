@@ -7,11 +7,16 @@ import '../../repositories/booking_status_provider.dart';
 import '../../repositories/worker_repository.dart';
 import '../../services/location_service.dart';
 import '../../services/socket_service.dart';
+import '../../services/user_access.dart';
 
 /// Keeps Redis GPS + socket live presence in sync when the worker is online
 /// from the bottom-nav control or the Go Live screen.
 final workerLivePresenceProvider = Provider<WorkerLivePresence>((ref) {
   final presence = WorkerLivePresence(ref, ref.read(socketServiceProvider));
+  ref.listen(userAccessProvider.select((s) => s.allows('earn_hourly')),
+      (_, allowed) {
+    if (!allowed) presence.stop();
+  });
   ref.onDispose(presence.dispose);
   return presence;
 });
@@ -32,7 +37,10 @@ class WorkerLivePresence {
   bool get isStarted => _availableUser != null;
 
   Future<void> start() async {
-    if (isStarted || _disposed) return;
+    if (isStarted || _disposed ||
+        !_ref.read(userAccessProvider).allows('earn_hourly')) {
+      return;
+    }
     final generation = _generation;
     final user = await _ref.read(currentUserProvider.future);
     if (generation != _generation || isStarted || user == null) return;
@@ -57,7 +65,10 @@ class WorkerLivePresence {
   /// A job temporarily owns GPS. The shared status stream also covers an
   /// acceptance from the incoming offer, before a map has been opened.
   void startJob(String userId, String bookingId) {
-    if (_disposed || _jobId == bookingId) return;
+    if (_disposed || _jobId == bookingId ||
+        !_ref.read(userAccessProvider).allows('earn_hourly')) {
+      return;
+    }
     if (_availableUser != null && _availableUser != userId) return;
     _joining = null;
     _jobStatus?.close();

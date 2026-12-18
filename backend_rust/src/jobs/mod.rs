@@ -163,7 +163,7 @@ async fn handle_seven_minute_reminder(
                 &op.to_string(),
                 "Reminder: Customer is waiting",
                 "Please confirm you are on your way. Auto-check in 3 minutes.",
-                None,
+                Some(&[("type", "worker_reminder"), ("bookingId", booking_id)]),
             )
             .await;
     }

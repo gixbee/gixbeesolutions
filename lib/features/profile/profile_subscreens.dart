@@ -6,6 +6,7 @@ import '../../core/config/app_config.dart';
 import '../../repositories/auth_repository.dart';
 import '../../repositories/booking_repository.dart';
 import '../../repositories/worker_repository.dart';
+import '../../shared/widgets/access_guard.dart';
 import '../../repositories/favourites_repository.dart';
 import '../../shared/models/worker.dart';
 import '../../shared/widgets/gx_profile_avatar.dart';
@@ -821,7 +822,10 @@ class PaymentHistoryScreen extends ConsumerWidget {
         ),
         body: isWorker
             ? const TabBarView(
-                children: [_PaymentsTab(), _EarningsTab()],
+                children: [
+                  _PaymentsTab(),
+                  AccessGuard(scope: 'earn_hourly', child: _EarningsTab()),
+                ],
               )
             : const _PaymentsTab(),
       ),

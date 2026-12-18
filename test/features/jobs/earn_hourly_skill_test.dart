@@ -7,6 +7,9 @@ import 'package:gixbee/features/jobs/pro_skill_taxonomy.dart';
 import 'package:gixbee/features/jobs/register_pro_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/worker_repository.dart';
+import 'package:gixbee/services/journey_tracker.dart';
+
+import '../../recording_journey_tracker.dart';
 
 Dio _api(Object? Function(RequestOptions) reply) {
   final dio = Dio();
@@ -38,11 +41,14 @@ Map<String, dynamic> _skill(
       'isActive': active,
     };
 
-Future<void> _openEditor(WidgetTester tester, Dio dio) async {
+Future<RecordingJourneyTracker> _openEditor(
+    WidgetTester tester, Dio dio) async {
+  final journey = RecordingJourneyTracker();
   await tester.pumpWidget(ProviderScope(
     retry: (_, __) => null,
     overrides: [
       dioProvider.overrideWithValue(dio),
+      journeyTrackerProvider.overrideWithValue(journey),
       currentUserProvider.overrideWith((_) async => null),
     ],
     child: MaterialApp(
@@ -63,6 +69,7 @@ Future<void> _openEditor(WidgetTester tester, Dio dio) async {
   ));
   await tester.tap(find.text('Edit'));
   await tester.pumpAndSettle();
+  return journey;
 }
 
 void main() {
@@ -161,7 +168,7 @@ void main() {
         }
         return <String, dynamic>{};
       });
-      await _openEditor(tester, dio);
+      final journey = await _openEditor(tester, dio);
       expect(find.text('General requests only'), findsOneWidget);
       expect(
           tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
@@ -169,6 +176,13 @@ void main() {
       updated = true;
       await tester.tap(find.text('Save & Return'));
       await tester.pumpAndSettle();
+      final submits =
+          journey.calls.where((e) => e.event == 'registration_submitted');
+      if (change == 'offline' || change == 'unchanged') {
+        expect(submits.single.failed, change == 'offline');
+      } else {
+        expect(submits, isEmpty);
+      }
       if (change != 'unchanged') {
         expect(posts, isEmpty);
         if (change == 'remapped') expect(find.text('Bread'), findsOneWidget);
@@ -216,7 +230,8 @@ void main() {
       }
       return <String, dynamic>{};
     });
-    await _openEditor(tester, dio);
+    final journey = await _openEditor(tester, dio);
+    expect(journey.calls.single.event, 'registration_viewed');
     expect(find.text('Baker: Bread, buns'), findsOneWidget);
     expect(find.text('Fresh daily'), findsOneWidget);
     expect(find.text('Old choice'), findsNothing);
@@ -226,8 +241,20 @@ void main() {
     await tester.tap(cake);
     await tester.pumpAndSettle();
     expect(find.text('2 selected'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '22');
+    await tester.enterText(find.byType(TextField), '225');
+    await tester.pump();
     await tester.tap(find.text('Save & Return'));
     await tester.pumpAndSettle();
+    expect(journey.calls.every((e) => e.module == 'earn_hourly' && !e.failed),
+        isTrue);
+    expect(journey.calls.map((e) => e.event), [
+      'registration_viewed',
+      'skill_added',
+      'details_started',
+      'registration_submitted',
+    ]);
+    expect(journey.calls.map((e) => e.selection).whereType<String>(), ['cake']);
     expect(posts['/talent/skills'], {
       'skillName': 'Baker',
       'subSkillIds': ['bread', 'cake'],

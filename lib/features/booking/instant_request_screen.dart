@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -12,6 +13,7 @@ import '../../repositories/addresses_repository.dart'; // saved address book
 import '../../repositories/cities_repository.dart'; // currentCityProvider
 import '../../repositories/worker_repository.dart'; // selectedLocationProvider
 import '../../services/location_service.dart';
+import '../../services/journey_tracker.dart';
 import '../../shared/models/worker.dart';
 import '../../shared/widgets/dribbble_background.dart';
 import '../../shared/widgets/gx_button.dart';
@@ -71,6 +73,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   ];
 
   int _step = 0;
+  bool _skillsCompleted = false;
   bool _submitting = false;
   final _attempt = InstantRequestAttempt();
 
@@ -130,6 +133,9 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   @override
   void initState() {
     super.initState();
+    ref
+        .read(journeyTrackerProvider)
+        .track('instant_help', 'registration_started', selection: widget.skill);
     if (widget.suggestedRate > 0) {
       final mid =
           widget.suggestedRate.clamp(_budgetFloor, _budgetCeil).toDouble();
@@ -241,7 +247,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     if (loc == null) return false;
     final result = await Navigator.push<PinnedLocation>(
         context,
-        MaterialPageRoute(
+        ModuleRoute.instantHelp(
           builder: (_) => LocationPinScreen(
             initialLat: loc.lat,
             initialLng: loc.lng,
@@ -296,7 +302,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     if (!mounted) return false;
     final result = await Navigator.push<PinnedLocation>(
       context,
-      MaterialPageRoute(
+      ModuleRoute.instantHelp(
         builder: (_) => LocationPinScreen(
           initialLat: start.lat,
           initialLng: start.lng,
@@ -340,7 +346,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     if (!mounted) return;
     final pinned = await Navigator.push<PinnedLocation>(
       context,
-      MaterialPageRoute(
+      ModuleRoute.instantHelp(
         builder: (_) => LocationPinScreen(
           initialLat: start.lat,
           initialLng: start.lng,
@@ -383,7 +389,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
       showGxSnack(
           context, 'This service is no longer available. Choose another.');
       Navigator.pushReplacement(context,
-          MaterialPageRoute(builder: (_) => const InstantHelpScreen()));
+          ModuleRoute.instantHelp(builder: (_) => const InstantHelpScreen()));
       return false;
     }
     if (_other) return true;
@@ -465,7 +471,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
       if (bookingId == null) {
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(
+          ModuleRoute.instantHelp(
               builder: (_) => NoWorkersScreen(skill: widget.skill)),
         );
         return;
@@ -490,7 +496,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
 
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(
+        ModuleRoute.instantHelp(
           builder: (_) => WaitingForWorkerScreen(
             bookingId: bookingId,
             skill: widget.skill,
@@ -540,7 +546,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
           lower.contains('available near')) {
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(
+          ModuleRoute.instantHelp(
               builder: (_) => NoWorkersScreen(skill: widget.skill)),
         );
         return;
@@ -969,6 +975,13 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     );
   }
 
+  void _selectedSkill(String id) {
+    if (_skillsCompleted) return;
+    ref
+        .read(journeyTrackerProvider)
+        .track('instant_help', 'skill_selected', selection: id);
+  }
+
   Widget _stepSkills(AsyncValue<List<ProSkill>> options) {
     return options.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -996,11 +1009,13 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
                 _selectedSkills.remove(skill.id);
               } else if (_selectedSkills.length < maxProSkills) {
                 _selectedSkills[skill.id] = skill;
+                _selectedSkill(skill.id);
               }
             }),
             onOther: () => setState(() {
               _selectedSkills.clear();
               _other = !_other;
+              if (_other) _selectedSkill('OTHER');
             }),
           ),
           if (_other || _selectedSkills.isNotEmpty) ...[
@@ -1340,6 +1355,19 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
     if (!mounted) return;
     final nextStep = _step + 1;
     setState(() => _step = nextStep);
+    // Booking continues past this funnel. Revisiting the skills from
+    // Language or Review must not silently create a second journey.
+    if (!_skillsCompleted && nextStep == 2) {
+      final options = ref.read(subSkillsProvider(widget.skill));
+      ref.read(journeyTrackerProvider).track('instant_help', 'skills_viewed',
+          failed: options.hasError && !options.isLoading);
+    }
+    if (!_skillsCompleted && nextStep == 3) {
+      _skillsCompleted = true;
+      ref
+          .read(journeyTrackerProvider)
+          .track('instant_help', 'skills_completed');
+    }
     if (nextStep == 4) {
       unawaited(_loadBudgetPros());
     }
@@ -1351,6 +1379,15 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   Widget build(BuildContext context) {
     final isLast = _step == _steps.length - 1;
     final options = ref.watch(subSkillsProvider(widget.skill));
+    if (_step == 2 && !_skillsCompleted) {
+      ref.listen(subSkillsProvider(widget.skill), (previous, next) {
+        if (!next.isLoading && (next.hasError || previous?.hasError == true)) {
+          ref
+              .read(journeyTrackerProvider)
+              .track('instant_help', 'skills_viewed', failed: next.hasError);
+        }
+      });
+    }
     final loadingSkills = _step == 2 && (options.isLoading || options.hasError);
     return Scaffold(
       backgroundColor: context.gx.bg,

@@ -19,16 +19,19 @@ pub(super) async fn access(
     user_id: Uuid,
     lock: bool,
 ) -> AppResult<CommerceContext> {
-    let query = r#"SELECT q."planId",q.status::text AS status,
+    let query = format!(
+        r#"SELECT q."planId",q.status::text AS status,
         q."serviceType"::text AS service,
         p."customerId",p."cancelledAt",b."ownerId"
         FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
         JOIN businesses b ON b.id=q."businessId"
-        WHERE q.id=$1 AND (p."customerId"=$2 OR b."ownerId"=$2)"#;
+        WHERE q.id=$1 AND (p."customerId"=$2 OR (b."ownerId"=$2 AND {}))"#,
+        vendor_quote_visible_sql()
+    );
     let sql = if lock {
-        format!("{query} FOR UPDATE OF q")
+        format!("{query} FOR SHARE OF b FOR UPDATE OF q")
     } else {
-        query.to_owned()
+        query
     };
     let row = sqlx::query(&sql)
         .bind(quote_id)

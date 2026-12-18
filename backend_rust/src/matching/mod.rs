@@ -133,7 +133,7 @@ async fn catalog() -> Json<Value> {
     }))
 }
 
-async fn pricing(State(state): State<AppState>) -> AppResult<Json<Value>> {
+async fn pricing(State(state): State<AppState>, _user: AuthUser) -> AppResult<Json<Value>> {
     let mut packages = Vec::with_capacity(HIRING_PACKAGES.len());
     for (candidates, setting) in HIRING_PACKAGES {
         let fee = crate::master_admin::plan_value(&state.db, setting).await?;
@@ -176,7 +176,9 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
         (hr.status::text = 'COLLECTING' AND hr."deadlineAt" > NOW() AND hi.response::text = 'PENDING') AS open
         FROM hiring_interests hi JOIN hiring_requests hr ON hr.id = hi."requestId"
         LEFT JOIN businesses b ON b.id = hr."businessId"
-        WHERE hi."candidateId" = $1 ORDER BY hi."notifiedAt" DESC"#)
+        WHERE hi."candidateId" = $1
+          AND (hi.response::text <> 'PENDING' OR NOT user_access_blocked(hr."employerId",'hire_service'))
+        ORDER BY hi."notifiedAt" DESC"#)
     .bind(uid)
     .fetch_all(&state.db)
     .await?;
@@ -282,7 +284,9 @@ async fn respond_offer(
                   hr."candidatePackage"
            FROM hiring_requests hr
            JOIN hiring_interests hi ON hi."requestId" = hr.id
-           WHERE hi."requestId" = $1 AND hi."candidateId" = $2 FOR UPDATE OF hr, hi"#,
+           WHERE hi."requestId" = $1 AND hi."candidateId" = $2
+             AND NOT user_access_blocked(hr."employerId",'hire_service')
+           FOR UPDATE OF hr, hi"#,
     )
     .bind(rid)
     .bind(uid)

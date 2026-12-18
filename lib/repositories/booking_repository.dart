@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'auth_repository.dart';
+import '../services/user_access.dart';
 
 final bookingRepositoryProvider = Provider((ref) {
   final dio = ref.watch(dioProvider);
@@ -15,6 +16,9 @@ final bookingRepositoryProvider = Provider((ref) {
 /// Invalidate this after any mutation (accept, decline, complete, etc.)
 final myBookingsProvider =
     FutureProvider.autoDispose<List<dynamic>>((ref) async {
+  // Server results are role-filtered. Reload when a block starts or expires.
+  ref.watch(userAccessProvider.select(
+      (s) => (s.allows('instant_help'), s.allows('earn_hourly'))));
   final repo = ref.watch(bookingRepositoryProvider);
   return repo.getMyBookings();
 });

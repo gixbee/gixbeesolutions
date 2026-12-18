@@ -4,8 +4,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gixbee/features/jobs/find_job_module.dart';
 import 'package:gixbee/features/jobs/hiring_catalog.dart';
 import 'package:gixbee/features/jobs/job_types_screen.dart';
+import 'package:gixbee/features/jobs/seeker_profile_wizard.dart';
 import 'package:gixbee/repositories/matching_repository.dart';
 import 'package:gixbee/repositories/talent_repository.dart';
 
@@ -70,7 +72,12 @@ class ProfileTalentRepository extends TalentRepository {
   int globalWrites = 0;
 
   @override
-  Future<Map<String, dynamic>> getProfile() async => {'profileStatus': status};
+  Future<Map<String, dynamic>> getProfile() async => {
+        'profileStatus': status,
+        'preferredRoles': ['Software Developer'],
+        'employmentTypes': ['FT'],
+        'locationId': 'kollam',
+      };
 
   @override
   Future<Map<String, dynamic>> updateProfile(Map<String, dynamic> data) async {
@@ -82,21 +89,173 @@ class ProfileTalentRepository extends TalentRepository {
 Finder _availability(String id) =>
     find.byKey(ValueKey('job-profile-switch-$id'));
 
+Finder _profileCard(String id) =>
+    find.ancestor(of: _availability(id), matching: find.byType(Card));
+
 Future<void> _openProfiles(
   WidgetTester tester,
   ProfileMatchingRepository repository, {
   ProfileTalentRepository? talent,
+  bool inModule = false,
+  double textScale = 1,
 }) async {
-  await tester.pumpWidget(ProviderScope(overrides: [
-    matchingRepositoryProvider.overrideWithValue(repository),
-    talentRepositoryProvider
-        .overrideWithValue(talent ?? ProfileTalentRepository()),
-    hiringCatalogProvider.overrideWith((ref) async => HiringCatalog.fallback),
-  ], child: const MaterialApp(home: Scaffold(body: JobTypesScreen()))));
+  await tester.pumpWidget(ProviderScope(
+      overrides: [
+        matchingRepositoryProvider.overrideWithValue(repository),
+        talentRepositoryProvider
+            .overrideWithValue(talent ?? ProfileTalentRepository()),
+        hiringCatalogProvider
+            .overrideWith((ref) async => HiringCatalog.fallback),
+      ],
+      child: MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: inModule
+            ? const FindJobModule(initialIndex: 2)
+            : const Scaffold(body: JobTypesScreen()),
+      )));
   await tester.pumpAndSettle();
 }
 
 void main() {
+  testWidgets(
+      'default and custom profile names show the role and location once',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 1700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = ProfileMatchingRepository();
+    for (final (profile, role, title) in [
+      (
+        repository.profiles.first,
+        'Exterior Painter',
+        'Exterior Painter · Kollam, Kerala'
+      ),
+      (repository.profiles.last, 'Electrician', 'Weekday repairs'),
+    ]) {
+      profile.addAll({
+        'jobType': role,
+        'seekerDetails': {
+          'profileName': title,
+          'locations': [
+            {'label': 'Kollam, Kerala'},
+            {'label': 'Kochi, Kerala'},
+          ],
+        },
+      });
+    }
+    await _openProfiles(tester, repository);
+    expect(find.text('Exterior Painter'), findsOneWidget);
+    expect(find.text('Weekday repairs'), findsOneWidget);
+    for (final (id, role) in [
+      ('developer', 'Exterior Painter'),
+      ('teacher', 'Electrician')
+    ]) {
+      final card = _profileCard(id);
+      for (final label in [role, 'Kollam, Kerala', 'Kochi, Kerala']) {
+        expect(find.descendant(of: card, matching: find.textContaining(label)),
+            findsOneWidget);
+      }
+    }
+  });
+
+  for (final (size, scale) in [
+    (const Size(320, 680), 1.3),
+    (const Size(390, 844), 1.0),
+    (const Size(720, 960), 1.1),
+  ]) {
+    testWidgets(
+        'profile action stays above navigation as cards scroll at $size, scale $scale',
+        (tester) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repository = ProfileMatchingRepository();
+      for (final role in ['Exterior Painter', 'Electrician', 'Plumber']) {
+        repository.profiles.add({
+          'id': role,
+          'jobType': role,
+          'isPaid': true,
+          'createdAt': '2024-01-01',
+          'preferredLocation': 'Kollam, Kerala',
+          'employmentType': 'FT',
+          'expectedSalary': 20000,
+          'skills': ['Equipment maintenance', 'Installation', 'Repairs'],
+        });
+      }
+      await _openProfiles(tester, repository, inModule: true, textScale: scale);
+      final action =
+          find.widgetWithText(OutlinedButton, 'Add Another Job Profile');
+      final original = tester.getRect(action);
+      final nav = tester.getRect(find.byType(NavigationBar));
+      expect(nav.top - original.bottom, inInclusiveRange(0, 16));
+      expect(action.hitTestable(), findsOneWidget);
+      final list = find.byType(ListView);
+      await tester.drag(list, Offset(0, -size.height / 2));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(action), original);
+      final last = _profileCard('Plumber');
+      final edit = find.descendant(of: last, matching: find.text('Edit'));
+      final remove = find.descendant(of: last, matching: find.text('Delete'));
+      await tester.scrollUntilVisible(remove, 300,
+          scrollable: find
+              .descendant(of: list, matching: find.byType(Scrollable))
+              .first);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(action), original);
+      expect(tester.getRect(find.byType(NavigationBar)), nav);
+      for (final target in [edit, remove]) {
+        expect(tester.getRect(target).bottom, lessThan(original.top));
+        expect(target.hitTestable(), findsOneWidget);
+      }
+      if (scale == 1) {
+        await tester.tap(remove);
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(
+            find.descendant(
+                of: find.byType(AlertDialog),
+                matching: find.textContaining('Plumber')),
+            findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        await tester.tap(edit);
+        await tester.pumpAndSettle();
+        final wizard = tester
+            .widget<SeekerProfileWizard>(find.byType(SeekerProfileWizard));
+        expect(wizard.existing?['id'], 'Plumber');
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final used in [0, 1, 2]) {
+    testWidgets('create opens the existing wizard with $used free slots used',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repository = ProfileMatchingRepository();
+      repository.profiles.length = used;
+      await _openProfiles(tester, repository, inModule: true);
+      final wizard = find.byType(SeekerProfileWizard);
+      if (used == 0) {
+        // A first-time user can dismiss the initial setup and reopen it.
+        Navigator.of(tester.element(wizard)).pop();
+        await tester.pumpAndSettle();
+      }
+      final create = find.text('Create Profile');
+      final add = find.text('Add Another Job Profile');
+      expect(create, used == 0 ? findsOneWidget : findsNothing);
+      expect(add, used == 0 ? findsNothing : findsOneWidget);
+      await tester.tap(used == 0 ? create : add);
+      await tester.pumpAndSettle();
+      final form = tester.widget<SeekerProfileWizard>(wizard);
+      expect(form.existing, isNull);
+      expect(form.freeSlotsLeft, 2 - used);
+    });
+  }
+
   testWidgets(
       'only profile switches control alerts on a formerly paused account',
       (tester) async {

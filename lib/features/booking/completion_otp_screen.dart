@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -117,7 +118,7 @@ class _CompletionOtpScreenState extends ConsumerState<CompletionOtpScreen> {
 
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(
+        ModuleRoute.instantHelp(
           builder: (_) => CustomerPayScreen(
             bookingId: widget.bookingId,
             amount: amount,
@@ -271,7 +272,7 @@ class _CompletionOtpScreenState extends ConsumerState<CompletionOtpScreen> {
         if (widget.isWorker) {
           Navigator.pushReplacement(
             context,
-            MaterialPageRoute(
+            ModuleRoute.earnHourly(
               builder: (_) => CollectPaymentScreen(
                 bookingId: widget.bookingId,
                 amount: amount,
@@ -290,7 +291,7 @@ class _CompletionOtpScreenState extends ConsumerState<CompletionOtpScreen> {
         } else {
           Navigator.pushReplacement(
             context,
-            MaterialPageRoute(
+            ModuleRoute.instantHelp(
               builder: (_) => CustomerPayScreen(
                 bookingId: widget.bookingId,
                 amount: amount,
@@ -365,7 +366,7 @@ class _CompletionOtpScreenState extends ConsumerState<CompletionOtpScreen> {
         (num.tryParse('${b['workedMinutes'] ?? 0}') ?? 0).round();
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(
+      ModuleRoute.earnHourly(
         builder: (_) => CollectPaymentScreen(
           bookingId: widget.bookingId,
           amount: amount,

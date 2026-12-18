@@ -26,9 +26,11 @@ async fn inbox(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<
         r#"SELECT jsonb_build_object('id', event_id, 'timestamp', created_at,
                 'type', kind, 'title', title, 'body', body)
            FROM user_notifications WHERE user_id = $1
+             AND NOT (user_notification_scope(kind,audience) = ANY($2::text[]))
            ORDER BY created_at DESC, event_id DESC LIMIT 100"#,
     )
     .bind(recipient)
+    .bind(&user.blocked_scopes)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(events))

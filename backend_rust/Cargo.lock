@@ -935,6 +935,7 @@ dependencies = [
  "jsonwebtoken",
  "lazy_static",
  "mime_guess",
+ "percent-encoding",
  "rand 0.8.8",
  "redis 0.27.6",
  "reqwest",

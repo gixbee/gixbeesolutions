@@ -26,7 +26,8 @@ const SUSPENSION_STRIKE_THRESHOLD: i32 = 3;
 
 // Shared by the directory, candidate lookup and final instant offer acceptance.
 const ELIGIBLE_WORKER: &str = r#"w."isActive" AND w."verificationStatus" = 'VERIFIED'
-    AND w."strikeCount" < $1 AND u."approvalStatus" = 'APPROVED'"#;
+    AND w."strikeCount" < $1 AND u."approvalStatus" = 'APPROVED'
+    AND NOT user_access_blocked(w."userId", 'earn_hourly')"#;
 
 #[derive(Clone, Copy)]
 pub(crate) struct DispatchSkills<'a> {
@@ -726,6 +727,7 @@ struct CountsQuery {
 
 async fn get_nearby_counts(
     State(state): State<AppState>,
+    _user: AuthUser,
     Query(q): Query<CountsQuery>,
 ) -> AppResult<Json<Value>> {
     let (lat, lng) = parse_coords(&q.lat, &q.lng)?;
@@ -1229,6 +1231,7 @@ async fn pay_period_fee(State(_state): State<AppState>, _user: AuthUser) -> AppR
 
 async fn get_packages(
     State(_state): State<AppState>,
+    _user: AuthUser,
     Path(_id): Path<String>,
 ) -> AppResult<Json<Vec<Value>>> {
     Ok(Json(vec![]))
@@ -1360,6 +1363,7 @@ async fn set_verification(
 
 async fn get_by_id(
     State(state): State<AppState>,
+    _user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&id)?;
@@ -1369,7 +1373,8 @@ async fn get_by_id(
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
            WHERE w."userId" = $1 AND w."verificationStatus" = 'VERIFIED'
-             AND w."strikeCount" < $2 AND u."approvalStatus" = 'APPROVED'"#
+             AND w."strikeCount" < $2 AND u."approvalStatus" = 'APPROVED'
+             AND NOT user_access_blocked(w."userId", 'earn_hourly')"#
     ))
     .bind(uid)
     .bind(SUSPENSION_STRIKE_THRESHOLD)

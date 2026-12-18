@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme.dart';
@@ -174,7 +175,7 @@ class _CustomerPayScreenState extends ConsumerState<CustomerPayScreen> {
     final name = _billing?.counterpartName ?? widget.workerName;
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(
+      ModuleRoute.instantHelp(
         builder: (_) => RateWorkerScreen(
           bookingId: widget.bookingId,
           workerName: name,

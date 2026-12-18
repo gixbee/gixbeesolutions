@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
+import 'hall_access.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
@@ -19,15 +20,23 @@ String? _parking(String raw, String label) {
   return null;
 }
 
-class HallSetupScreen extends ConsumerStatefulWidget {
-  const HallSetupScreen({super.key, required this.business});
+class HallSetupScreen extends HallAccessScreen {
+  const HallSetupScreen({super.key, required super.business});
+
+  @override
+  Widget buildVerified(Business current) =>
+      _HallSetup(business: current);
+}
+
+class _HallSetup extends ConsumerStatefulWidget {
+  const _HallSetup({required this.business});
   final Business business;
 
   @override
-  ConsumerState<HallSetupScreen> createState() => _HallSetupScreenState();
+  ConsumerState<_HallSetup> createState() => _HallSetupScreenState();
 }
 
-class _HallSetupScreenState extends ConsumerState<HallSetupScreen> {
+class _HallSetupScreenState extends ConsumerState<_HallSetup> {
   final _countCtrl = TextEditingController(text: '1');
   final _carCtrl = TextEditingController(text: '0');
   final _bikeCtrl = TextEditingController(text: '0');

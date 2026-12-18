@@ -1,6 +1,8 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme.dart';
+import '../../services/journey_tracker.dart';
 import '../../services/location_service.dart';
 import '../../repositories/auth_repository.dart';
 import '../../repositories/worker_repository.dart'; // nearbyCountsProvider
@@ -14,7 +16,7 @@ import 'instant_request_screen.dart';
 import 'instant_help_unblock_screen.dart';
 
 /// Customers choose an active trade and then the skills needed for the job.
-class InstantHelpScreen extends ConsumerWidget {
+class InstantHelpScreen extends ConsumerStatefulWidget {
   const InstantHelpScreen({
     super.key,
     this.tradeHints = const [],
@@ -24,10 +26,21 @@ class InstantHelpScreen extends ConsumerWidget {
   final List<String> tradeHints;
   final double suggestedRate;
 
+  @override
+  ConsumerState<InstantHelpScreen> createState() => _InstantHelpScreenState();
+}
+
+class _InstantHelpScreenState extends ConsumerState<InstantHelpScreen> {
+  @override
+  void initState() {
+    super.initState();
+    ref.read(journeyTrackerProvider).track('instant_help', 'entered');
+  }
+
   // Older profiles may use "Trade: skill". A free-form title must never
   // become an unrecognised booking category or a partial trade match.
   ProTrade? _profileTrade(List<ProTrade> trades) {
-    for (final hint in tradeHints) {
+    for (final hint in widget.tradeHints) {
       final key = hint.split(':').first.trim().toLowerCase();
       for (final trade in trades) {
         if (trade.name.toLowerCase() == key ||
@@ -40,16 +53,23 @@ class InstantHelpScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    ref.listen(proTradesProvider, (_, trades) {
+      if (!trades.hasValue && trades.hasError && !trades.isLoading) {
+        ref
+            .read(journeyTrackerProvider)
+            .track('instant_help', 'entered', failed: true);
+      }
+    });
     final tradesAsync = ref.watch(proTradesProvider);
-    if (tradeHints.isNotEmpty &&
+    if (widget.tradeHints.isNotEmpty &&
         ref.watch(currentUserProvider).value?.instantHelpBlocked != true) {
       final trade = _profileTrade(tradesAsync.value ?? const []);
       if (trade != null) {
         return InstantRequestScreen(
           key: ValueKey(trade.name),
           skill: trade.name,
-          suggestedRate: suggestedRate,
+          suggestedRate: widget.suggestedRate,
         );
       }
     }
@@ -176,7 +196,7 @@ class InstantHelpScreen extends ConsumerWidget {
           if (!context.mounted) return;
           Navigator.push(
             context,
-            MaterialPageRoute(
+            ModuleRoute.instantHelp(
               builder: (_) => InstantRequestScreen(skill: t.name),
             ),
           );

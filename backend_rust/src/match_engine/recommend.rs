@@ -42,7 +42,7 @@ const BOARD_PROFILES: &str = r#"
     JOIN users u ON u.id = p."userId"
     LEFT JOIN talent_profiles t ON t."userId" = p."userId"
     LEFT JOIN hiring_locations h ON h.id = p."locationId"
-    WHERE p."isActive""#;
+    WHERE p."isActive" AND NOT user_access_blocked(p."userId",'find_job')"#;
 
 // Preserve a precise pin when present. Place-only posts use catalogue
 // coordinates, including for jobs created before location pins were added.
@@ -57,7 +57,8 @@ const BOARD_JOBS: &str = r#"
     FROM job_posts j
     LEFT JOIN businesses b ON b.id = j."businessId"
     LEFT JOIN hiring_locations h ON h.id = j."locationId" AND (j.lat IS NULL OR j.lng IS NULL)
-    WHERE j."createdAt" > NOW() - INTERVAL '24 hours'"#;
+    WHERE j."createdAt" > NOW() - INTERVAL '24 hours'
+      AND NOT user_access_blocked(j."employerId",'hire_service')"#;
 
 // The feed and detail action must agree, even when the candidate opens an old link.
 const UNANSWERED: &str = r#"

@@ -6,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../services/alert_sound_service.dart';
 import '../../services/voice_call_controller.dart';
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 
@@ -28,6 +29,7 @@ class VoiceCallScreen extends ConsumerStatefulWidget {
     BuildContext context, {
     required String bookingId,
     required String callerName,
+    required bool isWorker,
     String? peerName,
   }) async {
     final container = ProviderScope.containerOf(context);
@@ -52,7 +54,8 @@ class VoiceCallScreen extends ConsumerStatefulWidget {
     }
     if (!context.mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      ModuleRoute.booking(
+        isWorker: isWorker,
         fullscreenDialog: true,
         builder: (_) => const VoiceCallScreen(incoming: false),
       ),
@@ -87,6 +90,7 @@ class VoiceCallScreen extends ConsumerStatefulWidget {
   static Future<void> showIncoming(
     BuildContext context, {
     required Map<String, dynamic> invite,
+    required bool isWorker,
   }) async {
     final container = ProviderScope.containerOf(context);
     final ctrl = container.read(voiceCallControllerProvider);
@@ -94,7 +98,8 @@ class VoiceCallScreen extends ConsumerStatefulWidget {
     if (!context.mounted) return;
     if (ctrl.phase != VoiceCallPhase.incomingRinging) return;
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      ModuleRoute.booking(
+        isWorker: isWorker,
         fullscreenDialog: true,
         builder: (_) => VoiceCallScreen(
           incoming: true,

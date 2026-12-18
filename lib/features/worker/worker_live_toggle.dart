@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/worker_repository.dart';
+import '../../shared/widgets/access_guard.dart';
 import '../../services/location_service.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_sheet.dart';
@@ -29,7 +30,10 @@ Future<void> runWorkerLiveToggle(
   Map<String, dynamic>? dashboard,
   GlobalKey? scrollToLanguagesKey,
 }) async {
-  if (ref.read(workerLiveToggleBusyProvider)) return;
+  if (!allowModuleAccess(context, ref, 'earn_hourly') ||
+      ref.read(workerLiveToggleBusyProvider)) {
+    return;
+  }
   ref.read(workerLiveToggleBusyProvider.notifier).state = true;
   final currentlyLive = ref.read(workerLiveStateProvider);
   final wantLive = !currentlyLive;

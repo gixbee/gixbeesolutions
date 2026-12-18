@@ -1,0 +1,96 @@
+:host {
+  display: block;
+  container: journeys / inline-size;
+  --gx-primary: #6331ca;
+  --gx-primary-hover: #5125ac;
+  --wash: #f3eeff;
+  --accent: var(--gx-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.title-icon { place-items: center; width: 50px; height: 50px; border-radius: 14px; font-size: 24px; background: var(--wash); }
+.title-icon, h2 i, .stats i, .module-toggle i { color: var(--accent); }
+h2 { font-size: 1.08rem; }
+.btn-outline-primary { --bs-btn-border-color: #cabbee; }
+.form-select { max-width: 100%; padding-right: 2.3rem; }
+.form-check-input:checked { border-color: var(--gx-primary); background-color: var(--gx-primary); }
+.form-switch .form-check-input { width: 2.5em; height: 1.35em; flex-shrink: 0; cursor: pointer; }
+.form-switch { padding-left: 3.1em; cursor: pointer; }
+.form-switch .form-check-input { margin-left: -3.1em; }
+.threshold { width: 164px; }
+.tabs, .save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 5px;
+  gap: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--gx-card-border);
+  background: #fff;
+  width: fit-content;
+  max-width: 100%;
+}
+.tabs .btn { flex: auto; }
+.tabs .btn:not(.btn-primary):hover { background: var(--wash); }
+.save-bar { width: 100%; padding: 10px 15px; border-color: #cabbee; }
+@media (min-height: 650px) {
+  .save-bar { position: sticky; top: 76px; z-index: 4; }
+}
+.link-action { color: var(--gx-primary); font-size: .92rem; font-weight: 600; background: none; border: 0; padding: 0; }
+.link-action:hover { text-decoration: underline; }
+.split, .stats, .modules, .events { display: grid; gap: 1rem; min-width: 0; }
+.split { grid-template-columns: minmax(0,1fr) 260px; align-items: start; }
+.stats { grid-template-columns: repeat(6,minmax(0,1fr)); gap: .7rem; }
+.stats strong, .module strong { font-size: 1.54rem; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.stats strong { margin-top: auto; }
+.stats i { font-size: 1.1rem; }
+.events { grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); }
+.modules { grid-template-columns: repeat(5,minmax(0,1fr)); gap: .6rem; }
+.module {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  padding: .8rem;
+  border: 1px solid var(--wash);
+  border-radius: 10px;
+  background: linear-gradient(var(--wash),white);
+  text-align: start;
+  font-size: .93rem;
+}
+.module:hover { border-color: var(--accent); }
+.module strong { margin-top: auto; color: var(--accent); }
+.module small { color: #455268; }
+.module-toggle { font-size: .96rem; padding-left: 0; }
+.module-toggle i { background: var(--wash); padding: 4px 8px; border-radius: 7px; }
+:is(.stats .card,.module,.module-toggle):nth-of-type(2) { --wash: #ebf5ff; --accent: #176abf; }
+:is(.stats .card,.module,.module-toggle):nth-of-type(3) { --wash: #ebfaf3; --accent: #107145; }
+:is(.stats .card,.module,.module-toggle):nth-of-type(4) { --wash: #fff4e5; --accent: #b5560c; }
+:is(.module,.module-toggle):nth-of-type(5),.stats .card:last-child { --wash: #fff0f5; --accent: #b12d68; }
+.meter { width: 100%; background: #e6e7ec; height: 5px; border-radius: 5px; margin: 4px 0; }
+.meter div { height: 100%; background: var(--accent); border-radius: inherit; }
+.timeline { width: min(94vw,600px); }
+.timeline li { position: relative; }
+.timeline li::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--gx-primary);
+}
+@container journeys (max-width: 1110px) {
+  .split { grid-template-columns: minmax(0,1fr); }
+  aside { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: 1rem; align-items: start; }
+  aside .mt-3 { margin-top: 0 !important; }
+}
+@container journeys (max-width: 900px) {
+  .stats { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .modules { grid-template-columns: repeat(auto-fit,minmax(min(100%,140px),1fr)); }
+}
+@container journeys (max-width: 480px) {
+  .stats,.modules { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .tabs .btn { padding-inline: .55rem; }
+  .module,.stats .card { overflow-wrap: anywhere; }
+}

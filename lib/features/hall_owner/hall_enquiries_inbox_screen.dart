@@ -6,15 +6,33 @@ import '../../repositories/events_repository.dart';
 import '../../repositories/hall_enquiry_repository.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
+import 'hall_access.dart';
 import '../../shared/utils/api_error_message.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../events/event_plan_detail_screen.dart';
 
 /// Business-level inbox (owner). When [hallId] is set, shows assigned-only
 /// list (operators see readOnly).
-class HallEnquiriesInboxScreen extends ConsumerStatefulWidget {
+class HallEnquiriesInboxScreen extends HallAccessScreen {
   const HallEnquiriesInboxScreen({
     super.key,
+    required super.business,
+    this.hallId,
+    this.operatorHallName,
+  }) : assert(operatorHallName == null || hallId != null);
+  final String? hallId;
+  final String? operatorHallName;
+
+  @override
+  String? get operatorHallId => operatorHallName == null ? null : hallId;
+
+  @override
+  Widget buildVerified(Business current) =>
+      _HallEnquiriesInbox(business: current, hallId: hallId, operatorHallName: operatorHallName);
+}
+
+class _HallEnquiriesInbox extends ConsumerStatefulWidget {
+  const _HallEnquiriesInbox({
     required this.business,
     this.hallId,
     this.operatorHallName,
@@ -24,12 +42,12 @@ class HallEnquiriesInboxScreen extends ConsumerStatefulWidget {
   final String? operatorHallName;
 
   @override
-  ConsumerState<HallEnquiriesInboxScreen> createState() =>
+  ConsumerState<_HallEnquiriesInbox> createState() =>
       _HallEnquiriesInboxScreenState();
 }
 
 class _HallEnquiriesInboxScreenState
-    extends ConsumerState<HallEnquiriesInboxScreen> {
+    extends ConsumerState<_HallEnquiriesInbox> {
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
   int _loadId = 0;
@@ -149,9 +167,9 @@ class _HallEnquiriesInboxScreenState
 
   Future<void> _openQuote(String planId) async {
     await Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => EventPlanDetailScreen(
-        planId: planId,
-        business: widget.business,
+      builder: (_) => HallAccessScreen.guard(
+        widget.business,
+        EventPlanDetailScreen(planId: planId, business: widget.business),
       ),
     ));
     if (mounted) await _load();

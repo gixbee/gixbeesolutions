@@ -1,8 +1,10 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/matching_repository.dart';
 import '../../repositories/talent_repository.dart';
+import '../../services/journey_tracker.dart';
 import '../../theme.dart';
 import 'application_tracker_screen.dart';
 import 'job_alerts_screen.dart';
@@ -34,6 +36,7 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
   @override
   void initState() {
     super.initState();
+    ref.read(journeyTrackerProvider).track('find_job', 'entered');
     _currentIndex = widget.initialIndex.clamp(0, 2);
     _focusApplicationId = widget.focusApplicationId;
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeOpenSeekerGate());
@@ -72,7 +75,7 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
     while (mounted) {
       final result = await Navigator.push<SeekerProfileResult>(
         context,
-        MaterialPageRoute(
+        ModuleRoute.findJob(
             builder: (_) => SeekerProfileWizard(existing: profile)),
       );
       if (!mounted || result == null) return;

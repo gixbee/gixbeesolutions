@@ -45,17 +45,22 @@ fn quote_from_row(row: &sqlx::postgres::PgRow, uid: Uuid) -> QuoteContext {
     }
 }
 
-const QUOTE_ACCESS: &str = r#"SELECT q.id, q."planId", q.status::text AS status,
+fn quote_access() -> String {
+    format!(
+        r#"SELECT q.id, q."planId", q.status::text AS status,
        q."serviceType"::text AS service, q.amount,
        p."customerId", p."serviceRequest", p."startTime", p."cancelledAt",
        b."ownerId"
     FROM event_quotes q
     JOIN event_plans p ON p.id = q."planId"
     JOIN businesses b ON b.id = q."businessId"
-    WHERE q.id = $1 AND (p."customerId" = $2 OR b."ownerId" = $2)"#;
+    WHERE q.id = $1 AND (p."customerId" = $2 OR (b."ownerId" = $2 AND {}))"#,
+        vendor_quote_visible_sql()
+    )
+}
 
 async fn access(db: &sqlx::PgPool, quote_id: Uuid, uid: Uuid) -> AppResult<QuoteContext> {
-    let row = sqlx::query(QUOTE_ACCESS)
+    let row = sqlx::query(&quote_access())
         .bind(quote_id)
         .bind(uid)
         .fetch_optional(db)
@@ -71,7 +76,7 @@ async fn locked_access(
 ) -> AppResult<QuoteContext> {
     // Locks quote before milestone rows. No participant can confirm a
     // milestone against an concurrently cancelled or revised quote.
-    let sql = format!("{QUOTE_ACCESS} FOR UPDATE OF q");
+    let sql = format!("{} FOR SHARE OF b FOR UPDATE OF q", quote_access());
     let row = sqlx::query(&sql)
         .bind(quote_id)
         .bind(uid)
@@ -103,7 +108,7 @@ pub(super) async fn list(
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     access(&state.db, id, uid).await?;
-    let rows = sqlx::query_scalar::<_, Value>(
+    let rows = sqlx::query_scalar::<_, Value>(&format!(
         r#"SELECT to_jsonb(m) || jsonb_build_object('overdue',
                    m."dueAt" IS NOT NULL AND m."dueAt" < NOW()
                    AND m."completedAt" IS NULL)
@@ -112,10 +117,11 @@ pub(super) async fn list(
              SELECT 1 FROM event_quotes q
              JOIN event_plans p ON p.id=q."planId"
              JOIN businesses b ON b.id=q."businessId"
-             WHERE q.id=m."quoteId" AND (p."customerId"=$2 OR b."ownerId"=$2)
+             WHERE q.id=m."quoteId" AND (p."customerId"=$2 OR (b."ownerId"=$2 AND {}))
            )
            ORDER BY CASE WHEN m.kind='PAYMENT' THEN 0 ELSE 1 END, m."position""#,
-    )
+        vendor_quote_visible_sql(),
+    ))
     .bind(id)
     .bind(uid)
     .fetch_all(&state.db)

@@ -53,14 +53,28 @@ pub async fn handle(state: &AppState, event_type: &str, payload: &Value) -> Resu
             if !dispatch::worker_push_is_current(state, &uid, &payload["data"]).await? {
                 return Ok(());
             }
+            // A foreground owner may not have enabled device notifications.
+            // Send only a refresh hint; authorization always uses the database.
+            if payload["data"]["type"] == "business_status" {
+                let hint = json!({ "businessId": payload["data"]["businessId"] });
+                let _ = tokio::time::timeout(
+                    OPTIONAL_REDIS_TIMEOUT,
+                    state.realtime.emit_to_user(&uid, "business_status", &hint),
+                )
+                .await;
+            }
             // An account without a registered device still sees the durable offer/status in the app.
-            let token: Option<String> =
-                sqlx::query_scalar(r#"SELECT "fcmToken" FROM users WHERE id=$1"#)
-                    .bind(uuid::Uuid::parse_str(&uid).map_err(|e| e.to_string())?)
-                    .fetch_optional(&state.db)
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .flatten();
+            let token: Option<String> = sqlx::query_scalar(
+                r#"SELECT "fcmToken" FROM users WHERE id=$1
+                       AND NOT user_access_blocked(id,user_notification_scope($2,$3))"#,
+            )
+            .bind(uuid::Uuid::parse_str(&uid).map_err(|e| e.to_string())?)
+            .bind(payload["data"]["type"].as_str())
+            .bind(payload["data"]["audience"].as_str())
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| e.to_string())?
+            .flatten();
             if token.as_deref().unwrap_or("").is_empty() {
                 return Ok(());
             }
@@ -135,6 +149,8 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
            FROM booking_offer_recipients o
            JOIN bookings b ON b.id=o.booking_id
            WHERE o.booking_id=$1 AND o.worker_id=ANY($2) AND o.dismissed_at IS NULL
+             AND NOT user_access_blocked(o.worker_id,'earn_hourly')
+             AND NOT user_access_blocked(b."customerId",'instant_help')
              AND o.expires_at>NOW() AND b.status='REQUESTED' AND b."operatorId" IS NULL
              AND (o.push_status IS NULL OR o.push_status='RETRY')
              AND {matches} FOR SHARE OF b"#,
@@ -285,6 +301,8 @@ async fn on_broadcast_created(state: &AppState, p: &Value) -> Result<(), String>
            JOIN booking_offer_recipients o ON o.worker_id=u.id
            JOIN bookings b ON b.id=o.booking_id
            WHERE o.worker_id=$1 AND o.booking_id=$2 AND o.dismissed_at IS NULL
+             AND NOT user_access_blocked(o.worker_id,'earn_hourly')
+             AND NOT user_access_blocked(b."customerId",'instant_help')
              AND o.expires_at>NOW() AND b.status='REQUESTED' AND b."operatorId" IS NULL
              AND {matches}"#
     );

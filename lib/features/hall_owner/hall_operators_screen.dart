@@ -4,13 +4,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/business_repository.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
+import 'hall_access.dart';
 import '../../shared/utils/api_error_message.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
 
-class HallOperatorsScreen extends ConsumerStatefulWidget {
+class HallOperatorsScreen extends HallAccessScreen {
   const HallOperatorsScreen({
     super.key,
+    required super.business,
+    required this.hallId,
+  });
+  final String hallId;
+
+  @override
+  Widget buildVerified(Business current) =>
+      _HallOperators(business: current, hallId: hallId);
+}
+
+class _HallOperators extends ConsumerStatefulWidget {
+  const _HallOperators({
     required this.business,
     required this.hallId,
   });
@@ -18,11 +31,11 @@ class HallOperatorsScreen extends ConsumerStatefulWidget {
   final String hallId;
 
   @override
-  ConsumerState<HallOperatorsScreen> createState() =>
+  ConsumerState<_HallOperators> createState() =>
       _HallOperatorsScreenState();
 }
 
-class _HallOperatorsScreenState extends ConsumerState<HallOperatorsScreen> {
+class _HallOperatorsScreenState extends ConsumerState<_HallOperators> {
   List<Map<String, dynamic>> _ops = [];
   final _search = TextEditingController();
   List<UserLookupResult> _hits = [];
@@ -110,8 +123,6 @@ class _HallOperatorsScreenState extends ConsumerState<HallOperatorsScreen> {
                 const Text(
                   'Operators can manage this hall’s calendar and view assigned requests. Only owners can approve enquiries or edit packages.',
                 ),
-                if (widget.business.status != 'VERIFIED')
-                  const Text('Access starts when the business is verified.'),
                 const SizedBox(height: 12),
                 ..._ops.map((o) {
                   return ListTile(

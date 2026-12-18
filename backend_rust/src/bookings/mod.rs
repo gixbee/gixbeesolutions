@@ -339,13 +339,19 @@ async fn create(
         .await?;
     let requested = body.selection.requested(trade);
     let mut tx = state.db.begin().await?;
-    if body.selection.specified() {
-        if let Some(worker) = operator_id {
+    if let Some(worker) = operator_id {
+        if body.selection.specified() {
             sqlx::query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
                 .bind(worker)
                 .fetch_one(&mut *tx)
                 .await?;
             workers::require_instant_eligibility(&mut tx, worker, requested).await?;
+        } else if sqlx::query_scalar::<_, bool>("SELECT user_access_blocked($1, 'earn_hourly')")
+            .bind(worker)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(AppError::Conflict("This worker is unavailable.".into()));
         }
     }
     sqlx::query(
@@ -630,13 +636,21 @@ async fn list_my(
         })
         .unwrap_or_default();
 
+    // A member may be a customer on one booking and the worker on another.
+    // Filter before LIMIT to avoid leaking details or losing permitted records.
+    let participant = match (user.blocked("instant_help"), user.blocked("earn_hourly")) {
+        (false, false) => r#"(b."customerId" = $1 OR b."operatorId" = $1)"#,
+        (true, false) => r#"b."operatorId" = $1"#,
+        (false, true) => r#"b."customerId" = $1"#,
+        (true, true) => return Ok(Json(vec![])),
+    };
     let rows = if statuses.is_empty() {
         sqlx::query(&format!(
             r#"SELECT {MY_BOOKING_COLS}
                FROM bookings b
                LEFT JOIN users cu ON cu.id = b."customerId"
                LEFT JOIN users op ON op.id = b."operatorId"
-               WHERE b."customerId" = $1 OR b."operatorId" = $1
+               WHERE {participant}
                ORDER BY b."scheduledAt" DESC NULLS LAST, b."createdAt" DESC, b.id DESC
                LIMIT $2 OFFSET $3"#
         ))
@@ -651,7 +665,7 @@ async fn list_my(
                FROM bookings b
                LEFT JOIN users cu ON cu.id = b."customerId"
                LEFT JOIN users op ON op.id = b."operatorId"
-               WHERE (b."customerId" = $1 OR b."operatorId" = $1) AND b.status::text = ANY($2)
+               WHERE {participant} AND b.status::text = ANY($2)
                ORDER BY b."scheduledAt" DESC NULLS LAST, b."createdAt" DESC, b.id DESC
                LIMIT $3 OFFSET $4"#
         ))
@@ -687,7 +701,7 @@ async fn list_pending(
     let worker = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
         r#"SELECT {BOOKING_COLS} FROM bookings b
-           WHERE b.status='REQUESTED' AND b.id IN (
+           WHERE b.status='REQUESTED' AND NOT user_access_blocked(b."customerId", 'instant_help') AND b.id IN (
                SELECT assigned.id FROM bookings assigned
                WHERE assigned."operatorId"=$1 AND assigned.status='REQUESTED'
                UNION ALL
@@ -1019,6 +1033,8 @@ async fn save_broadcast(
            SELECT b.id, r.worker_id, b."createdAt" + INTERVAL '180 seconds'
            FROM bookings b CROSS JOIN unnest($2::uuid[]) AS r(worker_id)
            WHERE b.id=$1 AND {}
+             AND NOT user_access_blocked(b."customerId", 'instant_help')
+             AND NOT user_access_blocked(r.worker_id, 'earn_hourly')
            ON CONFLICT (booking_id, worker_id) DO NOTHING
            RETURNING worker_id"#,
         workers::matches_sub_skills("r.worker_id"),
@@ -1132,6 +1148,10 @@ async fn accept(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
+    // Also called by legacy PATCH /bookings/{id}/status before assignment.
+    if user.blocked("earn_hourly") {
+        return Err(AppError::AccessRestricted("earn_hourly"));
+    }
     let bid = Uuid::parse_str(&id)?;
     let worker_id = Uuid::parse_str(&user.user_id)?;
     let worker_id_str = user.user_id.clone();
@@ -1146,7 +1166,7 @@ async fn accept(
     let locked = sqlx::query(
         r#"SELECT id, status::text AS status, "operatorId", "customerId", skill, "subSkillIds", amount,
                   "serviceLocation", "serviceLat", "serviceLng", "arrivalOtp", type::text AS type,
-                  "createdAt"
+                  "createdAt", user_access_blocked("customerId", 'instant_help') AS customer_restricted
            FROM bookings WHERE id = $1 FOR UPDATE"#,
     )
     .bind(bid)
@@ -1204,6 +1224,9 @@ async fn accept(
         ));
     }
 
+    if locked.get::<bool, _>("customer_restricted") {
+        return Err(AppError::Conflict("This booking is unavailable.".into()));
+    }
     // Review, enabled categories or selected skills may have changed since dispatch.
     if locked.get::<String, _>("type") == "INSTANT" {
         let requested = DispatchSkills {

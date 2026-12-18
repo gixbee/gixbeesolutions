@@ -138,7 +138,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final businesses = await ref.read(businessRepositoryProvider).getMyBusinesses();
+      final businesses = await ref.read(businessRepositoryProvider).getHiringBusinesses();
       final hiring = businesses
           .where((b) => b.type == 'HIRING' && b.status == 'VERIFIED')
           .toList();

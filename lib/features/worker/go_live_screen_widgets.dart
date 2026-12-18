@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 
 import '../../shared/widgets/gx_button.dart';
@@ -190,7 +191,7 @@ class GoLiveNotAWorker extends StatelessWidget {
               expand: false,
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const RegisterProScreen()),
+                ModuleRoute.earnHourly(builder: (_) => const RegisterProScreen()),
               ),
             ),
           ],

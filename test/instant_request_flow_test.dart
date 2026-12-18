@@ -11,14 +11,18 @@ import 'package:gixbee/repositories/addresses_repository.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/booking_repository.dart';
 import 'package:gixbee/repositories/worker_repository.dart';
+import 'package:gixbee/services/journey_tracker.dart';
 import 'package:gixbee/shared/widgets/gx_button.dart';
 import 'package:gixbee/theme.dart';
+
+import 'recording_journey_tracker.dart';
 
 class _Request {
   _Request(this.tester, {this.trade = 'Electrician'});
 
   final WidgetTester tester;
   final String trade;
+  final journey = RecordingJourneyTracker();
   final sent = <Map<String, dynamic>>[];
   final nearby = <Map<String, dynamic>>[];
   bool active = true;
@@ -43,6 +47,7 @@ class _Request {
       }));
     await tester.pumpWidget(ProviderScope(
       overrides: [
+        journeyTrackerProvider.overrideWithValue(journey),
         currentUserProvider.overrideWith((ref) async => null),
         myAddressesProvider.overrideWith((ref) async => []),
         selectedLocationProvider.overrideWith(
@@ -99,6 +104,35 @@ class _Request {
 }
 
 void main() {
+  testWidgets(
+      'Instant Help ends once at skill confirmation and omits issue text',
+      (tester) async {
+    final form = _Request(tester);
+    await form.open(home: const InstantHelpScreen());
+    await form.tap('Electrician');
+    await form.showSkills();
+    await form.tap('Other');
+    expect(form.canContinue, isFalse);
+    await tester.enterText(find.byType(TextField), 'Private description');
+    await tester.pump();
+    await form.tap('Continue');
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    await form.tap('Switch repair');
+    await form.tap('Continue');
+    final calls = form.journey.calls;
+    expect(calls.every((e) => e.module == 'instant_help' && !e.failed), isTrue);
+    expect(calls.map((e) => e.event), [
+      'entered',
+      'registration_started',
+      'skills_viewed',
+      'skill_selected',
+      'skills_completed',
+    ]);
+    expect(calls.map((e) => e.selection).whereType<String>(),
+        ['Electrician', 'OTHER']);
+  });
+
   test('a lost response reuses the request key, a changed or new form does not',
       () {
     final form = InstantRequestAttempt();
@@ -136,6 +170,8 @@ void main() {
     expect(find.text('2 selected'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '  Back room  ');
     await form.review();
+    expect(form.journey.calls.map((e) => e.selection).whereType<String>(),
+        ['Electrician', 'switch-id', 'light-id']);
     expect(form.nearby.single['subSkillIds'], 'switch-id,light-id');
     expect(find.text('Your offered rate: ₹250 / hour'), findsOneWidget);
     expect(find.text('Home, confirmed pin'), findsOneWidget);

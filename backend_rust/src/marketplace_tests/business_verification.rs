@@ -438,3 +438,145 @@ async fn ownership_transfer_revokes_previous_verification_assignment() {
     .unwrap();
     assert!(!assigned);
 }
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL business and hall schemas"]
+async fn hall_management_unlocks_only_after_admin_approval() {
+    let (state, app) = fixture().await;
+    let (_, owner) = user(&state).await;
+    let (_, other) = user(&state).await;
+    let (_, admin) = staff(&state, "OPERATOR", "businesses").await;
+    let registration = ok(
+        &app,
+        &owner,
+        "POST",
+        "/businesses",
+        json!({"name":"Town Hall","address":"Kochi","type":"SERVICE","serviceType":"HALL"}),
+    )
+    .await;
+    let id = registration["id"].as_str().unwrap();
+    let base = format!("/businesses/{id}");
+    let review = format!("/businesses/admin/{id}/status");
+    let reason = "Correct the registered business name";
+    assert_eq!(registration["status"], "PENDING");
+    for path in [
+        "venue",
+        "halls",
+        "hall-enquiries",
+        "operators",
+        "operator-schedule",
+    ] {
+        let (code, body) = api(&app, &owner, "GET", &format!("{base}/{path}"), Value::Null).await;
+        assert_eq!(code, 403, "{path}: {body}");
+    }
+    let initialized: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS (SELECT FROM business_hall_venue WHERE "businessId"=$1)"#,
+    )
+    .bind(Uuid::parse_str(id).unwrap())
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert!(!initialized);
+    assert_eq!(
+        api(&app, &owner, "PATCH", &review, json!({"status":"VERIFIED"}))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        api(
+            &app,
+            &admin,
+            "PATCH",
+            &review,
+            json!({"status":"REJECTED","reviewNote":"  "})
+        )
+        .await
+        .0,
+        400
+    );
+
+    for (decision, name) in [
+        ("REJECTED", "Town Convention Hall"),
+        ("NEEDS_CHANGES", "Kochi Convention Hall"),
+    ] {
+        let correction = json!({"name":name,"resubmitVerification":true});
+        assert_eq!(
+            api(&app, &owner, "PATCH", &base, correction.clone())
+                .await
+                .0,
+            403
+        );
+        ok(
+            &app,
+            &admin,
+            "PATCH",
+            &review,
+            json!({"status":decision,"reviewNote":reason}),
+        )
+        .await;
+        for invalid in [
+            json!({"resubmitVerification":true,"name":false}),
+            json!({"resubmitVerification":true,"status":"VERIFIED"}),
+            json!({"resubmitVerification":true,"eventServices":["PHOTOGRAPHY"]}),
+        ] {
+            assert_eq!(api(&app, &owner, "PATCH", &base, invalid).await.0, 400);
+        }
+        let rejected = get(&app, &owner, &base).await;
+        assert_eq!(rejected["status"], decision);
+        assert_eq!(rejected["hiringProfile"]["reviewNote"], reason);
+        assert_eq!(
+            api(&app, &other, "PATCH", &base, correction.clone())
+                .await
+                .0,
+            404
+        );
+        if decision == "REJECTED" {
+            // A new registration can use the released slot. Resubmission must
+            // neither exceed the plan limit nor partially save the correction.
+            let replacement = ok(
+                &app,
+                &owner,
+                "POST",
+                "/businesses",
+                json!({"name":"Another venue","address":"Kochi","serviceType":"HALL"}),
+            )
+            .await;
+            assert_eq!(
+                api(&app, &owner, "PATCH", &base, correction.clone())
+                    .await
+                    .0,
+                409
+            );
+            assert_eq!(get(&app, &owner, &base).await["name"], registration["name"]);
+            let path = format!("/businesses/{}", replacement["id"].as_str().unwrap());
+            ok(&app, &owner, "DELETE", &path, Value::Null).await;
+        }
+        let pending = ok(&app, &owner, "PATCH", &base, correction.clone()).await;
+        assert_eq!(pending["name"], correction["name"]);
+        assert_eq!(pending["status"], "PENDING");
+        assert!(pending["hiringProfile"]["reviewNote"].is_null());
+        assert_eq!(
+            api(&app, &owner, "GET", &format!("{base}/venue"), Value::Null)
+                .await
+                .0,
+            403
+        );
+    }
+    ok(&app, &admin, "PATCH", &review, json!({"status":"VERIFIED"})).await;
+    // The same owner token can initialize a fresh venue immediately.
+    let halls = format!("{base}/halls");
+    assert_eq!(get(&app, &owner, &halls).await, json!([]));
+    get(&app, &owner, &format!("{base}/venue")).await;
+    let created = ok(&app, &owner, "POST", &halls, json!({"name":"Main"})).await;
+    let calendar = format!(
+        "halls/{}/calendar?from=2030-01-01T00:00:00Z&to=2030-02-01T00:00:00Z",
+        created["id"].as_str().unwrap()
+    );
+    for path in ["venue", "halls", &calendar, "hall-enquiries"] {
+        let url = format!("{base}/{path}");
+        get(&app, &owner, &url).await;
+        let (code, body) = api(&app, &other, "GET", &url, Value::Null).await;
+        assert_eq!(code, 403, "{url}: {body}");
+    }
+}

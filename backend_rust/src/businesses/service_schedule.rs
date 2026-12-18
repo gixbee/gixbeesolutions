@@ -1,7 +1,7 @@
 use super::operators::{schedule_permissions, Permission};
 use super::{
-    overlay_offline_days, require_catering_verification, AppError, AppResult, AppState, AuthUser,
-    Json, Path, Row, State, Uuid, OFFERS_CATERING,
+    overlay_offline_days, require_service_verification, AppError, AppResult, AppState, AuthUser,
+    Json, Path, Row, State, Uuid, OFFERS_CATERING, OFFERS_HALL,
 };
 use serde_json::{json, Value};
 use sqlx::PgConnection;
@@ -34,7 +34,7 @@ async fn schedule_access(
     // before reading membership so revocation and calendar changes are ordered.
     let query = format!(
         r#"SELECT "ownerId",status::text AS status,{OFFERS_CATERING} AS catering,
-                  {venue_calendar} AS hall,
+                  {OFFERS_HALL} AS offers_hall, {venue_calendar} AS hall,
                   (COALESCE("serviceType"::text IN ('PHOTOGRAPHY','CATERING'),false)
                     OR COALESCE("eventServices" ?| ARRAY['PHOTOGRAPHY','CATERING'],false)) AS outside
            FROM businesses b WHERE id=$1 AND type='SERVICE' {}"#,
@@ -57,7 +57,7 @@ async fn schedule_access(
         }
         granted.contains(&Permission::ManageSchedule)
     };
-    require_catering_verification(&status, row.get("catering"))?;
+    require_service_verification(&status, row.get("catering"), row.get("offers_hall"))?;
     Ok(ScheduleAccess {
         is_hall: row.get("hall"),
         outside_bookings: can_manage && row.get("outside"),
@@ -73,13 +73,14 @@ pub(super) async fn get(
     let actor = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
     let access = schedule_access(&mut tx, business, actor, true, Permission::ViewSchedule).await?;
-    let bookings: Vec<Value> = sqlx::query_scalar(
+    let bookings: Vec<Value> = sqlx::query_scalar(&format!(
         r#"SELECT jsonb_build_object(
               'title',p."eventType",'service',q."serviceType",'status',q.status::text,
               'guestCount',p."guestCount",'location',p.location,'hallName',slot.name,
               'startAt',COALESCE(slot."startAt",q."intervalStart",p."startTime"),
               'endAt',COALESCE(slot."endAt",q."intervalEnd",p."endTime"))
            FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
+           JOIN businesses b ON b.id=q."businessId"
            LEFT JOIN LATERAL (
               SELECT h.name,r."startAt",r."endAt"
               FROM hall_reservations r JOIN business_halls h ON h.id=r."hallId"
@@ -87,10 +88,11 @@ pub(super) async fn get(
               ORDER BY (r.status='CONFIRMED') DESC,r."createdAt" DESC LIMIT 1
            ) slot ON q."serviceType"='HALL'
            WHERE q."businessId"=$1 AND q.status IN ('CONFIRMED','CANCEL_REQUESTED','COMPLETED')
-             AND p."cancelledAt" IS NULL
+             AND p."cancelledAt" IS NULL AND {}
            ORDER BY (COALESCE(slot."endAt",q."intervalEnd",p."endTime")>NOW()) DESC,
                     COALESCE(slot."startAt",q."intervalStart",p."startTime") DESC LIMIT 100"#,
-    )
+        crate::events::vendor_quote_visible_sql(),
+    ))
     .bind(business)
     .fetch_all(&mut *tx)
     .await?;

@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import '../../theme.dart';
 import '../../shared/widgets/dribbble_background.dart';
@@ -70,7 +71,7 @@ class NoWorkersScreen extends StatelessWidget {
                     // broadcast may find pros who just went live.
                     Navigator.pushReplacement(
                       context,
-                      MaterialPageRoute(
+                      ModuleRoute.instantHelp(
                         builder: (_) => InstantRequestScreen(skill: skill),
                       ),
                     );
@@ -81,7 +82,7 @@ class NoWorkersScreen extends StatelessWidget {
                   onTap: () {
                     Navigator.pushReplacement(
                       context,
-                      MaterialPageRoute(
+                      ModuleRoute.instantHelp(
                         builder: (_) => const InstantHelpScreen(),
                       ),
                     );

@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
@@ -8,7 +9,7 @@ import 'hiring_offers_screen.dart';
 Future<void> openJobInvites(BuildContext context,
     {VoidCallback? onGoToProfiles}) async {
   final openProfiles = await Navigator.of(context).push<bool>(
-    MaterialPageRoute(
+    ModuleRoute.findJob(
       builder: (routeContext) => Scaffold(
         appBar: AppBar(),
         body: HiringOffersScreen(

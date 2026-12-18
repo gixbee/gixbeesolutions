@@ -14,6 +14,17 @@ final myBusinessesProvider =
   return ref.watch(businessRepositoryProvider).getBusinessDashboard();
 });
 
+/// Employer tools remain available without granting listing management.
+final hiringBusinessesProvider =
+    FutureProvider.autoDispose<List<Business>>((ref) {
+  return ref.watch(businessRepositoryProvider).getHiringBusinesses();
+});
+
+final myOperatorAccessProvider =
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) {
+  return ref.watch(businessRepositoryProvider).listOperators();
+});
+
 class BusinessRepository {
   final Dio _dio;
 
@@ -89,6 +100,11 @@ class BusinessRepository {
 
   Future<List<Business>> getMyBusinesses() async {
     final res = await _dio.get('/businesses/my');
+    return (res.data as List).map((json) => Business.fromJson(json)).toList();
+  }
+
+  Future<List<Business>> getHiringBusinesses() async {
+    final res = await _dio.get('/hiring/businesses');
     return (res.data as List).map((json) => Business.fromJson(json)).toList();
   }
 

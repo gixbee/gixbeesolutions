@@ -45,6 +45,15 @@ pub struct AuthUser {
     pub pages: Vec<String>,
     pub username: Option<String>,
     pub display_name: Option<String>,
+    pub blocked_scopes: Vec<String>,
+}
+
+impl AuthUser {
+    pub fn blocked(&self, scope: &str) -> bool {
+        self.blocked_scopes
+            .iter()
+            .any(|key| key == "account" || key == scope)
+    }
 }
 
 impl From<JwtClaims> for AuthUser {
@@ -57,6 +66,7 @@ impl From<JwtClaims> for AuthUser {
             pages: c.pages,
             username: c.username,
             display_name: c.displayName,
+            blocked_scopes: Vec::new(),
         }
     }
 }
@@ -172,7 +182,18 @@ where
             claims.username = Some(staff.try_get("username")?);
             claims.displayName = staff.try_get("displayName")?;
         }
-        Ok(AuthUser::from(claims))
+        let mut user = AuthUser::from(claims);
+        if user.role.as_deref() != Some("ADMIN") {
+            let user_id = Uuid::parse_str(&user.user_id)
+                .map_err(|_| AppError::Unauthorized("Invalid user session".into()))?;
+            let path = parts
+                .extensions
+                .get::<axum::extract::OriginalUri>()
+                .map_or(parts.uri.path(), |original| original.0.path());
+            user.blocked_scopes =
+                crate::access_control::enforce(&app.db, user_id, &parts.method, path).await?;
+        }
+        Ok(user)
     }
 }
 

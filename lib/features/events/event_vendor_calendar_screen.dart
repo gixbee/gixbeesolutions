@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,7 +28,7 @@ class _EventVendorCalendarScreenState
 
   Future<void> _add() async {
     final draft = await Navigator.of(context).push<_CalendarDraft>(
-      MaterialPageRoute(builder: (_) => const _NewCalendarBooking()),
+      ModuleRoute.business(builder: (_) => const _NewCalendarBooking()),
     );
     if (!mounted || draft == null) return;
     await _save(() => ref.read(eventsRepositoryProvider).addCalendarBooking(
@@ -41,7 +42,7 @@ class _EventVendorCalendarScreenState
   Future<void> _edit(Map<String, dynamic> item) async {
     if (_saving || item['cancelledAt'] != null) return;
     final draft = await Navigator.of(context).push<_CalendarDraft>(
-      MaterialPageRoute(builder: (_) => _NewCalendarBooking(existing: item)),
+      ModuleRoute.business(builder: (_) => _NewCalendarBooking(existing: item)),
     );
     if (!mounted || draft == null) return;
     await _save(() => ref.read(eventsRepositoryProvider).updateCalendarBooking(
@@ -83,7 +84,7 @@ class _EventVendorCalendarScreenState
             if (action == 'history') {
               Navigator.push<void>(
                 context,
-                MaterialPageRoute(builder: (_) => CalendarBookingHistoryScreen(
+                ModuleRoute.business(builder: (_) => CalendarBookingHistoryScreen(
                   businessId: widget.businessId, entryId: entryId, title: title,
                 )),
               );

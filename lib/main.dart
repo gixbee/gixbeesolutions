@@ -7,6 +7,9 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'firebase_options.dart';
 import 'services/notification_service.dart';
 import 'services/crash_reporter.dart';
+import 'services/journey_tracker.dart';
+import 'services/user_access.dart';
+import 'shared/widgets/access_guard.dart';
 import 'theme.dart';
 import 'core/config/app_config.dart';
 import 'core/navigator_key.dart';
@@ -50,7 +53,10 @@ void main() async {
     // 6. Start the app — all further init (permissions, channel, listeners)
     //    happens in main_wrapper._initNotifications() after login.
     runApp(ProviderScope(
-      overrides: [initialThemeChoiceProvider.overrideWithValue(initialTheme)],
+      overrides: [
+        initialThemeChoiceProvider.overrideWithValue(initialTheme),
+        journeyTrackerProvider.overrideWith(startJourneyTracking),
+      ],
       child: const GixbeeApp(),
     ));
   } catch (e, st) {
@@ -146,13 +152,20 @@ class GixbeeApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Own one tracker for the app, including the transition through sign-in.
+    ref.watch(journeyTrackerProvider);
+    ref.watch(accessLifecycleProvider);
+    final suspended = ref.watch(userAccessProvider.select((a) => a.suspended));
     // Appearance: Gixbee Dark (default) or the Grab-style light theme —
     // user-switchable in Profile → Appearance, persisted across restarts.
     final themeMode = ref.watch(themeModeProvider);
     return DynamicColorBuilder(
       builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
         return MaterialApp(
-          navigatorKey: rootNavigatorKey,
+          // Remove all protected routes, dialogs and notification entry
+          // points on suspension. Support has its own navigation stack.
+          key: ValueKey(suspended),
+          navigatorKey: suspended ? null : rootNavigatorKey,
           title: AppConfig.appName,
           debugShowCheckedModeBanner: false,
           theme: GixbeeTheme.lightTheme(lightDynamic),
@@ -161,10 +174,12 @@ class GixbeeApp extends ConsumerWidget {
           // Web/desktop: let the mouse drag horizontal strips (events,
           // deals, …) — Flutter web only enables touch drag by default.
           scrollBehavior: const _GxScrollBehavior(),
-          builder: _phoneCanvas,
+          builder: suspended ? null : _phoneCanvas,
           // Branded opening animation (replaces the old bare spinner) —
           // resolves auth in parallel and fades into MainWrapper / Welcome.
-          home: const AnimatedSplashScreen(),
+          home: suspended
+              ? const RestrictedAccessScreen()
+              : const AnimatedSplashScreen(),
         );
       },
     );

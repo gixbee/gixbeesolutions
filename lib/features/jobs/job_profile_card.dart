@@ -31,16 +31,16 @@ class JobProfileCard extends StatelessWidget {
 
   Map get _details => profile['seekerDetails'] as Map? ?? const {};
 
-  String get _locations {
+  List<String> get _locations {
     final places = (_details['locations'] as List? ?? [])
         .whereType<Map>()
         .map((place) => place['label'])
         .whereType<String>()
         .where((place) => place.isNotEmpty)
-        .take(5);
-    return places.isEmpty
-        ? profile['preferredLocation']?.toString() ?? ''
-        : places.join(' · ');
+        .take(5)
+        .toList();
+    final fallback = profile['preferredLocation']?.toString().trim() ?? '';
+    return places.isEmpty && fallback.isNotEmpty ? [fallback] : places;
   }
 
   String get _pay {
@@ -74,9 +74,13 @@ class JobProfileCard extends StatelessWidget {
     final gx = context.gx;
     final green = context.gxSuccessInk;
     final details = _details;
-    final role = profile['jobType']?.toString() ?? '';
+    final role = profile['jobType']?.toString().trim() ?? '';
     final name = details['profileName']?.toString().trim() ?? '';
     final locations = _locations;
+    // The wizard's default profile name already includes the first location.
+    final useRole = name.isEmpty ||
+        (locations.isNotEmpty && name == '$role · ${locations.first}');
+    final title = useRole ? role : name;
     final pay = _pay;
     final employment =
         catalog.labelForCode(profile['employmentType']?.toString());
@@ -85,7 +89,7 @@ class JobProfileCard extends StatelessWidget {
         .where((skill) => skill.trim().isNotEmpty)
         .toList();
     final summary = [
-      if (name.isNotEmpty && name != role) role,
+      if (title != role && !title.startsWith('$role · ')) role,
       employment,
       pay,
       workScheduleLabels[details['workSchedule']] ?? '',
@@ -113,7 +117,7 @@ class JobProfileCard extends StatelessWidget {
     final active = ready && !expired && !paused;
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 14),
+      margin: const EdgeInsets.only(bottom: 10),
       color: gx.card,
       surfaceTintColor: Colors.transparent,
       elevation: 2,
@@ -122,63 +126,67 @@ class JobProfileCard extends StatelessWidget {
           side: BorderSide(color: gx.border),
           borderRadius: BorderRadius.circular(18)),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           InkWell(
             onTap: onEdit,
             borderRadius: BorderRadius.circular(12),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Container(
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                    color: context.gxSuccessSurface,
-                    borderRadius: BorderRadius.circular(12)),
-                child: Icon(hiringSectorIcon({'id': profile['sectorId']}),
-                    color: green, size: 28),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Row(
+            child: Column(children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                      color: context.gxSuccessSurface,
+                      borderRadius: BorderRadius.circular(12)),
+                  child: Icon(hiringSectorIcon({'id': profile['sectorId']}),
+                      color: green, size: 24),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                              child: Text(name.isEmpty ? role : name,
+                      Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                                child: Text(title,
+                                    style: TextStyle(
+                                        fontSize: 16,
+                                        height: 1.25,
+                                        fontWeight: FontWeight.w800,
+                                        color: gx.ink))),
+                            const SizedBox(width: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? context.gxSuccessSurface
+                                    : gx.card2,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Text(
+                                  active
+                                      ? 'Active'
+                                      : expired
+                                          ? 'Expired'
+                                          : 'Paused',
                                   style: TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w800,
-                                      color: gx.ink))),
-                          const SizedBox(width: 5),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color:
-                                  active ? context.gxSuccessSurface : gx.card2,
-                              borderRadius: BorderRadius.circular(16),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 11,
+                                      color:
+                                          active ? green : context.gxMutedInk)),
                             ),
-                            child: Text(
-                                active
-                                    ? 'Active'
-                                    : expired
-                                        ? 'Expired'
-                                        : 'Paused',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 11,
-                                    color:
-                                        active ? green : context.gxMutedInk)),
-                          ),
-                        ]),
-                    if (locations.isNotEmpty)
-                      _summaryLine(
-                          context, Icons.location_on_outlined, locations),
-                    if (summary.isNotEmpty)
-                      _summaryLine(context, Icons.work_outline, summary),
-                  ])),
+                          ]),
+                      if (locations.isNotEmpty)
+                        _summaryLine(context, Icons.location_on_outlined,
+                            locations.join(' · ')),
+                    ])),
+              ]),
+              if (summary.isNotEmpty)
+                _summaryLine(context, Icons.work_outline, summary),
             ]),
           ),
           if (isPaid || isPro)
@@ -195,78 +203,91 @@ class JobProfileCard extends StatelessWidget {
                       color:
                           expired ? context.gxWarningInk : context.gxMutedInk)),
             ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           Material(
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             color: active ? context.gxSuccessSurface : gx.card2,
             clipBehavior: Clip.antiAlias,
-            child: SwitchListTile(
-              key: ValueKey('job-profile-switch-${profile['id']}'),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-              secondary: Icon(
-                  active
-                      ? Icons.notifications_outlined
-                      : Icons.notifications_off_outlined,
-                  color: active ? green : context.gxMutedInk),
-              title: Text('Available for Work',
-                  semanticsLabel:
-                      'Available for Work, ${name.isEmpty ? role : name}',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                      color: active ? green : gx.ink)),
-              subtitle: Text(
-                  !ready
-                      ? 'Finish matching details'
-                      : expired
-                          ? 'Renew to receive matching jobs'
-                          : 'Receive matching job notifications for this profile',
-                  style: TextStyle(
-                      fontSize: 12, height: 1.25, color: context.gxMutedInk)),
-              value: active,
-              activeThumbColor: gx.onAccent,
-              activeTrackColor: GixbeeTheme.accentGreenDark,
-              onChanged: expired ? null : onChanged,
+            child: ListTileTheme(
+              minLeadingWidth: 20,
+              horizontalTitleGap: 8,
+              child: SwitchListTile(
+                key: ValueKey('job-profile-switch-${profile['id']}'),
+                dense: true,
+                visualDensity: const VisualDensity(vertical: -2),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                secondary: Icon(
+                    active
+                        ? Icons.notifications_outlined
+                        : Icons.notifications_off_outlined,
+                    size: 20,
+                    color: active ? green : context.gxMutedInk),
+                title: Text('Available for Work',
+                    semanticsLabel: 'Available for Work, $title',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                        height: 1.2,
+                        color: active ? green : gx.ink)),
+                subtitle: Text(
+                    !ready
+                        ? 'Finish matching details'
+                        : expired
+                            ? 'Renew to receive matching jobs'
+                            : 'Receive matching job notifications for this profile',
+                    style: TextStyle(
+                        fontSize: 12, height: 1.25, color: context.gxMutedInk)),
+                value: active,
+                activeThumbColor: gx.onAccent,
+                activeTrackColor: GixbeeTheme.accentGreenDark,
+                onChanged: expired ? null : onChanged,
+              ),
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           Row(children: [
-            Icon(Icons.verified_user_outlined, size: 18, color: green),
-            const SizedBox(width: 6),
+            Icon(Icons.verified_user_outlined, size: 16, color: green),
+            const SizedBox(width: 4),
             Expanded(
+                flex: 3,
                 child: Text('Profile Strength',
                     style: TextStyle(
                         fontSize: 13,
                         color: green,
                         fontWeight: FontWeight.w800))),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 2,
+              child: LinearProgressIndicator(
+                  value: strength,
+                  color: GixbeeTheme.accentGreenDark,
+                  backgroundColor: gx.border,
+                  borderRadius: BorderRadius.circular(8),
+                  minHeight: 5),
+            ),
+            const SizedBox(width: 8),
             Text('${(strength * 100).round()}%',
                 style: TextStyle(
                     fontSize: 13, color: green, fontWeight: FontWeight.w800)),
           ]),
-          const SizedBox(height: 5),
-          LinearProgressIndicator(
-              value: strength,
-              color: GixbeeTheme.accentGreenDark,
-              backgroundColor: gx.border,
-              borderRadius: BorderRadius.circular(8),
-              minHeight: 5),
           if (skills.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 6, runSpacing: 6, children: [
+            const SizedBox(height: 6),
+            Wrap(spacing: 5, runSpacing: 4, children: [
               for (final skill in skills.take(6))
                 Container(
                   decoration: BoxDecoration(
                       color: context.gxSuccessSurface,
                       borderRadius: BorderRadius.circular(12)),
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   child: Text(skill,
-                      style: TextStyle(color: gx.ink, fontSize: 12)),
+                      style:
+                          TextStyle(color: gx.ink, fontSize: 12, height: 1.25)),
                 ),
             ]),
           ],
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Divider(height: 1, color: gx.border),
           Row(children: [
             Expanded(
@@ -295,13 +316,14 @@ class JobProfileCard extends StatelessWidget {
 
   Widget _summaryLine(BuildContext context, IconData icon, String text) =>
       Padding(
-        padding: const EdgeInsets.only(top: 3),
+        padding: const EdgeInsets.only(top: 2),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Icon(icon, size: 15, color: context.gxMutedInk),
           const SizedBox(width: 5),
           Expanded(
               child: Text(text,
-                  style: TextStyle(fontSize: 12, color: context.gxMutedInk))),
+                  style: TextStyle(
+                      fontSize: 12, height: 1.3, color: context.gxMutedInk))),
         ]),
       );
 }

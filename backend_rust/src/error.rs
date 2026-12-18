@@ -25,6 +25,8 @@ pub enum AppError {
     Unauthorized(String),
     #[error("{0}")]
     Forbidden(String),
+    #[error("Access restricted")]
+    AccessRestricted(&'static str),
     #[error("{0}")]
     NotFound(String),
     #[error("{0}")]
@@ -43,6 +45,10 @@ pub enum AppError {
 
 #[derive(Serialize)]
 struct ErrorEnvelope {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<&'static str>,
     statusCode: u16,
     error: String,
     message: serde_json::Value,
@@ -51,6 +57,13 @@ struct ErrorEnvelope {
 }
 
 impl AppError {
+    fn restricted_scope(&self) -> Option<&'static str> {
+        match self {
+            Self::AccessRestricted(scope) => Some(*scope),
+            _ => None,
+        }
+    }
+
     fn status_and_error(&self) -> (StatusCode, String, serde_json::Value) {
         match self {
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, "Bad Request".into(), json!(m)),
@@ -58,6 +71,11 @@ impl AppError {
                 (StatusCode::UNAUTHORIZED, "Unauthorized".into(), json!(m))
             }
             AppError::Forbidden(m) => (StatusCode::FORBIDDEN, "Forbidden".into(), json!(m)),
+            AppError::AccessRestricted(_) => (
+                StatusCode::FORBIDDEN,
+                "Forbidden".into(),
+                json!("Access is restricted. Please contact Gixbee support for help."),
+            ),
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, "Not Found".into(), json!(m)),
             AppError::Conflict(m) => (StatusCode::CONFLICT, "Conflict".into(), json!(m)),
             AppError::TooManyRequests(m) => (
@@ -191,6 +209,8 @@ impl IntoResponse for AppError {
         }
         let path = "/".to_string();
         let body = ErrorEnvelope {
+            scope: self.restricted_scope(),
+            code: self.restricted_scope().map(|_| "ACCESS_RESTRICTED"),
             statusCode: status.as_u16(),
             error,
             message,
@@ -211,6 +231,8 @@ pub fn with_path(err: AppError, path: &str) -> Response {
         tracing::warn!("{path} -> {status}: {err}");
     }
     let body = ErrorEnvelope {
+        scope: err.restricted_scope(),
+        code: err.restricted_scope().map(|_| "ACCESS_RESTRICTED"),
         statusCode: status.as_u16(),
         error,
         message,

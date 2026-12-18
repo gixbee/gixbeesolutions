@@ -113,9 +113,9 @@ pub async fn notify(
     sqlx::query(r#"WITH event AS (
             INSERT INTO outbox_events (id,type,"aggregateId",payload) VALUES ($1,'marketplace.notify',$2,$3)
             RETURNING id, "createdAt", payload
-        ) INSERT INTO user_notifications (event_id, user_id, created_at, kind, title, body)
+        ) INSERT INTO user_notifications (event_id, user_id, created_at, kind, title, body, audience)
         SELECT id, $4, "createdAt", COALESCE(payload->'data'->>'type', 'marketplace'),
-               payload->>'title', payload->>'body' FROM event"#)
+                 payload->>'title', payload->>'body', payload->'data'->>'audience' FROM event"#)
         .bind(Uuid::new_v4()).bind(aggregate_id)
         .bind(serde_json::json!({"userId":user_id,"title":title,"body":body,"data":data}))
         .bind(user_id)

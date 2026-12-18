@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import '../../shared/models/business.dart';
@@ -84,7 +85,7 @@ class HiringApplicationStatusScreen extends StatelessWidget {
             label: 'Update & Resubmit',
             onTap: () => Navigator.pushReplacement(
               context,
-              MaterialPageRoute(
+              ModuleRoute.business(
                 builder: (_) => HiringBusinessVerificationScreen(
                   draft: HiringListingDraft.fromBusiness(business),
                 ),
@@ -114,7 +115,7 @@ class HiringApplicationStatusScreen extends StatelessWidget {
 
   void _openDashboard(BuildContext context) {
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const BusinessUnitDashboard()),
+      ModuleRoute.business(builder: (_) => const BusinessUnitDashboard()),
       (route) => route.isFirst,
     );
   }

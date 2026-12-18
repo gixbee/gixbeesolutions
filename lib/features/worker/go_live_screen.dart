@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import '../../repositories/booking_repository.dart';
 import '../../repositories/payments_repository.dart';
 import '../../repositories/worker_repository.dart';
 import '../../services/location_service.dart';
+import '../../services/journey_tracker.dart';
 import '../../services/socket_service.dart';
 import '../../theme.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -317,7 +319,7 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
     return GoLiveJobCreditsCard(
       balance: balance,
       onBuyPack: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const JobPackScreen()),
+        ModuleRoute.earnHourly(builder: (_) => const JobPackScreen()),
       ),
     );
   }
@@ -325,7 +327,7 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
   Future<void> _openJob(Map<String, dynamic> job) async {
     final result = await Navigator.push<Map<String, dynamic>>(
       context,
-      MaterialPageRoute(
+      ModuleRoute.earnHourly(
         builder: (_) => IncomingJobScreen(bookingData: job),
         fullscreenDialog: true,
       ),
@@ -337,7 +339,7 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
     // now that we have a valid context (IncomingJobScreen is fully gone).
     if (result?['openJobPack'] == true) {
       Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const JobPackScreen()),
+        ModuleRoute.earnHourly(builder: (_) => const JobPackScreen()),
       );
     }
   }
@@ -624,9 +626,12 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
               ),
               GxPressable(
                 onTap: () async {
+                  ref
+                      .read(journeyTrackerProvider)
+                      .track('earn_hourly', 'add_skill_clicked');
                   await Navigator.push(
                     context,
-                    MaterialPageRoute(
+                    ModuleRoute.earnHourly(
                         builder: (_) => const RegisterProScreen(
                               initialStep: 1,
                               isEditingSkills: true,
@@ -660,9 +665,12 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                   filled: false,
                   accent: context.gx.accent,
                   onTap: () async {
+                    ref
+                        .read(journeyTrackerProvider)
+                        .track('earn_hourly', 'add_skill_clicked');
                     await Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      ModuleRoute.earnHourly(
                           builder: (_) => const RegisterProScreen(
                                 initialStep: 1,
                                 isEditingSkills: true,
@@ -930,7 +938,7 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
           trailing: const Icon(Icons.chevron_right),
           onTap: () async {
             await Navigator.of(context).push<void>(
-              MaterialPageRoute(builder: (_) => const StrikesScreen()),
+              ModuleRoute.earnHourly(builder: (_) => const StrikesScreen()),
             );
             if (!mounted) return;
             ref.invalidate(goLiveDashboardProvider);

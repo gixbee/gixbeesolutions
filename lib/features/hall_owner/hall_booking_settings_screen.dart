@@ -4,24 +4,36 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
+import 'hall_access.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 
 /// Hall-specific customer booking constraints. The package is always
 /// reloaded immediately before saving to preserve the other pricing fields.
-class HallBookingSettingsScreen extends ConsumerStatefulWidget {
+class HallBookingSettingsScreen extends HallAccessScreen {
   const HallBookingSettingsScreen({
-    super.key, required this.business,required this.hallId,
+    super.key, required super.business,required this.hallId,
+  });
+  final String hallId;
+
+  @override
+  Widget buildVerified(Business current) =>
+      _HallBookingSettings(business: current, hallId: hallId);
+}
+
+class _HallBookingSettings extends ConsumerStatefulWidget {
+  const _HallBookingSettings({
+    required this.business,required this.hallId,
   });
   final Business business;
   final String hallId;
 
   @override
-  ConsumerState<HallBookingSettingsScreen> createState() =>
+  ConsumerState<_HallBookingSettings> createState() =>
       _HallBookingSettingsScreenState();
 }
 
 class _HallBookingSettingsScreenState
-    extends ConsumerState<HallBookingSettingsScreen> {
+    extends ConsumerState<_HallBookingSettings> {
   static const _navy=Color(0xFF1B2559);
   int _months=6;
   int _notice=3;

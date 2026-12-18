@@ -10,6 +10,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
+use crate::events::vendor_quote_visible_sql;
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
@@ -69,20 +70,22 @@ async fn feed(
     let mut union_parts: Vec<String> = Vec::new();
 
     if category_allowed(&cat, "services") {
-        union_parts.push(services_union_sql(phase));
+        union_parts.push(services_union_sql(phase, &user));
     }
     if category_allowed(&cat, "rentals") {
-        union_parts.push(rentals_union_sql(phase));
+        union_parts.push(rentals_union_sql(phase, &user));
     }
     if category_allowed(&cat, "events") {
         union_parts.push(events_plans_union_sql(phase));
-        union_parts.push(events_vendor_quotes_union_sql(phase));
-        union_parts.push(hall_enquiries_union_sql(phase));
+        if !user.blocked("business") {
+            union_parts.push(events_vendor_quotes_union_sql(phase));
+            union_parts.push(hall_enquiries_union_sql(phase));
+        }
     }
-    if category_allowed(&cat, "job_applications") {
+    if !user.blocked("find_job") && category_allowed(&cat, "job_applications") {
         union_parts.push(job_applications_union_sql(phase));
     }
-    if category_allowed(&cat, "hiring") {
+    if !user.blocked("hire_service") && category_allowed(&cat, "hiring") {
         union_parts.push(hiring_requests_union_sql(phase));
     }
 
@@ -92,7 +95,7 @@ async fn feed(
             "page": page,
             "limit": limit,
             "hasMore": false,
-            "categoriesAvailable": categories_available(&state, uid).await?,
+            "categoriesAvailable": categories_available(&state, uid, &user).await?,
         })));
     }
 
@@ -129,62 +132,41 @@ async fn feed(
         "page": page,
         "limit": limit,
         "hasMore": has_more,
-        "categoriesAvailable": categories_available(&state, uid).await?,
+        "categoriesAvailable": categories_available(&state, uid, &user).await?,
     })))
 }
 
-async fn categories_available(state: &AppState, uid: Uuid) -> AppResult<Vec<&'static str>> {
-    let mut out: Vec<&'static str> = Vec::new();
-    let svc: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM bookings WHERE "customerId"=$1 OR "operatorId"=$1)"#,
-    )
+async fn categories_available(
+    state: &AppState,
+    uid: Uuid,
+    user: &AuthUser,
+) -> AppResult<Vec<String>> {
+    // Use the same roles as the feed and a single round-trip for its filter chips.
+    let categories = sqlx::query_scalar(&format!(
+        r#"SELECT 'services' WHERE EXISTS(SELECT FROM bookings
+             WHERE ($2 AND "customerId"=$1) OR ($3 AND "operatorId"=$1))
+           UNION ALL SELECT 'rentals' WHERE EXISTS(
+             SELECT FROM rental_reservations r JOIN rental_items i ON i.id=r."itemId"
+             WHERE r."renterId"=$1 OR ($4 AND i."ownerId"=$1))
+           UNION ALL SELECT 'events' WHERE EXISTS(SELECT FROM event_plans WHERE "customerId"=$1)
+             OR ($4 AND EXISTS(SELECT FROM event_quotes q JOIN businesses b ON b.id=q."businessId"
+                     WHERE b."ownerId"=$1 AND {}))
+             OR ($4 AND EXISTS(SELECT FROM hall_enquiries e JOIN businesses b ON b.id=e."businessId"
+                     WHERE b."ownerId"=$1 AND b.status='VERIFIED'))
+           UNION ALL SELECT 'job_applications' WHERE $5 AND EXISTS(
+             SELECT FROM job_applications WHERE "applicantId"=$1 AND job_application_expiry("createdAt")>NOW())
+           UNION ALL SELECT 'hiring' WHERE $6 AND EXISTS(SELECT FROM hiring_requests WHERE "employerId"=$1)"#,
+        vendor_quote_visible_sql(),
+    ))
     .bind(uid)
-    .fetch_one(&state.db)
+    .bind(!user.blocked("instant_help"))
+    .bind(!user.blocked("earn_hourly"))
+    .bind(!user.blocked("business"))
+    .bind(!user.blocked("find_job"))
+    .bind(!user.blocked("hire_service"))
+    .fetch_all(&state.db)
     .await?;
-    if svc {
-        out.push("services");
-    }
-    let rent: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(
-            SELECT 1 FROM rental_reservations r JOIN rental_items i ON i.id=r."itemId"
-            WHERE r."renterId"=$1 OR i."ownerId"=$1)"#,
-    )
-    .bind(uid)
-    .fetch_one(&state.db)
-    .await?;
-    if rent {
-        out.push("rentals");
-    }
-    let ev: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM event_plans WHERE "customerId"=$1)
-           OR EXISTS(SELECT 1 FROM event_quotes q JOIN businesses b ON b.id=q."businessId" WHERE b."ownerId"=$1)
-           OR EXISTS(SELECT 1 FROM hall_enquiries e JOIN businesses b ON b.id=e."businessId" WHERE b."ownerId"=$1)"#,
-    )
-    .bind(uid)
-    .fetch_one(&state.db)
-    .await?;
-    if ev {
-        out.push("events");
-    }
-    let apps: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM job_applications WHERE "applicantId"=$1
-            AND job_application_expiry("createdAt") > NOW())"#,
-    )
-    .bind(uid)
-    .fetch_one(&state.db)
-    .await?;
-    if apps {
-        out.push("job_applications");
-    }
-    let hire: bool =
-        sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM hiring_requests WHERE "employerId"=$1)"#)
-            .bind(uid)
-            .fetch_one(&state.db)
-            .await?;
-    if hire {
-        out.push("hiring");
-    }
-    Ok(out)
+    Ok(categories)
 }
 
 fn row_to_item(row: sqlx::postgres::PgRow) -> Value {
@@ -210,7 +192,7 @@ fn row_to_item(row: sqlx::postgres::PgRow) -> Value {
     })
 }
 
-fn services_union_sql(phase: Phase) -> String {
+fn services_union_sql(phase: Phase, user: &AuthUser) -> String {
     let phase_filter = match phase {
         Phase::Active => {
             r#"b.status::text IN (
@@ -249,18 +231,20 @@ fn services_union_sql(phase: Phase) -> String {
             COALESCE(b."scheduledAt", b."createdAt") AS sort_at,
             NULL::text AS parent_event_id,
             'booking'::text AS detail_kind,
-            NULL::jsonb AS detail_extra,
+            jsonb_build_object('asWorker',coalesce(b."operatorId" = $4, false)) AS detail_extra,
             'open_booking'::text AS primary_action
         FROM bookings b
         LEFT JOIN users cu ON cu.id = b."customerId"
         LEFT JOIN users op ON op.id = b."operatorId"
-        WHERE (b."customerId" = $4 OR b."operatorId" = $4)
+        WHERE (({customer} AND b."customerId" = $4) OR ({worker} AND b."operatorId" = $4))
           AND ({phase_filter})"#,
+        customer = !user.blocked("instant_help"),
+        worker = !user.blocked("earn_hourly"),
         phase_filter = phase_filter,
     )
 }
 
-fn rentals_union_sql(phase: Phase) -> String {
+fn rentals_union_sql(phase: Phase, user: &AuthUser) -> String {
     let phase_filter = match phase {
         Phase::Active => {
             r#"r.status::text IN (
@@ -308,8 +292,9 @@ fn rentals_union_sql(phase: Phase) -> String {
         JOIN rental_items i ON i.id = r."itemId"
         LEFT JOIN users u ON u.id = r."renterId"
         LEFT JOIN users own ON own.id = i."ownerId"
-        WHERE (r."renterId" = $4 OR i."ownerId" = $4)
+        WHERE (r."renterId" = $4 OR ({owner} AND i."ownerId" = $4))
           AND ({phase_filter})"#,
+        owner = !user.blocked("business"),
         phase_filter = phase_filter,
     )
 }
@@ -402,7 +387,7 @@ fn hall_enquiries_union_sql(phase: Phase) -> String {
         FROM hall_enquiries e
         JOIN event_plans p ON p.id = e."eventPlanId"
         JOIN businesses b ON b.id = e."businessId"
-        WHERE b."ownerId" = $4
+        WHERE b."ownerId" = $4 AND b.status='VERIFIED'
           AND ({phase_filter})"#,
         phase_filter = phase_filter,
     )
@@ -442,8 +427,9 @@ fn events_vendor_quotes_union_sql(phase: Phase) -> String {
         FROM event_quotes q
         JOIN event_plans p ON p.id = q."planId"
         JOIN businesses b ON b.id = q."businessId"
-        WHERE b."ownerId" = $4
+        WHERE b."ownerId" = $4 AND {vendor_visible}
           AND ({phase_filter})"#,
+        vendor_visible = vendor_quote_visible_sql(),
         phase_filter = phase_filter,
     )
 }

@@ -1,0 +1,296 @@
+<header class="gx-page-heading">
+  <div class="d-flex align-items-center gap-3">
+    <i class="bi bi-shield-lock title-icon d-none d-sm-grid" aria-hidden="true"></i>
+    <div>
+      <h1 class="gx-page-title">User Access Control</h1>
+      <p class="gx-page-sub">Manage user access by blocking or restricting specific modules.</p>
+    </div>
+  </div>
+  <button class="btn btn-outline-primary gx-refresh" (click)="refresh()">
+    <i class="bi bi-arrow-clockwise"></i> Refresh
+  </button>
+</header>
+
+@if (users; as result) {
+  @let stats = result.stats;
+  <section class="stats" aria-label="User counts for the current filters">
+    @for (metric of [
+      {label:'Total users',value:stats.total,icon:'bi-people'},
+      {label:'Active accounts',value:stats.active,icon:'bi-person-check'},
+      {label:'Module restrictions',value:stats.restricted,icon:'bi-shield-exclamation'},
+      {label:'Suspended accounts',value:stats.suspended,icon:'bi-person-lock'}
+    ]; track metric.label) {
+      <div class="card p-3 flex-row align-items-center gap-2">
+        <i class="bi metric-icon" [ngClass]="metric.icon" aria-hidden="true"></i>
+        <div><small class="text-muted">{{ metric.label }}</small><strong>{{ metric.value | number }}</strong></div>
+      </div>
+    }
+  </section>
+  <section class="card p-3 mb-3">
+    <h2>Users blocked by module</h2>
+    <div class="counts">
+      @for (m of modules; track m.key) {
+        <div class="d-flex align-items-center gap-2"><i class="bi" [ngClass]="m.icon"></i>{{ m.label }} <strong class="ms-auto">{{ stats.modules[m.key] | number }}</strong></div>
+      }
+    </div>
+    <p class="small text-muted mb-0 mt-2">Counts reflect your filters. Active accounts can have module restrictions. Account suspensions are counted separately.</p>
+  </section>
+}
+
+<nav class="tabs mb-3" aria-label="User access views">
+  @for (t of tabs; track t) {
+    <button class="btn" [class.btn-primary]="tab === t" [attr.aria-pressed]="tab === t" (click)="open(t)">{{ t }}</button>
+  }
+</nav>
+
+<form class="card p-3 mb-3" (ngSubmit)="apply()">
+  <div class="search">
+    <label class="form-label">Search
+      <input class="form-control" name="q" type="search" [(ngModel)]="filters.q" placeholder="Name, mobile or user ID" maxlength="100">
+    </label>
+    <label class="form-label">Account status
+      <select class="form-select" name="status" [(ngModel)]="filters.status">
+        <option value="">All accounts</option>
+        <option value="active">Active</option>
+        <option value="suspended">Suspended</option>
+      </select>
+    </label>
+    <label class="form-label">Restriction
+      <select class="form-select" name="module" [(ngModel)]="filters.module">
+        <option value="">Any scope</option>
+        <option value="account">Entire account</option>
+        @for (m of modules; track m.key) { <option [value]="m.key">{{ m.label }}</option> }
+      </select>
+    </label>
+    @if (tab === 'Audit History') {
+      <label class="form-label">Action
+        <select class="form-select" name="action" [(ngModel)]="filters.action">
+          <option value="">All actions</option>
+          <option value="block">Blocked</option>
+          <option value="restore">Restored</option>
+          <option value="expire">Expired</option>
+        </select>
+      </label>
+    }
+  </div>
+  @if (advanced) {
+    <div class="filters mt-3">
+      <label class="form-label">Name<input class="form-control" name="name" maxlength="100" [(ngModel)]="filters.name"></label>
+      <label class="form-label">Mobile number<input class="form-control" name="mobile" type="tel" maxlength="20" [(ngModel)]="filters.mobile"></label>
+      <label class="form-label">User ID<input class="form-control" name="userId" maxlength="36" [(ngModel)]="filters.userId"></label>
+      <label class="form-label">State<input class="form-control" name="state" maxlength="100" [(ngModel)]="filters.state"></label>
+      <label class="form-label">District<input class="form-control" name="district" maxlength="100" [(ngModel)]="filters.district"></label>
+      <label class="form-label">City<input class="form-control" name="city" maxlength="100" [(ngModel)]="filters.city"></label>
+      <label class="form-label">Reason
+        <select class="form-select" name="reason" [(ngModel)]="filters.reason">
+          <option value="">All reasons</option>
+          @for (reason of reasons; track reason.code) { <option [value]="reason.code">{{ reason.label }}</option> }
+        </select>
+      </label>
+      <label class="form-label">Block type
+        <select class="form-select" name="type" [(ngModel)]="filters.type">
+          <option value="">All types</option>
+          <option value="temporary">Temporary</option>
+          <option value="permanent">Permanent</option>
+        </select>
+      </label>
+      <label class="form-label">Blocked from (IST)<input class="form-control" type="date" name="from" [(ngModel)]="filters.from"></label>
+      <label class="form-label">Blocked to (IST)<input class="form-control" type="date" name="to" [(ngModel)]="filters.to"></label>
+    </div>
+  }
+  <div class="gx-actions mt-3">
+    <button type="button" class="btn btn-light me-auto" (click)="advanced = !advanced" [attr.aria-expanded]="advanced">
+      <i class="bi bi-sliders me-1"></i> {{ advanced ? 'Hide filters' : 'More filters' }}
+    </button>
+    <button type="button" class="btn btn-light" (click)="open(tab)">Reset</button>
+    <button type="submit" class="btn btn-primary"><i class="bi bi-search me-1"></i> Search</button>
+  </div>
+  @if (validation) { <p role="alert" class="text-danger mt-2 mb-0">{{ validation }}</p> }
+</form>
+@if (notice) { <p class="alert alert-success" role="status">{{ notice }}</p> }
+@if (userError) {
+  <div role="alert" class="alert alert-danger">Could not load user access. <button class="btn btn-outline-danger" (click)="refresh()">Retry</button></div>
+}
+
+<ng-template #identity let-user>
+  <div class="d-flex align-items-center gap-2">
+    @if (avatar(user.profileImageUrl); as url) {
+      <img class="gx-user-avatar" [src]="url" alt="" referrerpolicy="no-referrer" (error)="user.profileImageUrl = null">
+    } @else { <span class="gx-user-avatar" aria-hidden="true">{{ user.name?.charAt(0) || 'U' }}</span> }
+    <div class="identity"><strong>{{ user.name || 'Unnamed user' }}</strong><small class="text-muted d-block">{{ user.id }}</small></div>
+  </div>
+</ng-template>
+
+<ng-template #pager>
+  @if (page; as result) {
+    @if (result.total > result.limit || result.page > 1) {
+      <div class="gx-toolbar border-top">
+        <button class="btn btn-outline-secondary" [disabled]="result.page <= 1" (click)="turn(result.page - 1)">Previous</button>
+        <span>Page {{ result.page }} · {{ result.total | number }} results</span>
+        <button class="btn btn-outline-primary" [disabled]="result.page * result.limit >= result.total" (click)="turn(result.page + 1)">Next</button>
+      </div>
+    }
+  }
+</ng-template>
+
+<ng-template #rule let-entry>
+  <div class="rule small">
+    <span class="badge bg-danger">{{ entry.type | titlecase }}</span> {{ reasonLabel(entry.reason) }}
+    <div>Blocked {{ entry.startsAt | date:'d MMM y, h:mm a':'+0530' }} IST</div>
+    @if (entry.expiresAt) { <div>Expires {{ entry.expiresAt | date:'d MMM y, h:mm a':'+0530' }} IST</div> }
+    @if (entry.remarks) { <div class="mt-1">Admin remarks · {{ entry.remarks }}</div> }
+  </div>
+</ng-template>
+
+@if (tab === 'Users') {
+  <div class="workspace" [class.with-profile]="!!selectedId">
+    <section class="card gx-records">
+      <header class="gx-section-header">
+        <h2>Users @if (users) { <span class="badge bg-secondary">{{ users.total | number }}</span> }</h2>
+        <span class="small text-muted">Green icons indicate enabled modules. Red indicates a direct block.</span>
+      </header>
+      @if (users) {
+        <table class="table table-hover">
+          <thead>
+            <tr><th>User</th><th>Mobile number</th><th>State</th><th>District</th><th>City</th><th>Account status</th><th>Module access</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            @for (user of users.items; track user.id) {
+              <tr [class.selected]="user.id === selectedId">
+                <td class="gx-record-title"><ng-container *ngTemplateOutlet="identity; context: {$implicit: user}"></ng-container></td>
+                <td data-label="Mobile">{{ user.mobile || '—' }}</td>
+                <td data-label="State">{{ user.state || '—' }}</td>
+                <td data-label="District">{{ user.district || '—' }}</td>
+                <td data-label="City">{{ user.city || '—' }}</td>
+                <td data-label="Account">
+                  <span class="badge" [ngClass]="user.suspended ? 'bg-danger' : 'bg-success'">{{ user.suspended ? 'Suspended' : 'Active' }}</span>
+                </td>
+                <td data-label="Modules">
+                  <div class="d-flex flex-wrap gap-1">
+                    @for (m of modules; track m.key) {
+                      @let locked = blocked(user,m.key);
+                      @let state = m.label + (locked ? ' blocked' : user.suspended ? ' unavailable while suspended' : ' enabled');
+                      <i role="img" class="bi access-icon" [ngClass]="m.icon" [class.blocked]="locked" [class.suspended]="!locked && user.suspended" [attr.aria-label]="state" [title]="state"></i>
+                    }
+                  </div>
+                </td>
+                <td class="gx-record-actions">
+                  <button class="btn btn-sm btn-outline-primary" (click)="manage(user.id)">Manage <i class="bi bi-chevron-right"></i></button>
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="8" class="text-center text-muted">No users match these filters.</td></tr>
+            }
+          </tbody>
+        </table>
+        <ng-container *ngTemplateOutlet="pager"></ng-container>
+      } @else if (!userError) { <p role="status" class="p-3">Loading users…</p> }
+    </section>
+    @if (selectedId) {
+      <aside #profile tabindex="-1" class="card p-3 profile" aria-label="Selected user">
+        <div class="d-flex justify-content-between gap-2 mb-2">
+          <h2>User profile</h2>
+          <button class="btn-close" (click)="closeProfile()" aria-label="Close profile"></button>
+        </div>
+        @if (detailError) {
+          <p role="alert">Could not load access details. <button class="btn btn-outline-secondary" (click)="manage(selectedId)">Retry</button></p>
+        } @else if (selected) {
+          @let user = selected;
+          <ng-container *ngTemplateOutlet="identity;context: {$implicit:user}"></ng-container>
+          <div class="my-3 small">
+            <i class="bi bi-telephone me-2"></i>{{ user.mobile || 'Number unavailable' }}<br>
+            <i class="bi bi-geo-alt me-2"></i>{{ location(user) }}
+          </div>
+          @if (user.suspended) {
+            <div class="alert alert-danger mb-2">Suspended · The account cannot access any module.</div>
+            @for (r of rules(user,'account'); track r.id) { <ng-container *ngTemplateOutlet="rule;context:{$implicit:r}"></ng-container> }
+          }
+          <h2 class="mt-3">Module access management</h2>
+          @for (m of modules; track m.key) {
+            @let existing = rules(user,m.key);
+            <div class="border-top py-2">
+              <div class="d-flex gap-2 align-items-center">
+                <i class="bi" [ngClass]="m.icon"></i>
+                <strong>{{ m.label }}</strong>
+                <span class="badge ms-auto" [ngClass]="existing.length ? 'bg-danger' : 'bg-success'">{{ existing.length ? 'Blocked' : 'Enabled' }}</span>
+                <button class="switch" role="switch" [attr.aria-checked]="!existing.length" [attr.aria-label]="m.label + ' access'"
+                        [title]="(existing.length ? 'Restore ' : 'Block ') + m.label" (click)="change(user,existing.length ? 'restore' : 'block',m.key)"></button>
+              </div>
+              @for (r of existing; track r.id) { <ng-container *ngTemplateOutlet="rule;context:{$implicit:r}"></ng-container> }
+            </div>
+          }
+          <div class="d-grid gap-2 mt-3">
+            <button class="btn btn-primary" (click)="change(user,'block')">Block Modules</button>
+            @if (user.suspended) {
+              <button class="btn btn-outline-primary" (click)="change(user,'restore','account')">Restore Account</button>
+            } @else {
+              <button class="btn btn-outline-danger" (click)="change(user,'block','account')">Suspend Account</button>
+            }
+            <button class="btn btn-light" (click)="open('Audit History',user.id)"><i class="bi bi-clock-history me-1"></i> Access History</button>
+          </div>
+        } @else { <p role="status">Loading access details…</p> }
+      </aside>
+    }
+  </div>
+} @else {
+
+  @if (tab === 'Restrictions Log' && users) {
+    <div class="recap mb-3">
+      @for (section of activitySections(users); track section.label) {
+        <section class="card p-3">
+          <h2>{{ section.label }}</h2>
+          @for (row of section.entries; track row.id) {
+            <div class="border-top py-2">
+              <button class="person-link" (click)="manage(row.userId)">{{ row.name || row.userId }}</button>
+              <div class="small">{{ scopeLabel(row.scope) }} · {{ section.date(row) | date:'d MMM y, h:mm a':'+0530' }} IST</div>
+            </div>
+          } @empty { <span class="text-muted small">No matching activity.</span> }
+        </section>
+      }
+    </div>
+  }
+  <section class="card gx-records">
+    <header class="gx-section-header">
+      <div>
+        <h2>{{ tab }} @if (audit) { <span class="badge bg-secondary">{{ audit.total | number }}</span> }</h2>
+        <p>{{ tab === 'Restrictions Log' ? 'Original blocks, including those later restored or expired.' : 'Every change shows the previous and new access for that specific module or account.' }} All times in IST.</p>
+      </div>
+    </header>
+    @if (auditError) {
+      <p role="alert" class="text-danger px-3">Could not load the history. <button class="btn btn-outline-secondary" (click)="refresh()">Retry</button></p>
+    } @else if (audit) {
+      <table class="table table-hover">
+        <thead><tr><th>User</th><th>Access</th><th>Action</th><th>Reason and remarks</th><th>Blocked on</th><th>Expiry</th><th>Admin</th><th>Changed on</th></tr></thead>
+        <tbody>
+          @for (row of audit.items; track row.id) {
+            <tr>
+              <td class="gx-record-title">
+                <button class="person-link" (click)="manage(row.userId)">{{ row.name || row.userId }}</button>
+                @if (row.name) { <small class="d-block text-muted">{{ row.userId }}</small> }
+              </td>
+              <td data-label="Access">{{ scopeLabel(row.scope) }}<small class="d-block text-muted">{{ row.type | titlecase }}</small></td>
+              <td data-label="Action">
+                <strong>{{ actions[row.action] }}</strong>
+                <small class="d-block text-muted">{{ row.previousStatus | titlecase }} → {{ row.newStatus | titlecase }}</small>
+              </td>
+              <td data-label="Reason">{{ reasonLabel(row.reason) }}
+                @if (row.remarks) { <small class="d-block text-muted">Admin remarks · {{ row.remarks }}</small> }
+              </td>
+              <td data-label="Blocked on">{{ row.startsAt | date:'d MMM y, h:mm a':'+0530' }}</td>
+              <td data-label="Expiry">{{ row.expiresAt ? (row.expiresAt | date:'d MMM y, h:mm a':'+0530') : 'Permanent' }}</td>
+              <td data-label="Admin">{{ row.adminId || 'System' }}</td>
+              <td data-label="Changed on">{{ row.createdAt | date:'d MMM y, h:mm:ss a':'+0530' }}</td>
+            </tr>
+          } @empty {
+            <tr><td colspan="8" class="text-center text-muted">No matching history.</td></tr>
+          }
+        </tbody>
+      </table>
+      <ng-container *ngTemplateOutlet="pager"></ng-container>
+    } @else { <p class="px-3" role="status">Loading history…</p> }
+  </section>
+}
+
+@if (draft) {
+  <app-access-change [draft]="draft" (cancelled)="draft = undefined" (saved)="changed($event)" />
+}

@@ -9,6 +9,7 @@ import '../../theme.dart';
 import '../../repositories/advertisement_repository.dart';
 import '../../repositories/cities_repository.dart'; // currentCityProvider
 import '../../repositories/business_repository.dart';
+import '../../shared/widgets/access_guard.dart';
 import '../../repositories/master_entries_repository.dart';
 import '../../repositories/worker_repository.dart'; // selectedLocationProvider
 import '../../shared/widgets/gx_pressable.dart';
@@ -564,7 +565,8 @@ class CollegeBanner extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () => _push(context, const FindJobModule()),
+          onTap: () => _push(context, const AccessGuard(
+              scope: 'find_job', child: FindJobModule())),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(children: [

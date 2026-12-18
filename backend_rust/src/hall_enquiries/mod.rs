@@ -10,13 +10,14 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::businesses::{OFFERS_CATERING, OFFERS_HALL};
+use crate::businesses::OFFERS_HALL;
 use crate::error::{AppError, AppResult};
 use crate::halls::audit::{bump_hall_caches, write_audit};
 use crate::halls::availability::{
     acquire_hall_scope_locks, assign_hold_expires_at, availability_check, release_held_for_enquiry,
     release_holds_for_enquiry, Interval,
 };
+use crate::halls::require_hall_owner;
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
@@ -42,43 +43,6 @@ pub fn routes() -> Router<AppState> {
             "/{business_id}/halls/{hall_id}/enquiries",
             get(list_hall_enquiries),
         )
-}
-
-async fn hall_owner<'e>(
-    db: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
-    business_id: Uuid,
-) -> AppResult<Uuid> {
-    sqlx::query_scalar(&format!(
-        r#"SELECT "ownerId" FROM businesses b
-           WHERE id = $1 AND {OFFERS_HALL} AND (status='VERIFIED' OR NOT {OFFERS_CATERING})"#,
-    ))
-    .bind(business_id)
-    .fetch_optional(db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Hall business not found".into()))
-}
-
-async fn require_owner<'e>(
-    db: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
-    business_id: Uuid,
-    uid: Uuid,
-) -> AppResult<()> {
-    if hall_owner(db, business_id).await? != uid {
-        return Err(AppError::Forbidden(
-            "Only the business owner may manage enquiries".into(),
-        ));
-    }
-    Ok(())
-}
-
-/// Owner check after `businesses` is locked. The unlocked `require_owner` call
-/// only avoids starting a transaction for an obvious rejection.
-async fn recheck_locked_owner(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    business_id: Uuid,
-    uid: Uuid,
-) -> AppResult<()> {
-    require_owner(&mut **tx, business_id, uid).await
 }
 
 /// Create hall enquiries for eligible HALL businesses (idempotent UNIQUE plan+business).
@@ -157,7 +121,7 @@ async fn list_business_enquiries(
     Path(business_id): Path<Uuid>,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    require_owner(&state.db, business_id, uid).await?;
+    require_hall_owner(&state.db, business_id, uid).await?;
     let rows = sqlx::query(
         r#"SELECT to_jsonb(e) || jsonb_build_object(
              'eventType', p."eventType",
@@ -221,13 +185,16 @@ async fn list_hall_enquiries(
 /// and hold creation cannot race ahead of whole-event cancel.
 async fn lock_open_event_for_enquiry(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    business_id: Uuid,
     enquiry_id: Uuid,
 ) -> AppResult<Uuid> {
-    let plan_id: Option<Uuid> =
-        sqlx::query_scalar(r#"SELECT "eventPlanId" FROM hall_enquiries WHERE id = $1"#)
-            .bind(enquiry_id)
-            .fetch_optional(&mut **tx)
-            .await?;
+    let plan_id: Option<Uuid> = sqlx::query_scalar(
+        r#"SELECT "eventPlanId" FROM hall_enquiries WHERE id = $1 AND "businessId" = $2"#,
+    )
+    .bind(enquiry_id)
+    .bind(business_id)
+    .fetch_optional(&mut **tx)
+    .await?;
     let plan_id = plan_id.ok_or_else(|| AppError::NotFound("Enquiry not found".into()))?;
     let cancelled_at: Option<DateTime<Utc>> = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
         r#"SELECT "cancelledAt" FROM event_plans WHERE id = $1 FOR UPDATE"#,
@@ -265,11 +232,11 @@ async fn owner_decline(
     Path((business_id, enquiry_id)): Path<(Uuid, Uuid)>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    require_owner(&state.db, business_id, uid).await?;
+    require_hall_owner(&state.db, business_id, uid).await?;
     let mut tx = state.db.begin().await?;
-    lock_open_event_for_enquiry(&mut tx, enquiry_id).await?;
+    lock_open_event_for_enquiry(&mut tx, business_id, enquiry_id).await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[])).await?;
-    recheck_locked_owner(&mut tx, business_id, uid).await?;
+    require_hall_owner(&mut *tx, business_id, uid).await?;
     let row = sqlx::query(
         r#"SELECT status FROM hall_enquiries WHERE id = $1 AND "businessId" = $2 FOR UPDATE"#,
     )
@@ -333,11 +300,11 @@ async fn transition_owner(
     action: &str,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    require_owner(&state.db, business_id, uid).await?;
+    require_hall_owner(&state.db, business_id, uid).await?;
     let mut tx = state.db.begin().await?;
-    lock_open_event_for_enquiry(&mut tx, enquiry_id).await?;
+    lock_open_event_for_enquiry(&mut tx, business_id, enquiry_id).await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[])).await?;
-    recheck_locked_owner(&mut tx, business_id, uid).await?;
+    require_hall_owner(&mut *tx, business_id, uid).await?;
     let row = sqlx::query(
         r#"SELECT status FROM hall_enquiries WHERE id = $1 AND "businessId" = $2 FOR UPDATE"#,
     )
@@ -387,7 +354,7 @@ async fn assign_hall(
     Json(body): Json<AssignBody>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    require_owner(&state.db, business_id, uid).await?;
+    require_hall_owner(&state.db, business_id, uid).await?;
     let start = DateTime::parse_from_rfc3339(&body.proposed_start_at)
         .map(|d| d.with_timezone(&Utc))
         .map_err(|_| AppError::BadRequest("proposedStartAt must be RFC3339".into()))?;
@@ -397,9 +364,9 @@ async fn assign_hall(
     let interval = Interval::new(start, end)?;
 
     let mut tx = state.db.begin().await?;
-    let plan_id = lock_open_event_for_enquiry(&mut tx, enquiry_id).await?;
+    let plan_id = lock_open_event_for_enquiry(&mut tx, business_id, enquiry_id).await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[body.hall_id])).await?;
-    recheck_locked_owner(&mut tx, business_id, uid).await?;
+    require_hall_owner(&mut *tx, business_id, uid).await?;
 
     let enq = sqlx::query(
         r#"SELECT status, "assignedHallId" FROM hall_enquiries

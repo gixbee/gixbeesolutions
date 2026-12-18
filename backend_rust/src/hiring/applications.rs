@@ -31,6 +31,7 @@ pub(super) async fn lock_open_job(
     let employer = sqlx::query_scalar::<_, Uuid>(
         r#"SELECT j."employerId" FROM job_posts j
            WHERE j.id=$1 AND j."isActive" AND j.status='PUBLISHED'
+             AND NOT user_access_blocked(j."employerId",'hire_service')
              AND j."createdAt" > NOW() - INTERVAL '24 hours'
              AND (j."businessId" IS NULL OR EXISTS (
                SELECT 1 FROM businesses b WHERE b.id=j."businessId" AND b.status='VERIFIED'

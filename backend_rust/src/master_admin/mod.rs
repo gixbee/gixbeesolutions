@@ -379,7 +379,10 @@ const OPERATIONAL_SETTINGS: &[SettingDef] = &[
     },
 ];
 
-pub(crate) async fn plan_value(db: &sqlx::PgPool, key: &str) -> AppResult<i32> {
+pub(crate) async fn plan_value<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    key: &str,
+) -> AppResult<i32> {
     let def = PRICING_SETTINGS
         .iter()
         .find(|def| def.key == key)

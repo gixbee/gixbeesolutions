@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -324,7 +325,7 @@ class WorkerDetailScreen extends StatelessWidget {
     // notified and the first to accept is assigned.
     Navigator.push(
       context,
-      MaterialPageRoute(
+      ModuleRoute.instantHelp(
         builder: (_) => InstantHelpScreen(
           tradeHints: [...worker.skills, worker.title],
           suggestedRate: worker.hourlyRate,

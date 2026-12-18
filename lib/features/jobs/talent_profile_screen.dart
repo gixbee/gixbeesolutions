@@ -1,7 +1,9 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/auth_repository.dart'; // currentUserProvider
 import '../../repositories/talent_repository.dart';
+import '../../services/journey_tracker.dart';
 import '../../shared/widgets/gx_glass_card.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_skeleton.dart';
@@ -54,7 +56,7 @@ class _TalentProfileScreenState extends ConsumerState<TalentProfileScreen> {
     final isWorker = ref.read(currentUserProvider).value?.isWorker ?? false;
     await Navigator.push(
       context,
-      MaterialPageRoute(
+      ModuleRoute.earnHourly(
           builder: (_) => RegisterProScreen(
                 initialStep: isWorker ? 1 : 0,
                 isEditingSkills: isWorker,
@@ -68,7 +70,7 @@ class _TalentProfileScreenState extends ConsumerState<TalentProfileScreen> {
   Future<void> _openJobPrefs() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const JobTypesScreen()),
+      ModuleRoute.findJob(builder: (_) => const JobTypesScreen()),
     );
     _fetchProfile();
   }
@@ -170,7 +172,11 @@ class _TalentProfileScreenState extends ConsumerState<TalentProfileScreen> {
                             children: [
                               for (final label in _skillEntries)
                                 _SkillChip(label: label, onEdit: _openEditor),
-                              _AddSkillChip(onTap: _openEditor),
+                              _AddSkillChip(onTap: () {
+                                ref.read(journeyTrackerProvider).track(
+                                    'earn_hourly', 'add_skill_clicked');
+                                _openEditor();
+                              }),
                             ],
                           ),
                         ),

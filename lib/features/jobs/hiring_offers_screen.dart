@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'hiring_progress_screen.dart';
@@ -385,7 +386,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                               if (!context.mounted) return;
                                               await Navigator.push(
                                                 context,
-                                                MaterialPageRoute(builder: (_) => MatchedJobDetailScreen(job: job)),
+                                                ModuleRoute.findJob(builder: (_) => MatchedJobDetailScreen(job: job)),
                                               );
                                             },
                                           ),
@@ -455,7 +456,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             onTap: () async {
                                               await Navigator.push(
                                                 context,
-                                                MaterialPageRoute(
+                                                ModuleRoute.findJob(
                                                   builder: (_) =>
                                                       HiringProgressScreen(
                                                     interestId: '${o['id']}',

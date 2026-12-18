@@ -398,7 +398,8 @@ pub(super) async fn action(
             if is_employer { candidate } else { employer },
             "Hiring application update",
             "Open the application to review the latest invite, chat or offer update.",
-            json!({"type":"hiring_progress","interestId":iid,"requestId":request_id}),
+            json!({"type":"hiring_progress","interestId":iid,"requestId":request_id,
+                "audience":if is_employer { "candidate" } else { "employer" }}),
         )
         .await?;
     }

@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,6 +44,14 @@ class BookingDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final userId = ref.watch(currentUserProvider).value?.id;
+    final workerId = bookingOperator(booking, null)?['id'] ?? booking['operatorId'];
+    final scope = userId != null && userId == workerId
+        ? 'earn_hourly'
+        : 'instant_help';
+    if (!ref.watch(userAccessProvider.select((s) => s.allows(scope)))) {
+      return RestrictedAccessScreen(scope: scope);
+    }
     final scheduledAtRaw = booking['scheduledAt'] != null
         ? (DateTime.tryParse(booking['scheduledAt'].toString()) ?? DateTime.now())
         : (booking['createdAt'] != null
@@ -572,6 +581,7 @@ class BookingDetailScreen extends ConsumerWidget {
                         : 'Gixbee user';
                 await VoiceCallScreen.startOutgoing(
                   context,
+                  isWorker: isAssignedWorker,
                   bookingId: bookingId,
                   callerName: callerName,
                   peerName: counterpartName,
@@ -654,7 +664,7 @@ class BookingDetailScreen extends ConsumerWidget {
                     Navigator.pop(context); // close the sheet
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      ModuleRoute.instantHelp(
                         builder: (_) => CancelBookingScreen(
                           bookingId: booking['id'].toString(),
                         ),

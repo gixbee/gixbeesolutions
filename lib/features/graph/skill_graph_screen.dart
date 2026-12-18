@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../booking/instant_help_screen.dart';
@@ -95,7 +96,7 @@ class _SkillGraphScreenState extends State<SkillGraphScreen>
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
           Navigator.of(context).push(
-            MaterialPageRoute(
+            ModuleRoute.instantHelp(
               builder: (_) => const InstantHelpScreen(),
             ),
           );

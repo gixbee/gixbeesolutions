@@ -4,7 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 final authTokenServiceProvider = Provider((ref) => AuthTokenService());
 
-class AuthTokenService {
+class AuthTokenService extends ChangeNotifier {
   static const _accessKey = 'gixbee_auth_token';
   static const _refreshKey = 'gixbee_refresh_token';
   final _storage = const FlutterSecureStorage();
@@ -15,6 +15,7 @@ class AuthTokenService {
   bool _hasReadRefresh = false;
   int _session = 0;
   int get session => _session;
+  bool get hasCachedToken => _cachedAccessToken?.isNotEmpty ?? false;
   String? registeredDevice;
 
   // Serialize secure-storage mutations. An in-flight renewal cannot write an
@@ -35,6 +36,7 @@ class AuthTokenService {
     _hasReadAccess = true;
     _cachedRefreshToken = refreshToken;
     _hasReadRefresh = true;
+    notifyListeners();
     return _write(() async {
       await _storage.delete(key: _refreshKey);
       await _storage.write(key: _accessKey, value: token);
@@ -79,6 +81,7 @@ class AuthTokenService {
     _cachedRefreshToken = null;
     _hasReadAccess = true;
     _hasReadRefresh = true;
+    notifyListeners();
     await _write(() async {
       await _storage.delete(key: _accessKey);
       await _storage.delete(key: _refreshKey);

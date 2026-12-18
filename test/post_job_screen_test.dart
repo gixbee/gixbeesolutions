@@ -4,7 +4,7 @@
 // "Post a Job" form reached from the hiring flow, accentBlue) has THREE data
 // seams, all plain Riverpod `Provider`s over Dio-backed repositories:
 //   • matchingRepositoryProvider.searchHiringPositions / hiringPosition → position & skill chips
-//   • businessRepositoryProvider.getMyBusinesses()        → employer lookup (submit)
+//   • businessRepositoryProvider.getHiringBusinesses()    → employer lookup (submit)
 //   • hiringRepositoryProvider.postJob(JobPost)           → the POST (submit)
 // Each is overridden with a hand-rolled fake that `extends` the real repository
 // and calls `super(Dio())` (the proven Provider-override seam, Passes 119/121–128
@@ -107,7 +107,7 @@ class _FakeBusinessRepo extends BusinessRepository {
   final List<Business> businesses;
 
   @override
-  Future<List<Business>> getMyBusinesses() async => businesses;
+  Future<List<Business>> getHiringBusinesses() async => businesses;
 }
 
 /// Captures the posted JobPost and businessId (or throws if [fail]).

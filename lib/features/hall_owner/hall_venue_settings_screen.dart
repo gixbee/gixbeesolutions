@@ -4,19 +4,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
+import 'hall_access.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 
 /// Shared venue configuration, independent of individual hall packages.
-class HallVenueSettingsScreen extends ConsumerStatefulWidget {
-  const HallVenueSettingsScreen({super.key,required this.business});
+class HallVenueSettingsScreen extends HallAccessScreen {
+  const HallVenueSettingsScreen({super.key,required super.business});
+  @override
+  Widget buildVerified(Business current) =>
+      _HallVenueSettings(business: current);
+}
+
+class _HallVenueSettings extends ConsumerStatefulWidget {
+  const _HallVenueSettings({required this.business});
   final Business business;
   @override
-  ConsumerState<HallVenueSettingsScreen> createState()=>
+  ConsumerState<_HallVenueSettings> createState()=>
     _HallVenueSettingsScreenState();
 }
 
 class _HallVenueSettingsScreenState
-    extends ConsumerState<HallVenueSettingsScreen> {
+    extends ConsumerState<_HallVenueSettings> {
   final _count=TextEditingController();
   final _car=TextEditingController();
   final _bike=TextEditingController();

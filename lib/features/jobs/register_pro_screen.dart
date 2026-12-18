@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -5,6 +6,7 @@ import '../../core/config/app_config.dart';
 import '../../repositories/auth_repository.dart'; // currentUserProvider
 import '../../repositories/talent_repository.dart';
 import '../../repositories/worker_repository.dart';
+import '../../services/journey_tracker.dart';
 import '../../shared/widgets/dribbble_background.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_button.dart';
@@ -43,6 +45,14 @@ class RegisterProScreen extends ConsumerStatefulWidget {
 }
 
 class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
+  bool _detailsStarted = false;
+
+  void _startDetails() {
+    if (_detailsStarted) return;
+    _detailsStarted = true;
+    ref.read(journeyTrackerProvider).track('earn_hourly', 'details_started');
+  }
+
   int _step = 0;
   bool _isLoading = true;
   bool _isSubmitting = false;
@@ -95,6 +105,8 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
       path.startsWith('http') ? path : '${AppConfig.baseUrl}$path';
 
   Future<void> _fetchProfile() async {
+    final tracker = ref.read(journeyTrackerProvider);
+    tracker.track('earn_hourly', 'registration_viewed');
     try {
       final profile = await ref.read(talentRepositoryProvider).getProfile();
       if (!mounted) return;
@@ -164,6 +176,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
       // Do not let a failed read turn an edit into a blank profile.
       // The independent verification lookup may fail after loading succeeds.
       if (!mounted || !_isLoading) return;
+      tracker.track('earn_hourly', 'registration_viewed', failed: true);
       setState(() {
         _profileLoadFailed = true;
         _isLoading = false;
@@ -199,7 +212,8 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final jpeg = await pickWhatsAppProfilePhoto(context);
-      if (jpeg == null) return;
+      if (!mounted || jpeg == null) return;
+      _startDetails();
       setState(() => _uploadingPhoto = true);
       final url = await ref
           .read(talentRepositoryProvider)
@@ -225,7 +239,8 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         maxWidth: 1600,
         imageQuality: 85,
       );
-      if (x == null) return;
+      if (!mounted || x == null) return;
+      _startDetails();
       setState(() => _uploadingCert = true);
       final bytes = await x.readAsBytes();
       final url =
@@ -252,6 +267,9 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
       } else if (skills.length < maxProSkills) {
         skills[sub.id] = sub;
         _unmappedTrades.remove(trade);
+        ref
+            .read(journeyTrackerProvider)
+            .track('earn_hourly', 'skill_added', selection: sub.id);
       }
       if (skills.isEmpty) _selected.remove(trade);
     });
@@ -263,6 +281,9 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
       if (selected) {
         _selected[trade] = {};
         _unmappedTrades.remove(trade);
+        ref
+            .read(journeyTrackerProvider)
+            .track('earn_hourly', 'skill_added', selection: trade);
       } else {
         _selected.remove(trade);
       }
@@ -378,6 +399,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final editingExisting = _savedSkillIds.isNotEmpty ||
         (ref.read(currentUserProvider).value?.isWorker ?? false);
+    final tracker = ref.read(journeyTrackerProvider);
     setState(() => _isSubmitting = true);
     try {
       if (!await _checkMappings()) {
@@ -430,36 +452,33 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         hourlyRate: profileRate,
         bio: bio,
       );
-
-      // Registration flips hasWorkerProfile on the backend — refetch the user
-      // so user.isWorker is true IN THIS SESSION (Go Live gate + Earn Hourly
-      // routing), not only after the next login.
-      ref.invalidate(currentUserProvider);
-      // A Go Live screen sitting under this wizard keeps the dashboard
-      // provider alive, so its pre-registration 404 / empty-shell result
-      // survives and the new screen re-reads it — showing "Register as Pro"
-      // to a pro who just registered until the route is popped and reopened.
-      ref.invalidate(goLiveDashboardProvider);
-      ref.invalidate(talentProfileProvider);
-      // Let the user refetch land before routing, so the Go Live gate reads
-      // hasWorkerProfile=true instead of briefly flashing the wizard CTA.
-      try {
-        await ref.read(currentUserProvider.future);
-      } catch (_) {}
-
-      if (!mounted) return;
-      setState(() => _isSubmitting = false);
-      if ((editingExisting || widget.isEditingSkills) &&
-          Navigator.of(context).canPop()) {
-        Navigator.of(context).pop(true);
-      } else {
-        _goLive();
-      }
     } catch (e) {
+      tracker.track('earn_hourly', 'registration_submitted', failed: true);
       if (!mounted) return;
       setState(() => _isSubmitting = false);
       messenger.showSnackBar(
           gxSnackBar('Could not save: $e', type: GxSnackType.error));
+      return;
+    }
+    tracker.track('earn_hourly', 'registration_submitted');
+    if (!mounted) return;
+
+    // Refresh both the user and an existing Go Live screen before returning
+    // so the registration prompt cannot reappear with stale profile data.
+    ref.invalidate(currentUserProvider);
+    ref.invalidate(goLiveDashboardProvider);
+    ref.invalidate(talentProfileProvider);
+    try {
+      await ref.read(currentUserProvider.future);
+    } catch (_) {}
+
+    if (!mounted) return;
+    setState(() => _isSubmitting = false);
+    if ((editingExisting || widget.isEditingSkills) &&
+        Navigator.of(context).canPop()) {
+      Navigator.of(context).pop(true);
+    } else {
+      _goLive();
     }
   }
 
@@ -467,7 +486,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
     // Replace the wizard so back returns Home, not the just-finished form.
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(builder: (_) => const GoLiveScreen()),
+      ModuleRoute.earnHourly(builder: (_) => const GoLiveScreen()),
     );
   }
 
@@ -728,6 +747,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
         _label(cs, 'ABOUT YOU'),
         GxTextField(
           controller: _bioCtrl,
+          onChanged: (_) => _startDetails(),
           accent: GixbeeTheme.accentGold,
           maxLines: 4,
           hint: 'Tell customers about your experience and what you do best…',
@@ -857,6 +877,11 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
             key: ValueKey(trade.name),
             initiallyExpanded: _expandedTrades.contains(trade.name),
             onExpansionChanged: (expanded) {
+              if (expanded) {
+                ref.read(journeyTrackerProvider).track(
+                    'earn_hourly', 'add_skill_clicked',
+                    selection: trade.name);
+              }
               setState(() {
                 if (expanded) {
                   _expandedTrades.add(trade.name);
@@ -903,7 +928,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
                     keyboardType: TextInputType.number,
                     prefixIcon: Icons.currency_rupee_rounded,
                     hint: 'e.g. 300',
-                    onChanged: (_) {},
+                    onChanged: (_) => _startDetails(),
                   ),
                 ),
               if (_unmappedTrades.contains(trade.name))
@@ -924,6 +949,15 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
               if (active || _expandedTrades.contains(trade.name))
                 Consumer(
                   builder: (context, ref, _) {
+                    ref.listen(subSkillsProvider(trade.name), (_, options) {
+                      if (options.hasError &&
+                          !options.isLoading &&
+                          !_isSubmitting) {
+                        ref.read(journeyTrackerProvider).track(
+                            'earn_hourly', 'add_skill_clicked',
+                            selection: trade.name, failed: true);
+                      }
+                    });
                     final asyncSubSkills =
                         ref.watch(subSkillsProvider(trade.name));
                     return asyncSubSkills.when(

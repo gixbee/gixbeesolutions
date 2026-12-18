@@ -236,15 +236,18 @@ impl RedisStore {
         }
     }
 
-    pub async fn allow_otp_attempt(
+    /// Shared atomic five-minute limits, scoped by action and optional IP.
+    pub async fn allow_attempt(
         &self,
-        phone_key: &str,
+        key: &str,
         ip_key: Option<&str>,
-        phone_limit: u32,
+        limit: u32,
         ip_limit: u32,
     ) -> Result<bool> {
-        let mut client = self.conn().context("Redis unavailable for OTP limits")?;
-        let keys: Vec<&str> = std::iter::once(phone_key).chain(ip_key).collect();
+        let mut client = self
+            .conn()
+            .context("Redis unavailable for request limits")?;
+        let keys: Vec<&str> = std::iter::once(key).chain(ip_key).collect();
         let allowed: i32 = redis::cmd("EVAL")
             .arg(
                 r#"
@@ -261,7 +264,7 @@ impl RedisStore {
             )
             .arg(keys.len())
             .arg(keys)
-            .arg(phone_limit)
+            .arg(limit)
             .arg(ip_limit)
             .query_async(&mut client)
             .await?;

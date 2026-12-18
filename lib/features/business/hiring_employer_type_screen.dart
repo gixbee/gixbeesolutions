@@ -1,3 +1,4 @@
+import '../../shared/widgets/module_route.dart';
 import 'package:flutter/material.dart';
 
 import 'business_listing_page.dart';
@@ -21,7 +22,7 @@ class _HiringEmployerTypeScreenState extends State<HiringEmployerTypeScreen> {
     if (kind == null) return;
     Navigator.push(
       context,
-      MaterialPageRoute(
+      ModuleRoute.business(
         builder: (_) => HiringBusinessDetailsScreen(employerKind: kind),
       ),
     );

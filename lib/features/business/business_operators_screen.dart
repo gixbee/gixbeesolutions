@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../repositories/business_repository.dart';
+import '../../shared/widgets/access_guard.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -83,7 +84,7 @@ class _RolePicker extends StatelessWidget {
 }
 
 final _operatorsProvider = FutureProvider.autoDispose
-    .family<List<Map<String, dynamic>>, String?>((ref, businessId) {
+    .family<List<Map<String, dynamic>>, String>((ref, businessId) {
   return ref
       .watch(businessRepositoryProvider)
       .listOperators(businessId: businessId);
@@ -385,7 +386,7 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
       await ref
           .read(businessRepositoryProvider)
           .respondToOperatorInvite(id, accept: accept);
-      if (mounted) ref.invalidate(_operatorsProvider(null));
+      if (mounted) ref.invalidate(myOperatorAccessProvider);
     } catch (error) {
       if (mounted) {
         _showError(context, error, 'Could not update this invitation');
@@ -440,9 +441,14 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
   Future<void> _open(Widget workspace) async {
     await Navigator.push<void>(
       context,
-      MaterialPageRoute(builder: (_) => workspace),
+      MaterialPageRoute(
+        builder: (_) => AccessGuard(
+          scope: workspace is OperatorHiringScreen ? 'hire_service' : 'business',
+          child: workspace,
+        ),
+      ),
     );
-    if (mounted) ref.invalidate(_operatorsProvider(null));
+    if (mounted) ref.invalidate(myOperatorAccessProvider);
   }
 
   Widget _accessActions(Map<String, dynamic> row) {
@@ -451,7 +457,7 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
     final role = row['role'] as String;
     final type = row['businessType'] as String?;
     final hallId = row['hallId'] as String?;
-    final verified = row['verified'] != false;
+    final verified = row['verified'] == true;
     const pending = Text('Staff access starts once the business is verified.');
     const unsupported = Text('Ask the owner to update your staff role.');
     if (row['status'] == 'INVITED') {
@@ -537,7 +543,7 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
       BusinessWorkspace(builder: _buildWorkspace);
 
   Widget _buildWorkspace(BuildContext context) {
-    final provider = _operatorsProvider(null);
+    final provider = myOperatorAccessProvider;
     return Scaffold(
       appBar: AppBar(title: const Text('Operator access')),
       body: RefreshIndicator(

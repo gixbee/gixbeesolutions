@@ -105,7 +105,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(440, 1150));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     Map<String, dynamic>? saved;
-    await tester.pumpWidget(MaterialApp(
+    await tester.pumpWidget(ProviderScope(child: MaterialApp(
         home: CateringPackageWizardScreen(
       dishes: const [
         custom,
@@ -138,7 +138,7 @@ void main() {
         saved = value;
         return false;
       },
-    )));
+    ))));
     await tap(tester, 'Next →');
     await tap(tester, 'Next →');
     expect(find.text('3 Dishes'), findsOneWidget);

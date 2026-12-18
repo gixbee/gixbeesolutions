@@ -47,7 +47,8 @@ pub async fn run_scheduler(state: AppState) {
 pub(super) async fn poll_due(state: &AppState) -> AppResult<()> {
     let rows = sqlx::query(
         r#"SELECT id,"batchesSent","deadlineAt"<=NOW() AS expired
-        FROM hiring_requests WHERE status='COLLECTING' AND (
+        FROM hiring_requests WHERE status='COLLECTING'
+        AND ("deadlineAt"<=NOW() OR NOT user_access_blocked("employerId",'hire_service')) AND (
         "deadlineAt"<=NOW() OR "batchesSent"=0
         OR "batchesSent"=1 AND "deadlineAt"-INTERVAL '16 hours'<=NOW()
         OR "batchesSent"=2 AND "deadlineAt"-INTERVAL '6 hours'<=NOW())
@@ -80,7 +81,8 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
                   "positionId", "specializationIds", "skillIds", "qualificationId",
                   "qualificationRequired", "salaryPeriod", "locationId", "workMode", "languageIds",
                   "minimumMarksBps", "qualificationCourseStatus", "hiringTerms"
-           FROM hiring_requests WHERE id = $1 FOR UPDATE SKIP LOCKED"#,
+           FROM hiring_requests WHERE id = $1 AND NOT user_access_blocked("employerId",'hire_service')
+           FOR UPDATE SKIP LOCKED"#,
     )
     .bind(rid)
     .fetch_optional(&mut *tx)
@@ -443,6 +445,7 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
                                                 t."travelRadiusKm", 25) / 6371.0)))
         ) ranked ON true
         WHERE p."isActive" = true
+          AND NOT user_access_blocked(p."userId",'find_job')
           AND jsonb_typeof(candidate."jobMatchingDetails"->'consentAt') = 'string'
           AND jsonb_typeof(candidate."jobMatchingDetails"->'integrityAcceptedAt') = 'string'
           AND (NOT p."requiresCareerPlan" OR career.active = true)

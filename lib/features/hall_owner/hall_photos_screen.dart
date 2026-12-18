@@ -6,12 +6,25 @@ import '../../repositories/business_repository.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/media/profile_photo.dart';
 import '../../shared/models/business.dart';
+import 'hall_access.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 
-class HallPhotosScreen extends ConsumerStatefulWidget {
+class HallPhotosScreen extends HallAccessScreen {
   const HallPhotosScreen({
     super.key,
+    required super.business,
+    required this.hallId,
+  });
+  final String hallId;
+
+  @override
+  Widget buildVerified(Business current) =>
+      _HallPhotos(business: current, hallId: hallId);
+}
+
+class _HallPhotos extends ConsumerStatefulWidget {
+  const _HallPhotos({
     required this.business,
     required this.hallId,
   });
@@ -19,10 +32,10 @@ class HallPhotosScreen extends ConsumerStatefulWidget {
   final String hallId;
 
   @override
-  ConsumerState<HallPhotosScreen> createState() => _HallPhotosScreenState();
+  ConsumerState<_HallPhotos> createState() => _HallPhotosScreenState();
 }
 
-class _HallPhotosScreenState extends ConsumerState<HallPhotosScreen> {
+class _HallPhotosScreenState extends ConsumerState<_HallPhotos> {
   List<Map<String, dynamic>> _media = [];
   String? _cover;
   bool _loading = true;

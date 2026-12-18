@@ -6,6 +6,7 @@ import '../../repositories/auth_repository.dart';
 import '../../repositories/events_repository.dart' show eventDate, eventError;
 import '../../repositories/matching_repository.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../../shared/widgets/access_guard.dart';
 import '../jobs/pending_payments_screen.dart';
 
 class PlatformPlansScreen extends ConsumerStatefulWidget {
@@ -27,8 +28,14 @@ class _PlatformPlansScreenState extends ConsumerState<PlatformPlansScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+    if (ref.read(userAccessProvider).allows(_scope)) _load();
   }
+
+  String get _scope => switch (widget.family) {
+        'CAREER' => 'find_job',
+        'HIRING' => 'hire_service',
+        _ => 'business',
+      };
 
   @override
   void dispose() {
@@ -155,6 +162,12 @@ class _PlatformPlansScreenState extends ConsumerState<PlatformPlansScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(userAccessProvider.select((s) => s.allows(_scope)), (_, allowed) {
+      if (allowed) _load();
+    });
+    if (!ref.watch(userAccessProvider.select((s) => s.allows(_scope)))) {
+      return RestrictedAccessScreen(scope: _scope);
+    }
     final data = _catalogue;
     final plans = data?['plans'] as List? ?? [];
     final active = data?['active'] as List? ?? [];

@@ -30,6 +30,7 @@ use crate::workers;
 
 pub fn api_router() -> Router<AppState> {
     Router::new()
+        .merge(crate::access_control::routes())
         .nest("/activity", activity::routes())
         .nest("/auth", auth::routes())
         .nest("/addresses", addresses::routes())
@@ -53,6 +54,7 @@ pub fn api_router() -> Router<AppState> {
             crate::hiring_catalogue::location_routes(),
         )
         .nest("/hiring/match", matching::routes())
+        .merge(crate::journeys::routes())
         .nest("/master-admin", master_admin::routes())
         .nest("/master-entries", master_entries::routes())
         .nest("/messages", messages::routes())

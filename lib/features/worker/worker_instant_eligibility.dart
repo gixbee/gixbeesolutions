@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../services/auth_token_service.dart';
+import '../../services/user_access.dart';
 import '../../repositories/worker_repository.dart';
 import 'worker_live_presence.dart';
 
@@ -62,6 +63,9 @@ bool _clientFallbackShowAvailabilityControl(Map<String, dynamic> dash) {
 /// tab switches. `null` = not a registered pro (404).
 final workerShellDashboardProvider =
     FutureProvider<Map<String, dynamic>?>((ref) async {
+  if (!ref.watch(userAccessProvider.select((s) => s.allows('earn_hourly')))) {
+    return null;
+  }
   ref.keepAlive();
   final hasToken = await ref.read(authTokenServiceProvider).hasToken();
   if (!hasToken) return null;

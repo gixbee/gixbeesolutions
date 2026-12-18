@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/events_repository.dart';
 import '../../shared/models/business.dart';
+import '../hall_owner/hall_access.dart';
 import 'event_plan_detail_screen.dart';
 import 'event_vendor_calendar_screen.dart';
 
@@ -95,9 +96,12 @@ class _EventPlansScreenState extends ConsumerState<EventPlansScreen> {
           await Navigator.push(
               context,
               MaterialPageRoute<void>(
-                builder: (_) => EventPlanDetailScreen(
-                  planId: plan['id'] as String,
-                  business: widget.business,
+                builder: (_) => HallAccessScreen.guard(
+                  widget.business,
+                  EventPlanDetailScreen(
+                    planId: plan['id'] as String,
+                    business: widget.business,
+                  ),
                 ),
               ));
           if (mounted) await _refresh();
@@ -162,8 +166,10 @@ class _EventPlansScreenState extends ConsumerState<EventPlansScreen> {
                 onPressed: () => Navigator.push<void>(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => EventVendorCalendarScreen(
-                        businessId: widget.business!.id),
+                    builder: (_) => HallAccessScreen.guard(
+                      widget.business,
+                      EventVendorCalendarScreen(businessId: widget.business!.id),
+                    ),
                   ),
                 ),
               ),

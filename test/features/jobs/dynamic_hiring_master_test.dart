@@ -7,20 +7,44 @@ import 'package:gixbee/features/jobs/hiring_catalog.dart';
 import 'package:gixbee/features/jobs/seeker_profile_wizard.dart';
 import 'package:gixbee/repositories/matching_repository.dart';
 import 'package:gixbee/services/app_data_cache.dart';
+import 'package:gixbee/services/journey_tracker.dart';
 import 'package:gixbee/shared/models/job_post.dart';
 
+import '../../recording_journey_tracker.dart';
+
 class _Catalogue extends MatchingRepository {
-  _Catalogue() : super(Dio());
+  _Catalogue()
+      : super(Dio()
+          ..interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+            expect(options.path, '/hiring/match/estimate');
+            handler.resolve(
+                Response(requestOptions: options, data: {'estimated': 4}));
+          })));
 
   int version = 1;
   int reads = 0;
   bool moved = false;
+  bool failSave = false;
   String? typeLabel;
   String? requestedSector;
   Map<String, dynamic>? saved;
 
   @override
-  Future<Map<String, dynamic>> hiringCreditBalance() async => {};
+  Future<Map<String, dynamic>> hiringCreditBalance() async =>
+      {'availableHiringCoins': 100};
+
+  @override
+  Future<Map<String, dynamic>> pricing() async => {
+        'candidatePackages': [
+          {'candidates': 5, 'fee': 100}
+        ],
+      };
+
+  @override
+  Future<Map<String, dynamic>> createRequest(Map<String, dynamic> body) async =>
+      {
+        'request': {'id': 'request-1'}
+      };
 
   @override
   Future<Map<String, int>> fetchCacheVersions() async =>
@@ -96,6 +120,14 @@ class _Catalogue extends MatchingRepository {
       };
 
   @override
+  Future<Map<String, dynamic>> createPreference(
+      Map<String, dynamic> body) async {
+    if (failSave) throw StateError('Failed to save');
+    saved = body;
+    return body;
+  }
+
+  @override
   Future<Map<String, dynamic>> updatePreference(
       String id, Map<String, dynamic> body) async {
     saved = body;
@@ -115,17 +147,21 @@ const _profile = {
   'skillIds': ['k-81'],
 };
 
-Future<void> _open(WidgetTester tester, _Catalogue repo, Widget page) async {
+Future<RecordingJourneyTracker> _open(
+    WidgetTester tester, _Catalogue repo, Widget page) async {
   await tester.binding.setSurfaceSize(const Size(440, 1400));
   addTearDown(() => tester.binding.setSurfaceSize(null));
+  final log = RecordingJourneyTracker();
   await tester.pumpWidget(ProviderScope(
     overrides: [
+      journeyTrackerProvider.overrideWithValue(log),
       matchingRepositoryProvider.overrideWithValue(repo),
       hiringCatalogProvider.overrideWith((_) async => HiringCatalog.fallback),
     ],
     child: MaterialApp(home: page),
   ));
   await tester.pumpAndSettle();
+  return log;
 }
 
 Future<void> _tap(WidgetTester tester, String text) async {
@@ -144,6 +180,53 @@ Future<void> _resume(WidgetTester tester) async {
 void main() {
   setUp(AppDataCache.instance.clearAll);
   tearDown(AppDataCache.instance.clearAll);
+
+  testWidgets('profile creation records views, form progress and save retry',
+      (tester) async {
+    final repo = _Catalogue()..failSave = true;
+    final log = await _open(tester, repo, const SeekerProfileWizard());
+    await _tap(tester, 'Full time');
+    await _tap(tester, 'Ocean services');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Dive planner');
+    await _tap(tester, 'Continue');
+    expect(log.calls.last.event, 'qualification_viewed');
+    await _tap(tester, 'Select qualification');
+    await _tap(tester, 'Below Class 10');
+    expect(log.calls.last.event, 'qualification_entered');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Remote');
+    await tester.enterText(find.byType(TextField).first, '30250');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Save profile');
+    expect(log.calls.last.failed, isTrue);
+    expect(repo.saved, isNull);
+    repo.failSave = false;
+    // Let the error snackbar clear the bottom action before retrying.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Save profile');
+    expect(log.calls.every((e) => e.module == 'find_job'), isTrue);
+    expect(log.calls.map((e) => e.event), [
+      'sector_viewed',
+      'job_type_selected',
+      'sector_selected',
+      'position_viewed',
+      'position_selected',
+      'qualification_viewed',
+      'qualification_entered',
+      'location_viewed',
+      'location_selected',
+      'review_viewed',
+      'save_clicked',
+      'profile_failed',
+      'save_clicked',
+      'profile_saved',
+    ]);
+    expect(log.calls.last.failed, isFalse);
+    expect(log.calls.map((e) => e.selection).whereType<String>(),
+        ['FT', 's-47', 'p-19']);
+  });
 
   testWidgets('qualifications show the selected position and rename Type',
       (tester) async {
@@ -166,6 +249,48 @@ void main() {
             .widget<FilterChip>(find.widgetWithText(FilterChip, 'Offshore'))
             .selected,
         isTrue);
+  });
+
+  testWidgets('hiring estimates never count as completed candidate searches',
+      (tester) async {
+    final log = await _open(tester, _Catalogue(), const HireEmployeeScreen());
+    await _tap(tester, 'Full time');
+    await _tap(tester, 'Ocean services');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Dive planner');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Select a qualification');
+    await _tap(tester, 'Graduate');
+    await tester.enterText(find.byType(TextField).first, '65');
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Remote');
+    await tester.enterText(find.byType(TextField).first, '38765');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(log.calls.last.event, 'salary_entered');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Choose package');
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Start matching (use coins)');
+    expect(log.calls.map((e) => e.event), [
+      'entered',
+      'section_viewed',
+      'section_selected',
+      'position_viewed',
+      'position_selected',
+      'qualification_viewed',
+      'qualification_started',
+      'qualification_submitted',
+      'salary_location_viewed',
+      'location_entered',
+      'salary_entered',
+      'request_submitted',
+      'search_started',
+    ]);
+    expect(log.calls.map((e) => e.selection).whereType<String>(),
+        ['s-47', 'p-19', 'request-1', 'request-1']);
   });
 
   testWidgets('editing keeps the saved specialization and custom field label',
@@ -201,7 +326,8 @@ void main() {
       'Find a Job removes inactive skill IDs and saves the current mapping',
       (tester) async {
     final repo = _Catalogue();
-    await _open(tester, repo, const SeekerProfileWizard(existing: _profile));
+    final log = await _open(
+        tester, repo, const SeekerProfileWizard(existing: _profile));
     await tester.pump(const Duration(seconds: 5));
     expect(find.text('Retired sector'), findsNothing);
     await _tap(tester, 'Continue');
@@ -222,13 +348,14 @@ void main() {
     expect(repo.saved?['positionId'], 'p-19');
     expect(repo.saved?['skillIds'], ['k-79']);
     expect(repo.saved?['skills'], ['Tide charts']);
+    expect(log.calls, isEmpty, reason: 'Editing is not a new profile');
   });
 
   testWidgets(
       'Hiring rechecks versions and shows skills even when all are additional',
       (tester) async {
     final repo = _Catalogue();
-    await _open(tester, repo, const HireEmployeeScreen());
+    final log = await _open(tester, repo, const HireEmployeeScreen());
     expect(find.text('Ocean services'), findsOneWidget);
     await _resume(tester);
     expect(repo.reads, 1);
@@ -244,6 +371,18 @@ void main() {
     expect(find.text('Retired skill'), findsNothing);
     await _tap(tester, 'Reef survey');
     await _tap(tester, 'OK (1 selected)');
+    expect(log.calls.every((e) => e.module == 'hire_service'), isTrue);
+    expect(log.calls.map((e) => e.event), [
+      'entered',
+      'section_viewed',
+      'section_selected',
+      'position_viewed',
+      'position_selected',
+      'qualification_viewed',
+      'qualification_started',
+    ]);
+    expect(log.calls.map((e) => e.selection).whereType<String>(),
+        ['s-47', 'p-19']);
     expect(find.widgetWithText(InputChip, 'Reef survey'), findsOneWidget);
     repo.moved = true;
     repo.version++;
