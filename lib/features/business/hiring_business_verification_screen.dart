@@ -19,6 +19,22 @@ import 'business_registration_tracking.dart';
 import 'hiring_application_submitted_screen.dart';
 import 'hiring_listing.dart';
 
+/// Old registration routes can still carry a profile that is no longer eligible.
+class HiringUnavailableScreen extends StatelessWidget {
+  const HiringUnavailableScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Hiring Business')),
+        body: const SafeArea(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(directHiringNotice),
+          ),
+        ),
+      );
+}
+
 class HiringBusinessVerificationScreen extends ConsumerStatefulWidget {
   final HiringListingDraft draft;
 
@@ -46,6 +62,7 @@ class _HiringBusinessVerificationScreenState
   @override
   void initState() {
     super.initState();
+    if (!draft.employerKind.enabled) return;
     ref.read(journeyTrackerProvider).track('business', 'verification_viewed');
     _regNumberCtrl.text = draft.registrationNumber;
     _workEmailCtrl.text = draft.workEmail;
@@ -298,6 +315,7 @@ class _HiringBusinessVerificationScreenState
       BusinessWorkspace(builder: _buildWorkspace);
 
   Widget _buildWorkspace(BuildContext context) {
+    if (!draft.employerKind.enabled) return const HiringUnavailableScreen();
     final cs = Theme.of(context).colorScheme;
     final hasType = (draft.registrationType ?? '').isNotEmpty;
     final isOther = draft.registrationType == 'Other';
@@ -612,7 +630,7 @@ class _HiringBusinessVerificationScreenState
                             const SizedBox(width: 12),
                             Expanded(
                               child: Text(
-                                'I confirm that I am authorised to represent this business and the information provided is accurate.',
+                                'I confirm that I am authorised to hire directly for this business and the information provided is accurate.',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w600,
                                   fontSize: 13.5,
@@ -820,7 +838,6 @@ class _HiringBusinessVerificationScreenState
   }
 
   Widget _header(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
       child: Row(
@@ -841,18 +858,11 @@ class _HiringBusinessVerificationScreenState
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Verify Your Business',
-                    style: TextStyle(
-                        color: context.gx.ink,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w900)),
-                Text('Step 3 of 3',
-                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
-              ],
-            ),
+            child: Text('Verify Your Business',
+                style: TextStyle(
+                    color: context.gx.ink,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w900)),
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

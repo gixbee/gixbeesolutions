@@ -30,11 +30,12 @@ String hiringPipelineLabel({
 }
 
 bool hiringContactUnlocked({
-  required String decision,
+  required String response,
   Map<String, dynamic>? progress,
 }) {
-  if (decision == 'HIRED') return true;
-  return progress?['contactShared'] == true;
+  return response == 'INTERESTED' &&
+      (progress?['stage'] ?? progress?['pipelineStage']) != 'WITHDRAWN' &&
+      progress?['contactShared'] == true;
 }
 
 bool hiringCanChat({required String response, required String decision}) {

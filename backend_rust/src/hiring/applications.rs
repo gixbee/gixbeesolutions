@@ -1,4 +1,4 @@
-use super::{privacy::redact_job, PageQuery};
+use super::{employer_jobs, privacy::redact_job, PageQuery, ELIGIBLE_EMPLOYERS};
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
@@ -28,16 +28,14 @@ pub(super) async fn lock_open_job(
     job: Uuid,
     candidate: Uuid,
 ) -> AppResult<Uuid> {
-    let employer = sqlx::query_scalar::<_, Uuid>(
+    let employer = sqlx::query_scalar::<_, Uuid>(&format!(
         r#"SELECT j."employerId" FROM job_posts j
+           JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=j."businessId" AND b."ownerId"=j."employerId"
            WHERE j.id=$1 AND j."isActive" AND j.status='PUBLISHED'
              AND NOT user_access_blocked(j."employerId",'hire_service')
              AND j."createdAt" > NOW() - INTERVAL '24 hours'
-             AND (j."businessId" IS NULL OR EXISTS (
-               SELECT 1 FROM businesses b WHERE b.id=j."businessId" AND b.status='VERIFIED'
-             ))
-           FOR UPDATE"#,
-    )
+           FOR UPDATE OF j FOR SHARE OF b"#
+    ))
     .bind(job)
     .fetch_optional(db)
     .await?
@@ -158,6 +156,7 @@ const APPLICATION: &str = r#"
     jsonb_build_object(
         'id',j.id, 'businessId',j."businessId", 'employerId',j."employerId",
         'title',j.title, 'location',j.location, 'jobType',j."jobType",
+        'qualificationId',j."qualificationId", 'qualificationRequired',j."qualificationRequired",
         'openings',j.openings, 'createdAt',j."createdAt", 'description',j.description,
         'requiredSkills',string_to_array(j."requiredSkills",','),
         'salaryMin',j."salaryMin", 'salaryMax',j."salaryMax", 'salaryPeriod',j."salaryPeriod",
@@ -204,9 +203,10 @@ pub(super) async fn job_applications(
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let (limit, offset) = q.bounds();
-    let owns: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM job_posts WHERE id=$1 AND "employerId"=$2)"#,
-    )
+    let owns: bool = sqlx::query_scalar(&format!(
+        r#"SELECT EXISTS(SELECT 1 FROM {} WHERE id=$1 AND "employerId"=$2)"#,
+        employer_jobs()
+    ))
     .bind(pid)
     .bind(uid)
     .fetch_one(&state.db)
@@ -228,9 +228,10 @@ pub(super) async fn job_applications(
                                      AND a.status<>'WITHDRAWN' THEN u."phoneNumber" END
               )) AS applicant
            FROM job_applications a JOIN job_posts j ON j.id=a."jobPostId"
-           JOIN users u ON u.id=a."applicantId" LEFT JOIN businesses b ON b.id=j."businessId"
+           JOIN users u ON u.id=a."applicantId"
+           JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=j."businessId" AND b."ownerId"=j."employerId"
            WHERE a."jobPostId"=$1 AND j."employerId"=$4
-             AND (a."sharedWith" IS NULL OR a."sharedWith"=$4)
+             AND a."sharedWith"=$4
              AND job_application_expiry(a."createdAt") > NOW()
            ORDER BY a."createdAt" DESC, a.id DESC LIMIT $2 OFFSET $3"#
     ))

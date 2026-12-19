@@ -12,6 +12,7 @@ class BusinessListingPage extends StatelessWidget {
     this.actionLabel,
     this.onContinue,
     this.busy = false,
+    this.useSurfaceBackground = false,
   });
 
   final String title;
@@ -20,12 +21,15 @@ class BusinessListingPage extends StatelessWidget {
   final String? actionLabel;
   final VoidCallback? onContinue;
   final bool busy;
+  final bool useSurfaceBackground;
 
   @override
   Widget build(BuildContext context) => BusinessWorkspace(
         builder: (context) {
           final theme = Theme.of(context);
           final cs = theme.colorScheme;
+          final background =
+              useSurfaceBackground ? cs.surface : theme.scaffoldBackgroundColor;
           final padding = EdgeInsets.symmetric(
             horizontal: MediaQuery.sizeOf(context).width < 360 ? 12 : 16,
             vertical: 12,
@@ -40,7 +44,7 @@ class BusinessListingPage extends StatelessWidget {
               );
 
           final header = ColoredBox(
-            color: theme.scaffoldBackgroundColor,
+            color: background,
             child: bounded(
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 8, 16, 8),
@@ -72,6 +76,7 @@ class BusinessListingPage extends StatelessWidget {
           );
 
           return Scaffold(
+            backgroundColor: background,
             body: SafeArea(
               bottom: actionLabel == null,
               child: LayoutBuilder(

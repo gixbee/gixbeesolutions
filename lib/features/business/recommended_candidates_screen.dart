@@ -6,11 +6,7 @@ import '../../services/journey_tracker.dart';
 import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
-import '../../theme.dart';
-import '../jobs/match_explanation.dart';
-import '../messages/chat_thread_screen.dart';
-import 'hiring_location_pay.dart'
-    show hiringSalaryUnitLabel, workScheduleLabels;
+import 'hiring_location_pay.dart' show workScheduleLabels;
 
 // Keep candidates and their invite target tied to the same job, even if a
 // different selection fails or a previous lookup finishes late.
@@ -145,6 +141,13 @@ class _RecommendedCandidatesScreenState
                     data: (people) => [
                       if (people.isEmpty)
                         const Text('No matching candidates for this job yet.'),
+                      if (people.isNotEmpty)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            'Candidates choose whether to share their profile and contact details when they apply.',
+                          ),
+                        ),
                       for (final person in people)
                         _card(context, jobId, person),
                     ],
@@ -155,103 +158,50 @@ class _RecommendedCandidatesScreenState
   }
 
   Widget _card(BuildContext context, String jobId, CandidateMatch person) {
-    final role = person.roles.isEmpty ? 'Candidate' : person.roles.first;
-    final period = hiringSalaryUnitLabel(person.expectedSalaryPeriod);
-    final km = person.distanceKm == null
-        ? ''
-        : '${person.distanceKm!.toStringAsFixed(1)} km away';
-    return Container(
+    final score = person.matchScore;
+    return Card.outlined(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-            color: Theme.of(context)
-                .colorScheme
-                .outlineVariant
-                .withValues(alpha: 0.3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(person.name,
-              style:
-                  const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-          Text(role),
-          Text('${person.experienceYears.toStringAsFixed(0)} years experience'),
-          if (km.isNotEmpty) Text(km),
-          if (person.expectedSalary != null && person.expectedSalary! > 0)
-            Text(
-                'Expected ₹${person.expectedSalary!.toInt()}${period.isEmpty ? '' : '/$period'}'),
-          const SizedBox(height: 8),
-          MatchExplanationBlock(
-            score: person.matchScore,
-            reasons: person.reasons,
-            warnings: person.warnings,
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: GxButton(
-                  label: 'View Profile',
-                  filled: false,
-                  accent: GixbeeTheme.accentBlue,
-                  height: 42,
-                  onTap: () {
-                    showDialog<void>(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        title: Text(person.name),
-                        content: Text(
-                          '${person.roles.join(', ')}\n${person.skills.join(', ')}\n${person.experienceYears} years',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx),
-                            child: const Text('Close'),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text('Matching candidate',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: GxButton(
-                  label: 'Invite to Chat',
-                  accent: GixbeeTheme.accentBlue,
-                  gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
-                  height: 42,
-                  onTap: () async {
-                    if (_jobId != jobId) return;
-                    try {
-                      await ref.read(hiringRepositoryProvider).inviteCandidate(
-                            jobId,
-                            person.candidateId,
-                          );
-                      if (!context.mounted || _jobId != jobId) return;
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ChatThreadScreen(
-                            otherUserId: person.candidateId,
-                            otherUserName: person.name,
-                          ),
-                        ),
-                      );
-                    } catch (e) {
-                      if (!context.mounted || _jobId != jobId) return;
-                      showGxSnack(context, 'Could not invite: $e',
-                          type: GxSnackType.error);
-                    }
-                  },
-                ),
-              ),
-            ],
-          ),
-        ],
+                if (score != null)
+                  Text('$score% match',
+                      style: TextStyle(color: businessAccent(context))),
+              ],
+            ),
+            const SizedBox(height: 10),
+            GxButton(
+              label: 'Invite to Apply',
+              accent: businessActionGreen,
+              gradient: businessActionGradient,
+              height: 44,
+              onTap: () async {
+                if (_jobId != jobId) return;
+                try {
+                  await ref
+                      .read(hiringRepositoryProvider)
+                      .inviteCandidate(jobId, person.candidateId);
+                  if (!context.mounted || _jobId != jobId) return;
+                  showGxSnack(context, 'Invitation sent',
+                      type: GxSnackType.success);
+                } catch (e) {
+                  if (!context.mounted || _jobId != jobId) return;
+                  showGxSnack(context, 'Could not invite: $e',
+                      type: GxSnackType.error);
+                }
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

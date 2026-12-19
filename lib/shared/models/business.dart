@@ -1,3 +1,20 @@
+/// Keep stored agency profiles identifiable while only direct hiring is live.
+enum HiringEmployerKind {
+  direct('DIRECT'),
+  staffing('STAFFING');
+
+  const HiringEmployerKind(this.apiValue);
+  final String apiValue;
+
+  bool get enabled => this == direct;
+
+  static HiringEmployerKind? fromProfile(Object? profile) {
+    if (profile is! Map) return null;
+    final value = profile['employerKind'];
+    return values.where((k) => k.apiValue == value).firstOrNull;
+  }
+}
+
 class Business {
   final String id;
   final String name;
@@ -36,6 +53,12 @@ class Business {
   final Map<String, dynamic>? hiringProfile;
 
   String? get shopCategory => hiringProfile?['shopCategory']?.toString();
+
+  bool get hiringEnabled =>
+      type == 'HIRING' &&
+      HiringEmployerKind.fromProfile(hiringProfile)?.enabled == true;
+
+  bool get canHire => hiringEnabled && status == 'VERIFIED';
 
   Business({
     required this.id,

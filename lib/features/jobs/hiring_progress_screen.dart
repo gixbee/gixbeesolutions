@@ -121,7 +121,7 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
     ).replaceAll('_', ' ');
     final canChat = hiringCanChat(response: response, decision: decision);
     final contactUnlocked = hiringContactUnlocked(
-      decision: decision,
+      response: response,
       progress: Map<String, dynamic>.from(p),
     );
     final stage = '${p['stage'] ?? decision}';
@@ -149,7 +149,7 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
           Text(
             contactUnlocked && phone != null
                 ? 'Contact: $phone'
-                : 'Phone locked  ·  Email locked until the candidate shares contact',
+                : 'Phone number hidden until the candidate shares contact',
             style: TextStyle(
               fontWeight: FontWeight.w700,
               color: contactUnlocked
@@ -167,12 +167,12 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
             if (p['contactRequested'] == true)
               const Padding(
                 padding: EdgeInsets.only(top: 12),
-                child: Text('The employer asked to see your phone and email.'),
+                child: Text('The employer asked to see your phone number.'),
               ),
             _button('Share my contact', () => _confirm(
               'share-contact',
-              'Share your phone and email?',
-              'The employer will see the contact details on your account. Chat stays available either way.',
+              'Share your phone number?',
+              'The employer will see your registered phone number. Chat stays available either way.',
             )),
             _button('Keep contact locked', () => _send('decline-contact', {})),
           ],

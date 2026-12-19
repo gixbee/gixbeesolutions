@@ -124,9 +124,36 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
     }
   }
 
+  Future<bool> _confirmSharing(Map<String, dynamic> offer,
+      {bool contact = false}) async {
+    final company = offer['businessName'] ?? 'this employer';
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(contact ? 'Share your contact details?' : 'Share your profile?'),
+            content: Text(contact
+                ? '$company will be able to see your registered phone number.'
+                : 'Share your matching job profile with $company for this position. Your contact details stay private unless you choose to share them separately.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(contact ? 'Share contact' : 'Share profile'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   Future<void> _respond(Map<String, dynamic> offer, bool interested) async {
     final requestId = offer['requestId']?.toString();
     if (requestId == null) return;
+    if (interested && !await _confirmSharing(offer)) return;
+    if (!mounted) return;
     try {
       await ref.read(matchingRepositoryProvider).respondToOffer(
             requestId,
@@ -152,6 +179,11 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
   Future<void> _progressAction(Map<String, dynamic> offer, String action) async {
     final interestId = offer['id']?.toString();
     if (interestId == null || interestId.isEmpty) return;
+    if ((action == 'share-contact' || action == 'accept-invite') &&
+        !await _confirmSharing(offer, contact: action == 'share-contact')) {
+      return;
+    }
+    if (!mounted) return;
     try {
       await ref
           .read(matchingRepositoryProvider)
@@ -212,7 +244,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             child: Text(
-              'Employers interested in your profile will appear here.',
+              'Review invitations from verified employers before sharing your profile.',
               style: TextStyle(
                 fontSize: 13,
                 height: 1.35,
@@ -259,7 +291,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                     ? 'Use Later on an open alert to save it here.'
                                     : _prefCount == 0
                                     ? 'Create a profile so employers can invite you.'
-                                    : 'Employers interested in your profile will appear here.',
+                                    : 'Invitations from verified employers will appear here.',
                                 actionLabel: _prefCount == 0 &&
                                         widget.onGoToProfiles != null
                                     ? 'Go to Profile'
@@ -382,29 +414,19 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             onTap: () async {
                                               final jobId = o['jobId']?.toString();
                                               if (jobId == null || jobId.isEmpty) return;
-                                              final job = await ref.read(hiringRepositoryProvider).getJob(jobId);
-                                              if (!context.mounted) return;
-                                              await Navigator.push(
-                                                context,
-                                                ModuleRoute.findJob(builder: (_) => MatchedJobDetailScreen(job: job)),
-                                              );
+                                              try {
+                                                final job = await ref.read(hiringRepositoryProvider).getJob(jobId);
+                                                if (!context.mounted) return;
+                                                await Navigator.push(
+                                                  context,
+                                                  ModuleRoute.findJob(builder: (_) => MatchedJobDetailScreen(job: job)),
+                                                );
+                                              } on DioException {
+                                                if (!context.mounted) return;
+                                                showGxSnack(context, 'This job is unavailable. Please refresh your invites.');
+                                              }
+                                              if (mounted) _load();
                                             },
-                                          ),
-                                          const SizedBox(height: 8),
-                                          GxButton(
-                                            label: 'Open chat',
-                                            accent: GixbeeTheme.accentGreen,
-                                            onTap: (o['employerId'] ?? '').toString().isEmpty
-                                                ? null
-                                                : () => Navigator.push(
-                                                      context,
-                                                      MaterialPageRoute(
-                                                        builder: (_) => ChatThreadScreen(
-                                                          otherUserId: '${o['employerId']}',
-                                                          otherUserName: '${o['businessName'] ?? 'Employer'}',
-                                                        ),
-                                                      ),
-                                                    ),
                                           ),
                                         ],
                                         if (o['boardInvite'] != true && o['invited'] == true &&
@@ -517,7 +539,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                                   .withValues(alpha: 0.6),
                                             ),
                                           ),
-                                        ] else if (o['open'] == true) ...[
+                                        ] else if (o['open'] == true && requestId != null) ...[
                                           const SizedBox(height: 14),
                                           Row(
                                             children: [

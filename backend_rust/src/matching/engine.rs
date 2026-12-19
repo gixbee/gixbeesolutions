@@ -6,6 +6,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
+use crate::hiring::ELIGIBLE_EMPLOYERS;
 use crate::state::AppState;
 
 pub const BATCH_SIZES: [i32; 3] = [40, 20, 15];
@@ -45,15 +46,20 @@ pub async fn run_scheduler(state: AppState) {
 }
 
 pub(super) async fn poll_due(state: &AppState) -> AppResult<()> {
-    let rows = sqlx::query(
+    // Disabled organisations still need their previous payments settled.
+    // Only eligible employers can send a new batch to candidates.
+    let rows = sqlx::query(&format!(
         r#"SELECT id,"batchesSent","deadlineAt"<=NOW() AS expired
-        FROM hiring_requests WHERE status='COLLECTING'
-        AND ("deadlineAt"<=NOW() OR NOT user_access_blocked("employerId",'hire_service')) AND (
-        "deadlineAt"<=NOW() OR "batchesSent"=0
-        OR "batchesSent"=1 AND "deadlineAt"-INTERVAL '16 hours'<=NOW()
-        OR "batchesSent"=2 AND "deadlineAt"-INTERVAL '6 hours'<=NOW())
-        ORDER BY "deadlineAt" ASC LIMIT 100"#,
-    )
+        FROM hiring_requests r WHERE status='COLLECTING' AND (
+          "deadlineAt"<=NOW() OR (
+            NOT user_access_blocked("employerId",'hire_service')
+            AND EXISTS (SELECT FROM {ELIGIBLE_EMPLOYERS} b
+                        WHERE b.id=r."businessId" AND b."ownerId"=r."employerId")
+            AND ("batchesSent"=0
+              OR "batchesSent"=1 AND "deadlineAt"-INTERVAL '16 hours'<=NOW()
+              OR "batchesSent"=2 AND "deadlineAt"-INTERVAL '6 hours'<=NOW())))
+        ORDER BY "deadlineAt" ASC LIMIT 100"#
+    ))
     .fetch_all(&state.db)
     .await?;
     for row in rows {
@@ -73,7 +79,7 @@ pub(super) async fn poll_due(state: &AppState) -> AppResult<()> {
 pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) -> AppResult<()> {
     let rid = Uuid::parse_str(request_id)?;
     let mut tx = state.db.begin().await?;
-    let request = sqlx::query(
+    let request = sqlx::query(&format!(
         r#"SELECT status::text AS status, "employerId", "jobType", skills, location,
                   "salaryOffered", "salaryMin", "salaryMax", "salaryNegotiable",
                   "employmentType"::text AS "employmentType", "experienceMinYears",
@@ -81,9 +87,10 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
                   "positionId", "specializationIds", "skillIds", "qualificationId",
                   "qualificationRequired", "salaryPeriod", "locationId", "workMode", "languageIds",
                   "minimumMarksBps", "qualificationCourseStatus", "hiringTerms"
-           FROM hiring_requests WHERE id = $1 AND NOT user_access_blocked("employerId",'hire_service')
+           FROM {} WHERE id = $1 AND NOT user_access_blocked("employerId",'hire_service')
            FOR UPDATE SKIP LOCKED"#,
-    )
+        super::eligible_requests()
+    ))
     .bind(rid)
     .fetch_optional(&mut *tx)
     .await?;
@@ -251,10 +258,13 @@ pub async fn maybe_deliver_on_response(state: &AppState, request_id: Uuid) -> Ap
 
 async fn finish_request(state: &AppState, request_id: Uuid, at_deadline: bool) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         r#"SELECT "employerId","jobType",status::text AS status,"feeAmount","targetInterested",
-        "candidatePackage", "deadlineAt"<=NOW() AS expired FROM hiring_requests WHERE id=$1 FOR UPDATE"#,
-    )
+        "candidatePackage", "deadlineAt"<=NOW() AS expired,
+        EXISTS (SELECT FROM {ELIGIBLE_EMPLOYERS} b WHERE b.id=r."businessId"
+                    AND b."ownerId"=r."employerId") AS eligible
+        FROM hiring_requests r WHERE id=$1 FOR UPDATE"#
+    ))
     .bind(request_id)
     .fetch_optional(&mut *tx)
     .await?;
@@ -308,6 +318,10 @@ async fn finish_request(state: &AppState, request_id: Uuid, at_deadline: bool) -
     .bind(coins)
     .execute(&mut *tx)
     .await?;
+    if !row.get::<bool, _>("eligible") && coins.is_zero() {
+        tx.commit().await?;
+        return Ok(());
+    }
     let job_type = row.get::<String, _>("jobType");
     let (title, body) = if coins > rust_decimal::Decimal::ZERO {
         (

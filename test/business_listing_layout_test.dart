@@ -1,18 +1,36 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/business/business_unit_dashboard.dart';
 import 'package:gixbee/features/business/business_registration_tracking.dart';
+import 'package:gixbee/features/business/list_business_details_screen.dart';
 import 'package:gixbee/features/business/list_business_type_screen.dart';
+import 'package:gixbee/features/home/offer_categories.dart';
 import 'package:gixbee/features/notifications/notifications_screen.dart';
+import 'package:gixbee/features/profile/addresses/address_place_picker.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/repositories/business_repository.dart';
 import 'package:gixbee/services/journey_tracker.dart';
 import 'package:gixbee/shared/models/business.dart';
 
 import 'recording_journey_tracker.dart';
 
+class _RegistrationRepository extends BusinessRepository {
+  _RegistrationRepository() : super(Dio());
+
+  final submissions = <Business>[];
+
+  @override
+  Future<Business> registerBusiness(Business business) async {
+    submissions.add(business);
+    return business;
+  }
+}
+
 Future<RecordingJourneyTracker> _open(WidgetTester tester, Widget screen,
     {Business? business,
+    BusinessRepository? repository,
     double scale = 2,
     double width = 320,
     Brightness brightness = Brightness.light}) async {
@@ -26,6 +44,8 @@ Future<RecordingJourneyTracker> _open(WidgetTester tester, Widget screen,
       journeyTrackerProvider.overrideWithValue(journey),
       currentUserProvider.overrideWith((ref) async => null),
       hasUnreadNotificationsProvider.overrideWith((ref) async => false),
+      if (repository != null)
+        businessRepositoryProvider.overrideWithValue(repository),
       if (business != null)
         myBusinessesProvider.overrideWith((ref) async => [business]),
     ],
@@ -51,11 +71,39 @@ Future<void> _tap(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
+Future<RecordingJourneyTracker> _openShopCategories(WidgetTester tester,
+    {Brightness brightness = Brightness.light, double scale = 2}) async {
+  final journey = await _open(tester, const ListBusinessTypeScreen(),
+      brightness: brightness, scale: scale);
+  final proceed = find.widgetWithText(FilledButton, 'Continue');
+  expect(tester.widget<FilledButton>(proceed).onPressed, isNull);
+  await _tap(tester, 'Shop');
+  await _tap(tester, 'Continue');
+  expect(find.text('Shop Category'), findsOneWidget);
+  expect(find.text('Step 2 of 3'), findsOneWidget);
+  return journey;
+}
+
+Future<void> _tapShopRow(WidgetTester tester, String id,
+    {required bool leading}) async {
+  final row = tester.getRect(find.widgetWithText(InkWell, id));
+  // Both edges must be tappable, including the space outside the label.
+  final edge = leading ? row.centerLeft : row.centerRight;
+  await tester.tapAt(edge.translate(leading ? 8 : -8, 0));
+  await tester.pumpAndSettle();
+  final details = tester.widget<ListBusinessDetailsScreen>(
+      find.byType(ListBusinessDetailsScreen));
+  expect(details.type, BusinessType.shop);
+  expect(details.shopCategory, id);
+}
+
 void main() {
   testWidgets('business viewing, editing and validation are distinct',
       (tester) async {
+    final repository = _RegistrationRepository();
     final journey = await _open(tester, const BusinessUnitDashboard(),
         scale: 1,
+        repository: repository,
         business: Business(
             id: 'shop',
             name: 'Shop',
@@ -65,23 +113,62 @@ void main() {
     await _tap(tester, 'Add Business');
     await _tap(tester, 'Service Business');
     await _tap(tester, 'Continue');
-    expect(journey.calls.map((e) => e.event),
-        ['entered', 'category_selected', 'details_viewed']);
+    await _tap(tester, 'Photography');
+    await _tap(tester, 'Continue');
+    expect(journey.calls.map((e) => e.event), [
+      'entered',
+      'category_selected',
+      'category_selected',
+      'details_viewed',
+    ]);
     await tester.enterText(find.byType(TextField).first, 'Private');
     await tester.enterText(find.byType(TextField).first, 'Private name');
-    await _tap(tester, 'Photography');
     await _tap(tester, 'Submit Application');
+    expect(repository.submissions, isEmpty);
+    final warning = find.text('Choose a town or confirm the map locality');
+    expect(warning, findsOneWidget);
+    // The validation toast temporarily covers the bottom action.
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(warning, findsNothing);
     expect(journey.calls.every((e) => e.module == 'business' && !e.failed),
         isTrue);
     expect(journey.calls.map((e) => e.event), [
       'entered',
       'category_selected',
+      'category_selected',
       'details_viewed',
       'details_started',
-      'category_selected'
     ]);
     expect(journey.calls.map((e) => e.selection).whereType<String>(),
         ['SERVICE', 'PHOTOGRAPHY']);
+
+    Finder field(String label) => find.descendant(
+          of: find.byWidgetPredicate(
+              (w) => w is Semantics && w.properties.label == label),
+          matching: find.byType(TextField),
+        );
+    await tester.enterText(field('Business Phone Number *'), '9876543210');
+    await tester.enterText(field('Headquarters / Main Address *'), 'Main St');
+    tester
+        .widget<AddressPlacePicker>(find.byType(AddressPlacePicker))
+        .onChanged((id: 'town', label: 'Kochi'));
+    await tester.pumpAndSettle();
+    // The submit spinner keeps animating underneath the confirmation sheet.
+    await tester.tap(find.text('Submit Application'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final payload = repository.submissions.single.toJson();
+    expect(payload['name'], 'Private name');
+    expect(payload['address'], 'Main St, Kochi');
+    expect(payload['locationId'], 'town');
+    expect(payload['serviceType'], 'PHOTOGRAPHY');
+    expect(payload['eventServices'], ['PHOTOGRAPHY']);
+    expect(journey.calls.skip(5).map((e) => e.event),
+        ['details_submitted', 'verification_submitted']);
+    await tester.tap(find.text('View my businesses'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BusinessUnitDashboard), findsOneWidget);
   });
 
   test('business upload and submission report errors without exposing content',
@@ -113,10 +200,11 @@ void main() {
     await _open(tester, const BusinessUnitDashboard(),
         business: Business(
           id: 'review',
-          name: 'Acme Staffing',
+          name: 'Acme',
           address: address,
           ownerId: 'owner',
           type: 'HIRING',
+          hiringProfile: const {'employerKind': 'DIRECT'},
           status: 'NEEDS_CHANGES',
         ));
     await tester.scrollUntilVisible(find.text('NEEDS CHANGES'), 180,
@@ -141,9 +229,10 @@ void main() {
         width: 360,
         business: Business(
           id: 'hire',
-          name: 'Acme Staffing',
+          name: 'Acme',
           ownerId: 'owner',
           type: 'HIRING',
+          hiringProfile: const {'employerKind': 'DIRECT'},
           status: 'VERIFIED',
           pendingActionCount: 123,
         ));
@@ -162,20 +251,14 @@ void main() {
   testWidgets(
       'shop registration shows the category that will be saved and an accurate step',
       (tester) async {
-    await _open(tester, const ListBusinessTypeScreen(),
-        brightness: Brightness.dark);
-    expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Continue'))
-            .onPressed,
-        isNull);
-    await _tap(tester, 'Shop');
-    await _tap(tester, 'Continue');
-    expect(find.text('Step 2 of 3'), findsOneWidget);
-    await _tap(tester, '💍 Jewellery');
+    final journey =
+        await _openShopCategories(tester, brightness: Brightness.dark);
+    await _tapShopRow(tester, 'Jewellery', leading: false);
+    expect(journey.calls.map((e) => e.selection).whereType<String>(),
+        ['SHOP', 'Jewellery']);
     expect(find.text('Shop · Jewellery'), findsOneWidget);
     expect(find.text('Step 3 of 3'), findsOneWidget);
-    expect(find.text('Shop category'), findsNothing);
+    expect(find.text('Shop Category'), findsNothing);
     expect(find.text('Submit Application').hitTestable(), findsOneWidget);
     await tester.ensureVisible(find.text('Upload registration or tax ID'));
     await tester.pumpAndSettle();
@@ -184,19 +267,104 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('every shop row keeps its order and opens its own details',
+      (tester) async {
+    final journey = await _openShopCategories(tester, scale: 1);
+    final ids = offerCategories.map((category) => category.id);
+    // Show the complete list so the order check includes off-screen rows.
+    tester.view.physicalSize = Size(390, 120 + 60.0 * ids.length);
+    await tester.pumpAndSettle();
+    final labels = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(Text),
+    );
+    expect(tester.widgetList<Text>(labels).map((label) => label.data), ids);
+    for (final (index, id) in ids.indexed) {
+      await _tapShopRow(tester, id, leading: index.isEven);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+    expect(journey.calls.map((e) => e.selection).whereType<String>(),
+        ['SHOP', ...ids]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'large text on a narrow phone keeps the final shop row and back usable',
+      (tester) async {
+    await _openShopCategories(tester);
+    final id = offerCategories.last.id;
+    final last = find.text(id);
+    expect(last.hitTestable(), findsNothing);
+    await tester.scrollUntilVisible(last, 220);
+    await tester.pumpAndSettle();
+    expect(last.hitTestable(), findsOneWidget);
+    await _tapShopRow(tester, id, leading: true);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(last.hitTestable(), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Add Business'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'service details follow each choice when going back and reselecting',
+      (tester) async {
+    const categories = {
+      'Hall': 'HALL',
+      'Catering': 'CATERING',
+      'Photography': 'PHOTOGRAPHY',
+      'Decoration': 'DECORATION',
+      'Makeup & Beauty Service': 'MAKEUP',
+    };
+    final journey = await _open(tester, const ListBusinessTypeScreen(),
+        width: 390, scale: 1);
+    await _tap(tester, 'Service Business');
+    await _tap(tester, 'Continue');
+    final proceed = find.widgetWithText(FilledButton, 'Continue');
+    expect(tester.widget<FilledButton>(proceed).onPressed, isNull);
+    expect(ServiceCategory.values.map((c) => c.label), categories.keys);
+    for (final entry in categories.entries) {
+      await _tap(tester, entry.key);
+      await _tap(tester, 'Continue');
+      expect(find.text('Service Business – ${entry.key}'), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(
+          find.textContaining(RegExp('Service category', caseSensitive: false)),
+          findsNothing);
+      final heading = find.text('Business Information');
+      final name = find.text('Business / Company Name *');
+      final input = find.byType(TextField).first;
+      expect(tester.getBottomLeft(heading).dy,
+          lessThanOrEqualTo(tester.getTopLeft(name).dy));
+      expect(tester.getBottomLeft(name).dy,
+          lessThanOrEqualTo(tester.getTopLeft(input).dy));
+      final details = tester.widget<ListBusinessDetailsScreen>(
+          find.byType(ListBusinessDetailsScreen));
+      expect(details.serviceCategory?.id, entry.value);
+      expect(details.serviceCategory?.serviceType,
+          entry.value == 'MAKEUP' ? null : entry.value);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(proceed).onPressed, isNotNull);
+    }
+    expect(journey.calls.map((e) => e.selection).whereType<String>(),
+        ['SERVICE', ...categories.values]);
+  });
+
   testWidgets(
       'event service selection and contact controls fit a narrow large-text screen',
       (tester) async {
     await _open(tester, const ListBusinessTypeScreen());
     await _tap(tester, 'Service Business');
     await _tap(tester, 'Continue');
+    await _tap(tester, 'Makeup & Beauty Service');
+    await _tap(tester, 'Continue');
     expect(find.text('Step 2 of 2'), findsOneWidget);
-    await _tap(tester, 'Photography');
-    expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Photography'))
-            .selected,
-        isTrue);
+    expect(find.text('Service Business – Makeup & Beauty Service'),
+        findsOneWidget);
     final map = find.text('Pin exact location on map');
     await tester.ensureVisible(map);
     await tester.pumpAndSettle();

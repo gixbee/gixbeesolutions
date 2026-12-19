@@ -21,6 +21,7 @@ void main() {
                 name: 'Electrical and Engineering Services',
                 address: 'A long business address in Pathanamthitta, Kerala',
                 type: 'HIRING',
+                hiringProfile: const {'employerKind': 'DIRECT'},
                 ownerId: 'owner',
                 status: 'VERIFIED',
                 pendingActionCount: 2,

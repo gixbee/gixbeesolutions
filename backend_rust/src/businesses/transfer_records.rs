@@ -161,6 +161,20 @@ async fn hiring(
             "Resolve the recipient's active job applications before transferring.".into(),
         ));
     }
+    // Bind legacy consent to its original recipient before reassigning a
+    // delivered request. A subsequent transfer must never replace that ID.
+    sqlx::query(
+        r#"UPDATE hiring_interests i
+           SET progress = coalesce(i.progress, '{}'::jsonb) || jsonb_build_object('sharedWith', $2::uuid)
+           FROM hiring_requests r
+           WHERE r.id=i."requestId" AND r."businessId"=$1 AND r."employerId"=$2
+             AND r.status='DELIVERED' AND i.response='INTERESTED'
+             AND i.progress->>'sharedWith' IS NULL"#,
+    )
+    .bind(business)
+    .bind(from)
+    .execute(&mut **tx)
+    .await?;
     for update in [
         r#"UPDATE job_posts SET "employerId"=$3,"updatedAt"=NOW()
            WHERE "businessId"=$1 AND "employerId"=$2 AND "isActive" AND status<>'CLOSED'"#,

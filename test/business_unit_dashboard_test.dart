@@ -59,6 +59,7 @@ Business _biz(String id, String name, String type, String status) => Business(
       id: id,
       name: name,
       type: type,
+      hiringProfile: type == 'HIRING' ? const {'employerKind': 'DIRECT'} : null,
       ownerId: 'owner_1',
       status: status,
     );
@@ -102,6 +103,27 @@ void main() {
       expect(find.text('Manage'), findsOneWidget);
       // No empty state when there is data.
       expect(find.byType(GxEmptyState), findsNothing);
+    });
+
+    testWidgets('verified agency business retains its record without hiring actions',
+        (tester) async {
+      await tester.pumpWidget(_host(() async => [
+            Business(
+              id: 'agency',
+              name: 'Existing agency',
+              type: 'HIRING',
+              ownerId: 'owner_1',
+              status: 'VERIFIED',
+              hiringProfile: const {'employerKind': 'STAFFING'},
+            ),
+          ]));
+      await tester.pumpAndSettle();
+      expect(find.text('Existing agency'), findsOneWidget);
+      expect(find.textContaining('only to direct employers'), findsOneWidget);
+      expect(find.text('Hire Employee'), findsNothing);
+      expect(find.text('Hire Employee Status'), findsNothing);
+      expect(find.text('Operators'), findsNothing);
+      expect(find.byTooltip('More actions for Existing agency'), findsNothing);
     });
 
     testWidgets('data → status chip reflects each business status',

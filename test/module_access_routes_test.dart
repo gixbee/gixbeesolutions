@@ -106,6 +106,7 @@ void main() {
                   id: 'one',
                   name: 'Example',
                   type: 'HIRING',
+                  hiringProfile: const {'employerKind': 'DIRECT'},
                   ownerId: 'test',
                   status: 'VERIFIED'),
             ]),

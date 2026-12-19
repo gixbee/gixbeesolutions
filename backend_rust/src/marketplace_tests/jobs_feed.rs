@@ -1,11 +1,14 @@
-use super::{api, fixture, json, user, AppState, Router, Uuid, Value};
+use super::{
+    admin_dispatch::{ok, staff},
+    api, fixture, json, user, AppState, Router, Uuid, Value,
+};
 
 async fn business(state: &AppState) -> (Uuid, String) {
     let (owner, token) = user(state).await;
     let id = sqlx::query_scalar(
         r#"INSERT INTO businesses ("ownerId", name, location, type, status, phone, description, "hiringProfile")
            VALUES ($1,'GreenBuild','Kollam, Kerala','HIRING','VERIFIED','9988776655','Electrical services',
-                   '{"logoUrl":"/uploads/test.png","industry":"Construction","phone":"8877665544"}')
+                   '{"employerKind":"DIRECT","logoUrl":"/uploads/test.png","industry":"Construction","phone":"8877665544"}')
            RETURNING id"#,
     )
     .bind(owner)
@@ -71,6 +74,145 @@ async fn reject_interest(app: &Router, token: &str, job: Uuid, profile: Uuid) {
     let path = format!("/hiring/jobs/{job}/interest");
     let (status, body) = api(app, token, "POST", &path, json!({"profileId":profile})).await;
     assert!((400..500).contains(&status), "{status} {body}");
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn direct_employer_registration_and_publication_require_approval_and_ownership() {
+    let (state, app) = fixture().await;
+    let (_, owner) = user(&state).await;
+    let (_, other) = business(&state).await;
+    let admin = staff(&state, "businesses").await;
+    let mut registration = json!({"type":"HIRING","name":"GreenBuild","address":"Kollam"});
+    let path = "/businesses";
+    let post = |body| api(&app, &owner, "POST", path, body);
+    assert_eq!(post(registration.clone()).await.0, 400);
+    registration["hiringProfile"] = json!({
+        "industries":["Construction"], "roleInBusiness":"Owner", "authorised":true
+    });
+    assert_eq!(post(registration.clone()).await.0, 400);
+    for kind in [
+        json!("STAFFING"),
+        json!("UNKNOWN"),
+        json!(true),
+        Value::Null,
+    ] {
+        registration["hiringProfile"]["employerKind"] = kind;
+        let (status, body) = post(registration.clone()).await;
+        assert_eq!(status, 400, "{body}");
+    }
+    registration["hiringProfile"]["employerKind"] = json!("DIRECT");
+    let company = ok(&app, &owner, "POST", path, registration.clone()).await;
+    let id = company["id"].as_str().unwrap();
+    assert_eq!(company["status"], "PENDING");
+    assert_eq!(company["hiringProfile"]["employerKind"], "DIRECT");
+    registration["hiringProfile"]["employerKind"] = json!("STAFFING");
+    let (status, body) = api(&app, &owner, "PATCH", &format!("{path}/{id}"), registration).await;
+    assert_eq!(status, 400, "{body}");
+    let jobs = "/hiring/jobs";
+    let mut role = json!({
+        "businessId":id, "businessName":"Third party", "title":"Electrician",
+        "description":"Install lighting", "jobType":"Full Time","workMode":"ONSITE",
+        "location":"Kollam", "salaryMin":18000, "salaryMax":22000, "openings":4
+    });
+    assert_eq!(get(&app, &owner, "/hiring/businesses").await, json!([]));
+    assert_eq!(api(&app, &owner, "POST", jobs, role.clone()).await.0, 400);
+    ok(
+        &app,
+        &admin,
+        "PATCH",
+        &format!("{path}/admin/{id}/status"),
+        json!({"status":"VERIFIED"}),
+    )
+    .await;
+    let eligible = get(&app, &owner, "/hiring/businesses").await;
+    assert_eq!(eligible[0]["id"], id);
+    assert_eq!(
+        eligible[0]["hiringProfile"],
+        json!({"employerKind":"DIRECT"})
+    );
+    assert_eq!(api(&app, &other, "POST", jobs, role.clone()).await.0, 400);
+    let public = get(&app, &other, &format!("{path}/{id}")).await;
+    assert!(public.get("phone").is_none());
+    assert!(public.get("hiringProfile").is_none());
+    role["qualificationRequired"] = json!(true);
+    assert_eq!(api(&app, &owner, "POST", jobs, role.clone()).await.0, 400);
+    let diploma = Uuid::new_v4().to_string();
+    role["qualificationId"] = json!(diploma);
+    assert_eq!(api(&app, &owner, "POST", jobs, role.clone()).await.0, 400);
+    sqlx::query("INSERT INTO hiring_qualifications (id,label) VALUES ($1,'Diploma')")
+        .bind(&diploma)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let published = ok(&app, &owner, "POST", jobs, role).await;
+    let job = get(
+        &app,
+        &other,
+        &format!("{jobs}/{}", published["id"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(job["businessName"], "GreenBuild");
+    assert_eq!(job["businessVerified"], true);
+    assert_eq!(job["qualificationLabel"], "Diploma");
+    assert_eq!(job["qualificationRequired"], true);
+    assert_eq!(job["title"], "Electrician");
+    assert_eq!(job["location"], "Kollam");
+    assert_eq!(job["salaryMin"].as_f64(), Some(18000.0));
+    assert_eq!(job["salaryMax"].as_f64(), Some(22000.0));
+    assert_eq!(job["openings"], 4);
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn legacy_agency_jobs_are_inaccessible_even_to_stale_clients() {
+    let (state, app) = fixture().await;
+    let (seeker, token) = user(&state).await;
+    let (company, employer) = business(&state).await;
+    let id = profile(&state, seeker, "Electrician", "Wiring").await;
+    let job = post(&state, company, id, 1).await;
+    let detail = format!("/hiring/jobs/{job}");
+    let matched = format!("/hiring/jobs/matched?category={company}");
+    assert_eq!(get(&app, &token, &matched).await["total"], 1);
+    // Leave the legacy job published. Only its business eligibility has changed.
+    for profile in [json!({"employerKind":"STAFFING"}), json!({})] {
+        sqlx::query(r#"UPDATE businesses SET "hiringProfile"=$2 WHERE id=$1"#)
+            .bind(company)
+            .bind(profile)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(get(&app, &employer, "/hiring/businesses").await, json!([]));
+        let board = get(&app, &token, "/hiring/jobs").await;
+        assert!(board
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["id"] != json!(job)));
+        let replacement = json!({"hiringProfile":{"employerKind":"DIRECT",
+            "industries":["Construction"],"roleInBusiness":"Owner","authorised":true}});
+        let path = format!("/businesses/{company}");
+        assert_eq!(
+            api(&app, &employer, "PATCH", &path, replacement).await.0,
+            400
+        );
+        let listing = json!({"businessId":company, "employerKind":"DIRECT",
+            "title":"Electrician", "description":"Test listing","workMode":"REMOTE"});
+        assert_eq!(
+            api(&app, &employer, "POST", "/hiring/jobs", listing)
+                .await
+                .0,
+            400
+        );
+        assert_eq!(get(&app, &token, &matched).await["total"], 0);
+        assert_eq!(api(&app, &token, "GET", &detail, Value::Null).await.0, 404);
+        reject_interest(&app, &token, job, id).await;
+        for action in ["applications", "matches"] {
+            let path = format!("{detail}/{action}");
+            let (code, body) = api(&app, &employer, "GET", &path, Value::Null).await;
+            assert!(matches!(code, 403 | 404), "{code}: {body}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -356,6 +498,13 @@ async fn consent_and_profile_belong_to_one_submission_and_one_employer() {
     .execute(&state.db)
     .await
     .unwrap();
+    assert_eq!(get(&app, &next, &applications).await, json!([]));
+    // Never infer the recipient of an old application from the current owner.
+    sqlx::query(r#"UPDATE job_applications SET "sharedWith"=NULL WHERE "jobPostId"=$1"#)
+        .bind(job)
+        .execute(&state.db)
+        .await
+        .unwrap();
     assert_eq!(get(&app, &next, &applications).await, json!([]));
     assert_eq!(
         api(&app, &employer, "GET", &applications, Value::Null)

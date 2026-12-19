@@ -447,7 +447,12 @@ class _CandidateCard extends StatelessWidget {
     final response = candidate['response']?.toString() ?? 'PENDING';
     final interestId = candidate['interestId']?.toString() ?? '';
     final candidateId = candidate['candidateId']?.toString() ?? '';
-    final phone = candidate['phone']?.toString();
+    final phone = hiringContactUnlocked(
+      response: response,
+      progress: candidate,
+    )
+        ? candidate['phone']?.toString()
+        : null;
     final invited = candidate['invited'] == true;
     final canChat = hiringCanChat(response: response, decision: decision);
     final stage = hiringPipelineLabel(
@@ -548,7 +553,7 @@ class _CandidateCard extends StatelessWidget {
               Text(
                 phone != null && phone.isNotEmpty
                     ? 'Phone: $phone'
-                    : 'Phone locked  ·  Email locked',
+                    : 'Phone number hidden',
                 style: TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 12,

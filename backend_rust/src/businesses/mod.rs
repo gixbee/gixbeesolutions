@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::common::pg::BUSINESS_COLS;
 use crate::error::{AppError, AppResult};
+use crate::hiring::ELIGIBLE_EMPLOYERS;
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
@@ -25,6 +26,13 @@ pub(crate) mod verification;
 mod service_schedule;
 mod shop_claims;
 pub(crate) use service_schedule::require_schedule_access;
+
+// Keep the agency model available for a later rollout. Unknown kinds always fail closed.
+pub(crate) const STAFFING_ENABLED: bool = false;
+
+pub(crate) fn employer_kind_enabled(kind: &str) -> bool {
+    kind == "DIRECT" || (STAFFING_ENABLED && kind == "STAFFING")
+}
 
 pub(crate) const OFFERS_CATERING: &str = r#"(b.type='SERVICE'
     AND (COALESCE(b."serviceType"::text='CATERING',false)
@@ -129,11 +137,14 @@ async fn list(
              WHEN NOT $2::bool THEN 0
              WHEN type::text = 'HIRING' THEN (
                SELECT count(*) FROM hiring_requests hr
+               JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=hr."businessId" AND b."ownerId"=hr."employerId"
                WHERE hr."businessId" = businesses.id AND hr."employerId" = $1
                  AND hr.status::text IN ('COLLECTING','DELIVERED')
                  AND EXISTS (
                    SELECT 1 FROM hiring_interests hi WHERE hi."requestId" = hr.id
                      AND hi.response::text = 'INTERESTED' AND hi.decision::text = 'PENDING'
+                     AND hi.progress->>'stage' IS DISTINCT FROM 'WITHDRAWN'
+                     AND (hi.progress->>'sharedWith' IS NULL OR hi.progress->>'sharedWith'=hr."employerId"::text)
                  )
              )
              WHEN type::text = 'RENTAL' THEN (
@@ -302,6 +313,16 @@ async fn get_one(
         if row.get::<String, _>("status") != "VERIFIED" {
             return Err(AppError::NotFound("Business not found".into()));
         }
+        if result["type"] == "HIRING" {
+            if !result["hiringProfile"]["employerKind"]
+                .as_str()
+                .is_some_and(employer_kind_enabled)
+            {
+                return Err(AppError::NotFound("Business not found".into()));
+            }
+            result.as_object_mut().unwrap().remove("phone");
+            crate::hiring::redact_job(&mut result);
+        }
         result.as_object_mut().unwrap().remove("pinLat");
         result.as_object_mut().unwrap().remove("pinLng");
         result.as_object_mut().unwrap().remove("documentUrl");
@@ -326,7 +347,7 @@ async fn update(
         crate::plans::lock_account(&mut tx, uid).await?;
     }
     let owned = sqlx::query(&format!(
-        r#"SELECT name, type::text AS type, status::text AS status,
+        r#"SELECT name, type::text AS type, status::text AS status, "hiringProfile",
         "serviceType"::text AS primary_service, {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall
         FROM businesses b WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#
     ))
@@ -337,6 +358,12 @@ async fn update(
     .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
     let current_status = owned.get::<String, _>("status");
     let biz_type = owned.get::<String, _>("type");
+    let profile_update = edited_hiring_profile(
+        &biz_type,
+        &current_status,
+        owned.get::<Option<Value>, _>("hiringProfile").as_ref(),
+        &body,
+    )?;
     let hall = owned.get::<bool, _>("hall");
     if hall_resubmission {
         if !hall || !matches!(current_status.as_str(), "REJECTED" | "NEEDS_CHANGES") {
@@ -478,23 +505,7 @@ async fn update(
             resubmit = true;
         }
     }
-    if body.get("hiringProfile").is_some() {
-        if biz_type != "HIRING" {
-            return Err(AppError::BadRequest(
-                "Hiring profile is only for hiring businesses".into(),
-            ));
-        }
-        if current_status == "VERIFIED" {
-            return Err(AppError::BadRequest(
-                "Contact support to change a verified hiring profile".into(),
-            ));
-        }
-        let cleaned = hiring_profile(body.get("hiringProfile"), "HIRING")?;
-        if cleaned.as_object().map(|o| o.is_empty()).unwrap_or(true) {
-            return Err(AppError::BadRequest(
-                "Hiring verification details are required".into(),
-            ));
-        }
+    if let Some(cleaned) = profile_update {
         sqlx::query(r#"UPDATE businesses SET "hiringProfile"=$1 WHERE id=$2"#)
             .bind(cleaned)
             .bind(bid)
@@ -623,7 +634,7 @@ async fn admin_status(
     let bid = Uuid::parse_str(&id)?;
     let mut tx = state.db.begin().await?;
     let row = sqlx::query(&format!(
-        r#"SELECT "ownerId", name, type::text AS type, "serviceType"::text AS service,
+        r#"SELECT "ownerId", name, type::text AS type, "serviceType"::text AS service, "hiringProfile",
                   status::text AS status, {OFFERS_HALL} AS hall FROM businesses b WHERE id=$1 FOR UPDATE"#,
     ))
     .bind(bid)
@@ -638,6 +649,12 @@ async fn admin_status(
                 "Only open assignments can be reviewed".into(),
             ));
         }
+    }
+    if status == "VERIFIED" && row.get::<&str, _>("type") == "HIRING" {
+        hiring_profile(
+            row.get::<Option<Value>, _>("hiringProfile").as_ref(),
+            "HIRING",
+        )?;
     }
     if status == "REJECTED" && row.get::<bool, _>("hall") && review_note.is_empty() {
         return Err(AppError::BadRequest(
@@ -960,6 +977,48 @@ const SHOP_CATEGORIES: &[&str] = &[
     "Labs",
 ];
 
+fn require_employer_kind(profile: &Value) -> AppResult<&str> {
+    profile
+        .get("employerKind")
+        .and_then(Value::as_str)
+        .filter(|kind| employer_kind_enabled(kind))
+        .ok_or_else(|| AppError::BadRequest("Only direct employers can register for hiring".into()))
+}
+
+fn edited_hiring_profile(
+    biz_type: &str,
+    status: &str,
+    stored: Option<&Value>,
+    body: &Value,
+) -> AppResult<Option<Value>> {
+    let incoming = body.get("hiringProfile");
+    if biz_type != "HIRING" {
+        if incoming.is_some() {
+            return Err(AppError::BadRequest(
+                "Hiring profile is only for hiring businesses".into(),
+            ));
+        }
+        return Ok(None);
+    }
+    // Check the locked record before accepting any edit, including a replacement
+    // profile claiming an existing agency is now a direct employer.
+    require_employer_kind(stored.unwrap_or(&Value::Null))?;
+    if incoming.is_some() {
+        if status == "VERIFIED" {
+            return Err(AppError::BadRequest(
+                "Contact support to change a verified hiring profile".into(),
+            ));
+        }
+        return hiring_profile(incoming, biz_type).map(Some);
+    }
+    if status == "NEEDS_CHANGES" && body.get("documentUrl").is_some() {
+        // A document change can resubmit a registration. After an ownership
+        // transfer the new owner must first supply their role and authorisation.
+        hiring_profile(stored, biz_type)?;
+    }
+    Ok(None)
+}
+
 fn hiring_profile(value: Option<&Value>, biz_type: &str) -> AppResult<Value> {
     if biz_type == "SHOP" {
         let category = value
@@ -975,20 +1034,8 @@ fn hiring_profile(value: Option<&Value>, biz_type: &str) -> AppResult<Value> {
     if biz_type != "HIRING" {
         return Ok(json!({}));
     }
-    let src = value.cloned().unwrap_or(json!({}));
-    if src.as_object().map(|o| o.is_empty()).unwrap_or(true) {
-        return Ok(json!({}));
-    }
-    let kind = src
-        .get("employerKind")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if !["DIRECT", "STAFFING"].contains(&kind) {
-        return Err(AppError::BadRequest(
-            "Choose Direct Employer or Staffing Agency".into(),
-        ));
-    }
+    let src = value.unwrap_or(&Value::Null);
+    let kind = require_employer_kind(src)?;
     let industries: Vec<String> = src
         .get("industries")
         .and_then(Value::as_array)
@@ -1166,8 +1213,17 @@ mod phone_tests {
 
 #[cfg(test)]
 mod hiring_profile_tests {
-    use super::hiring_profile;
-    use serde_json::json;
+    use super::{edited_hiring_profile, hiring_profile};
+    use serde_json::{json, Value};
+
+    fn profile(kind: &str) -> Value {
+        json!({
+            "employerKind": kind,
+            "industries": ["Retail"],
+            "roleInBusiness": "Owner",
+            "authorised": true
+        })
+    }
 
     #[test]
     fn non_hiring_drops_profile() {
@@ -1178,8 +1234,60 @@ mod hiring_profile_tests {
     }
 
     #[test]
-    fn empty_hiring_profile_is_legacy_ok() {
-        assert_eq!(hiring_profile(None, "HIRING").unwrap(), json!({}));
+    fn hiring_requires_explicit_direct_kind_on_registration_and_edit() {
+        let direct = profile("DIRECT");
+        assert!(hiring_profile(None, "HIRING").is_err());
+        for invalid in [
+            Value::Null,
+            json!({}),
+            json!([]),
+            json!("DIRECT"),
+            json!({"employerKind": true}),
+            profile(""),
+            profile("direct"),
+            profile(" DIRECT "),
+            profile("STAFFING"),
+            profile("UNKNOWN"),
+        ] {
+            assert!(hiring_profile(Some(&invalid), "HIRING").is_err());
+            let body = json!({"hiringProfile": invalid});
+            assert!(edited_hiring_profile("HIRING", "PENDING", Some(&direct), &body).is_err());
+        }
+    }
+
+    #[test]
+    fn stored_employer_kind_cannot_be_bypassed_on_resubmission() {
+        let replacement = json!({"hiringProfile": profile("DIRECT")});
+        let document = json!({"documentUrl": "/uploads/proof.pdf"});
+        for stored in [None, Some(json!({})), Some(profile("STAFFING"))] {
+            for body in [&replacement, &document] {
+                assert!(
+                    edited_hiring_profile("HIRING", "NEEDS_CHANGES", stored.as_ref(), body)
+                        .is_err()
+                );
+            }
+        }
+        let transferred = json!({"employerKind": "DIRECT", "industries": ["Retail"]});
+        let edit =
+            |body| edited_hiring_profile("HIRING", "NEEDS_CHANGES", Some(&transferred), body);
+        assert!(edit(&document).is_err());
+        assert_eq!(
+            edit(&replacement).unwrap().unwrap()["employerKind"],
+            "DIRECT"
+        );
+    }
+
+    #[test]
+    fn direct_employers_can_correct_documents_but_verified_profiles_stay_locked() {
+        let direct = profile("DIRECT");
+        let edit = |status, body| edited_hiring_profile("HIRING", status, Some(&direct), &body);
+        assert!(edit(
+            "NEEDS_CHANGES",
+            json!({"documentUrl": "/uploads/proof.pdf"})
+        )
+        .is_ok());
+        assert!(edit("VERIFIED", json!({"description": "New description"})).is_ok());
+        assert!(edit("VERIFIED", json!({"hiringProfile": direct})).is_err());
     }
 
     #[test]

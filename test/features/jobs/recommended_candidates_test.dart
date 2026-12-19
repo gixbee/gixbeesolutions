@@ -73,8 +73,10 @@ void main() {
           home: RecommendedCandidatesScreen(businessId: 'sample')),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('First candidate'), findsOneWidget);
-    expect(find.text('Expected ₹1000/day'), findsOneWidget);
+    expect(find.text('First candidate'), findsNothing);
+    expect(find.text('Expected ₹1000/day'), findsNothing);
+    expect(find.text('Matching candidate'), findsOneWidget);
+    expect(find.text('View Profile'), findsNothing);
     final dropdown = find.byType(DropdownButton<String>);
     await tester.tap(dropdown);
     await tester.pumpAndSettle();
@@ -83,7 +85,7 @@ void main() {
     expect(repo.lookups, ['A', 'B']);
     expect(tester.widget<DropdownButton<String>>(dropdown).value, 'B');
     expect(find.text('First candidate'), findsNothing);
-    expect(find.text('Invite to Chat'), findsNothing);
+    expect(find.text('Invite to Apply'), findsNothing);
 
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
@@ -98,9 +100,9 @@ void main() {
       ('search_started', 'B', false),
       ('search_completed', 'B', false),
     ]);
-    expect(find.text('Second candidate'), findsOneWidget);
-    expect(find.text('Expected ₹100/hour'), findsOneWidget);
-    await tester.tap(find.text('Invite to Chat'));
+    expect(find.text('Second candidate'), findsNothing);
+    expect(find.text('Expected ₹100/hour'), findsNothing);
+    await tester.tap(find.text('Invite to Apply'));
     await tester.pumpAndSettle();
     expect(repo.invites, [('B', 'accountant-B')]);
   });

@@ -124,6 +124,31 @@ async fn user(state: &AppState) -> (Uuid, String) {
     (id, token)
 }
 
+async fn direct_employer(state: &AppState, owner: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO businesses ("ownerId",name,location,type,status,"hiringProfile")
+           VALUES ($1,'Contract Company','Kollam','HIRING','VERIFIED',
+                   '{"employerKind":"DIRECT","industries":["Construction"],"roleInBusiness":"Owner","authorised":true}')
+           RETURNING id"#,
+    )
+    .bind(owner)
+    .fetch_one(&state.db)
+    .await
+    .unwrap()
+}
+
+async fn legacy_agency(state: &AppState, owner: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO businesses ("ownerId",name,location,type,status,"hiringProfile")
+           VALUES ($1,'Legacy Agency','Kollam','HIRING','VERIFIED','{"employerKind":"STAFFING"}')
+           RETURNING id"#,
+    )
+    .bind(owner)
+    .fetch_one(&state.db)
+    .await
+    .unwrap()
+}
+
 async fn api(app: &Router, token: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
     let mut request = Request::builder()
         .method(method)
@@ -240,14 +265,7 @@ async fn board_schedules_round_trip_and_filter_before_paging() {
     let (state, app) = fixture().await;
     let (owner_id, owner) = user(&state).await;
     let (_, seeker) = user(&state).await;
-    sqlx::query(
-        r#"INSERT INTO businesses ("ownerId",name,location,type,status)
-        VALUES ($1,'Board','Kochi','HIRING','VERIFIED')"#,
-    )
-    .bind(owner_id)
-    .execute(&state.db)
-    .await
-    .unwrap();
+    direct_employer(&state, owner_id).await;
     let base = json!({"title":"Board role","description":"Test listing","jobType":"Full Time",
         "workMode":"REMOTE","requiredSkills":["Wiring"]});
     for code in [None, Some("NIGHT"), Some("DAY"), Some("SHIFT")] {
@@ -600,17 +618,19 @@ async fn rental_price_and_competing_reservations() {
 async fn hiring_deadline_returns_full_fee_once_when_nobody_is_interested() {
     let (state, app) = fixture().await;
     let (employer, token) = user(&state).await;
+    let company = direct_employer(&state, employer).await;
     let (candidate, _) = user(&state).await;
     let no_response = Uuid::new_v4();
     let has_response = Uuid::new_v4();
     let closed_early = Uuid::new_v4();
 
     for (id, deadline_offset) in [(no_response, -1), (has_response, -1), (closed_early, 1)] {
-        sqlx::query(r#"INSERT INTO hiring_requests (id,"employerId","jobType","feeAmount","creditApplied","deadlineAt")
-            VALUES ($1,$2,'Electrician',99,30,NOW()+make_interval(hours => $3))"#)
+        sqlx::query(r#"INSERT INTO hiring_requests (id,"employerId","jobType","feeAmount","creditApplied","deadlineAt","businessId")
+            VALUES ($1,$2,'Electrician',99,30,NOW()+make_interval(hours => $3),$4)"#)
             .bind(id)
             .bind(employer)
             .bind(deadline_offset)
+            .bind(company)
             .execute(&state.db)
             .await
             .unwrap();
@@ -746,8 +766,8 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
         400
     );
     assert_eq!(api(&app, &owner, "DELETE", &path, Value::Null).await.0, 400);
-    sqlx::query(r#"INSERT INTO businesses ("ownerId",name,location,type,status) VALUES ($1,'Test Hiring','Test City','HIRING','VERIFIED')"#)
-        .bind(owner_id).execute(&state.db).await.unwrap();
+    let company = direct_employer(&state, owner_id).await;
+    let agency = legacy_agency(&state, owner_id).await;
     let qualification = Uuid::new_v4().to_string();
     let sector = Uuid::new_v4().to_string();
     let position = Uuid::new_v4().to_string();
@@ -775,6 +795,11 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
     let criteria = json!({"jobType":"Electrician","salaryMin":10000,"salaryMax":25000,"skills":["Wiring"],"vacancies":1,
         "sectorId":sector,"positionId":position,"workMode":"REMOTE",
         "qualificationId":qualification,"minimumMarksBps":5000});
+    // A direct listing on the same account cannot authorise an agency request.
+    let mut stale = criteria.clone();
+    stale["businessId"] = json!(agency);
+    let (status, body) = api(&app, &owner, "POST", "/hiring/match/requests", stale).await;
+    assert_eq!(status, 400, "{body}");
     let (status, quote) = api(
         &app,
         &owner,
@@ -799,6 +824,7 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
         .unwrap();
     let (status, created) = api(&app, &owner, "POST", "/hiring/match/requests", criteria).await;
     assert_eq!(status, 200, "{created}");
+    assert_eq!(created["request"]["businessId"], json!(company));
     let path = format!(
         "/hiring/match/requests/{}",
         created["request"]["id"].as_str().unwrap()
@@ -818,12 +844,41 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
     .await;
     assert_eq!(status, 200, "{candidate}");
     let request_id = Uuid::parse_str(created["request"]["id"].as_str().unwrap()).unwrap();
-    let interest_id = Uuid::new_v4();
-    // A candidate response is durable before any employer decision or contact release.
-    sqlx::query(r#"INSERT INTO hiring_interests (id,"requestId","candidateId","preferenceId",response,"respondedAt")
-        VALUES ($1,$2,$3,$4,'INTERESTED',NOW()) ON CONFLICT ("requestId","candidateId") DO UPDATE SET response='INTERESTED',"respondedAt"=NOW()"#)
-        .bind(interest_id).bind(request_id).bind(candidate_id).bind(Uuid::parse_str(candidate["id"].as_str().unwrap()).unwrap())
-        .execute(&state.db).await.unwrap();
+    // Simulate delivery only. Sharing the profile and contact each require a candidate action.
+    let interest_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO hiring_interests ("requestId","candidateId","preferenceId",response)
+           VALUES ($1,$2,$3,'PENDING') ON CONFLICT ("requestId","candidateId")
+           DO UPDATE SET "preferenceId"=excluded."preferenceId" RETURNING id"#,
+    )
+    .bind(request_id)
+    .bind(candidate_id)
+    .bind(Uuid::parse_str(candidate["id"].as_str().unwrap()).unwrap())
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    let pending = admin_dispatch::ok(&app, &owner, "GET", &path, Value::Null).await;
+    assert_eq!(pending["candidates"], json!([]));
+    let progress = format!("/hiring/match/interests/{interest_id}/progress");
+    assert_eq!(
+        api(&app, &owner, "GET", &progress, Value::Null).await.0,
+        404
+    );
+    let offers =
+        admin_dispatch::ok(&app, &stranger, "GET", "/hiring/match/offers", Value::Null).await;
+    assert_eq!(offers[0]["businessName"], "Contract Company");
+    let respond = format!("/hiring/match/offers/{request_id}/respond");
+    let accepted = admin_dispatch::ok(
+        &app,
+        &stranger,
+        "POST",
+        &respond,
+        json!({"interested":true}),
+    )
+    .await;
+    assert_eq!(accepted["response"], "INTERESTED");
+    let progress = admin_dispatch::ok(&app, &owner, "GET", &progress, Value::Null).await;
+    assert_eq!(progress["progress"]["sharedWith"], json!(owner_id));
+    assert!(progress["candidatePhone"].is_null());
     let (_, detail) = api(&app, &owner, "GET", &path, Value::Null).await;
     let responding = candidate_by_id(&detail, candidate_id);
     assert!(responding["phone"].is_null(), "{detail}");
@@ -884,10 +939,11 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
 async fn hiring_deadline_delivers_shortlist_idempotently() {
     let (state, app) = fixture().await;
     let (employer, _token) = user(&state).await;
+    let company = direct_employer(&state, employer).await;
     let request_id = Uuid::new_v4();
-    sqlx::query(r#"INSERT INTO hiring_requests (id,"employerId","jobType","feeAmount","creditApplied","deadlineAt")
-        VALUES ($1,$2,'Expired Contract Role',49,49,NOW()-INTERVAL '1 minute')"#)
-        .bind(request_id).bind(employer).execute(&state.db).await.unwrap();
+    sqlx::query(r#"INSERT INTO hiring_requests (id,"employerId","jobType","feeAmount","creditApplied","deadlineAt","businessId")
+        VALUES ($1,$2,'Expired Contract Role',49,49,NOW()-INTERVAL '1 minute',$3)"#)
+        .bind(request_id).bind(employer).bind(company).execute(&state.db).await.unwrap();
     let (a, b) = tokio::join!(
         crate::matching::poll_for_tests(&state),
         crate::matching::poll_for_tests(&state)

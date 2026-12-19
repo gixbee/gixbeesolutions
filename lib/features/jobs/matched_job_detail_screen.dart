@@ -78,6 +78,14 @@ class _MatchedJobDetailScreenState extends State<MatchedJobDetailScreen> {
                         fontWeight: FontWeight.w800)),
                 const SizedBox(height: 6),
                 Text('${_mode(job.workMode)} · ${job.jobType}'),
+                Text(job.openings == 1
+                    ? '1 vacancy'
+                    : '${job.openings} vacancies'),
+                if (job.experience.trim().isNotEmpty)
+                  Text('Experience: ${job.experience}'),
+                if (job.qualificationLabel?.isNotEmpty == true)
+                  Text(
+                      '${job.qualificationRequired ? 'Minimum qualification' : 'Preferred qualification'}: ${job.qualificationLabel}'),
                 if (workScheduleLabels[job.workSchedule]
                     case final String schedule)
                   Text(schedule),

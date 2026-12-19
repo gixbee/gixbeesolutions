@@ -123,11 +123,13 @@ class BusinessSectionHeading extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
+    this.titlePrefix,
     this.subtitle,
   });
 
   final IconData icon;
   final String title;
+  final String? titlePrefix;
   final String? subtitle;
 
   @override
@@ -147,7 +149,17 @@ class BusinessSectionHeading extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title,
+                    Text.rich(
+                        TextSpan(children: [
+                          if (titlePrefix != null)
+                            TextSpan(
+                              text: titlePrefix,
+                              style: TextStyle(
+                                  color:
+                                      Theme.of(context).colorScheme.onSurface),
+                            ),
+                          TextSpan(text: title),
+                        ]),
                         style:
                             Theme.of(context).textTheme.titleMedium?.copyWith(
                                   fontWeight: FontWeight.w800,

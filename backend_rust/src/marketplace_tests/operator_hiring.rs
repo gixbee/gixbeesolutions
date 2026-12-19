@@ -1,14 +1,7 @@
 use super::{api, fixture, json, user, AppState, Uuid, Value};
 
 async fn hiring_unit(state: &AppState, owner: Uuid, candidate: Uuid) -> (Uuid, Uuid, Uuid) {
-    let business: Uuid = sqlx::query_scalar(
-        r#"INSERT INTO businesses ("ownerId",name,location,type,status)
-           VALUES ($1,'Recruitment','Kochi','HIRING','VERIFIED') RETURNING id"#,
-    )
-    .bind(owner)
-    .fetch_one(&state.db)
-    .await
-    .unwrap();
+    let business = super::direct_employer(state, owner).await;
     let request: Uuid = sqlx::query_scalar(
         r#"INSERT INTO hiring_requests ("employerId","businessId","jobType","feeAmount","creditApplied","deadlineAt")
            VALUES ($1,$2,'Electrician',99,30,NOW()+INTERVAL '2 hours') RETURNING id"#,
@@ -40,11 +33,12 @@ async fn operator_hiring_is_scoped_redacted_reversible_and_revocable() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO job_applications ("jobPostId","applicantId",status,"coverLetter","resumeUrl")
-           VALUES ($1,$2,'APPLIED','Private letter','private.pdf')"#,
+        r#"INSERT INTO job_applications ("jobPostId","applicantId",status,"coverLetter","resumeUrl","sharedWith")
+           VALUES ($1,$2,'APPLIED','Private letter','private.pdf',$3)"#,
     )
     .bind(board)
     .bind(candidate)
+    .bind(owner_id)
     .execute(&state.db)
     .await
     .unwrap();

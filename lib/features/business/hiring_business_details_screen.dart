@@ -54,6 +54,7 @@ class _HiringBusinessDetailsScreenState
   @override
   void initState() {
     super.initState();
+    if (!widget.employerKind.enabled) return;
     _journey.detailsViewed();
     final existing = ref.read(currentUserProvider).value?.phone;
     if (existing != null && existing.isNotEmpty) {
@@ -255,6 +256,7 @@ class _HiringBusinessDetailsScreenState
   Widget _buildWorkspace(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final kind = widget.employerKind;
+    if (!kind.enabled) return const HiringUnavailableScreen();
 
     return Scaffold(
       backgroundColor: cs.surface,
@@ -596,7 +598,7 @@ class _HiringBusinessDetailsScreenState
                         color: context.gx.ink,
                         fontSize: 19,
                         fontWeight: FontWeight.w900)),
-                Text('Step 2 of 3',
+                Text('Step 2 of 2',
                     style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
               ],
             ),

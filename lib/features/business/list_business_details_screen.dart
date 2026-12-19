@@ -23,15 +23,18 @@ import 'shop_offers_screen.dart';
 /// Collects the listing details required for the selected business type.
 class ListBusinessDetailsScreen extends ConsumerStatefulWidget {
   final BusinessType type;
+  final ServiceCategory? serviceCategory;
   final String? shopCategory;
   final Business? existing;
 
   const ListBusinessDetailsScreen({
     super.key,
     required this.type,
+    this.serviceCategory,
     this.shopCategory,
     this.existing,
-  });
+  }) : assert((type == BusinessType.service && existing == null) ==
+            (serviceCategory != null));
 
   @override
   ConsumerState<ListBusinessDetailsScreen> createState() =>
@@ -50,18 +53,6 @@ class _ListBusinessDetailsScreenState
   // Dynamic field for specific type requirements
   final _specialtyCtrl = TextEditingController();
 
-  /// SERVICE subtype — maps to backend Business.serviceType enum.
-  static const _serviceTypes = [
-    ('HALL', 'Hall'),
-    ('CATERING', 'Catering'),
-    ('DECORATION', 'Decoration'),
-    ('PHOTOGRAPHY', 'Photography'),
-    ('DJ', 'Music / DJ'),
-    ('MAKEUP', 'Makeup'),
-    ('MEHENDI', 'Mehendi'),
-    ('INVITATIONS', 'Invitations'),
-  ];
-  String? _serviceType;
   PinnedLocation? _pin;
   AddressPlace? _place;
   bool _changeLocation = false;
@@ -130,6 +121,7 @@ class _ListBusinessDetailsScreenState
   void _submit() async {
     if (_isSubmitting || _uploadingDoc) return;
     final existing = widget.existing;
+    final category = widget.serviceCategory;
     final place = _place;
     if ((existing == null || _changeLocation) && place == null) {
       showGxSnack(context, 'Choose a town or confirm the map locality');
@@ -146,8 +138,8 @@ class _ListBusinessDetailsScreenState
     }
     if (existing == null &&
         widget.type == BusinessType.service &&
-        _serviceType == null) {
-      showGxSnack(context, 'Select a service category (Hall, Catering, …)');
+        category == null) {
+      showGxSnack(context, 'Go back and select a service category.');
       return;
     }
 
@@ -200,15 +192,8 @@ class _ListBusinessDetailsScreenState
         phone: phone,
         address: address,
         documentUrl: _docUrl,
-        serviceType: widget.type == BusinessType.service &&
-                ['HALL', 'CATERING', 'DECORATION', 'PHOTOGRAPHY']
-                    .contains(_serviceType)
-            ? _serviceType
-            : null,
-        eventServices:
-            widget.type == BusinessType.service && _serviceType != null
-                ? [_serviceType!]
-                : const [],
+        serviceType: category?.serviceType,
+        eventServices: [if (category != null) category.id],
         locationId: place?.id,
         pinLat: _pin?.lat,
         pinLng: _pin?.lng,
@@ -283,11 +268,11 @@ class _ListBusinessDetailsScreenState
       );
       return;
     }
-    // Details + type picker sit on top of List My Business. Two pops land
-    // on that dashboard; if the stack is shallower, stop at the first route.
-    Navigator.of(context).pop();
-    if (mounted && Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
+    // Return to List My Business, including the service picker when present.
+    final navigator = Navigator.of(context);
+    final registrationPages = widget.serviceCategory == null ? 2 : 3;
+    for (var i = 0; i < registrationPages && navigator.canPop(); i++) {
+      navigator.pop();
     }
   }
 
@@ -295,10 +280,12 @@ class _ListBusinessDetailsScreenState
   Widget build(BuildContext context) {
     final type = widget.type;
     final shop = type == BusinessType.shop;
+    final category = widget.serviceCategory;
     final existing = widget.existing;
     final note = hiringReviewNote(existing?.hiringProfile);
     return BusinessListingPage(
       title: existing == null ? 'Business Details' : 'Correct business details',
+      useSurfaceBackground: category != null,
       step: existing != null
           ? 'Hall service'
           : shop
@@ -325,51 +312,36 @@ class _ListBusinessDetailsScreenState
           else
             BusinessSectionHeading(
               icon: type.icon,
-              title: shop && widget.shopCategory != null
-                  ? 'Shop · ${widget.shopCategory}'
-                  : type.title,
+              titlePrefix: category == null ? null : '${type.title} – ',
+              title: category?.label ??
+                  (shop && widget.shopCategory != null
+                      ? 'Shop · ${widget.shopCategory}'
+                      : type.title),
               subtitle: 'Fields marked * are required.',
             ),
           _FormSection(
-            title: 'Business information',
+            title: category == null
+                ? 'Business information'
+                : 'Business Information',
+            highlightTitle: category != null,
             children: [
               _field(
                 controller: _nameCtrl,
                 label: 'Business / Company Name *',
                 icon: Icons.business_rounded,
+                hint: category == null ? null : 'e.g. ${category.nameExample}',
+                help: category == null
+                    ? null
+                    : 'Enter the business name customers will see on Gixbee. Your GST or legal name is used only for verification.',
               ),
-              if (existing == null && type == BusinessType.service)
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 6,
-                  children: [
-                    const _FieldLabel('Service category *'),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        for (final (value, label) in _serviceTypes)
-                          ChoiceChip(
-                            label: Text(label),
-                            selected: _serviceType == value,
-                            onSelected: (_) {
-                              if (_serviceType == value) return;
-                              setState(() => _serviceType = value);
-                              ref.read(journeyTrackerProvider).track(
-                                  'business', 'category_selected',
-                                  selection: value);
-                              _journey.startDetails();
-                            },
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
               _field(
                 controller: _descCtrl,
                 label: 'Brief Description',
                 icon: Icons.info_outline,
                 maxLines: 3,
+                hint: category == null
+                    ? null
+                    : 'Tell us about your business, services and facilities.',
               ),
               if (!shop)
                 _field(
@@ -380,6 +352,9 @@ class _ListBusinessDetailsScreenState
                     _ => 'Specialties',
                   },
                   icon: Icons.category_outlined,
+                  hint: category == null
+                      ? null
+                      : 'e.g. ${category.specialtiesExample}',
                 ),
             ],
           ),
@@ -486,6 +461,8 @@ class _ListBusinessDetailsScreenState
     required TextEditingController controller,
     required String label,
     required IconData icon,
+    String? hint,
+    String? help,
     int maxLines = 1,
     TextInputType keyboardType = TextInputType.text,
     List<TextInputFormatter>? inputFormatters,
@@ -494,7 +471,9 @@ class _ListBusinessDetailsScreenState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 6,
         children: [
-          ExcludeSemantics(child: _FieldLabel(label)),
+          ExcludeSemantics(
+              child: _FieldLabel(label,
+                  emphasize: widget.serviceCategory != null)),
           Semantics(
             label: label,
             child: TextField(
@@ -505,49 +484,94 @@ class _ListBusinessDetailsScreenState
               inputFormatters: inputFormatters,
               minLines: maxLines > 1 ? 2 : 1,
               maxLines: maxLines,
-              decoration: InputDecoration(prefixIcon: Icon(icon)),
+              decoration: InputDecoration(
+                prefixIcon: Icon(icon),
+                prefixIconColor: widget.serviceCategory == null
+                    ? null
+                    : businessAccent(context),
+                hintText: hint,
+                hintMaxLines: 3,
+              ),
             ),
           ),
+          if (help != null)
+            Text(help, style: Theme.of(context).textTheme.bodySmall),
         ],
       );
 }
 
 class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.label);
+  const _FieldLabel(this.label, {required this.emphasize});
 
   final String label;
+  final bool emphasize;
 
   @override
-  Widget build(BuildContext context) =>
-      Text(label, style: Theme.of(context).textTheme.titleSmall);
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.titleSmall;
+    if (!emphasize) return Text(label, style: style);
+    final required = label.endsWith('*');
+    return Text.rich(
+      TextSpan(
+        text: required ? label.substring(0, label.length - 1) : label,
+        children: [
+          if (required)
+            TextSpan(
+                text: '*', style: TextStyle(color: theme.colorScheme.error)),
+        ],
+      ),
+      style: style?.copyWith(fontWeight: FontWeight.w800),
+    );
+  }
 }
 
 class _FormSection extends StatelessWidget {
-  const _FormSection({required this.title, required this.children});
+  const _FormSection(
+      {required this.title,
+      required this.children,
+      this.highlightTitle = false});
 
   final String title;
   final List<Widget> children;
+  final bool highlightTitle;
 
   @override
-  Widget build(BuildContext context) => Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            spacing: 16,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(title,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: businessAccent(context),
-                          fontWeight: FontWeight.w800,
-                        )),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final heading = Semantics(
+      header: true,
+      child: Text(title,
+          style: theme.textTheme.titleMedium?.copyWith(
+            color: businessAccent(context),
+            fontWeight: FontWeight.w800,
+          )),
+    );
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: highlightTitle ? Clip.antiAlias : Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (highlightTitle)
+            ColoredBox(
+              color: theme.colorScheme.primaryContainer,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                child: heading,
               ),
-              ...children,
-            ],
+            ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(16, highlightTitle ? 10 : 16, 16, 16),
+            child: Column(
+              spacing: 16,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [if (!highlightTitle) heading, ...children],
+            ),
           ),
-        ),
-      );
+        ],
+      ),
+    );
+  }
 }

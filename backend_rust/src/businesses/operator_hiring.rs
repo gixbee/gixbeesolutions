@@ -60,10 +60,11 @@ async fn openings(
             'count', CASE WHEN o.kind='request' THEN
                 (SELECT count(*) FROM hiring_interests i WHERE i."requestId"=o.id
                     AND i.response='INTERESTED' AND i."candidateId"<>$2
+                    AND (i.progress->>'sharedWith' IS NULL OR i.progress->>'sharedWith'=(SELECT "ownerId"::text FROM businesses WHERE id=$1))
                     AND i.progress->>'stage' IS DISTINCT FROM 'WITHDRAWN')
                 ELSE (SELECT count(*) FROM job_applications a WHERE a."jobPostId"=o.id
                     AND job_application_expiry(a."createdAt") > NOW()
-                    AND (a."sharedWith" IS NULL OR a."sharedWith"=(SELECT "ownerId" FROM businesses WHERE id=$1))
+                    AND a."sharedWith"=(SELECT "ownerId" FROM businesses WHERE id=$1)
                     AND a.status<>'WITHDRAWN' AND a."applicantId"<>$2) END)
         FROM openings o ORDER BY o."createdAt" DESC, o.id DESC, o.kind"#,
     )
@@ -113,7 +114,7 @@ async fn applicants(
                JOIN businesses b ON b.id=j."businessId" AND b."ownerId"=j."employerId"
                WHERE b.id=$1 AND j.id=$2 AND a.status<>'WITHDRAWN' AND a."applicantId"<>$3
                  AND job_application_expiry(a."createdAt") > NOW()
-                 AND (a."sharedWith" IS NULL OR a."sharedWith"=j."employerId")
+                 AND a."sharedWith"=j."employerId"
                ORDER BY a."createdAt" DESC, a.id DESC LIMIT $4 OFFSET $5"#,
         )
         .bind(business)
@@ -131,6 +132,7 @@ async fn applicants(
                    JOIN businesses b ON b.id=r."businessId" AND b."ownerId"=r."employerId"
                    LEFT JOIN job_preferences p ON p.id=i."preferenceId" AND p."userId"=i."candidateId"
                    WHERE b.id=$1 AND r.id=$2 AND i."candidateId"<>$3 AND i.response='INTERESTED'
+                       AND (i.progress->>'sharedWith' IS NULL OR i.progress->>'sharedWith'=r."employerId"::text)
                        AND i.progress->>'stage' IS DISTINCT FROM 'WITHDRAWN'
                    ORDER BY i."respondedAt" DESC, i.id DESC LIMIT $4 OFFSET $5"#,
             ).bind(business).bind(opening).bind(uid).bind(limit).bind(offset)
@@ -182,6 +184,7 @@ async fn shortlist(
            FROM hiring_requests r JOIN hiring_interests i ON r.id=i."requestId"
            JOIN businesses b ON b.id=r."businessId" AND b."ownerId"=r."employerId"
            WHERE b.id=$1 AND i.id=$2 AND i."candidateId"<>$3 AND i.response='INTERESTED'
+             AND (i.progress->>'sharedWith' IS NULL OR i.progress->>'sharedWith'=r."employerId"::text)
            FOR UPDATE OF r, i"#,
     )
     .bind(business)

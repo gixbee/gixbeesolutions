@@ -56,6 +56,7 @@ pub(super) async fn estimate(
     user: AuthUser,
     Query(q): Query<EstimateQuery>,
 ) -> AppResult<Json<Value>> {
+    super::assert_verified_hiring_business(&state, &user.user_id).await?;
     let number = |value: Option<&str>| -> AppResult<f64> {
         let value = value
             .unwrap_or("0")

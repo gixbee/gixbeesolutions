@@ -179,14 +179,7 @@ async fn jobs_are_ranked_and_filtered_across_batches_before_paging() {
     let (owner, _) = user(&state).await;
     let (seeker, token) = user(&state).await;
     let category = format!("Tech-{owner}");
-    let business: Uuid = sqlx::query_scalar(
-        r#"INSERT INTO businesses ("ownerId",name,location,type,status)
-        VALUES ($1,'Board','Kochi','HIRING','VERIFIED') RETURNING id"#,
-    )
-    .bind(owner)
-    .fetch_one(&state.db)
-    .await
-    .unwrap();
+    let business = direct_employer(&state, owner).await;
     sqlx::query(r#"INSERT INTO talent_profiles ("userId",lat,lng) VALUES ($1,10,76)"#)
         .bind(seeker)
         .execute(&state.db)

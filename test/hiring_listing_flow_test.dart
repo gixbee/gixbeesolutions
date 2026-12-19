@@ -1,12 +1,16 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/business/hiring_application_status_screen.dart';
 import 'package:gixbee/features/business/hiring_application_submitted_screen.dart';
+import 'package:gixbee/features/business/hiring_business_details_screen.dart';
 import 'package:gixbee/features/business/hiring_business_verification_screen.dart';
 import 'package:gixbee/features/business/hiring_employer_type_screen.dart';
 import 'package:gixbee/features/business/hiring_listing.dart';
 import 'package:gixbee/features/business/list_business_type_screen.dart';
+import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/repositories/business_repository.dart';
 import 'package:gixbee/services/journey_tracker.dart';
 import 'package:gixbee/shared/models/business.dart';
 
@@ -19,12 +23,12 @@ Widget _host(Widget child) => MaterialApp(
 
 Business _hiringBiz({
   String status = 'PENDING',
-  Map<String, dynamic>? hiringProfile,
+  Map<String, dynamic>? hiringProfile = const {'employerKind': 'DIRECT'},
   String? documentUrl,
 }) =>
     Business(
       id: 'biz_1',
-      name: 'Acme Staffing',
+      name: 'Acme',
       type: 'HIRING',
       ownerId: 'owner_1',
       status: status,
@@ -98,6 +102,30 @@ void main() {
     expect(draft.reviewNote, 'Business registration document is unclear.');
   });
 
+  test('missing, unrecognised and agency kinds cannot register or resubmit',
+      () async {
+    final repository = BusinessRepository(Dio());
+    for (final kind in [null, 'AGENCY', 'STAFFING', 'direct']) {
+      final business = _hiringBiz(
+        status: 'VERIFIED',
+        hiringProfile: kind == null ? null : {'employerKind': kind},
+      );
+      expect(business.canHire, isFalse);
+      await expectLater(repository.registerBusiness(business), throwsStateError);
+      await expectLater(
+        repository.updateBusiness(business.id, {
+          'hiringProfile': business.hiringProfile,
+        }),
+        throwsStateError,
+      );
+      if (kind != 'STAFFING') {
+        expect(() => HiringListingDraft.fromBusiness(business), throwsStateError);
+      }
+    }
+    expect(_hiringBiz().canHire, isFalse);
+    expect(_hiringBiz(status: 'VERIFIED').canHire, isTrue);
+  });
+
   testWidgets('Add Business carries the workspace style into hiring setup',
       (tester) async {
     final journey = RecordingJourneyTracker();
@@ -108,8 +136,7 @@ void main() {
     await tester.pump();
     expect(find.text('Add Business'), findsOneWidget);
     expect(find.text('Hiring Business'), findsOneWidget);
-    expect(find.text('Employers, Recruiters, Staffing Agencies'),
-        findsOneWidget);
+    expect(find.textContaining('Staffing'), findsNothing);
     expect(find.text('Hiring Agency'), findsNothing);
     expect(find.text('Service Business'), findsOneWidget);
     expect(find.text('Rental Business'), findsOneWidget);
@@ -127,20 +154,59 @@ void main() {
     expect(Theme.of(nextStep).colorScheme.primary, workspacePrimary);
   });
 
-  testWidgets('employer type requires a selection before Continue',
+  testWidgets('Continue opens direct employer details without a selection',
       (tester) async {
-    await tester.pumpWidget(_host(const HiringEmployerTypeScreen()));
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        currentUserProvider.overrideWith((ref) async => null),
+        journeyTrackerProvider.overrideWithValue(RecordingJourneyTracker()),
+      ],
+      child: _host(const HiringEmployerTypeScreen()),
+    ));
     await tester.pump();
-    expect(find.text('How do you hire?'), findsWidgets);
+    expect(find.text('Hiring Business'), findsOneWidget);
+    expect(find.text('Step 1 of 2'), findsOneWidget);
     expect(find.text('Direct Employer'), findsOneWidget);
-    expect(find.text('Hiring employees for my own business'), findsOneWidget);
-    expect(find.text('Recruitment / Staffing Agency'), findsOneWidget);
-    expect(find.text('Staffing Agency'), findsNothing);
-    expect(find.text('Hiring candidates for other businesses'), findsOneWidget);
-    expect(find.text('Continue'), findsOneWidget);
+    expect(find.textContaining('Agency'), findsNothing);
+    expect(find.textContaining('Staffing'), findsNothing);
+    expect(find.text('Continue').hitTestable(), findsOneWidget);
     await tester.tap(find.text('Continue'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    final screen = tester.widget<HiringBusinessDetailsScreen>(
+        find.byType(HiringBusinessDetailsScreen));
+    expect(screen.employerKind, HiringEmployerKind.direct);
+    expect(find.text('Step 2 of 2'), findsOneWidget);
+    expect(find.text('Continue to Verification'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+    await tester.pumpAndSettle();
     expect(find.byType(HiringEmployerTypeScreen), findsOneWidget);
+  });
+
+  testWidgets('old agency routes cannot start, resubmit, or open hiring',
+      (tester) async {
+    final business = _hiringBiz(
+      status: 'VERIFIED',
+      hiringProfile: const {'employerKind': 'STAFFING'},
+    );
+    final draft = HiringListingDraft.fromBusiness(business);
+    expect(draft.employerKind, HiringEmployerKind.staffing);
+    for (final screen in [
+      HiringBusinessDetailsScreen(employerKind: draft.employerKind),
+      HiringBusinessVerificationScreen(draft: draft),
+      HiringApplicationStatusScreen(business: business),
+    ]) {
+      await tester.pumpWidget(ProviderScope(child: _host(screen)));
+      await tester.pump();
+      expect(find.text(directHiringNotice), findsOneWidget);
+      expect(find.text('Continue to Verification'), findsNothing);
+      expect(find.text('Submit Application'), findsNothing);
+      expect(find.text('Open Hiring Dashboard'), findsNothing);
+    }
   });
 
   testWidgets('under-review screen shows submitted status and Go to Home',
@@ -164,7 +230,7 @@ void main() {
     expect(find.text('View Application'), findsOneWidget);
   });
 
-  testWidgets('verification screen is Step 3 and hides Business Verified',
+  testWidgets('verification follows registration without a third numbered step',
       (tester) async {
     final journey = RecordingJourneyTracker();
     await tester.pumpWidget(ProviderScope(
@@ -183,7 +249,7 @@ void main() {
     await tester.pump();
     expect(find.text('Verify Your Business'), findsOneWidget);
     expect(journey.calls.single.event, 'verification_viewed');
-    expect(find.text('Step 3 of 3'), findsOneWidget);
+    expect(find.text('Step 3 of 3'), findsNothing);
     expect(find.text('HIRING'), findsOneWidget);
     expect(find.text('Verify your business'), findsOneWidget);
     expect(find.text('YOUR ROLE'), findsOneWidget);
@@ -213,6 +279,7 @@ void main() {
       business: _hiringBiz(
         status: 'NEEDS_CHANGES',
         hiringProfile: {
+          'employerKind': 'DIRECT',
           'reviewNote': 'Business registration document is unclear.',
         },
       ),
@@ -223,6 +290,47 @@ void main() {
         findsOneWidget);
     expect(find.text('NEEDS CHANGES'), findsOneWidget);
     expect(find.text('Update & Resubmit'), findsOneWidget);
+  });
+
+  testWidgets('direct verification sends the company and consent for review',
+      (tester) async {
+    final requests = <RequestOptions>[];
+    final dio = Dio()
+      ..interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        requests.add(options);
+        handler.resolve(Response(
+          requestOptions: options,
+          data: {...options.data as Map<String, dynamic>, 'id': 'company-1'},
+        ));
+      }));
+    final draft = HiringListingDraft(
+      employerKind: HiringEmployerKind.direct,
+      name: 'Acme',
+      industries: const ['Retail'],
+      roleInBusiness: 'Owner',
+    );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        journeyTrackerProvider.overrideWithValue(RecordingJourneyTracker()),
+        businessRepositoryProvider.overrideWithValue(BusinessRepository(dio)),
+      ],
+      child: _host(HiringBusinessVerificationScreen(draft: draft)),
+    ));
+    final confirm = find.textContaining('authorised to hire directly');
+    await tester.ensureVisible(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Submit Application'));
+    await tester.pumpAndSettle();
+    final request = requests.single;
+    expect(request.path, '/businesses');
+    expect(request.method, 'POST');
+    expect(request.data['name'], 'Acme');
+    expect(request.data['type'], 'HIRING');
+    expect(request.data['hiringProfile']['employerKind'], 'DIRECT');
+    expect(request.data['hiringProfile']['authorised'], isTrue);
+    expect(find.text('UNDER REVIEW'), findsOneWidget);
   });
 
   testWidgets('verified status unlocks the hiring dashboard', (tester) async {

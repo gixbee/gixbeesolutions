@@ -2,19 +2,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/jobs/hiring_flow.dart';
 
 void main() {
-  test('shortlist does not unlock phone until the candidate shares', () {
+  test('phone requires both interest and separate contact consent', () {
     expect(
-      hiringContactUnlocked(decision: 'SHORTLISTED', progress: {}),
+      hiringContactUnlocked(response: 'INTERESTED', progress: {}),
       isFalse,
     );
     expect(
       hiringContactUnlocked(
-        decision: 'SHORTLISTED',
+        response: 'INTERESTED',
         progress: {'contactShared': true},
       ),
       isTrue,
     );
-    expect(hiringContactUnlocked(decision: 'HIRED', progress: {}), isTrue);
+    expect(
+      hiringContactUnlocked(
+        response: 'PENDING',
+        progress: {'contactShared': true},
+      ),
+      isFalse,
+    );
+    expect(
+      hiringContactUnlocked(
+        response: 'INTERESTED',
+        progress: {'contactShared': true, 'stage': 'WITHDRAWN'},
+      ),
+      isFalse,
+    );
   });
 
   test('mutual interest opens chat, not contact', () {

@@ -100,6 +100,48 @@ async fn booking_monitor_paginates_assignments_and_omits_codes() {
 
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL"]
+async fn captured_agency_checkout_queues_one_refund_without_substituting_a_direct_employer() {
+    let (state, _) = fixture().await;
+    let (owner, _) = user(&state).await;
+    direct_employer(&state, owner).await;
+    let agency = legacy_agency(&state, owner).await;
+    let id = Uuid::new_v4();
+    let order = format!("order_{id}");
+    sqlx::query(
+        r#"INSERT INTO payment_orders(id,"userId",amount,purpose,status,"razorpayOrderId",meta)
+           VALUES($1,$2,49,'HIRING_MATCH_FEE','CREATED',$3,$4)"#,
+    )
+    .bind(id)
+    .bind(owner)
+    .bind(&order)
+    .bind(json!({"businessId":agency,"jobType":"Electrician","salaryMax":20000,"fee":49}))
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let capture = json!({"id":format!("pay_{id}"),"order_id":order,"status":"captured",
+                         "amount":4900,"currency":"INR"});
+    for _ in 0..2 {
+        crate::payments::fulfil_captured_order(&state, &order, &capture)
+            .await
+            .unwrap();
+    }
+    let (status, refunds, requests): (String, i64, i64) = sqlx::query_as(
+        r#"SELECT status::text,
+                  (SELECT count(*) FROM outbox_events WHERE "aggregateId"=$1 AND type='payment.refund_required'),
+                  (SELECT count(*) FROM hiring_requests WHERE "employerId"=$2)
+           FROM payment_orders WHERE id=$1"#,
+    )
+    .bind(id)
+    .bind(owner)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(status, "REFUND_REQUIRED");
+    assert_eq!((refunds, requests), (1, 0));
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL"]
 async fn checkout_and_recovery_follow_server_state_and_staff_role() {
     let (state, app) = fixture().await;
     let (customer, token) = user(&state).await;
@@ -107,6 +149,7 @@ async fn checkout_and_recovery_follow_server_state_and_staff_role() {
     let operator = staff(&state, "OPERATOR");
     let id = Uuid::new_v4();
     let order = format!("order_{id}");
+    let company = super::direct_employer(&state, customer).await;
     sqlx::query(
         r#"INSERT INTO payment_orders(id,"userId",amount,purpose,status,"razorpayOrderId")
         VALUES($1,$2,125,'HIRING_MATCH_FEE','CREATED',$3)"#,
@@ -118,6 +161,19 @@ async fn checkout_and_recovery_follow_server_state_and_staff_role() {
     .await
     .unwrap();
     let path = format!("/payments/orders/{order}");
+    // Even a sole verified employer cannot resume an old unbound payment.
+    assert_eq!(
+        api(&app, &token, "GET", &path, Value::Null).await.1["status"],
+        "EXPIRED"
+    );
+    sqlx::query(
+        r#"UPDATE payment_orders SET meta=jsonb_build_object('businessId',$2::uuid) WHERE id=$1"#,
+    )
+    .bind(id)
+    .bind(company)
+    .execute(&state.db)
+    .await
+    .unwrap();
     assert_eq!(
         api(&app, &token, "GET", &path, Value::Null).await.1["status"],
         "CREATED"

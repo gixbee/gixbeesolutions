@@ -79,20 +79,21 @@ fn phone_if_shared(phone: Option<String>, unlocked: bool) -> Option<String> {
 }
 
 async fn contact_shared(state: &AppState, left: Uuid, right: Uuid, denied: &[String]) -> bool {
-    sqlx::query_scalar(
+    let employers = crate::hiring::ELIGIBLE_EMPLOYERS;
+    sqlx::query_scalar(&format!(
         r#"SELECT EXISTS(
             SELECT 1 FROM hiring_interests hi
             JOIN hiring_requests hr ON hr.id = hi."requestId"
+            JOIN {employers} b ON b.id=hr."businessId" AND b."ownerId"=hr."employerId"
             WHERE (
               (hi."candidateId" = $1 AND hr."employerId" = $2 AND NOT ('find_job'=ANY($3::text[])))
               OR (hi."candidateId" = $2 AND hr."employerId" = $1 AND NOT ('hire_service'=ANY($3::text[])))
             )
-            AND (
-              hi.decision::text = 'HIRED'
-              OR COALESCE(hi.progress->>'contactShared', 'false') = 'true'
-            )
-        )"#,
-    )
+            AND hi.response='INTERESTED' AND hi.progress->>'stage' IS DISTINCT FROM 'WITHDRAWN'
+            AND (hi.progress->>'sharedWith' IS NULL OR hi.progress->>'sharedWith'=hr."employerId"::text)
+            AND hi.progress->'contactShared'='true'::jsonb
+        )"#
+    ))
     .bind(left)
     .bind(right)
     .bind(denied)
@@ -186,6 +187,7 @@ async fn send_message(
         return Err(AppError::NotFound("Recipient not found".into()));
     }
     let eligible = crate::events::photography_discussion::ELIGIBLE;
+    let employers = crate::hiring::ELIGIBLE_EMPLOYERS;
     let allowed: bool = sqlx::query_scalar(&format!(
         r#"SELECT
             EXISTS(SELECT 1 FROM messages WHERE ("senderId"=$1 AND "recipientId"=$2) OR ("senderId"=$2 AND "recipientId"=$1))
@@ -193,22 +195,20 @@ async fn send_message(
             OR EXISTS(
               SELECT 1 FROM hiring_interests hi
               JOIN hiring_requests hr ON hr.id = hi."requestId"
+              JOIN {employers} b ON b.id=hr."businessId" AND b."ownerId"=hr."employerId"
               WHERE hi.response::text = 'INTERESTED' AND hi.decision::text <> 'REJECTED'
+                AND hi.progress->>'stage' IS DISTINCT FROM 'WITHDRAWN'
+                AND (hi.progress->>'sharedWith' IS NULL OR hi.progress->>'sharedWith'=hr."employerId"::text)
                 AND ((hi."candidateId"=$1 AND hr."employerId"=$2) OR (hi."candidateId"=$2 AND hr."employerId"=$1))
             )
             OR EXISTS(
               SELECT 1 FROM job_applications a
               JOIN job_posts j ON j.id = a."jobPostId"
+              JOIN {employers} b ON b.id=j."businessId" AND b."ownerId"=j."employerId"
               WHERE a.status::text <> 'WITHDRAWN'
-                AND (a."sharedWith" IS NULL OR a."sharedWith"=j."employerId")
+                AND a."sharedWith"=j."employerId"
                 AND job_application_expiry(a."createdAt") > NOW()
                 AND ((a."applicantId"=$1 AND j."employerId"=$2) OR (a."applicantId"=$2 AND j."employerId"=$1))
-            )
-            OR EXISTS(
-              SELECT 1 FROM matching_events e
-              JOIN job_posts j ON j.id = e."jobPostId"
-              WHERE e."eventType" = 'EMPLOYER_INVITE'
-                AND ((e."candidateId"=$1 AND j."employerId"=$2) OR (e."candidateId"=$2 AND j."employerId"=$1))
             )
             OR EXISTS(
               SELECT 1 FROM event_plans p JOIN businesses b ON b.id=p."targetBusinessId"

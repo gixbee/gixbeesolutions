@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../providers/hiring_catalogue_provider.dart';
 import '../../theme.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_text_field.dart';
@@ -39,6 +40,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   String? _positionError;
   int _positionRequest = 0;
   String? _sectorId;
+  String? _qualificationId;
   String? _locationId;
 
   String _selectedExperience = 'Fresher';
@@ -130,6 +132,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
     final openings = int.parse(_openingsController.text, radix: 10);
     final positionId = _position?.id;
     final sectorId = _sectorId;
+    final qualificationId = _qualificationId;
     final skillIds = _skillIds.toList();
     final skillLabels = [
       for (final id in skillIds) _skillChoices[id]!,
@@ -138,15 +141,20 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final businesses = await ref.read(businessRepositoryProvider).getHiringBusinesses();
+      final businesses =
+          await ref.read(businessRepositoryProvider).getHiringBusinesses();
+      if (!mounted) return;
+      final selected = widget.businessId;
       final hiring = businesses
-          .where((b) => b.type == 'HIRING' && b.status == 'VERIFIED')
+          .where((b) => b.canHire && (selected == null || b.id == selected))
           .toList();
-      var businessId = widget.businessId;
-      if (businessId == null && hiring.length == 1) {
+      if (hiring.isEmpty) {
+        throw 'A verified direct employer is required before you can post a job.';
+      }
+      final String? businessId;
+      if (hiring.length == 1) {
         businessId = hiring.first.id;
-      } else if (businessId == null && hiring.length > 1) {
-        if (!mounted) return;
+      } else {
         businessId = await showDialog<String>(
           context: context,
           builder: (ctx) => SimpleDialog(
@@ -160,13 +168,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
             ],
           ),
         );
-        if (businessId == null) {
-          if (mounted) setState(() => _isLoading = false);
-          return;
-        }
-      }
-      if (businessId == null) {
-        throw 'A verified hiring business is required before you can post a job.';
+        if (!mounted || businessId == null) return;
       }
 
       final locationText = _workMode == 'REMOTE' ? 'Remote' : _locationController.text.trim();
@@ -189,6 +191,8 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         lng: _workMode == 'REMOTE' ? null : _pin?.lng,
         sectorId: sectorId,
         positionId: positionId,
+        qualificationId: qualificationId,
+        qualificationRequired: qualificationId != null,
         skillIds: skillIds,
         locationId: _workMode == 'REMOTE' ? null : _locationId,
         addressText: locationText,
@@ -226,6 +230,12 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final catalogue = ref.watch(hiringCatalogueSnapshotProvider);
+    final qualifications =
+        _activeOptions(catalogue.value?['qualifications'] as List?)
+          ..remove('below-class-10');
+    final staleQualification =
+        _qualificationId != null && !qualifications.containsKey(_qualificationId);
 
     return Scaffold(
       appBar: AppBar(
@@ -375,6 +385,32 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
+                key: ValueKey(('qualification', staleQualification)),
+                isExpanded: true,
+                initialValue: staleQualification ? '' : _qualificationId ?? '',
+                decoration: const InputDecoration(
+                  labelText: 'Minimum qualification',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  const DropdownMenuItem(
+                      value: '', child: Text('No minimum qualification')),
+                  for (final item in qualifications.entries)
+                    DropdownMenuItem(value: item.key, child: Text(item.value)),
+                ],
+                onChanged: (id) =>
+                    setState(() => _qualificationId = id == '' ? null : id),
+                validator: (_) =>
+                    staleQualification ? 'Choose a current qualification' : null,
+              ),
+              if (catalogue.hasError)
+                TextButton.icon(
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry loading qualifications'),
+                  onPressed: () => ref.invalidate(hiringCatalogueSnapshotProvider),
+                ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
                 initialValue: _selectedExperience,
                 decoration: const InputDecoration(
                   labelText: 'Experience Required',
@@ -438,7 +474,13 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                 prefixIcon: Icons.currency_rupee,
                 keyboardType: TextInputType.number,
                 accent: GixbeeTheme.accentBlue,
-                validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) return 'Required';
+                  final amount = double.tryParse(value);
+                  return amount != null && amount > 0 && amount <= 99999999
+                      ? null
+                      : 'Enter a valid payment amount';
+                },
               ),
               const SizedBox(height: 16),
               if (_workMode != 'REMOTE')

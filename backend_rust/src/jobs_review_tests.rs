@@ -6,14 +6,7 @@ async fn catalogue_links_are_enforced_on_jobs_estimates_and_saved_preferences() 
     let (state, app) = fixture().await;
     let (owner_id, owner) = user(&state).await;
     let (_, seeker) = user(&state).await;
-    sqlx::query(
-        r#"INSERT INTO businesses ("ownerId",name,location,type,status)
-           VALUES ($1,'Catalogue employer','Kochi','HIRING','VERIFIED')"#,
-    )
-    .bind(owner_id)
-    .execute(&state.db)
-    .await
-    .unwrap();
+    direct_employer(&state, owner_id).await;
     let role = Uuid::new_v4().to_string();
     let other = Uuid::new_v4().to_string();
     for sql in [
@@ -110,14 +103,7 @@ async fn board_uses_ranked_places_and_radius_before_paging_and_for_candidates() 
     let first = format!("{uid}-first");
     let second = format!("{uid}-second");
     let outside = format!("{uid}-outside");
-    sqlx::query(
-        r#"INSERT INTO businesses ("ownerId",name,location,type,status)
-        VALUES ($1,'Board','Kochi','HIRING','VERIFIED')"#,
-    )
-    .bind(owner_id)
-    .execute(&state.db)
-    .await
-    .unwrap();
+    direct_employer(&state, owner_id).await;
     sqlx::query(
         r#"INSERT INTO hiring_locations (id,kind,name,"stateName",lat,lng) VALUES
         ($1,'PLACE','First','Kerala',10,76), ($2,'PLACE','Second','Kerala',12,76),
@@ -234,8 +220,17 @@ async fn board_uses_ranked_places_and_radius_before_paging_and_for_candidates() 
             .find(|c| c["candidateId"] == json!(uid));
         assert_eq!(candidate.is_some(), eligible, "{matches}");
         if let Some(candidate) = candidate {
-            assert_eq!(candidate["expectedSalaryPeriod"], "DAILY");
-            assert_eq!(candidate["expectedSalary"].as_f64(), Some(850.0));
+            // An invitation target is not consent to share the matching profile.
+            for key in [
+                "name",
+                "phone",
+                "profile",
+                "skills",
+                "expectedSalary",
+                "expectedSalaryPeriod",
+            ] {
+                assert!(candidate.get(key).is_none(), "{candidate}");
+            }
         }
     }
 

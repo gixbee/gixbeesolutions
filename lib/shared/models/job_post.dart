@@ -37,6 +37,9 @@ class JobPost {
   final double? lng;
   final String? sectorId;
   final String? positionId;
+  final String? qualificationId;
+  final String? qualificationLabel;
+  final bool qualificationRequired;
   final List<String> skillIds;
   final String? locationId;
   final String? addressText;
@@ -80,6 +83,9 @@ class JobPost {
     this.lng,
     this.sectorId,
     this.positionId,
+    this.qualificationId,
+    this.qualificationLabel,
+    this.qualificationRequired = false,
     this.skillIds = const [],
     this.locationId,
     this.addressText,
@@ -101,6 +107,9 @@ class JobPost {
       requiredSkills: _stringList(json['requiredSkills']),
       sectorId: json['sectorId']?.toString(),
       positionId: json['positionId']?.toString(),
+      qualificationId: json['qualificationId']?.toString(),
+      qualificationLabel: json['qualificationLabel']?.toString(),
+      qualificationRequired: json['qualificationRequired'] == true,
       skillIds: _stringList(json['skillIds']),
       salaryMin: min != null && min > 0 ? min : null,
       salaryMax: max != null && max > 0 ? max : null,
@@ -192,6 +201,10 @@ class JobPost {
       if (sectorId != null && sectorId!.isNotEmpty) 'sectorId': sectorId,
       if (positionId != null && positionId!.isNotEmpty)
         'positionId': positionId,
+      if (qualificationId != null && qualificationId!.isNotEmpty) ...{
+        'qualificationId': qualificationId,
+        'qualificationRequired': qualificationRequired,
+      },
       if (skillIds.isNotEmpty) 'skillIds': skillIds,
       if (locationId != null && locationId!.isNotEmpty)
         'locationId': locationId,

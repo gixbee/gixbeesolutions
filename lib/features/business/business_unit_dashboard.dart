@@ -171,7 +171,7 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
                                     ? 'No verified hiring businesses'
                                     : 'No businesses yet',
                                 message: widget.hiringOnly
-                                    ? 'Hire Service requires a verified employer listing.'
+                                    ? 'Hire Service requires a verified direct employer listing.'
                                     : 'Add a business to manage it here.',
                               ),
                             )
@@ -294,6 +294,7 @@ class _BusinessCard extends ConsumerWidget {
   final bool hiringOnly;
   bool get _verified => business.status == 'VERIFIED';
   bool get _isHiring => business.type == 'HIRING';
+  bool get _hiringUnavailable => _isHiring && !business.hiringEnabled;
   bool get _hallLocked => business.offersHall && !_verified;
   bool get _cateringLocked =>
       business.type == 'SERVICE' && _offers('CATERING') && !_verified;
@@ -455,7 +456,10 @@ class _BusinessCard extends ConsumerWidget {
                   children: [status, Expanded(child: location)],
                 );
               }),
-            if (_isHiring && business.status == 'NEEDS_CHANGES') ...[
+            if (_hiringUnavailable) ...[
+              const SizedBox(height: 10),
+              const Text(directHiringNotice),
+            ] else if (_isHiring && business.status == 'NEEDS_CHANGES') ...[
               const SizedBox(height: 10),
               Text(note.isEmpty
                   ? 'Business registration document needs review.'
@@ -543,7 +547,9 @@ class _BusinessCard extends ConsumerWidget {
   }
 
   (List<_Action>, List<_Action>) _actions(BuildContext context, WidgetRef ref) {
-    if (_hallLocked || _cateringLocked) return (const [], const []);
+    if (_hallLocked || _cateringLocked || _hiringUnavailable) {
+      return (const [], const []);
+    }
     void open(Widget page) => _open(context, ref, page);
     void hire(Widget page) => _open(context, ref, page, hiring: true);
     final operators = _action(Icons.group_outlined, 'Operators',
@@ -570,19 +576,19 @@ class _BusinessCard extends ConsumerWidget {
             'Hire Employee Status',
             () => hire(HiringRequestsScreen(businessId: business.id)),
             count: pending);
-        menu.addAll([
-          if (_verified)
+        if (_verified) {
+          menu.addAll([
             _action(Icons.post_add_outlined, 'Post on board',
                 () => hire(PostJobScreen(businessId: business.id))),
-          _action(Icons.people_outline, 'Board applications',
-              () => _openClassicCandidates(context, ref, business.id)),
-          if (_verified)
+            _action(Icons.people_outline, 'Board applications',
+                () => _openClassicCandidates(context, ref, business.id)),
             _action(
                 Icons.recommend_outlined,
                 'Recommended candidates',
                 () =>
                     hire(RecommendedCandidatesScreen(businessId: business.id))),
-        ]);
+          ]);
+        }
         return (
           [
             if (_verified) ...[
@@ -591,7 +597,6 @@ class _BusinessCard extends ConsumerWidget {
               status,
               if (!hiringOnly) operators,
             ] else ...[
-              status,
               if (business.status == 'NEEDS_CHANGES')
                 _action(
                     Icons.edit_outlined,

@@ -1,13 +1,11 @@
 import '../../shared/models/business.dart';
 
-/// Hiring-business registration extras (Direct Employer vs Staffing Agency).
-/// Persisted as `businesses.hiringProfile` jsonb — not job-post fields.
-enum HiringEmployerKind { direct, staffing }
+export '../../shared/models/business.dart' show HiringEmployerKind;
+
+const directHiringNotice =
+    'Hiring is currently available only to direct employers recruiting for their own business or organisation.';
 
 extension HiringEmployerKindX on HiringEmployerKind {
-  String get apiValue =>
-      this == HiringEmployerKind.direct ? 'DIRECT' : 'STAFFING';
-
   String get label => this == HiringEmployerKind.direct
       ? 'Direct Employer'
       : 'Staffing Agency';
@@ -17,7 +15,7 @@ extension HiringEmployerKindX on HiringEmployerKind {
       : 'Recruitment / Staffing Agency';
 
   String get cardSubtitle => this == HiringEmployerKind.direct
-      ? 'Hiring employees for my own business'
+      ? 'Hire employees directly for your own business or organisation.'
       : 'Hiring candidates for other businesses';
 
   String get detailsTitle => this == HiringEmployerKind.direct
@@ -87,7 +85,7 @@ const _consumerEmailDomains = {
 
 /// Draft carried List My Business → verification → POST / PATCH businesses.
 class HiringListingDraft {
-  HiringEmployerKind employerKind;
+  final HiringEmployerKind employerKind;
   String? existingBusinessId;
   String name;
   List<String> industries;
@@ -175,9 +173,8 @@ class HiringListingDraft {
 
   static HiringListingDraft fromBusiness(Business b) {
     final p = b.hiringProfile ?? const <String, dynamic>{};
-    final kind = p['employerKind']?.toString() == 'STAFFING'
-        ? HiringEmployerKind.staffing
-        : HiringEmployerKind.direct;
+    final kind = HiringEmployerKind.fromProfile(p);
+    if (kind == null) throw StateError(directHiringNotice);
     List<String> industries = [];
     final raw = p['industries'];
     if (raw is List) {

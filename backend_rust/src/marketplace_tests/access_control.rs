@@ -180,16 +180,14 @@ async fn blocking_hiring_hides_published_jobs_and_rejects_stale_applications() {
     let admin = staff(&state, "access-control").await;
     let (employer, _) = user(&state).await;
     let (_, candidate) = user(&state).await;
+    let company = super::direct_employer(&state, employer).await;
     let job: Uuid = sqlx::query_scalar(
-        r#"WITH company AS (
-        INSERT INTO businesses ("ownerId",name,location,type,status)
-        VALUES ($1,'Contract Company','Kollam','HIRING','VERIFIED') RETURNING id
-    )
-    INSERT INTO job_posts ("employerId","businessId",title,description,"jobType",location)
-        SELECT $1,id,'Electrician ' || $1::text,'Wiring','Full Time','Kollam' FROM company
+        r#"INSERT INTO job_posts ("employerId","businessId",title,description,"jobType",location)
+        VALUES ($1,$2,'Electrician ' || $1::text,'Wiring','Full Time','Kollam')
         RETURNING id"#,
     )
     .bind(employer)
+    .bind(company)
     .fetch_one(&state.db)
     .await
     .unwrap();

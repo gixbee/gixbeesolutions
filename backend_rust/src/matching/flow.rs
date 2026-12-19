@@ -1,8 +1,8 @@
 use serde_json::{json, Value};
 
-/// Phone / email only after the candidate shares, or after they are hired.
-pub fn contact_unlocked(progress: &Value, decision: &str) -> bool {
-    decision == "HIRED" || progress.get("contactShared").and_then(Value::as_bool) == Some(true)
+/// A hiring decision is not consent to release the candidate's number.
+pub fn contact_unlocked(progress: &Value) -> bool {
+    progress["contactShared"] == true && progress["stage"] != "WITHDRAWN"
 }
 
 /// Shared recruitment pipeline label for employer + seeker surfaces.
@@ -113,15 +113,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn contact_stays_locked_on_shortlist() {
-        let p = json!({});
-        assert!(!contact_unlocked(&p, "SHORTLISTED"));
-        assert!(!contact_unlocked(&p, "PENDING"));
-        assert!(contact_unlocked(
-            &json!({"contactShared": true}),
-            "SHORTLISTED"
+    fn contact_requires_explicit_consent_even_after_hiring() {
+        assert!(!contact_unlocked(&json!({"stage":"JOINED"})));
+        assert!(!contact_unlocked(&json!({"contactRequested":true})));
+        assert!(contact_unlocked(&json!({"contactShared":true})));
+        assert!(!contact_unlocked(
+            &json!({"stage":"WITHDRAWN","contactShared":true})
         ));
-        assert!(contact_unlocked(&p, "HIRED"));
     }
 
     #[test]

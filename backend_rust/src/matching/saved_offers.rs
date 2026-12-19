@@ -9,16 +9,17 @@ pub(super) async fn save(
 ) -> AppResult<Json<Value>> {
     let candidate = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    let offer = sqlx::query(
+    let offer = sqlx::query(&format!(
         r#"SELECT hi.id, hi."savedOfferUntil", hr."jobType",
                   (hr.status::text='COLLECTING' AND hr."deadlineAt">NOW()
                     AND hi.response::text='PENDING') AS open,
                   LEAST(NOW()+INTERVAL '24 hours', hr."deadlineAt") AS "saveUntil"
-           FROM hiring_interests hi JOIN hiring_requests hr ON hr.id=hi."requestId"
+           FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
            WHERE hi."requestId"=$1 AND hi."candidateId"=$2
              AND NOT user_access_blocked(hr."employerId",'hire_service')
            FOR UPDATE OF hi"#,
-    )
+        super::eligible_requests()
+    ))
     .bind(request_id)
     .bind(candidate)
     .fetch_optional(&mut *tx)
@@ -100,9 +101,9 @@ async fn can_notify(state: &AppState, payload: &Value, reminder: bool) -> AppRes
             .ok_or_else(|| AppError::BadRequest("Invalid job alert".into()))?;
         Ok(Uuid::parse_str(raw)?)
     };
-    Ok(sqlx::query_scalar(
+    Ok(sqlx::query_scalar(&format!(
         r#"SELECT EXISTS (
-             SELECT 1 FROM hiring_interests hi JOIN hiring_requests hr ON hr.id=hi."requestId"
+             SELECT 1 FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
              JOIN job_preferences p ON p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
              WHERE hi."requestId"=$1 AND hi."candidateId"=$2 AND p."isActive" AND NOT p."matchingPaused"
                AND NOT user_access_blocked(hi."candidateId",'find_job')
@@ -110,8 +111,8 @@ async fn can_notify(state: &AppState, payload: &Value, reminder: bool) -> AppRes
                AND ($3::uuid IS NULL OR (hi.id=$3 AND hi."savedOfferReminderId"=$4 AND hi."savedOfferUntil">NOW()))
                AND hi.response::text='PENDING'
                AND hr.status::text='COLLECTING' AND hr."deadlineAt">NOW()
-           )"#,
-    )
+           )"#, super::eligible_requests()
+    ))
     .bind(key(&payload["data"]["requestId"])?)
     .bind(key(&payload["userId"])?)
     .bind(reminder.then(|| key(&payload["interestId"])).transpose()?)

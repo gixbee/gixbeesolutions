@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::common::pg::{HIRING_REQUEST_COLS, JOB_PREFERENCE_COLS};
 
 use crate::error::{AppError, AppResult};
+use crate::hiring::ELIGIBLE_EMPLOYERS;
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 use rust_decimal::prelude::ToPrimitive;
@@ -167,18 +168,35 @@ pub(crate) fn id_list(value: Option<&Value>) -> String {
     id_values(value).join(",")
 }
 
+// Live offers and employer actions must use the registered organisation,
+// including when an old link is reopened after verification or ownership changes.
+fn eligible_requests() -> String {
+    format!(
+        r#"(SELECT r.*, b.name AS "businessName", b.phone AS "businessPhoneRaw"
+            FROM hiring_requests r JOIN {ELIGIBLE_EMPLOYERS} b
+            ON b.id=r."businessId" AND b."ownerId"=r."employerId") hr"#
+    )
+}
+
+// Older responses predate sharedWith. Transfers pin those responses to the
+// previous employer before assigning the request to a new business owner.
+const SAME_EMPLOYER: &str =
+    r#"(hi.progress->>'sharedWith' IS NULL OR hi.progress->>'sharedWith'=hr."employerId"::text)"#;
+const SHARED_PROFILE: &str =
+    "hi.response='INTERESTED' AND COALESCE(hi.progress->>'stage','')<>'WITHDRAWN'";
+
 async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let rows = sqlx::query(r#"SELECT hi.id, hi."requestId", hi.response::text AS response, hi.decision::text AS decision, hi."notifiedAt",
+    let rows = sqlx::query(&format!(r#"SELECT hi.id, hi."requestId", hi.response::text AS response, hi.decision::text AS decision, hi."notifiedAt",
         hi.progress, hi."savedOfferUntil", hr."employerId", hr."jobType", hr.description, hr.location, hr."salaryOffered", hr."salaryMin", hr."salaryMax", hr."salaryNegotiable", hr."salaryPeriod",
-        hr."employmentType"::text AS "employmentType", hr.skills, b.name AS "businessName",
+        hr."employmentType"::text AS "employmentType", hr.skills, hr."businessName",
         hr."hiringTerms" - 'genders' - 'minimumAge' - 'maximumAge' AS "hiringTerms",
         (hr.status::text = 'COLLECTING' AND hr."deadlineAt" > NOW() AND hi.response::text = 'PENDING') AS open
-        FROM hiring_interests hi JOIN hiring_requests hr ON hr.id = hi."requestId"
-        LEFT JOIN businesses b ON b.id = hr."businessId"
+        FROM hiring_interests hi JOIN {} ON hr.id = hi."requestId"
         WHERE hi."candidateId" = $1
+          AND {SAME_EMPLOYER}
           AND (hi.response::text <> 'PENDING' OR NOT user_access_blocked(hr."employerId",'hire_service'))
-        ORDER BY hi."notifiedAt" DESC"#)
+        ORDER BY hi."notifiedAt" DESC"#, eligible_requests()))
     .bind(uid)
     .fetch_all(&state.db)
     .await?;
@@ -186,7 +204,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
         let progress: Value = r.try_get("progress").ok().unwrap_or(json!({}));
         let response = r.get::<String, _>("response");
         let decision = r.get::<String, _>("decision");
-        json!({
+        let mut offer = json!({
         "id": r.get::<Uuid, _>("id").to_string(),
         "requestId": r.get::<Uuid, _>("requestId").to_string(),
         "employerId": r.get::<Uuid, _>("employerId").to_string(),
@@ -214,8 +232,11 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
             crate::common::pg::date_json(r, "savedOfferUntil")
         } else { Value::Null },
         "boardInvite": false,
-    })}).collect();
-    let board = sqlx::query(
+        });
+        crate::hiring::redact_job(&mut offer);
+        offer
+    }).collect();
+    let board = sqlx::query(&format!(
         r#"SELECT e."jobPostId", e."createdAt", j.title, j."jobType", j.location, j."salaryMin", j."salaryMax", j."salaryPeriod",
                   j."employerId", j."isActive", b.name AS "businessName",
                   NOT EXISTS (
@@ -225,15 +246,15 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
                   ) AS open
            FROM matching_events e
            JOIN job_posts j ON j.id = e."jobPostId"
-           LEFT JOIN businesses b ON b.id = j."businessId"
-           WHERE e."eventType" = 'EMPLOYER_INVITE' AND e."candidateId" = $1
+           JOIN {ELIGIBLE_EMPLOYERS} b ON b.id = j."businessId" AND b."ownerId" = j."employerId"
+           WHERE e."eventType" = 'EMPLOYER_INVITE' AND e."candidateId" = $1 AND e."userId" = j."employerId"
              AND j."isActive" AND j.status='PUBLISHED'
              AND j."createdAt" > NOW() - INTERVAL '24 hours'
-             AND (j."businessId" IS NULL OR b.status='VERIFIED')
+             AND NOT user_access_blocked(j."employerId",'hire_service')
              AND NOT EXISTS (SELECT FROM matching_events n
                  WHERE n."eventType"='JOB_NOT_INTERESTED' AND n."jobPostId"=j.id AND n."candidateId"=$1)
-           ORDER BY e."createdAt" DESC"#,
-    )
+           ORDER BY e."createdAt" DESC"#
+    ))
     .bind(uid)
     .fetch_all(&state.db)
     .await?;
@@ -249,7 +270,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
             "boardInvite": true,
             "invited": true,
             "open": row.try_get::<bool, _>("open").unwrap_or(false),
-            "canChat": true,
+            "canChat": false,
             "jobType": row.try_get::<String, _>("title").unwrap_or_else(|_| row.try_get::<Option<String>, _>("jobType").ok().flatten().unwrap_or_default()),
             "businessName": row.try_get::<Option<String>, _>("businessName").ok().flatten(),
             "location": row.try_get::<Option<String>, _>("location").ok().flatten(),
@@ -279,15 +300,17 @@ async fn respond_offer(
     let rid = Uuid::parse_str(&request_id)?;
 
     let mut tx = state.db.begin().await?;
-    let interest = sqlx::query(
+    let interest = sqlx::query(&format!(
         r#"SELECT hi.id, hi.response::text AS response, hr.status::text AS request_status, hr."deadlineAt" > NOW() AS open,
-                  hr."candidatePackage"
+                  hr."candidatePackage", hr."employerId"
            FROM hiring_requests hr
+           JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=hr."businessId" AND b."ownerId"=hr."employerId"
            JOIN hiring_interests hi ON hi."requestId" = hr.id
            WHERE hi."requestId" = $1 AND hi."candidateId" = $2
+             AND {SAME_EMPLOYER}
              AND NOT user_access_blocked(hr."employerId",'hire_service')
-           FOR UPDATE OF hr, hi"#,
-    )
+           FOR UPDATE OF hr, hi FOR SHARE OF b"#
+    ))
     .bind(rid)
     .bind(uid)
     .fetch_optional(&mut *tx)
@@ -328,13 +351,14 @@ async fn respond_offer(
     sqlx::query(
         r#"UPDATE hiring_interests SET response = $1::hiring_interests_response_enum, "respondedAt" = NOW(), "updatedAt" = NOW(),
            progress = COALESCE(progress, '{}'::jsonb) || CASE WHEN $1 = 'INTERESTED'
-             THEN jsonb_build_object('mutualInterest', true, 'stage', 'CHATTING')
+             THEN jsonb_build_object('mutualInterest', true, 'stage', 'CHATTING', 'sharedWith', $4::uuid)
              ELSE '{}'::jsonb END
            WHERE "requestId" = $2 AND "candidateId" = $3"#,
     )
     .bind(response)
     .bind(rid)
     .bind(uid)
+    .bind(interest.get::<Uuid, _>("employerId"))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -353,7 +377,11 @@ async fn list_requests(
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
-        r#"SELECT {HIRING_REQUEST_COLS} FROM hiring_requests WHERE "employerId" = $1 AND ($2::uuid IS NULL OR "businessId"=$2) ORDER BY "createdAt" DESC LIMIT 100"#
+        r#"SELECT {HIRING_REQUEST_COLS}, hr."businessName",
+             (SELECT count(*) FROM hiring_interests hi
+                WHERE hi."requestId"=hr.id AND {SHARED_PROFILE} AND {SAME_EMPLOYER}) AS "interestedCount"
+           FROM {} WHERE "employerId" = $1 AND ($2::uuid IS NULL OR "businessId"=$2)
+           ORDER BY "createdAt" DESC LIMIT 100"#, eligible_requests()
     ))
     .bind(uid)
     .bind(filter.business_id)
@@ -395,7 +423,8 @@ async fn get_request(
 ) -> AppResult<Json<Value>> {
     let rid = Uuid::parse_str(&id)?;
     let row = sqlx::query(&format!(
-        r#"SELECT {HIRING_REQUEST_COLS} FROM hiring_requests WHERE id = $1 AND "employerId" = $2"#
+        r#"SELECT {HIRING_REQUEST_COLS}, hr."businessName" FROM {} WHERE id = $1 AND "employerId" = $2"#,
+        eligible_requests()
     ))
     .bind(rid)
     .bind(Uuid::parse_str(&user.user_id)?)
@@ -417,15 +446,17 @@ async fn get_request(
     } else {
         salary_offered
     };
-    let candidates = sqlx::query(r#"SELECT hi.id, hi."candidateId", hi.response::text AS response, hi.decision::text AS decision,
+    let candidates = sqlx::query(&format!(r#"SELECT hi.id, hi."candidateId", hi.response::text AS response, hi.decision::text AS decision,
         hi."respondedAt", hi.progress, u.name, u."phoneNumber" AS phone,
         p.skills, p."expectedSalary", p."experienceYears", p."noticePeriod"::text AS "noticePeriod",
         p."preferredLocation", p."employmentType"::text AS "prefEmployment",
         p."expectedSalaryPeriod", p."seekerDetails"
         FROM hiring_interests hi JOIN users u ON u.id = hi."candidateId"
-        LEFT JOIN job_preferences p ON p.id = hi."preferenceId"
-        WHERE hi."requestId" = $1 ORDER BY hi."notifiedAt" ASC"#)
-        .bind(rid).fetch_all(&state.db).await?;
+        JOIN {} ON hr.id=hi."requestId"
+        LEFT JOIN job_preferences p ON p.id = hi."preferenceId" AND p."userId"=hi."candidateId"
+        WHERE hi."requestId" = $1 AND hr."employerId"=$2 AND {SHARED_PROFILE} AND {SAME_EMPLOYER}
+        ORDER BY hi."respondedAt" DESC"#, eligible_requests()))
+        .bind(rid).bind(row.get::<Uuid,_>("employerId")).fetch_all(&state.db).await?;
     let notified: i64 =
         sqlx::query_scalar(r#"SELECT COUNT(*) FROM hiring_interests WHERE "requestId" = $1"#)
             .bind(rid)
@@ -457,7 +488,7 @@ async fn get_request(
             let progress: Value = r.try_get("progress").ok().unwrap_or(json!({}));
             let response = r.get::<String, _>("response");
             let decision = r.get::<String, _>("decision");
-            let unlocked = flow::contact_unlocked(&progress, &decision);
+            let unlocked = flow::contact_unlocked(&progress);
             let details: Option<Value> = r.get("seekerDetails");
             let cand_skills = crate::common::pg::string_list(r, "skills");
             let overlap = flow::skill_overlap(&job_skills, &cand_skills);
@@ -474,7 +505,7 @@ async fn get_request(
                 .map(|y| y >= job_exp)
                 .unwrap_or(true);
             let emp = r.get::<Option<String>, _>("prefEmployment");
-            json!({
+            let mut candidate = json!({
                 "interestId": r.get::<Uuid, _>("id").to_string(),
                 "candidateId": r.get::<Uuid, _>("candidateId").to_string(),
                 "name": r.get::<Option<String>, _>("name"),
@@ -493,14 +524,11 @@ async fn get_request(
                 "expectedSalary": r.get::<Option<rust_decimal::Decimal>, _>("expectedSalary"),
                 "expectedSalaryPeriod": r.get::<Option<String>, _>("expectedSalaryPeriod"),
                 "availableOn": details.as_ref().and_then(|value| value.get("availableOn")),
-                "resumeName": if response == "INTERESTED" && progress["stage"] != "WITHDRAWN"
-                    && progress["sharedResumeId"].as_str().is_some_and(|id|
+                "resumeName": if progress["sharedResumeId"].as_str().is_some_and(|id|
                         details.as_ref().and_then(|value| value["resumeId"].as_str()) == Some(id)) {
                     details.as_ref().and_then(|value| value.get("resumeName"))
                 } else { None },
-                "bio": if response == "INTERESTED" {
-                    details.as_ref().and_then(|value| value.get("bio"))
-                } else { None },
+                "bio": details.as_ref().and_then(|value| value.get("bio")),
                 "experienceYears": r.get::<Option<i32>, _>("experienceYears"),
                 "noticePeriod": r.get::<Option<String>, _>("noticePeriod"),
                 "preferredLocation": r.get::<Option<String>, _>("preferredLocation"),
@@ -512,13 +540,14 @@ async fn get_request(
                     job_emp.is_some() && emp == job_emp,
                     exp_hit,
                 ),
-            })
+            });
+            if !unlocked {
+                crate::hiring::redact_job(&mut candidate);
+            }
+            candidate
         })
         .collect();
-    result["interestedCount"] = json!(mapped
-        .iter()
-        .filter(|c| c["response"] == "INTERESTED")
-        .count());
+    result["interestedCount"] = json!(mapped.len());
     result["candidates"] = json!(mapped);
     Ok(Json(result))
 }
@@ -529,16 +558,16 @@ async fn download_resume(
     Path(interest): Path<Uuid>,
 ) -> AppResult<axum::response::Response> {
     let owner = Uuid::parse_str(&user.user_id)?;
-    let file = sqlx::query(
+    let file = sqlx::query(&format!(
         r#"SELECT resume.filename, resume.content
-           FROM hiring_interests hi JOIN hiring_requests hr ON hr.id=hi."requestId"
+           FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
            JOIN job_preferences p ON p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
            JOIN seeker_resume_uploads resume ON resume.id::text=p."seekerDetails"->>'resumeId'
              AND resume."userId"=hi."candidateId"
-           WHERE hi.id=$1 AND hr."employerId"=$2 AND hi.response='INTERESTED'
-             AND hi.progress->>'sharedResumeId'=resume.id::text
-             AND COALESCE(hi.progress->>'stage','')<>'WITHDRAWN'"#,
-    )
+           WHERE hi.id=$1 AND hr."employerId"=$2 AND {SHARED_PROFILE} AND {SAME_EMPLOYER}
+             AND hi.progress->>'sharedResumeId'=resume.id::text"#,
+        eligible_requests()
+    ))
     .bind(interest)
     .bind(owner)
     .fetch_optional(&state.db)
@@ -561,27 +590,31 @@ async fn close_request(
 ) -> AppResult<Json<Value>> {
     let rid = Uuid::parse_str(&id)?;
     let uid = Uuid::parse_str(&user.user_id)?;
-    let close = r#"UPDATE hiring_requests SET status='CLOSED'::hiring_requests_status_enum, "updatedAt"=NOW()
+    let close = format!(
+        r#"UPDATE hiring_requests r SET status='CLOSED'::hiring_requests_status_enum, "updatedAt"=NOW()
         WHERE id=$1 AND "employerId"=$2
-          AND (status='DELIVERED' OR (status='COLLECTING' AND "deadlineAt">NOW()))"#;
-    let mut updated = sqlx::query(close)
+          AND EXISTS (SELECT FROM {ELIGIBLE_EMPLOYERS} b WHERE b.id=r."businessId" AND b."ownerId"=$2)
+          AND (status='DELIVERED' OR (status='COLLECTING' AND "deadlineAt">NOW()))"#
+    );
+    let mut updated = sqlx::query(&close)
         .bind(rid)
         .bind(uid)
         .execute(&state.db)
         .await?;
     if updated.rows_affected() == 0 {
-        let reached_deadline: bool = sqlx::query_scalar(
-            r#"SELECT EXISTS(SELECT 1 FROM hiring_requests
+        let reached_deadline: bool = sqlx::query_scalar(&format!(
+            r#"SELECT EXISTS(SELECT 1 FROM {}
                WHERE id=$1 AND "employerId"=$2 AND status IN ('COLLECTING','DELIVERED')
                  AND "deadlineAt"<=NOW())"#,
-        )
+            eligible_requests()
+        ))
         .bind(rid)
         .bind(uid)
         .fetch_one(&state.db)
         .await?;
         if reached_deadline {
             engine::finalize_request(&state, &id).await?;
-            updated = sqlx::query(close)
+            updated = sqlx::query(&close)
                 .bind(rid)
                 .bind(uid)
                 .execute(&state.db)
@@ -617,18 +650,19 @@ async fn interest_decision(
         ));
     }
     let mut tx = state.db.begin().await?;
-    let changed = sqlx::query(r#"UPDATE hiring_interests hi SET decision = $1::hiring_interests_decision_enum, "updatedAt" = NOW(),
-        progress = COALESCE(hi.progress, '{}'::jsonb) || CASE
+    let changed = sqlx::query(&format!(r#"UPDATE hiring_interests hi SET decision = $1::hiring_interests_decision_enum, "updatedAt" = NOW(),
+        progress = COALESCE(hi.progress, '{{}}'::jsonb) || CASE
             WHEN $1 = 'SHORTLISTED' THEN jsonb_build_object('stage', 'SHORTLISTED')
             WHEN $1 = 'REJECTED' THEN jsonb_build_object('stage', 'NOT_SELECTED')
-            ELSE '{}'::jsonb END
-        WHERE hi.id = $2 AND hi.response::text = 'INTERESTED' AND EXISTS (
-            SELECT 1 FROM hiring_requests hr WHERE hr.id = hi."requestId" AND hr."employerId" = $3
+            ELSE '{{}}'::jsonb END
+        WHERE hi.id = $2 AND {SHARED_PROFILE} AND EXISTS (
+            SELECT 1 FROM {} WHERE hr.id = hi."requestId" AND hr."employerId" = $3
+            AND {SAME_EMPLOYER}
             AND hr.status::text IN ('COLLECTING', 'DELIVERED') FOR SHARE
         )
         AND (hi.decision::text = $1 OR hi.decision::text = 'PENDING' AND $1 IN ('SHORTLISTED','REJECTED')
              OR hi.decision::text = 'SHORTLISTED' AND $1 IN ('HIRED','REJECTED'))
-        RETURNING hi."candidateId", hi."requestId""#)
+        RETURNING hi."candidateId", hi."requestId""#, eligible_requests()))
         .bind(&body.decision)
         .bind(iid)
         .bind(Uuid::parse_str(&user.user_id)?)
@@ -685,6 +719,8 @@ fn pref_json(row: &sqlx::postgres::PgRow) -> Value {
 fn request_json(row: &sqlx::postgres::PgRow) -> Value {
     json!({
         "businessId":row.get::<Option<Uuid>,_>("businessId"),
+        "businessName":row.get::<String,_>("businessName"),
+        "interestedCount":row.try_get::<i64,_>("interestedCount").unwrap_or_default(),
         "id": row.get::<Uuid, _>("id").to_string(),
         "jobType": row.get::<String, _>("jobType"),
         "description": row.try_get::<Option<String>, _>("description").ok().flatten(),
@@ -773,22 +809,22 @@ pub(crate) async fn lock_hiring_business(
     owner: Uuid,
     meta: &Value,
 ) -> AppResult<Uuid> {
-    let chosen = meta
-        .get("businessId")
-        .and_then(Value::as_str)
-        .map(Uuid::parse_str)
-        .transpose()?;
-    let ids = sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT id FROM businesses WHERE "ownerId"=$1 AND type='HIRING' AND status='VERIFIED'
-        AND ($2::uuid IS NULL OR id=$2) ORDER BY "createdAt", id LIMIT 2 FOR SHARE"#,
-    )
+    let chosen = match &meta["businessId"] {
+        Value::String(id) => Some(Uuid::parse_str(id)?),
+        Value::Null => None,
+        _ => return Err(AppError::BadRequest("Invalid hiring business".into())),
+    };
+    let ids = sqlx::query_scalar::<_, Uuid>(&format!(
+        r#"SELECT id FROM {ELIGIBLE_EMPLOYERS} b WHERE "ownerId"=$1
+        AND ($2::uuid IS NULL OR id=$2) ORDER BY "createdAt", id LIMIT 2 FOR SHARE"#
+    ))
     .bind(owner)
     .bind(chosen)
     .fetch_all(db)
     .await?;
     if ids.len() != 1 {
         return Err(AppError::BadRequest(
-            "Select the verified hiring business for this request".into(),
+            "Select your verified direct employer business for this request".into(),
         ));
     }
     Ok(ids[0])
@@ -796,16 +832,15 @@ pub(crate) async fn lock_hiring_business(
 
 async fn assert_verified_hiring_business(state: &AppState, employer_id: &str) -> AppResult<()> {
     let uid = Uuid::parse_str(employer_id)?;
-    let count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*)::bigint FROM businesses
-           WHERE "ownerId" = $1 AND type::text = 'HIRING' AND status::text = 'VERIFIED'"#,
-    )
+    let eligible: bool = sqlx::query_scalar(&format!(
+        r#"SELECT EXISTS(SELECT FROM {ELIGIBLE_EMPLOYERS} b WHERE "ownerId" = $1)"#
+    ))
     .bind(uid)
     .fetch_one(&state.db)
     .await?;
-    if count < 1 {
+    if !eligible {
         return Err(AppError::BadRequest(
-            "A verified Hiring business is required before you can run Smart Hiring.".into(),
+            "A verified direct employer business is required to use Smart Hiring.".into(),
         ));
     }
     Ok(())
@@ -1507,15 +1542,20 @@ async fn start_request(
             return Ok(existing);
         }
     }
-    if let Some(payment_id) = payment_order_id {
-        let (credit_released, order_amount): (bool, rust_decimal::Decimal) = sqlx::query_as(
-            r#"SELECT "creditReleasedAt" IS NOT NULL, amount FROM payment_orders
-               WHERE id=$1 AND "userId"=$2 AND purpose='HIRING_MATCH_FEE'"#,
-        )
-        .bind(payment_id)
-        .bind(employer)
-        .fetch_one(&mut *tx)
-        .await?;
+    let business = if let Some(payment_id) = payment_order_id {
+        // A captured checkout must stay tied to the organisation that ordered
+        // it. Never substitute a different company owned by the same user.
+        let (credit_released, order_amount, company): (bool, rust_decimal::Decimal, Option<Uuid>) =
+            sqlx::query_as(&format!(
+                r#"SELECT "creditReleasedAt" IS NOT NULL, amount,
+                 (SELECT b.id FROM {ELIGIBLE_EMPLOYERS} b WHERE b."ownerId"=p."userId"
+                   AND b.id::text=p.meta->>'businessId' FOR SHARE)
+               FROM payment_orders p WHERE id=$1 AND "userId"=$2 AND purpose='HIRING_MATCH_FEE'"#
+            ))
+            .bind(payment_id)
+            .bind(employer)
+            .fetch_one(&mut *tx)
+            .await?;
         if credit_released {
             return Err(AppError::Conflict("HIRING_CHECKOUT_EXPIRED".into()));
         }
@@ -1524,11 +1564,24 @@ async fn start_request(
                 "Hiring checkout amount does not match the saved quote".into(),
             ));
         }
-    }
-    let business = lock_hiring_business(&mut tx, employer, meta).await?;
-    if payment_order_id.is_none() {
+        let Some(company) = company else {
+            // Reuse checkout expiry so payment recovery can queue a refund.
+            sqlx::query(
+                r#"UPDATE payment_orders SET "creditReleasedAt"=NOW(),"updatedAt"=NOW()
+                  WHERE id=$1 AND status='CREATED' AND "creditReleasedAt" IS NULL"#,
+            )
+            .bind(payment_id)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Err(AppError::Conflict("HIRING_CHECKOUT_EXPIRED".into()));
+        };
+        company
+    } else {
+        let business = lock_hiring_business(&mut tx, employer, meta).await?;
         crate::plans::check_hiring_limit(&mut tx, employer, business, basic).await?;
-    }
+        business
+    };
     let other_reserved = reserved_hiring_credit(&mut *tx, employer, payment_order_id).await?;
     // Fee and credit split were calculated by the server at checkout. Paid
     // orders must still fulfill when a package setting changes afterward.

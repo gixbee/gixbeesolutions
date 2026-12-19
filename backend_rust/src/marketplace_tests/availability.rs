@@ -41,7 +41,7 @@ async fn pause(app: &Router, token: &str, id: Uuid, paused: bool) {
 // excluded from later batches even if the profile is still available.
 async fn opening(
     state: &AppState,
-    employer: Uuid,
+    company: Uuid,
     seeker: Uuid,
     profile: Uuid,
     expect_match: bool,
@@ -50,11 +50,11 @@ async fn opening(
     // while another parallel test polls the database.
     let request: Uuid = sqlx::query_scalar(
         r#"INSERT INTO hiring_requests
-           ("employerId","jobType","positionId","salaryMin","salaryMax","deadlineAt","batchesSent")
-           SELECT $1,"jobType","positionId",15000,22000,NOW()+INTERVAL '24 hours',1
-           FROM job_preferences WHERE id=$2 RETURNING id"#,
+           ("businessId","employerId","jobType","positionId","salaryMin","salaryMax","deadlineAt","batchesSent")
+           SELECT b.id,b."ownerId",p."jobType",p."positionId",15000,22000,NOW()+INTERVAL '24 hours',1
+           FROM job_preferences p CROSS JOIN businesses b WHERE b.id=$1 AND p.id=$2 RETURNING id"#,
     )
-    .bind(employer)
+    .bind(company)
     .bind(profile)
     .fetch_one(&state.db)
     .await
@@ -110,6 +110,7 @@ async fn each_position_controls_its_own_matches_and_pending_notifications() {
     let (state, app) = fixture().await;
     let (seeker, owner) = ready_seeker(&state, &app).await;
     let (employer, other) = user(&state).await;
+    let company = super::direct_employer(&state, employer).await;
     let painter = create_profile(&state, &app, &owner, "Exterior Painter").await;
     let electrician = create_profile(&state, &app, &owner, "Electrician").await;
     let path = format!("{PROFILES}/{painter}");
@@ -140,8 +141,8 @@ async fn each_position_controls_its_own_matches_and_pending_notifications() {
     .execute(&state.db)
     .await
     .unwrap();
-    opening(&state, employer, seeker, painter, false).await;
-    let request = opening(&state, employer, seeker, electrician, true).await;
+    opening(&state, company, seeker, painter, false).await;
+    let request = opening(&state, company, seeker, electrician, true).await;
     let (status, summary) = api(&app, &owner, "GET", "/talent/profile", Value::Null).await;
     assert_eq!(status, 200, "{summary}");
     assert_eq!(summary["jobAlertsEnabled"], true);
@@ -191,11 +192,11 @@ async fn each_position_controls_its_own_matches_and_pending_notifications() {
     assert_eq!(status, 200, "{summary}");
     assert_eq!(summary["jobAlertsEnabled"], false);
     assert_eq!(summary["profileStatus"], "PAUSED");
-    opening(&state, employer, seeker, painter, false).await;
-    opening(&state, employer, seeker, electrician, false).await;
+    opening(&state, company, seeker, painter, false).await;
+    opening(&state, company, seeker, electrician, false).await;
     pause(&app, &owner, painter, false).await;
-    opening(&state, employer, seeker, painter, true).await;
-    opening(&state, employer, seeker, electrician, false).await;
+    opening(&state, company, seeker, painter, true).await;
+    opening(&state, company, seeker, electrician, false).await;
     assert!(!saved_offers::offer_is_current(&state, &pending)
         .await
         .unwrap());
@@ -233,14 +234,7 @@ async fn board_matches_and_invites_follow_the_position_not_the_primary_profile()
     .execute(&state.db)
     .await
     .unwrap();
-    let business: Uuid = sqlx::query_scalar(
-        r#"INSERT INTO businesses ("ownerId",name,location,type,status)
-           VALUES ($1,'Hiring contract','Kollam','HIRING','VERIFIED') RETURNING id"#,
-    )
-    .bind(employer)
-    .fetch_one(&state.db)
-    .await
-    .unwrap();
+    let business = super::direct_employer(&state, employer).await;
     let mut jobs = Vec::new();
     for profile in [first, second] {
         let job: Uuid = sqlx::query_scalar(
@@ -281,6 +275,16 @@ async fn board_matches_and_invites_follow_the_position_not_the_primary_profile()
         .unwrap();
         assert_eq!(notices, i64::from(enabled));
     }
+    // The opaque invitation target cannot be used to start a conversation before consent.
+    let (status, body) = api(
+        &app,
+        &recruiter,
+        "POST",
+        "/messages",
+        json!({"recipientId":seeker,"body":"Interested in joining our team?"}),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
     pause(&app, &owner, second, true).await;
     let (status, matches) = api(&app, &owner, "GET", &path, Value::Null).await;
     assert_eq!(status, 200, "{matches}");

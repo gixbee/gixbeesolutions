@@ -2,6 +2,7 @@ use super::{
     require_service_verification, AppError, AppResult, AppState, AuthUser, Json, Path, Row, State,
     Uuid, OFFERS_CATERING, OFFERS_HALL,
 };
+use crate::hiring::ELIGIBLE_EMPLOYERS;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Transaction};
@@ -48,8 +49,13 @@ pub(super) async fn require_access(
     // Role changes and revocations lock the business first. Follow that order
     // and re-read membership after the lock, even for an already-open screen.
     let lock = if write { "FOR UPDATE" } else { "FOR SHARE" };
+    let source = if permission == Permission::Hiring {
+        ELIGIBLE_EMPLOYERS
+    } else {
+        "businesses"
+    };
     let kind = sqlx::query_scalar::<_, String>(&format!(
-        "SELECT type::text FROM businesses WHERE id=$1 AND status='VERIFIED' {lock}"
+        "SELECT type::text FROM {source} b WHERE id=$1 AND status='VERIFIED' {lock}"
     ))
     .bind(business)
     .fetch_optional(&mut *conn)
@@ -309,7 +315,7 @@ pub(super) async fn my_access(
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(
         r#"SELECT o."businessId",o.role,o.status,b.name,b.type::text AS kind,
-                  b.status='VERIFIED' AS verified
+                  b.status='VERIFIED' AS verified, b."hiringProfile"->>'employerKind' AS employer_kind
            FROM business_operators o JOIN businesses b ON b.id=o."businessId"
            WHERE o."userId"=$1 AND o.status IN ('ACTIVE','INVITED')
            ORDER BY o."updatedAt" DESC"#,
@@ -336,7 +342,8 @@ pub(super) async fn my_access(
                 "canRedeem": allowed.contains(&Permission::Redeem),
                 "canViewSchedule": allowed.contains(&Permission::ViewSchedule),
                 "canManageSchedule": allowed.contains(&Permission::ManageSchedule),
-                "canManageHiring": allowed.contains(&Permission::Hiring),
+                "canManageHiring": allowed.contains(&Permission::Hiring)
+                    && row.get::<Option<&str>,_>("employer_kind").is_some_and(super::employer_kind_enabled),
                 "canManageRentals": allowed.contains(&Permission::Rental),
             })
         })

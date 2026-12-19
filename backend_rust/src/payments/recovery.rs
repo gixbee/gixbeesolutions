@@ -1,4 +1,5 @@
 use super::*;
+use crate::hiring::ELIGIBLE_EMPLOYERS;
 use axum::extract::Path;
 use rust_decimal::{prelude::ToPrimitive, Decimal};
 
@@ -387,17 +388,26 @@ fn blocked_checkout(user: &AuthUser, order: &sqlx::postgres::PgRow) -> Option<&'
     user.blocked(scope).then_some(scope)
 }
 
+fn checkout_eligible() -> String {
+    format!(
+        r#"(p.purpose<>'HIRING_MATCH_FEE' OR EXISTS (
+        SELECT FROM {ELIGIBLE_EMPLOYERS} b
+        WHERE b."ownerId"=p."userId" AND b.id::text=p.meta->>'businessId'))"#
+    )
+}
+
 pub(super) async fn pending(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> AppResult<Json<Vec<Value>>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         r#"SELECT "razorpayOrderId",amount,purpose::text AS purpose,meta,"createdAt"
-        FROM payment_orders WHERE "userId"=$1 AND status='CREATED' AND "razorpayOrderId" IS NOT NULL
+        FROM payment_orders p WHERE "userId"=$1 AND status='CREATED' AND "razorpayOrderId" IS NOT NULL
           AND "creditReleasedAt" IS NULL
           AND purpose::text IN ('HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN')
-        ORDER BY "createdAt" DESC LIMIT 100"#,
-    )
+          AND {}
+        ORDER BY "createdAt" DESC LIMIT 100"#, checkout_eligible()
+    ))
     .bind(Uuid::parse_str(&user.user_id)?)
     .fetch_all(&state.db)
     .await?;
@@ -417,6 +427,8 @@ pub(super) async fn status(
         "EXPIRED"
     } else if status == "CREATED" && r.get::<bool, _>("captured") {
         "PROCESSING"
+    } else if status == "CREATED" && !r.get::<bool, _>("eligible") {
+        "EXPIRED"
     } else {
         &status
     };
@@ -527,17 +539,18 @@ pub(super) async fn verify(
 }
 
 async fn owned(state: &AppState, user: &AuthUser, id: &str) -> AppResult<sqlx::postgres::PgRow> {
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         r#"SELECT id,amount,status::text AS status,purpose::text AS purpose,meta,
-            "creditReleasedAt" IS NOT NULL AS "creditReleased",
+            "creditReleasedAt" IS NOT NULL AS "creditReleased", {} AS eligible,
             ("razorpayPaymentId" IS NOT NULL OR EXISTS (
-                SELECT 1 FROM outbox_events e WHERE e.id=payment_orders.id AND e.type='payment.captured'
-            )) AS captured FROM payment_orders
+                SELECT 1 FROM outbox_events e WHERE e.id=p.id AND e.type='payment.captured'
+            )) AS captured FROM payment_orders p
         WHERE "razorpayOrderId"=$1 AND "userId"=$2 AND purpose::text IN (
             'HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN',
             'PERIOD_FEE','LATE_CANCEL_COMPENSATION','RENTAL_ADVANCE','RENTAL_SETTLEMENT'
         )"#,
-    )
+        checkout_eligible()
+    ))
     .bind(id)
     .bind(Uuid::parse_str(&user.user_id)?)
     .fetch_optional(&state.db)

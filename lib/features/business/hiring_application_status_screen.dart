@@ -21,6 +21,7 @@ class HiringApplicationStatusScreen extends StatelessWidget {
       BusinessWorkspace(builder: _buildWorkspace);
 
   Widget _buildWorkspace(BuildContext context) {
+    if (!business.hiringEnabled) return const HiringUnavailableScreen();
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       backgroundColor: cs.surface,

@@ -7,6 +7,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
+use crate::hiring::ELIGIBLE_EMPLOYERS;
 use crate::state::AppState;
 
 use super::events;
@@ -21,7 +22,7 @@ use super::weights::MatchingWeights;
 // Keep paused profiles visible in the filter list with zero jobs. Never use
 // the account-level talent record to decide whether a position is available.
 const BOARD_PROFILES: &str = r#"
-    SELECT COALESCE(t.id, p.id) AS id, p.id AS preference_id, p."userId", u.name,
+    SELECT COALESCE(t.id, p.id) AS id, p.id AS preference_id, p."userId",
            (NOT p."matchingPaused"
              AND (NOT p."isPaid" OR p."paidUntil" IS NULL OR p."paidUntil" > NOW())
              AND (NOT p."requiresCareerPlan" OR EXISTS (
@@ -39,26 +40,31 @@ const BOARD_PROFILES: &str = r#"
             JOIN hiring_locations place_location ON place_location.id = place.item->>'id'
             WHERE place_location.lat IS NOT NULL AND place_location.lng IS NOT NULL) AS origins
     FROM job_preferences p
-    JOIN users u ON u.id = p."userId"
     LEFT JOIN talent_profiles t ON t."userId" = p."userId"
     LEFT JOIN hiring_locations h ON h.id = p."locationId"
     WHERE p."isActive" AND NOT user_access_blocked(p."userId",'find_job')"#;
 
 // Preserve a precise pin when present. Place-only posts use catalogue
 // coordinates, including for jobs created before location pins were added.
-const BOARD_JOBS: &str = r#"
+fn board_jobs(conditions: &str) -> String {
+    format!(
+        r#"
     SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
            j.location, j."salaryMin", j."salaryMax", j."isActive", j."employerId", j."businessId",
            j."workMode", j."workSchedule", j."salaryPeriod", j."experienceMin", j.openings, j.status,
            j."createdAt", j."positionId", b.name AS "businessName",
+           j."qualificationId", j."qualificationRequired", q.label AS "qualificationLabel",
            (b.status::text = 'VERIFIED') AS business_ok,
            CASE WHEN j.lat IS NOT NULL AND j.lng IS NOT NULL THEN j.lat ELSE h.lat END AS lat,
            CASE WHEN j.lat IS NOT NULL AND j.lng IS NOT NULL THEN j.lng ELSE h.lng END AS lng
     FROM job_posts j
-    LEFT JOIN businesses b ON b.id = j."businessId"
+    JOIN {ELIGIBLE_EMPLOYERS} b ON b.id = j."businessId" AND b."ownerId" = j."employerId"
+    LEFT JOIN hiring_qualifications q ON q.id = j."qualificationId"
     LEFT JOIN hiring_locations h ON h.id = j."locationId" AND (j.lat IS NULL OR j.lng IS NULL)
     WHERE j."createdAt" > NOW() - INTERVAL '24 hours'
-      AND NOT user_access_blocked(j."employerId",'hire_service')"#;
+      AND NOT user_access_blocked(j."employerId",'hire_service') {conditions}"#
+    )
+}
 
 // The feed and detail action must agree, even when the candidate opens an old link.
 const UNANSWERED: &str = r#"
@@ -120,6 +126,9 @@ struct JobView {
     employment: String,
     experience_label: String,
     experience_min: f32,
+    qualification_id: Option<String>,
+    qualification_label: Option<String>,
+    qualification_required: bool,
     location: String,
     salary_min: Option<f64>,
     salary_max: Option<f64>,
@@ -289,10 +298,9 @@ pub async fn jobs_for_seeker(
             .collect()
     };
     let radius = seekers.iter().map(|s| s.radius).fold(0.0, f64::max);
-    let jobs_sql = format!(
-        r#"{BOARD_JOBS} {UNANSWERED}
+    let jobs_sql = board_jobs(&format!(
+        r#"{UNANSWERED}
           AND j."isActive" AND COALESCE(j.status, 'PUBLISHED')='PUBLISHED' AND j."employerId"<>$1
-          AND b.status='VERIFIED'
           AND ($2::text IS NULL OR j."workSchedule"=$2)
           AND ($3::text IS NULL OR strpos(lower(j.title),lower($3))>0
                                OR strpos(lower(j."jobType"),lower($3))>0)
@@ -305,7 +313,7 @@ pub async fn jobs_for_seeker(
           AND ($8::uuid IS NULL OR j.id>$8)
           AND ($10::uuid[] IS NULL OR j.id = ANY($10))
         ORDER BY j.id LIMIT $9"#
-    );
+    ));
     loop {
         // Coarse latitude check for every origin. Exact distance is checked
         // before ranking and pagination below, including place-only jobs.
@@ -430,14 +438,12 @@ pub async fn candidates_for_job(
     job_id: Uuid,
 ) -> AppResult<Value> {
     let started = Instant::now();
-    let job_row = sqlx::query(&format!(
-        "{BOARD_JOBS} AND j.id = $1 AND j.\"employerId\" = $2"
-    ))
-    .bind(job_id)
-    .bind(employer_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Job post not found on your account".into()))?;
+    let job_row = sqlx::query(&board_jobs(r#"AND j.id = $1 AND j."employerId" = $2"#))
+        .bind(job_id)
+        .bind(employer_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Job post not found on your account".into()))?;
     let job = job_from_row(&job_row);
     let weights = load_weights(state).await;
     let related = load_related(state).await;
@@ -510,7 +516,7 @@ pub async fn candidates_for_job(
         "candidate recommendation"
     );
     Ok(json!({
-        "items": ranked.iter().map(|(row, card)| candidate_card(row, card)).collect::<Vec<_>>(),
+        "items": ranked.iter().map(|(row, card)| invitation_target(row.get("userId"), card.score)).collect::<Vec<_>>(),
     }))
 }
 
@@ -519,7 +525,7 @@ pub async fn annotate_job(
     user_id: Uuid,
     job_id: Uuid,
 ) -> AppResult<Option<Value>> {
-    let row = sqlx::query(&format!("{BOARD_JOBS} {UNANSWERED} AND j.id = $2"))
+    let row = sqlx::query(&board_jobs(&format!("{UNANSWERED} AND j.id = $2")))
         .bind(user_id)
         .bind(job_id)
         .fetch_optional(&state.db)
@@ -654,11 +660,11 @@ pub(crate) async fn matching_profile(
     user_id: Uuid,
     requested: Option<Uuid>,
 ) -> AppResult<Option<Uuid>> {
-    let Some(row) = sqlx::query(&format!(
-        r#"{BOARD_JOBS} AND j.id = $1 AND j."employerId" <> $2
+    let Some(row) = sqlx::query(&board_jobs(
+        r#"AND j.id = $1 AND j."employerId" <> $2
           AND NOT EXISTS (SELECT FROM matching_events e WHERE e."jobPostId"=j.id
                           AND e."candidateId"=$2 AND e."eventType"='JOB_NOT_INTERESTED')
-          FOR SHARE OF j"#
+          FOR SHARE OF j, b"#,
     ))
     .bind(job_id)
     .bind(user_id)
@@ -729,6 +735,9 @@ fn job_card(job: &JobView, card: &Card, seeker: &Seeker) -> Value {
         "requiredSkills": job.skills,
         "jobType": job.employment,
         "experience": job.experience_label,
+        "qualificationId": job.qualification_id,
+        "qualificationLabel": job.qualification_label,
+        "qualificationRequired": job.qualification_required,
         "location": job.location,
         "salaryMin": job.salary_min,
         "salaryMax": job.salary_max,
@@ -750,36 +759,12 @@ fn job_card(job: &JobView, card: &Card, seeker: &Seeker) -> Value {
     })
 }
 
-/// Public hiring card. Phone, email, and documents are never copied in.
-pub fn candidate_card(row: &sqlx::postgres::PgRow, card: &Card) -> Value {
-    let name = public_name(&text_col(row, "name"));
+// Matching is internal. Only a candidate's application may release their profile.
+fn invitation_target(candidate: Uuid, score: f32) -> Value {
     json!({
-        "candidateId": row.get::<Uuid, _>("userId").to_string(),
-        "profileId": row.get::<Uuid, _>("id").to_string(),
-        "name": name,
-        "skills": crate::common::pg::string_list(row, "skills"),
-        "roles": crate::common::pg::string_list(row, "preferredRoles"),
-        "experienceYears": skills::parse_years(row.try_get::<Option<String>, _>("experience").ok().flatten().as_deref().unwrap_or("")),
-        "expectedSalary": num(row, "expectedSalary"),
-        "expectedSalaryPeriod": row.try_get::<String, _>("expectedSalaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
-        "availability": row.try_get::<String, _>("availability").unwrap_or_else(|_| "IMMEDIATE".into()),
-        "distanceKm": card.distance_km.filter(|_| card.distance_exact),
-        "matchScore": card.score.round() as i32,
-        "reasons": card.reasons,
-        "warnings": card.warnings,
+        "candidateId": candidate,
+        "matchScore": score.round() as i32,
     })
-}
-
-pub fn public_name(full: &str) -> String {
-    let parts: Vec<&str> = full.split_whitespace().filter(|p| !p.is_empty()).collect();
-    match parts.as_slice() {
-        [] => "Candidate".into(),
-        [only] => (*only).to_string(),
-        [first, .., last] => {
-            let initial = last.chars().next().unwrap_or(' ');
-            format!("{first} {initial}.")
-        }
-    }
 }
 
 async fn saved_profiles(
@@ -917,6 +902,9 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
             .unwrap_or_else(|| "Full Time".into()),
         experience_label,
         experience_min,
+        qualification_id: row.get("qualificationId"),
+        qualification_label: row.get("qualificationLabel"),
+        qualification_required: row.get("qualificationRequired"),
         location: row
             .try_get::<Option<String>, _>("location")
             .ok()
@@ -1150,21 +1138,14 @@ async fn load_weights(state: &AppState) -> MatchingWeights {
 
 #[cfg(test)]
 mod tests {
-    use super::public_name;
+    use super::*;
 
     #[test]
-    fn public_name_hides_surname() {
-        assert_eq!(public_name("Rahul Sharma"), "Rahul S.");
-    }
-
-    #[test]
-    fn candidate_card_has_no_contact_fields() {
-        let value = serde_json::json!({
-            "name": "Rahul S.",
-            "matchScore": 90
-        });
-        assert!(value.get("phone").is_none());
-        assert!(value.get("email").is_none());
-        assert!(value.get("documentUrl").is_none());
+    fn invitation_targets_do_not_expose_profiles() {
+        let id = Uuid::new_v4();
+        assert_eq!(
+            invitation_target(id, 89.9),
+            json!({"candidateId":id, "matchScore":90})
+        );
     }
 }

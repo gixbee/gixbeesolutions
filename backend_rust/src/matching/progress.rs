@@ -7,19 +7,18 @@ pub(super) async fn detail(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         r#"SELECT hi.progress, hi.revision, hi.decision::text AS decision, hi.response::text AS response,
         hi."requestId", hi."candidateId", hr."jobType", hr.description, hr.location, hr."employerId",
-        u.name AS "candidateName", b.name AS "businessName", b.phone AS "businessPhoneRaw",
-        cand."phoneNumber" AS "candidatePhoneRaw",
+        u.name AS "candidateName", hr."businessName", hr."businessPhoneRaw",
+        u."phoneNumber" AS "candidatePhoneRaw",
         CASE WHEN hi."candidateId"=$2 THEN p."seekerDetails"->>'resumeId' END AS "profileResumeId"
-        FROM hiring_interests hi JOIN hiring_requests hr ON hr.id=hi."requestId"
+        FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
         JOIN users u ON u.id=hi."candidateId"
-        JOIN users cand ON cand.id=hi."candidateId"
         LEFT JOIN job_preferences p ON p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
-        LEFT JOIN businesses b ON b.id=hr."businessId"
-        WHERE hi.id=$1 AND (hi."candidateId"=$2 OR hr."employerId"=$2)"#,
-    )
+        WHERE hi.id=$1 AND {SAME_EMPLOYER}
+          AND (hi."candidateId"=$2 OR (hr."employerId"=$2 AND {SHARED_PROFILE}))"#, eligible_requests()
+    ))
     .bind(Uuid::parse_str(&id)?)
     .bind(Uuid::parse_str(&user.user_id)?)
     .fetch_optional(&state.db)
@@ -28,14 +27,14 @@ pub(super) async fn detail(
     let progress: Value = row.try_get("progress").ok().unwrap_or(json!({}));
     let decision = row.get::<String, _>("decision");
     let response = row.get::<String, _>("response");
-    let unlocked = super::flow::contact_unlocked(&progress, &decision);
+    let unlocked = response == "INTERESTED" && super::flow::contact_unlocked(&progress);
     let profile_resume_id: Option<String> = row.try_get("profileResumeId")?;
     let can_share_resume = response == "INTERESTED"
         && progress["stage"] != "WITHDRAWN"
         && profile_resume_id
             .as_deref()
             .is_some_and(|id| progress["sharedResumeId"].as_str() != Some(id));
-    Ok(Json(json!({
+    let mut detail = json!({
         "interestId": id,
         "requestId": row.get::<Uuid, _>("requestId"),
         "candidateId": row.get::<Uuid, _>("candidateId"),
@@ -46,7 +45,7 @@ pub(super) async fn detail(
         "response": response,
         "pipelineStage": super::flow::pipeline_label(&response, &decision, &progress),
         "canChat": super::flow::can_chat(&response, &decision),
-        "contactShared": progress.get("contactShared").and_then(Value::as_bool).unwrap_or(false),
+        "contactShared": unlocked,
         "contactRequested": progress.get("contactRequested").and_then(Value::as_bool).unwrap_or(false),
         "canShareResume": can_share_resume,
         "phoneLocked": !unlocked,
@@ -59,7 +58,11 @@ pub(super) async fn detail(
         "businessPhone": if unlocked { json!(row.get::<Option<String>, _>("businessPhoneRaw")) } else { Value::Null },
         "candidatePhone": if unlocked { json!(row.get::<Option<String>, _>("candidatePhoneRaw")) } else { Value::Null },
         "isEmployer": row.get::<Uuid, _>("employerId").to_string() == user.user_id,
-    })))
+    });
+    if !unlocked {
+        crate::hiring::redact_job(&mut detail);
+    }
+    Ok(Json(detail))
 }
 
 pub(super) async fn action(
@@ -71,12 +74,14 @@ pub(super) async fn action(
     let uid = Uuid::parse_str(&user.user_id)?;
     let iid = Uuid::parse_str(&id)?;
     let mut tx = state.db.begin().await?;
-    let request = sqlx::query(
+    let request = sqlx::query(&format!(
         r#"SELECT hr.id, hr."employerId", hr.vacancies, hr.status::text AS status,
                   hr."deadlineAt" > NOW() AS open
-           FROM hiring_requests hr
-           JOIN hiring_interests hi ON hi."requestId"=hr.id WHERE hi.id=$1 FOR UPDATE OF hr"#,
-    )
+           FROM hiring_requests hr JOIN hiring_interests hi ON hi."requestId"=hr.id
+           JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=hr."businessId" AND b."ownerId"=hr."employerId"
+           WHERE hi.id=$1 AND {SAME_EMPLOYER}
+           FOR UPDATE OF hr FOR SHARE OF b"#
+    ))
     .bind(iid)
     .fetch_optional(&mut *tx)
     .await?
@@ -91,11 +96,14 @@ pub(super) async fn action(
     let employer = request.get::<Uuid, _>("employerId");
     let candidate = interest.get::<Uuid, _>("candidateId");
     let is_employer = uid == employer;
-    if !is_employer && uid != candidate {
+    let mut progress: Value = interest.get("progress");
+    let response = interest.get::<String, _>("response");
+    if (!is_employer && uid != candidate)
+        || (is_employer && (response != "INTERESTED" || progress["stage"] == "WITHDRAWN"))
+    {
         return Err(AppError::NotFound("Application not found".into()));
     }
     let decision = interest.get::<String, _>("decision");
-    let response = interest.get::<String, _>("response");
     let revision = interest.get::<i32, _>("revision");
     let early = matches!(
         action.as_str(),
@@ -122,7 +130,6 @@ pub(super) async fn action(
             ));
         }
     }
-    let mut progress: Value = interest.get("progress");
     let notify_counterpart = match action.as_str() {
         "invite" => progress["invited"].as_bool() != Some(true),
         "request-contact" => progress["contactRequested"].as_bool() != Some(true),
@@ -192,7 +199,7 @@ pub(super) async fn action(
             next_response = "INTERESTED".into();
             super::flow::merge_progress(
                 &mut progress,
-                json!({"mutualInterest": true, "stage": "CHATTING"}),
+                json!({"mutualInterest": true, "stage": "CHATTING", "sharedWith":employer}),
             );
         }
         "request-contact" => {
@@ -206,14 +213,14 @@ pub(super) async fn action(
         }
         "share-contact" => {
             require_role(is_employer, false)?;
-            if next_response != "INTERESTED" && next_decision != "HIRED" {
+            if next_response != "INTERESTED" || stage == "WITHDRAWN" {
                 return Err(AppError::Conflict(
                     "Share contact after you mark Interested".into(),
                 ));
             }
             super::flow::merge_progress(
                 &mut progress,
-                json!({"contactShared": true, "contactDeclined": false}),
+                json!({"contactShared": true, "contactDeclined": false, "sharedWith":employer}),
             );
         }
         "share-resume" => {
@@ -235,7 +242,7 @@ pub(super) async fn action(
             require_role(is_employer, false)?;
             super::flow::merge_progress(
                 &mut progress,
-                json!({"contactDeclined": true, "contactRequested": false}),
+                json!({"contactDeclined": true, "contactRequested": false, "contactShared":false}),
             );
         }
         "interview" => {
@@ -359,6 +366,8 @@ pub(super) async fn action(
             }
             progress["withdrawalReason"] = json!(required_text(&body, "reason", 2000)?);
             progress["stage"] = json!("WITHDRAWN");
+            progress["contactShared"] = json!(false);
+            progress["sharedResumeId"] = Value::Null;
             next_decision = "REJECTED".into();
         }
         _ => return Err(AppError::BadRequest("Unknown hiring action".into())),

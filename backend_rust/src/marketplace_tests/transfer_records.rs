@@ -208,11 +208,22 @@ async fn hiring_handover_preserves_the_payer_and_closed_records_and_requires_ver
     .await
     .unwrap();
     complete(&c, &path, 409).await;
-    sqlx::query(
+    let request: Uuid = sqlx::query_scalar(
         r#"UPDATE hiring_requests SET status='DELIVERED',"noResponseCredit"=33
-           WHERE "paymentOrderId"=$1"#,
+           WHERE "paymentOrderId"=$1 RETURNING id"#,
     )
     .bind(order)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    // Legacy contact consent belongs to the original employer even after a transfer.
+    let (candidate, _) = user(&c.state).await;
+    sqlx::query(
+        r#"INSERT INTO hiring_interests ("requestId","candidateId",response,progress)
+           VALUES ($1,$2,'INTERESTED','{"contactShared":true}')"#,
+    )
+    .bind(request)
+    .bind(candidate)
     .execute(db)
     .await
     .unwrap();
@@ -240,6 +251,8 @@ async fn hiring_handover_preserves_the_payer_and_closed_records_and_requires_ver
              AND (SELECT "hiringCreditBalance"=33 FROM users WHERE id=$2)
              AND (SELECT "hiringCreditBalance"=0 FROM users WHERE id=$3)
              AND (SELECT "employerId"=$3 FROM hiring_requests WHERE "paymentOrderId"=$4)
+             AND (SELECT progress->>'sharedWith'=$2::uuid::text FROM hiring_interests
+                  WHERE "requestId"=$5 AND "candidateId"=$6)
              AND (SELECT "employerId"=$2 FROM hiring_requests WHERE "businessId"=$1 AND status='CLOSED')
              AND (SELECT "employerId"=$3 FROM job_posts WHERE "businessId"=$1 AND "isActive")
              AND (SELECT "employerId"=$2 FROM job_posts WHERE "businessId"=$1 AND NOT "isActive")
@@ -249,10 +262,28 @@ async fn hiring_handover_preserves_the_payer_and_closed_records_and_requires_ver
     .bind(c.owner.id)
     .bind(c.recipient.id)
     .bind(order)
+    .bind(request)
+    .bind(candidate)
     .fetch_one(db)
     .await
     .unwrap();
     assert!(retained);
+    // Even when the new owner is approved, the old candidate list remains private.
+    sqlx::query(r#"UPDATE businesses SET status='VERIFIED' WHERE id=$1"#)
+        .bind(c.business)
+        .execute(db)
+        .await
+        .unwrap();
+    let (status, detail) = api(
+        &c.app,
+        &c.recipient.token,
+        "GET",
+        &format!("/hiring/match/requests/{request}"),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, 200, "{detail}");
+    assert_eq!(detail["candidates"], json!([]));
 }
 
 #[tokio::test]

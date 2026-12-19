@@ -39,6 +39,14 @@ class _FakeMatchingRepo extends MatchingRepository {
   bool active = true;
 
   @override
+  Future<Map<String, dynamic>> hiringCatalogue() async => {
+        'qualifications': [
+          {'id': 'iti', 'label': 'ITI'},
+          {'id': 'old', 'label': 'Retired course', 'isActive': false},
+        ],
+      };
+
+  @override
   Future<List<Map<String, dynamic>>> searchHiringPositions({
     String query = '',
     String? sectorId,
@@ -125,10 +133,11 @@ class _FakeHiringRepo extends HiringRepository {
   }
 }
 
-Business _biz(String id) => Business(
+Business _biz(String id, {String kind = 'DIRECT'}) => Business(
       id: id,
       name: 'Acme Corp',
       type: 'HIRING',
+      hiringProfile: {'employerKind': kind},
       ownerId: 'owner-1',
       status: 'VERIFIED',
     );
@@ -137,11 +146,11 @@ Business _biz(String id) => Business(
 
 /// Hosts PostJobScreen directly as `home` (fine for every flow that does NOT
 /// call Navigator.pop — i.e. all but the happy path).
-Widget _host(List<dynamic> overrides) => ProviderScope(
+Widget _host(List<dynamic> overrides, {String? businessId}) => ProviderScope(
       overrides: overrides.cast(),
       child: MaterialApp(
         theme: ThemeData(brightness: Brightness.dark),
-        home: const PostJobScreen(),
+        home: PostJobScreen(businessId: businessId),
       ),
     );
 
@@ -395,13 +404,36 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400)); // error toast in
 
       expect(
-        find.textContaining('A verified hiring business is required'),
+        find.textContaining('A verified direct employer is required'),
         findsOneWidget,
       );
       expect(hiring.posted, isNull);
 
       await tester.pump(const Duration(seconds: 4));
       await tester.pump(const Duration(milliseconds: 500));
+    });
+
+    testWidgets('a preselected agency cannot post or switch to another business',
+        (tester) async {
+      final hiring = _FakeHiringRepo();
+      await tester.pumpWidget(_host([
+        matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()),
+        businessRepositoryProvider.overrideWithValue(_FakeBusinessRepo(
+          businesses: [_biz('agency', kind: 'STAFFING'), _biz('employer')],
+        )),
+        hiringRepositoryProvider.overrideWithValue(hiring),
+      ], businessId: 'agency'));
+      await tester.pump();
+      await _pickPosition(tester);
+      await _fillForm(tester);
+      await _tap(tester, find.widgetWithText(FilterChip, 'Plumbing'));
+      await _tap(tester, find.widgetWithText(GxButton, 'Post Job'));
+      await tester.pumpAndSettle();
+      expect(hiring.posted, isNull);
+      expect(find.textContaining('A verified direct employer is required'),
+          findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('happy path posts the job and pops back to the launcher',
@@ -424,6 +456,12 @@ void main() {
       await tester.pump();
 
       await _tap(tester, find.text('Hybrid'));
+      await _tap(tester, find.widgetWithText(
+          DropdownButtonFormField<String>, 'Minimum qualification'));
+      await tester.pumpAndSettle();
+      expect(find.text('Retired course'), findsNothing);
+      await _tap(tester, find.text('ITI').last);
+      await tester.pumpAndSettle();
       await _tap(tester, find.widgetWithText(ChoiceChip, 'Night-Time Job'));
       final openings = find.descendant(
         of: find.widgetWithText(GxTextField, 'Number of openings'),
@@ -461,6 +499,9 @@ void main() {
       expect(payload['sectorId'], 'sec-1');
       expect(payload['skillIds'], ['sk-1']);
       expect(payload['workSchedule'], 'NIGHT');
+      expect(payload['qualificationId'], 'iti');
+      expect(payload['qualificationRequired'], isTrue);
+      expect(JobPost.fromJson(payload).qualificationId, 'iti');
       expect(JobPost.fromJson(payload).openings, 10);
       expect(JobPost.fromJson(payload).workSchedule, 'NIGHT');
       expect(hiring.posted!.experience, 'Fresher');
