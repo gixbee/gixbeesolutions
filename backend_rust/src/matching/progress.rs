@@ -9,7 +9,7 @@ pub(super) async fn detail(
 ) -> AppResult<Json<Value>> {
     let row = sqlx::query(&format!(
         r#"SELECT hi.progress, hi.revision, hi.decision::text AS decision, hi.response::text AS response,
-        hi."requestId", hi."candidateId", hr."jobType", hr.description, hr.location, hr."employerId",
+        hi."requestId", hi."candidateId", hr."jobType", hr.description, hr."displayLocation" AS location, hr."employerId",
         u.name AS "candidateName", hr."businessName", hr."businessPhoneRaw",
         u."phoneNumber" AS "candidatePhoneRaw",
         CASE WHEN hi."candidateId"=$2 THEN p."seekerDetails"->>'resumeId' END AS "profileResumeId"
@@ -17,6 +17,7 @@ pub(super) async fn detail(
         JOIN users u ON u.id=hi."candidateId"
         LEFT JOIN job_preferences p ON p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
         WHERE hi.id=$1 AND {SAME_EMPLOYER}
+          AND {PENDING_PROFILE_MATCH}
           AND (hi."candidateId"=$2 OR (hr."employerId"=$2 AND {SHARED_PROFILE}))"#, eligible_requests()
     ))
     .bind(Uuid::parse_str(&id)?)
@@ -80,6 +81,7 @@ pub(super) async fn action(
            FROM hiring_requests hr JOIN hiring_interests hi ON hi."requestId"=hr.id
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=hr."businessId" AND b."ownerId"=hr."employerId"
            WHERE hi.id=$1 AND {SAME_EMPLOYER}
+             AND {PENDING_PROFILE_MATCH}
            FOR UPDATE OF hr FOR SHARE OF b"#
     ))
     .bind(iid)

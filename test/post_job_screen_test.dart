@@ -37,6 +37,7 @@ class _FakeMatchingRepo extends MatchingRepository {
   _FakeMatchingRepo({this.failSkills = false}) : super(Dio());
   bool failSkills;
   bool active = true;
+  bool drivingEnabled = false;
 
   @override
   Future<Map<String, dynamic>> hiringCatalogue() async => {
@@ -97,6 +98,7 @@ class _FakeMatchingRepo extends MatchingRepository {
     }
     return {
       'id': id,
+      'drivingPreferencesEnabled': drivingEnabled,
       'sectors': [
         {'id': 'sec-1', 'label': 'Manufacturing'},
       ],
@@ -308,7 +310,8 @@ void main() {
         (tester) async {
       final hiring = _FakeHiringRepo();
       await tester.pumpWidget(_pushHost([
-        matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()),
+        matchingRepositoryProvider.overrideWithValue(
+            _FakeMatchingRepo()..drivingEnabled = true),
         businessRepositoryProvider
             .overrideWithValue(_FakeBusinessRepo(businesses: [_biz('emp-9')])),
         hiringRepositoryProvider.overrideWithValue(hiring),
@@ -316,9 +319,11 @@ void main() {
       await _tap(tester, find.text('open'));
       await tester.pumpAndSettle();
       await _pickPosition(tester);
+      await _tap(tester, find.text('Local'));
       await _tap(tester, find.widgetWithText(FilterChip, 'Plumbing'));
       await tester.pump();
       await _pickPosition(tester, query: 'Dispatch', label: 'Dispatcher');
+      expect(find.text('Driving Preferences'), findsNothing);
       expect(find.text('Sector: Manufacturing'), findsNothing);
       expect(find.text('Plumbing'), findsNothing);
       expect(find.text('Retired skill'), findsNothing);
@@ -337,6 +342,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(hiring.posted!.sectorId, 'sec-new');
       expect(hiring.posted!.positionId, 'pos-new');
+      expect(hiring.posted!.drivingPreferences, isEmpty);
       expect(hiring.posted!.skillIds, ['sk-new']);
       expect(hiring.posted!.requiredSkills, ['Fleet tracking']);
       await tester.pump(const Duration(seconds: 4));
@@ -440,7 +446,8 @@ void main() {
         (tester) async {
       final hiring = _FakeHiringRepo();
       await tester.pumpWidget(_pushHost([
-        matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()),
+        matchingRepositoryProvider.overrideWithValue(
+            _FakeMatchingRepo()..drivingEnabled = true),
         businessRepositoryProvider
             .overrideWithValue(_FakeBusinessRepo(businesses: [_biz('emp-9')])),
         hiringRepositoryProvider.overrideWithValue(hiring),
@@ -451,18 +458,35 @@ void main() {
       await tester.pumpAndSettle(); // route transition
 
       await _pickPosition(tester);
+      await _tap(tester, find.text('Long Distance'));
       await _fillForm(tester);
       await _tap(tester, find.widgetWithText(FilterChip, 'Plumbing'));
       await tester.pump();
 
+      final post = find.widgetWithText(GxButton, 'Post Job');
+      await _tap(tester, find.text('Onsite'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<GxButton>(post).onTap, isNull);
+      await _tap(tester, find.text('Remote'));
+      await tester.pumpAndSettle();
+      expect(find.text('City, town or village'), findsNothing);
       await _tap(tester, find.text('Hybrid'));
+      await _tap(tester, find.text('Onsite'));
+      await tester.pumpAndSettle();
+      expect(find.text('City, town or village'), findsOneWidget);
       await _tap(tester, find.widgetWithText(
           DropdownButtonFormField<String>, 'Minimum qualification'));
       await tester.pumpAndSettle();
       expect(find.text('Retired course'), findsNothing);
       await _tap(tester, find.text('ITI').last);
       await tester.pumpAndSettle();
-      await _tap(tester, find.widgetWithText(ChoiceChip, 'Night-Time Job'));
+      await _tap(tester, find.text('Day Time Job'));
+      await tester.pumpAndSettle();
+      expect(find.text('Select at least one work schedule.'), findsOneWidget);
+      expect(tester.widget<GxButton>(post).onTap, isNull);
+      await _tap(tester, find.text('Day Time Job'));
+      await _tap(tester, find.text('Night Time Job'));
+      await tester.pumpAndSettle();
       final openings = find.descendant(
         of: find.widgetWithText(GxTextField, 'Number of openings'),
         matching: find.byType(EditableText),
@@ -493,17 +517,23 @@ void main() {
       expect(hiring.postedBusinessId, 'emp-9');
       expect(hiring.posted!.requiredSkills, contains('Plumbing'));
       expect(hiring.posted!.jobType, 'Full Time');
-      expect(hiring.posted!.workMode, 'HYBRID');
       final payload = hiring.posted!.toJson();
+      expect(payload['workModes'], unorderedEquals(['ONSITE', 'HYBRID', 'REMOTE']));
+      expect(payload['workMode'], payload['workModes'].first);
+      expect(JobPost.fromJson(payload).workModes, payload['workModes']);
       expect(payload['positionId'], 'pos-1');
+      expect(payload['drivingPreferences'], ['long_distance']);
+      expect(JobPost.fromJson(payload).drivingPreferences, ['long_distance']);
       expect(payload['sectorId'], 'sec-1');
       expect(payload['skillIds'], ['sk-1']);
-      expect(payload['workSchedule'], 'NIGHT');
+      expect(payload['workSchedules'], ['DAY', 'NIGHT']);
+      expect(payload['workSchedule'], 'DAY');
       expect(payload['qualificationId'], 'iti');
       expect(payload['qualificationRequired'], isTrue);
       expect(JobPost.fromJson(payload).qualificationId, 'iti');
       expect(JobPost.fromJson(payload).openings, 10);
-      expect(JobPost.fromJson(payload).workSchedule, 'NIGHT');
+      expect(JobPost.fromJson(payload).workSchedules, ['DAY', 'NIGHT']);
+      expect(JobPost.fromJson(payload).workSchedule, 'DAY');
       expect(hiring.posted!.experience, 'Fresher');
       expect(hiring.posted!.locationId, 'place-1');
       expect(hiring.posted!.location, 'Kochi, Kerala');

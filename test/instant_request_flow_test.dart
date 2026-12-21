@@ -199,11 +199,13 @@ void main() {
     await form.open(home: const InstantHelpScreen());
     await form.tap('Cleaning');
     await form.showSkills();
+    expect(find.textContaining('Type your issue'), findsOneWidget);
     await form.tap('Switch repair');
     await form.tap('Light fitting');
     await tester.enterText(find.byType(TextField), 'old note');
     await form.tap('Other');
     expect(form.canContinue, isFalse);
+    expect(find.text('Describe your issue (required)'), findsOneWidget);
     expect(find.byIcon(Icons.check_box_rounded), findsOneWidget);
     await tester.enterText(find.byType(TextField), '   ');
     await tester.pump();
@@ -223,6 +225,59 @@ void main() {
     expect(sent, containsPair('subSkillIds', isEmpty));
     expect(sent, containsPair('otherIssue', 'Clean balcony'));
     expect(sent, isNot(contains('description')));
+  });
+
+  testWidgets(
+      'Driver special requirements replace vehicle skills and reach the whole trade',
+      (tester) async {
+    const option = 'Other Vehicle / Special Requirement';
+    const prompt = 'Enter vehicle type or special driving requirement...';
+    const requirement = 'Drive a wheelchair-accessible van';
+    final form = _Request(tester, trade: 'Driver')
+      ..skills = const [
+        ProSkill('van', 'Van / Tempo Traveller', 'Group / staff van'),
+        ProSkill('bus', 'Bus / mini-bus', 'School / staff bus'),
+      ];
+    await form.open();
+    await form.showSkills();
+    expect(find.text(option), findsOneWidget);
+    expect(
+        find.text(
+            'Your request will be shared with all nearby Driver professionals.'),
+        findsOneWidget);
+    expect(find.textContaining('issue'), findsNothing);
+    await form.tap('Van / Tempo Traveller');
+    await form.tap('Bus / mini-bus');
+    expect(find.text('2 selected'), findsOneWidget);
+    await form.tap(option);
+    expect(find.byIcon(Icons.check_box_rounded), findsOneWidget);
+    expect(find.text('Special requirement selected'), findsOneWidget);
+    expect(find.text(prompt), findsOneWidget);
+    expect(find.textContaining('issue'), findsNothing);
+    expect(form.canContinue, isFalse);
+    final input = find.byType(TextField);
+    await tester.enterText(input, '   ');
+    await tester.pump();
+    expect(form.canContinue, isFalse);
+    await form.tap('Bus / mini-bus');
+    expect(find.text('1 selected'), findsOneWidget);
+    await form.tap(prompt);
+    await tester.ensureVisible(input);
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, '  $requirement  ');
+    await tester.pump();
+    expect(form.canContinue, isTrue);
+    await form.review();
+    expect(find.text('$option: $requirement'), findsOneWidget);
+    expect(form.nearby.single, isNot(contains('subSkillIds')));
+    await form.tap('Confirm and find a professional');
+    final sent = form.sent.single;
+    expect(sent['skill'], 'Driver');
+    expect(sent['subSkillIds'], isEmpty);
+    expect(sent['otherIssue'], requirement);
+    expect(sent, isNot(contains('description')));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('new categories can select six skills and reject retired options',
@@ -254,7 +309,7 @@ void main() {
     await form.open();
     await form.showSkills();
     expect(find.textContaining('You provide the vehicle.'), findsOneWidget);
-    await form.tap('Other');
+    await form.tap('Other Vehicle / Special Requirement');
     await tester.enterText(find.byType(TextField), 'Drive to market');
     await tester.pump();
     await form.review();

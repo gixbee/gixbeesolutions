@@ -4,6 +4,8 @@ import '../../shared/widgets/gx_pressable.dart';
 import '../../theme.dart';
 import '../jobs/pro_skill_taxonomy.dart';
 
+const driverRequirementLabel = 'Other Vehicle / Special Requirement';
+
 class InstantSkillPicker extends StatelessWidget {
   const InstantSkillPicker({
     super.key,
@@ -13,6 +15,7 @@ class InstantSkillPicker extends StatelessWidget {
     required this.other,
     required this.onToggle,
     required this.onOther,
+    this.driverRequirement,
   });
 
   final String trade;
@@ -21,10 +24,13 @@ class InstantSkillPicker extends StatelessWidget {
   final bool other;
   final ValueChanged<ProSkill> onToggle;
   final VoidCallback onOther;
+  final Widget? driverRequirement;
 
   @override
   Widget build(BuildContext context) {
-    final hint = switch (trade.trim().toLowerCase()) {
+    final tradeKey = trade.trim().toLowerCase();
+    final isDriver = tradeKey == 'driver';
+    final hint = switch (tradeKey) {
       'driver' =>
         'You provide the vehicle. We provide the professional driver.',
       'nurse' => 'Not a replacement for ambulance or hospital emergency.',
@@ -40,10 +46,12 @@ class InstantSkillPicker extends StatelessWidget {
                 color: context.gx.ink)),
         const SizedBox(height: 6),
         Text(
-          skills.isEmpty
-              ? 'Choose Other and describe what you need.'
-              : 'Choose one or more. Only professionals with every selected '
-                  'skill will be notified.',
+          skills.isNotEmpty
+              ? 'Choose one or more. Only professionals with every selected '
+                  'skill will be notified.'
+              : isDriver
+                  ? 'Enter your vehicle type or special driving requirement.'
+                  : 'Choose Other and describe what you need.',
           style:
               TextStyle(color: context.gxMutedInk, fontSize: 13, height: 1.4),
         ),
@@ -101,10 +109,13 @@ class InstantSkillPicker extends StatelessWidget {
         ],
         _choice(
           context,
-          title: 'Other',
-          subtitle: 'Type your issue · goes to all nearby '
-              '${tradeDisplayName(trade)} professionals. '
-              'Selecting this clears other skills.',
+          title: isDriver ? driverRequirementLabel : 'Other',
+          subtitle: isDriver
+              ? 'Your request will be shared with all nearby Driver professionals.'
+              : 'Type your issue · goes to all nearby '
+                  '${tradeDisplayName(trade)} professionals. '
+                  'Selecting this clears other skills.',
+          input: driverRequirement,
           checked: other,
           isOther: true,
           onTap: onOther,
@@ -120,6 +131,7 @@ class InstantSkillPicker extends StatelessWidget {
     required bool checked,
     required VoidCallback onTap,
     bool isOther = false,
+    Widget? input,
   }) {
     final accent = isOther ? context.gxWarningInk : context.gxSuccessInk;
     return Semantics(
@@ -138,37 +150,51 @@ class InstantSkillPicker extends StatelessWidget {
               width: 1.5,
             ),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: isOther ? accent : context.gx.ink)),
-                    if (subtitle.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(subtitle,
-                          style: TextStyle(
-                              color: context.gxMutedInk,
-                              fontSize: 12,
-                              height: 1.35)),
-                    ],
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (input != null) ...[
+                    Icon(Icons.directions_car_rounded, size: 22, color: accent),
+                    const SizedBox(width: 8),
                   ],
-                ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title,
+                            style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: isOther ? accent : context.gx.ink)),
+                        if (subtitle.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(subtitle,
+                              style: TextStyle(
+                                  color: context.gxMutedInk,
+                                  fontSize: 12,
+                                  height: 1.35)),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(
+                    checked
+                        ? Icons.check_box_rounded
+                        : Icons.check_box_outline_blank_rounded,
+                    size: 19,
+                    color: accent,
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Icon(
-                checked
-                    ? Icons.check_box_rounded
-                    : Icons.check_box_outline_blank_rounded,
-                size: 19,
-                color: accent,
-              ),
+              if (input != null) ...[
+                const SizedBox(height: 10),
+                input,
+              ],
             ],
           ),
         ),

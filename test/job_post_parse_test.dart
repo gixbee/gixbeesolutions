@@ -22,6 +22,49 @@ void main() {
     expect(job.salaryMax, 24000.50);
   });
 
+  test('job schedules round-trip in display order and keep one legacy value',
+      () {
+    final job = JobPost.fromJson({
+      'workSchedule': 'NIGHT',
+      'workSchedules': ['NIGHT', ' shift ', 'DAY', 'NIGHT', 'UNKNOWN', null],
+    });
+    expect(job.workSchedules, ['DAY', 'SHIFT', 'NIGHT']);
+    expect(job.workSchedule, 'DAY');
+    final payload = job.toJson();
+    expect(payload['workSchedules'], ['DAY', 'SHIFT', 'NIGHT']);
+    expect(payload['workSchedule'], 'DAY');
+    expect(JobPost.fromJson(payload).workSchedules, job.workSchedules);
+  });
+
+  test('legacy job schedules work on flat and nested match responses', () {
+    final legacy = JobPost.fromJson({'workSchedule': 'NIGHT'});
+    expect(legacy.workSchedules, ['NIGHT']);
+    expect(legacy.toJson()['workSchedule'], 'NIGHT');
+    expect(legacy.toJson()['workSchedules'], ['NIGHT']);
+    final detail = JobPost.fromJson({
+      'match': {
+        'workSchedules': ['NIGHT', 'SHIFT'],
+      },
+    });
+    expect(detail.workSchedules, ['SHIFT', 'NIGHT']);
+    expect(detail.workSchedule, 'SHIFT');
+  });
+
+  test('empty schedules stay unset without a stale scalar or a Day default',
+      () {
+    for (final record in <Map<String, dynamic>>[
+      {},
+      {'workSchedule': 'DAY', 'workSchedules': []},
+      {'workSchedule': 'UNKNOWN'},
+    ]) {
+      final job = JobPost.fromJson(record);
+      expect(job.workSchedules, isEmpty);
+      expect(job.workSchedule, isNull);
+      expect(job.toJson(), isNot(contains('workSchedules')));
+      expect(job.toJson(), isNot(contains('workSchedule')));
+    }
+  });
+
   test('pipeline only offers the forward transitions the API accepts', () {
     expect(nextApplicationStages(ApplicationStatus.applied), [
       ApplicationStatus.interview,

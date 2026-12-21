@@ -8,6 +8,7 @@ import '../../shared/widgets/access_guard.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../../theme.dart';
 import '../hall_owner/hall_operator_workspace.dart';
 import 'operator_hiring_screen.dart';
 import 'operator_rental_screen.dart';
@@ -43,6 +44,23 @@ String _permissions(String type, String role) => switch (type) {
 String _operatorName(Map<String, dynamic> row) {
   final name = (row['name'] as String?)?.trim();
   return name == null || name.isEmpty ? 'Gixbee user' : name;
+}
+
+String? _nationalMobile(String number) {
+  final digits = number.replaceAll(RegExp(r'[ +()\-]'), '');
+  final national = digits.length == 12 && digits.startsWith('91')
+      ? digits.substring(2)
+      : digits;
+  return RegExp(r'^\d{10}$').hasMatch(national) ? national : null;
+}
+
+String _operatorMobile(String? phone) {
+  final registered = phone?.trim() ?? '';
+  if (registered.isEmpty) return 'Mobile number unavailable';
+  final national = _nationalMobile(registered);
+  return national == null
+      ? registered
+      : '+91 ${national.substring(0, 5)} ${national.substring(5)}';
 }
 
 class _RolePicker extends StatelessWidget {
@@ -127,11 +145,8 @@ class _BusinessOperatorsScreenState
   Future<void> _invite() async {
     final role = _role;
     if (role == null || _busy) return;
-    final digits = _phone.text.replaceAll(RegExp(r'[ +()\-]'), '');
-    final national = digits.length == 12 && digits.startsWith('91')
-        ? digits.substring(2)
-        : digits;
-    if (!RegExp(r'^\d{10}$').hasMatch(national)) {
+    final national = _nationalMobile(_phone.text);
+    if (national == null) {
       showGxSnack(context, 'Enter a valid 10-digit mobile number',
           type: GxSnackType.error);
       return;
@@ -254,6 +269,95 @@ class _BusinessOperatorsScreenState
   Widget build(BuildContext context) =>
       BusinessWorkspace(builder: _buildWorkspace);
 
+  Widget _operatorCard(
+      BuildContext context, Map<String, dynamic> row, List<String>? roles) {
+    final invited = row['status'] == 'INVITED';
+    final role = _roles[row['role']] ?? 'Previous role';
+    final text = Theme.of(context).textTheme;
+    return Card(
+      key: ValueKey(row['userId'] as String),
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: context.gx.card2,
+                  foregroundColor: context.gxAccentInk,
+                  child: const Icon(Icons.person_outline_rounded, size: 26),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsetsDirectional.only(start: 12),
+                    decoration: BoxDecoration(
+                      border: BorderDirectional(
+                        start: BorderSide(color: context.gx.border),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_operatorName(row),
+                            style: text.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w800)),
+                        Text('$role · ${invited ? 'Invited' : 'Active'}',
+                            style: text.bodyMedium
+                                ?.copyWith(color: context.gxMutedInk)),
+                        const SizedBox(height: 4),
+                        Text(_operatorMobile(row['phoneNumber'] as String?),
+                            textDirection: TextDirection.ltr,
+                            style: text.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (roles != null && !roles.contains(row['role']))
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('Edit this role to restore staff access.'),
+              ),
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            Row(
+              children: [
+                if (roles != null) ...[
+                  Expanded(
+                    child: TextButton.icon(
+                      onPressed: _busy ? null : () => _editRole(row),
+                      icon: const Icon(Icons.edit_outlined, size: 19),
+                      label: const Text('Edit role'),
+                    ),
+                  ),
+                  SizedBox(
+                      height: 16,
+                      child:
+                          VerticalDivider(width: 1, color: context.gx.border)),
+                ],
+                Expanded(
+                  child: TextButton.icon(
+                    onPressed: _busy ? null : () => _remove(row),
+                    style: TextButton.styleFrom(
+                        foregroundColor: context.gxMutedInk),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                    label: Text(invited ? 'Cancel' : 'Remove'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildWorkspace(BuildContext context) {
     final provider = _operatorsProvider(widget.business.id);
     final operators = ref.watch(provider);
@@ -311,7 +415,6 @@ class _BusinessOperatorsScreenState
                     onPressed: () => _shareInvitation(number),
                     child: const Text('WhatsApp')),
               ),
-            const Divider(),
             operators.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (_, __) => const ListTile(
@@ -323,42 +426,7 @@ class _BusinessOperatorsScreenState
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         for (final row in rows)
-                          Card(
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(_operatorName(row),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleMedium),
-                                  Text(
-                                    '${_roles[row['role']] ?? 'Previous role'} · ${row['status'] == 'INVITED' ? 'Invited' : 'Active'}',
-                                  ),
-                                  if (roles != null &&
-                                      !roles.contains(row['role']))
-                                    const Text(
-                                        'Edit this role to restore staff access.'),
-                                  Wrap(spacing: 8, children: [
-                                    if (roles != null)
-                                      TextButton(
-                                        onPressed:
-                                            _busy ? null : () => _editRole(row),
-                                        child: const Text('Edit role'),
-                                      ),
-                                    TextButton(
-                                      onPressed:
-                                          _busy ? null : () => _remove(row),
-                                      child: Text(row['status'] == 'INVITED'
-                                          ? 'Cancel'
-                                          : 'Remove'),
-                                    ),
-                                  ]),
-                                ],
-                              ),
-                            ),
-                          ),
+                          _operatorCard(context, row, roles),
                       ],
                     ),
             ),
@@ -443,7 +511,8 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
       context,
       MaterialPageRoute(
         builder: (_) => AccessGuard(
-          scope: workspace is OperatorHiringScreen ? 'hire_service' : 'business',
+          scope:
+              workspace is OperatorHiringScreen ? 'hire_service' : 'business',
           child: workspace,
         ),
       ),

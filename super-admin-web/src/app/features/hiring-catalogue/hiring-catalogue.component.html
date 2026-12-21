@@ -91,6 +91,7 @@
               @for (s of role.sectors; track s.id) {
                 <span class="badge" [class]="s.isActive ? 'bg-success' : 'bg-secondary'">{{ s.label }}{{ s.isActive ? '' : ' · Inactive' }}</span>
               } @empty { <span class="badge bg-warning">No sector</span> }
+              @if (role.drivingPreferencesEnabled) { <span class="badge bg-primary">Driving Preferences</span> }
               @if (!role.isActive) { <span class="badge bg-secondary">Inactive position</span> }
             </div>
           </div>
@@ -257,6 +258,15 @@
               }
             </div>
           </fieldset>
+          <label class="form-check form-switch mt-3">
+            <input class="form-check-input" type="checkbox" role="switch" name="drivingPreferencesEnabled"
+                   aria-describedby="drivingHelp" [(ngModel)]="draft.drivingPreferencesEnabled">
+            <span>Driving Preferences</span>
+          </label>
+          <p id="drivingHelp" class="form-text mb-0">
+            Let candidates and employers select Local, Long Distance, or both.
+            A match requires at least one shared choice.
+          </p>
         }
         @if (editing) {
           <label class="form-check form-switch mt-3">

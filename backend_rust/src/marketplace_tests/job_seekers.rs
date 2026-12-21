@@ -5,6 +5,60 @@ const LIST: &str = "/admin-user-list/job-seekers";
 const SEARCH: &str = "/admin-user-list/job-seekers/search";
 const LOCATIONS: &str = "/admin-user-list/job-seekers/locations";
 
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn seeker_resume_bytes_and_size_are_private_to_the_uploader() {
+    use super::{to_bytes, Body, Request, ServiceExt};
+
+    let (state, app) = fixture().await;
+    let (owner, token) = user(&state).await;
+    let (other, stranger) = user(&state).await;
+    let resume = Uuid::new_v4();
+    let content = b"%PDF-1.7\nprivate\xFF";
+    sqlx::query(
+        r#"INSERT INTO seeker_resume_uploads (id, "userId", filename, content)
+           VALUES ($1, $2, 'CV.pdf', $3)"#,
+    )
+    .bind(resume)
+    .bind(owner)
+    .bind(content.as_slice())
+    .execute(&state.db)
+    .await
+    .unwrap();
+    // Even an old or inconsistent profile reference cannot reveal someone else's file.
+    for (id, caller) in [(owner, &token), (other, &stranger)] {
+        sqlx::query(
+            r#"INSERT INTO job_preferences ("userId","jobType","seekerDetails")
+               VALUES ($1,'Designer',$2)"#,
+        )
+        .bind(id)
+        .bind(json!({"resumeId":resume,"resumeName":"CV.pdf"}))
+        .execute(&state.db)
+        .await
+        .unwrap();
+        let profiles = get(&app, caller, "/hiring/match/preferences").await;
+        assert_eq!(profiles.as_array().unwrap().len(), 1);
+        assert_eq!(
+            profiles[0]["resumeSizeBytes"],
+            json!((id == owner).then_some(content.len()))
+        );
+    }
+
+    let path = format!("/hiring/seeker-resumes/{resume}");
+    assert_eq!(api(&app, "", "GET", &path, Value::Null).await.0, 401);
+    assert_eq!(api(&app, &stranger, "GET", &path, Value::Null).await.0, 404);
+    let request = Request::get(path)
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "application/pdf");
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(bytes.as_ref(), content);
+}
+
 async fn reviewer(state: &AppState) -> (Uuid, String) {
     let id = Uuid::new_v4();
     sqlx::query(

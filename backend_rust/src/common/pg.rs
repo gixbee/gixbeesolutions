@@ -48,10 +48,12 @@ pub const MASTER_ENTRY_COLS: &str = r#"id, type::text AS type, label, value, ico
 
 pub const JOB_POST_COLS: &str = r#"
     id, "employerId", "businessId", title, description, "requiredSkills", "jobType", experience, location,
-    "salaryMin", "salaryMax", "isActive", "workMode", "workSchedule", "salaryPeriod", "experienceMin", "experienceMax",
+    "salaryMin", "salaryMax", "isActive", "salaryPeriod", "experienceMin", "experienceMax",
+    hiring_post_modes("workModes", "workMode") AS "workModes",
+    hiring_post_schedules("workSchedules", "workSchedule") AS "workSchedules",
     lat, lng, openings, "joiningType", status, "createdAt", "updatedAt",
     "sectorId", "positionId", "specializationIds", "skillIds", "qualificationId", "qualificationRequired",
-    "locationId", "addressText", "locationMatchStatus"
+    "locationId", "addressText", "locationMatchStatus", "drivingPreferences"
 "#;
 
 pub const JOB_APPLICATION_COLS: &str = r#"id, "jobPostId", "applicantId", status::text AS status, "coverLetter", "resumeUrl", "createdAt", "updatedAt""#;
@@ -108,7 +110,7 @@ pub const JOB_PREFERENCE_COLS: &str = r#"
     "employmentType"::text AS "employmentType", "experienceYears", "noticePeriod"::text AS "noticePeriod",
     "isActive", "matchingPaused", "isPaid", "paidUntil", "requiresCareerPlan", "createdAt", "updatedAt",
     "sectorId", "positionId", "specializationIds", "skillIds", "qualificationId", "locationId",
-    "addressText", "locationMatchStatus", "languageIds", "seekerDetails"
+    "addressText", "locationMatchStatus", "languageIds", "seekerDetails", "drivingPreferences"
 "#;
 
 pub const HIRING_REQUEST_COLS: &str = r#"
@@ -117,7 +119,8 @@ pub const HIRING_REQUEST_COLS: &str = r#"
     "targetInterested", "feeAmount", "creditApplied", "noResponseCredit", status::text AS status, "deadlineAt", "createdAt", "updatedAt",
     "sectorId", "positionId", "specializationIds", "skillIds", "qualificationId", "qualificationRequired",
     "minimumMarksBps", "qualificationCourseStatus", "hiringTerms", "candidatePackage",
-    "salaryPeriod", "locationId", "addressText", "locationMatchStatus", "workMode", "languageIds"
+    "salaryPeriod", "locationId", "addressText", "locationMatchStatus", "workMode", "languageIds", "drivingPreferences",
+    hiring_post_modes("workModes", "workMode") AS "workModes"
 "#;
 
 pub const HIRING_INTEREST_COLS: &str = r#"id, "requestId", "candidateId", "preferenceId", response::text AS response, decision::text AS decision, "notifiedAt", "respondedAt", "createdAt", "updatedAt""#;

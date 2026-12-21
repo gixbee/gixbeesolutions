@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../shared/models/job_post.dart';
 import '../../theme.dart';
 import '../business/hiring_location_pay.dart'
-    show hiringSalaryUnitLabel, workScheduleLabels;
+    show hiringSalaryUnitLabel, workModeListLabel, workScheduleListLabel;
 import 'match_explanation.dart';
 import 'matched_job_actions.dart';
 
@@ -77,7 +77,7 @@ class _MatchedJobDetailScreenState extends State<MatchedJobDetailScreen> {
                         color: context.gxSuccessInk,
                         fontWeight: FontWeight.w800)),
                 const SizedBox(height: 6),
-                Text('${_mode(job.workMode)} · ${job.jobType}'),
+                Text('${workModeListLabel(job.workModes)} · ${job.jobType}'),
                 Text(job.openings == 1
                     ? '1 vacancy'
                     : '${job.openings} vacancies'),
@@ -86,7 +86,7 @@ class _MatchedJobDetailScreenState extends State<MatchedJobDetailScreen> {
                 if (job.qualificationLabel?.isNotEmpty == true)
                   Text(
                       '${job.qualificationRequired ? 'Minimum qualification' : 'Preferred qualification'}: ${job.qualificationLabel}'),
-                if (workScheduleLabels[job.workSchedule]
+                if (workScheduleListLabel(job.workSchedules)
                     case final String schedule)
                   Text(schedule),
                 if (job.distanceExact && job.distanceKm != null)
@@ -153,9 +153,4 @@ class _MatchedJobDetailScreenState extends State<MatchedJobDetailScreen> {
     return unit.isEmpty ? label : '$label / $unit';
   }
 
-  String _mode(String mode) => switch (mode) {
-        'REMOTE' => 'Remote',
-        'HYBRID' => 'Hybrid',
-        _ => 'On-site',
-      };
 }

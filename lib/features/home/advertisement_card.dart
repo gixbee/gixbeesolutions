@@ -11,6 +11,33 @@ import '../../theme.dart';
 final advertisementLauncherProvider = Provider(
     (_) => (Uri url) => launchUrl(url, mode: LaunchMode.externalApplication));
 
+/// The carousel supplies the width. Let the decoded poster determine its height.
+class OfferPoster extends StatelessWidget {
+  const OfferPoster({super.key, required this.url, this.onLoaded});
+
+  final String url;
+  final VoidCallback? onLoaded;
+
+  @override
+  Widget build(BuildContext context) => Image.network(
+        url,
+        width: double.infinity,
+        alignment: Alignment.center,
+        fit: BoxFit.contain,
+        excludeFromSemantics: true,
+        frameBuilder: (_, image, frame, __) {
+          if (frame == null) return const AspectRatio(aspectRatio: 2);
+          onLoaded?.call();
+          return image;
+        },
+        errorBuilder: (_, __, ___) => SizedBox(
+          height: 88,
+          child: Icon(Icons.campaign_outlined,
+              size: 34, color: context.gxMutedInk),
+        ),
+      );
+}
+
 class AdvertisementCard extends ConsumerStatefulWidget {
   const AdvertisementCard({super.key, required this.ad, required this.events});
 
@@ -107,33 +134,24 @@ class _AdvertisementCardState extends ConsumerState<AdvertisementCard> {
       child: Material(
         color: context.gx.card,
         clipBehavior: Clip.antiAlias,
+        borderOnForeground: false,
         shape: RoundedRectangleBorder(
           side: BorderSide(color: context.gx.border),
-          borderRadius: BorderRadius.circular(16),
+          // Only round the caption so artwork at the top corners stays visible.
+          borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
         ),
         child: InkWell(
           onTap: ad.redirect == null ? null : _open,
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: ColoredBox(
-                  color: context.gx.accentSoft,
-                  child: Image.network(
-                    ad.posterUrl,
-                    fit: BoxFit.contain,
-                    excludeFromSemantics: true,
-                    frameBuilder: (_, image, frame, __) {
-                      if (frame != null) {
-                        _loaded = true;
-                        _checkVisibility();
-                      }
-                      return image;
-                    },
-                    errorBuilder: (_, __, ___) => Icon(Icons.campaign_outlined,
-                        size: 34, color: context.gxAccentInk),
-                  ),
-                ),
+              OfferPoster(
+                url: ad.posterUrl,
+                onLoaded: () {
+                  _loaded = true;
+                  _checkVisibility();
+                },
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),

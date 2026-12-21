@@ -11,7 +11,10 @@ import '../../theme.dart';
 import '../billing/platform_plans_screen.dart';
 import 'hiring_catalog.dart';
 import 'job_matching_details_screen.dart';
+import 'job_module_header.dart';
 import 'job_profile_card.dart';
+import 'job_profile_details_screen.dart';
+import 'job_profile_info.dart';
 import 'pending_payments_screen.dart';
 import 'seeker_profile_wizard.dart';
 
@@ -105,9 +108,10 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
     }
   }
 
-  Future<void> _openForm({Map<String, dynamic>? existing}) async {
+  Future<bool> _openForm({Map<String, dynamic>? existing}) async {
     final wasEmpty = _prefs.isEmpty;
     var profile = existing;
+    var savedAny = false;
     // Legacy custom dates were saved on the shared talent profile.
     if (existing != null &&
         existing['noticePeriod'] == 'CUSTOM_DATE' &&
@@ -119,7 +123,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
       } catch (_) {}
     }
     while (true) {
-      if (!mounted) return;
+      if (!mounted) return savedAny;
       final saved = profile;
       final changed = await Navigator.push<SeekerProfileResult>(
         context,
@@ -144,29 +148,32 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
           );
         }
       }
-      if (changed != SeekerProfileResult.createAnother) return;
+      savedAny = savedAny || changed != null;
+      if (changed != SeekerProfileResult.createAnother) return savedAny;
       profile = null;
     }
   }
 
-  Future<void> _delete(Map<String, dynamic> pref) async {
+  Future<bool> _delete(Map<String, dynamic> pref) async {
     final id = pref['id']?.toString();
-    if (id == null) return;
+    if (id == null) return false;
     try {
       await ref.read(matchingRepositoryProvider).deletePreference(id);
-      if (!mounted) return;
+      if (!mounted) return true;
       showGxSnack(context, 'Profile removed', type: GxSnackType.success);
-      _load();
+      await _load();
+      return true;
     } on DioException catch (e) {
       final msg = e.response?.data is Map
           ? (e.response!.data['message']?.toString() ?? e.message)
           : e.message;
-      if (!mounted) return;
+      if (!mounted) return false;
       showGxSnack(context, msg ?? 'Could not delete', type: GxSnackType.error);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       showGxSnack(context, '$e', type: GxSnackType.error);
     }
+    return false;
   }
 
   Future<void> _setPreferencePaused(
@@ -198,21 +205,21 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
     }
   }
 
-  Future<void> _confirmDelete(Map<String, dynamic> pref) async {
+  Future<bool> _confirmDelete(Map<String, dynamic> pref) async {
     final days = _daysUntilDeletable(pref);
     if (days > 0) {
       showGxSnack(
         context,
-        'Profiles can be deleted $days day${days == 1 ? '' : 's'} after creation (anti-spam rule).',
+        'You can delete this profile in $days day${days == 1 ? '' : 's'}.',
       );
-      return;
+      return false;
     }
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete this profile?'),
         content: Text(
-          'Remove "${pref['jobType']}" from your account? This cannot be undone.',
+          'Remove "${pref['positionLabel'] ?? pref['jobType']}" from your account? This cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -224,15 +231,30 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
         ],
       ),
     );
-    if (ok == true) await _delete(pref);
+    return ok == true && mounted && await _delete(pref);
   }
 
   int _daysUntilDeletable(Map<String, dynamic> pref) {
     final created = DateTime.tryParse(pref['createdAt']?.toString() ?? '');
     if (created == null) return 7;
     final unlock = created.add(const Duration(days: 7));
-    final left = unlock.difference(DateTime.now()).inDays;
-    return left < 0 ? 0 : left + (unlock.isAfter(DateTime.now()) ? 1 : 0);
+    final remaining = unlock.difference(DateTime.now());
+    return remaining.isNegative
+        ? 0
+        : (remaining.inMilliseconds / Duration.millisecondsPerDay).ceil();
+  }
+
+  void _view(JobProfileInfo info) {
+    Navigator.push<void>(
+        context,
+        ModuleRoute.findJob(
+          builder: (_) => JobProfileDetailsScreen(
+            info: info,
+            deleteInDays: _daysUntilDeletable(info.profile),
+            onEdit: () => _openForm(existing: info.profile),
+            onDelete: () => _confirmDelete(info.profile),
+          ),
+        ));
   }
 
   Future<void> _openBilling(_BillingPage page) async {
@@ -250,35 +272,16 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
   Widget build(BuildContext context) {
     final catalog =
         ref.watch(hiringCatalogProvider).value ?? HiringCatalog.fallback;
-    final compact = MediaQuery.sizeOf(context).width < 380 ||
-        MediaQuery.textScalerOf(context).scale(12) > 14;
     return Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        titleSpacing: Navigator.canPop(context) ? 0 : 16,
-        title: const Text('Job Profiles',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+      backgroundColor: context.gx.card,
+      appBar: jobProfileBar(
+        context,
         actions: [
-          if (!_loading)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: context.gxSuccessSurface,
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Text(
-                compact || _prefs.length > _freeProfiles
-                    ? '$_freeProfiles/2 free'
-                    : '$_freeProfiles/2 Profiles Used',
-                semanticsLabel: '$_freeProfiles of 2 free profiles used',
-                style: TextStyle(
-                    color: context.gxSuccessInk,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800),
-              ),
-            ),
+          IconButton(
+            tooltip: 'Job invitations',
+            onPressed: () => openJobInvites(context),
+            icon: const Icon(Icons.notifications_none_rounded),
+          ),
           PopupMenuButton<_BillingPage>(
             tooltip: 'Plans and payments',
             onSelected: _openBilling,
@@ -301,7 +304,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
               onRefresh: _load,
               child: ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
                 itemCount: _prefs.isEmpty ? 2 : _prefs.length + 1,
                 itemBuilder: (_, index) {
                   if (index == 0) return _intro();
@@ -316,13 +319,14 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
                     );
                   }
                   final profile = _prefs[index - 1];
+                  final info =
+                      JobProfileInfo(profile, catalog, ready: _canMatch);
                   final id = profile['id']?.toString();
                   final saving = _updatingPreferences.contains(id);
                   return JobProfileCard(
                     key: ValueKey(id),
-                    profile: profile,
-                    catalog: catalog,
-                    ready: _canMatch,
+                    info: info,
+                    onView: saving ? null : () => _view(info),
                     deleteInDays: _daysUntilDeletable(profile),
                     onChanged: saving || id == null || !_canMatch
                         ? null
@@ -338,9 +342,9 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
         minimum: const EdgeInsets.fromLTRB(16, 8, 16, 8),
         child: OutlinedButton.icon(
           style: OutlinedButton.styleFrom(
-            foregroundColor: context.gxSuccessInk,
-            backgroundColor: context.gxSuccessSurface,
-            side: BorderSide(color: context.gxSuccessInk),
+            foregroundColor: context.gx.onAccent,
+            backgroundColor: GixbeeTheme.greenAction,
+            side: BorderSide.none,
             minimumSize: const Size.fromHeight(48),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             shape:
@@ -363,6 +367,38 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Text('Job Profiles',
+                style: TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.w900,
+                    color: context.gx.ink,
+                    letterSpacing: -.5)),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                  color: GixbeeTheme.greenAction,
+                  borderRadius: BorderRadius.circular(20)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.workspace_premium_outlined,
+                    color: context.gx.onAccent, size: 16),
+                const SizedBox(width: 4),
+                Text('$_freeProfiles/2 Free',
+                    semanticsLabel: '$_freeProfiles of 2 free profiles used',
+                    style: TextStyle(
+                        color: context.gx.onAccent,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800)),
+              ]),
+            ),
+          ],
+        ),
+        const SizedBox(height: 3),
         Text(
             'Create and manage your job profiles to get matching work opportunities.',
             style: TextStyle(
@@ -378,6 +414,9 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
           clipBehavior: Clip.antiAlias,
           child: ListTile(
             dense: true,
+            minLeadingWidth: 28,
+            horizontalTitleGap: 8,
+            visualDensity: const VisualDensity(vertical: -2),
             contentPadding: const EdgeInsets.symmetric(horizontal: 12),
             leading: Icon(Icons.manage_accounts_outlined,
                 color: context.gxSuccessInk, size: 26),
@@ -387,14 +426,20 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
                     : _canMatch
                         ? 'Edit my details'
                         : 'Check matching details',
-                style:
-                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: context.gxSuccessInk)),
             subtitle: Text(
                 incomplete
                     ? 'Complete your job matching details to turn on matching and get alerts.'
                     : 'Personal information shared across all profiles',
-                style: TextStyle(fontSize: 12, color: context.gxMutedInk)),
-            trailing: const Icon(Icons.chevron_right),
+                style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.2,
+                    letterSpacing: 0,
+                    color: context.gxMutedInk)),
+            trailing: Icon(Icons.chevron_right, color: context.gxSuccessInk),
             onTap: _openingMatchingDetails
                 ? null
                 : () => _editMatchingDetails(allowEdit: !incomplete),

@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/models/work_mode.dart';
 import '../../theme.dart';
+
+export '../../shared/models/work_mode.dart';
+export '../../shared/models/work_schedule.dart';
+export 'work_schedule_choices.dart';
 
 /// ₹ label suffix for catalogue salary-period codes.
 String hiringSalaryUnitLabel(String code) {
@@ -22,21 +27,29 @@ String hiringSalaryUnitLabel(String code) {
 
 const _workModes = {
   'ONSITE': (
-    'Work at location',
-    Icons.home_outlined,
-    Color(0xFF12B76A),
+    candidate: 'Willing to work at the employer’s location.',
+    employer: 'Work at office',
+    candidateIcon: Icons.home_outlined,
+    employerIcon: Icons.apartment_rounded,
+    tint: Color(0xFF12B76A),
   ),
   'HYBRID': (
-    'Office + remote',
-    Icons.apartment_outlined,
-    GixbeeTheme.accentBlue,
+    candidate: 'Willing to work at the office and remotely.',
+    employer: 'Office + remote',
+    candidateIcon: Icons.apartment_rounded,
+    employerIcon: Icons.laptop_mac_outlined,
+    tint: GixbeeTheme.accentBlue,
   ),
   'REMOTE': (
-    'Work remotely',
-    Icons.laptop_mac_outlined,
-    Color(0xFF7A5AF8),
+    candidate: 'Willing to work remotely.',
+    employer: 'Work remotely',
+    candidateIcon: Icons.laptop_mac_outlined,
+    employerIcon: Icons.home_outlined,
+    tint: Color(0xFF7A5AF8),
   ),
 };
+
+IconData? workPreferenceIcon(String code) => _workModes[code]?.candidateIcon;
 
 const _periodIcons = {
   'HOURLY': Icons.schedule,
@@ -44,13 +57,6 @@ const _periodIcons = {
   'WEEKLY': Icons.date_range_outlined,
   'MONTHLY': Icons.calendar_month_outlined,
   'PER_JOB': Icons.work_outline,
-};
-
-const defaultWorkSchedule = 'DAY';
-const workScheduleLabels = {
-  'DAY': 'Day-Time Job',
-  'SHIFT': 'Shift-Based Job',
-  'NIGHT': 'Night-Time Job',
 };
 
 class HiringFieldCaption extends StatelessWidget {
@@ -74,73 +80,32 @@ class HiringFieldCaption extends StatelessWidget {
   }
 }
 
-class WorkScheduleChoices extends StatelessWidget {
-  const WorkScheduleChoices({
-    super.key,
-    required this.selected,
-    required this.onSelect,
-    this.includeAny = false,
-  });
-
-  final String selected;
-  final ValueChanged<String> onSelect;
-  final bool includeAny;
-
-  @override
-  Widget build(BuildContext context) {
-    final labels = {
-      if (includeAny) '': 'Any schedule',
-      ...workScheduleLabels,
-    };
-    return Wrap(
-      spacing: 8,
-      runSpacing: 4,
-      children: [
-        for (final schedule in labels.entries)
-          ChoiceChip(
-            label: Text(schedule.value),
-            selected: selected == schedule.key,
-            onSelected: (value) {
-              if (value) onSelect(schedule.key);
-            },
-          ),
-      ],
-    );
-  }
-}
-
-String hiringWorkModeLabel(String code) {
-  switch (code) {
-    case 'ONSITE':
-      return 'Onsite';
-    case 'HYBRID':
-      return 'Hybrid';
-    case 'REMOTE':
-      return 'Remote';
-    default:
-      return code;
-  }
-}
-
 class HiringWorkModeCards extends StatelessWidget {
-  const HiringWorkModeCards({
+  const HiringWorkModeCards.multiple({
     super.key,
     required this.selected,
     required this.onSelect,
+    this.employer = false,
   });
 
-  final String selected;
+  final Set<String> selected;
   final ValueChanged<String> onSelect;
+  final bool employer;
 
-  static void showInfo(BuildContext context) {
+  String get _title => employer ? 'Work Arrangement' : 'Work Preferences';
+
+  void _showInfo(BuildContext context) {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Work mode'),
-        content: const Text(
-          'Onsite and hybrid jobs use your chosen location to find nearby matches. '
-          'Remote jobs do not require a workplace address.',
-        ),
+        title: Text(_title),
+        content: Text(employer
+            ? 'Candidates must share at least one selected arrangement. '
+                'Onsite and hybrid jobs use your chosen location to find nearby matches. '
+                'Remote jobs do not require a workplace address.'
+            : 'A job must offer at least one of your selected arrangements. '
+                'Your preferred locations apply to onsite and hybrid work. '
+                'Remote work can match anywhere.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
@@ -154,8 +119,19 @@ class HiringWorkModeCards extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _HiringFieldTitle(label: 'Work mode', onInfo: () => showInfo(context)),
-        const SizedBox(height: 6),
+        _HiringFieldTitle(
+          label: _title,
+          requiredField: employer,
+          icon: employer ? null : Icons.work_outline_rounded,
+          onInfo: () => _showInfo(context),
+        ),
+        Text(
+            employer
+                ? 'Select the work arrangements available for this job.'
+                : 'Select all work arrangements you are willing to accept.',
+            style: TextStyle(
+                fontSize: 14, height: 1.3, color: context.gxMutedInk)),
+        const SizedBox(height: 14),
         LayoutBuilder(builder: (context, constraints) {
           // Keep the three equal cards together until a larger font needs
           // more room for a readable title and the selected checkmark.
@@ -166,10 +142,12 @@ class HiringWorkModeCards extends StatelessWidget {
             for (final mode in _workModes.entries)
               _WorkModeCard(
                 title: hiringWorkModeLabel(mode.key),
-                subtitle: mode.value.$1,
-                icon: mode.value.$2,
-                tint: mode.value.$3,
-                selected: selected == mode.key,
+                subtitle: employer ? mode.value.employer : mode.value.candidate,
+                icon: employer
+                    ? mode.value.employerIcon
+                    : mode.value.candidateIcon,
+                tint: mode.value.tint,
+                selected: selected.contains(mode.key),
                 onTap: () => onSelect(mode.key),
                 stacked: stacked,
               ),
@@ -181,33 +159,73 @@ class HiringWorkModeCards extends StatelessWidget {
               children: cards,
             );
           }
-          return IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 8,
-              children: [for (final card in cards) Expanded(child: card)],
-            ),
+          return Table(
+            defaultVerticalAlignment:
+                TableCellVerticalAlignment.intrinsicHeight,
+            children: [
+              TableRow(children: [
+                for (final (i, card) in cards.indexed)
+                  Padding(
+                    padding: EdgeInsetsDirectional.only(
+                        start: i == 0 ? 0 : 4,
+                        end: i == cards.length - 1 ? 0 : 4),
+                    child: card,
+                  ),
+              ]),
+            ],
           );
         }),
+        if (selected.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+                employer
+                    ? 'Select at least one work arrangement.'
+                    : 'Select at least one work preference.',
+                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ),
       ],
     );
   }
 }
 
 class _HiringFieldTitle extends StatelessWidget {
-  const _HiringFieldTitle({required this.label, required this.onInfo});
+  const _HiringFieldTitle(
+      {required this.label,
+      required this.onInfo,
+      this.requiredField = false,
+      this.icon});
 
   final String label;
   final VoidCallback onInfo;
+  final bool requiredField;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
+    final heading = requiredField || icon != null;
     return Row(
       children: [
+        if (icon != null) ...[
+          Icon(icon, color: context.gxSuccessInk, size: 24),
+          const SizedBox(width: 8),
+        ],
         Flexible(
-          child: Text(label,
-              style: TextStyle(
-                  fontWeight: FontWeight.w800, color: context.gx.ink)),
+          fit: heading ? FlexFit.tight : FlexFit.loose,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(
+                child: Text(label,
+                    style: TextStyle(
+                        fontSize: heading ? 18 : null,
+                        fontWeight: FontWeight.w800,
+                        color: context.gx.ink))),
+            if (requiredField)
+              Text(' *',
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.error)),
+          ]),
         ),
         IconButton(
           tooltip: 'About ${label.toLowerCase()}',
@@ -242,9 +260,9 @@ class _WorkModeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final alignment = stacked ? TextAlign.start : TextAlign.center;
     final symbol = CircleAvatar(
-      radius: 17,
+      radius: 19,
       backgroundColor: tint.withValues(alpha: 0.12),
-      child: Icon(icon, color: tint, size: 19),
+      child: Icon(icon, color: tint, size: 23),
     );
     final label = Column(
       mainAxisSize: MainAxisSize.min,
@@ -256,8 +274,8 @@ class _WorkModeCard extends StatelessWidget {
           textAlign: alignment,
           style: TextStyle(
             fontWeight: FontWeight.w800,
-            fontSize: 13,
-            color: selected ? context.gxSuccessInk : context.gx.ink,
+            fontSize: 14,
+            color: context.gx.ink,
           ),
         ),
         const SizedBox(height: 3),
@@ -272,15 +290,16 @@ class _WorkModeCard extends StatelessWidget {
         ),
       ],
     );
-    const check = CircleAvatar(
-      radius: 9,
-      backgroundColor: GixbeeTheme.greenAction,
-      child: Icon(Icons.check, size: 13, color: Colors.white),
-    );
+    final check = selected
+        ? const CircleAvatar(
+            radius: 9,
+            backgroundColor: GixbeeTheme.greenAction,
+            child: Icon(Icons.check, size: 13, color: Colors.white),
+          )
+        : Icon(Icons.check_box_outline_blank_rounded,
+            size: 19, color: context.gxMutedInk);
     return Semantics(
-      button: true,
-      selected: selected,
-      inMutuallyExclusiveGroup: true,
+      checked: selected,
       child: Material(
         color: selected ? context.gxSuccessSurface : context.gx.card,
         shape: RoundedRectangleBorder(
@@ -300,7 +319,7 @@ class _WorkModeCard extends StatelessWidget {
                     children: [
                       symbol,
                       Expanded(child: label),
-                      selected ? check : const SizedBox(width: 18),
+                      check,
                     ],
                   ),
                 )
@@ -310,11 +329,11 @@ class _WorkModeCard extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(6, 12, 6, 10),
                       child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [symbol, const SizedBox(height: 8), label],
                       ),
                     ),
-                    if (selected)
-                      const PositionedDirectional(top: 6, end: 6, child: check),
+                    PositionedDirectional(top: 5, end: 5, child: check),
                   ],
                 ),
         ),

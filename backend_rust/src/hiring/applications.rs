@@ -56,6 +56,9 @@ async fn shared_profile(db: &mut sqlx::PgConnection, id: Uuid, uid: Uuid) -> App
              'id',p.id, 'position',p."jobType",
              'name',coalesce(nullif(trim(p."seekerDetails"->>'profileName'),''),p."jobType"),
              'skills', ARRAY(SELECT trim(v) FROM unnest(string_to_array(p.skills, ',')) v WHERE trim(v) <> ''),
+             'drivingPreferences', CASE WHEN EXISTS (
+                 SELECT 1 FROM hiring_positions WHERE id=p."positionId" AND "drivingPreferencesEnabled"
+             ) THEN p."drivingPreferences" ELSE '{}'::text[] END,
              'experienceYears',p."experienceYears", 'employmentType',p."employmentType",
              'preferredLocations',coalesce(
                 (SELECT jsonb_agg(loc->>'label') FROM jsonb_array_elements(
@@ -157,10 +160,13 @@ const APPLICATION: &str = r#"
         'id',j.id, 'businessId',j."businessId", 'employerId',j."employerId",
         'title',j.title, 'location',j.location, 'jobType',j."jobType",
         'qualificationId',j."qualificationId", 'qualificationRequired',j."qualificationRequired",
+        'drivingPreferences',j."drivingPreferences",
         'openings',j.openings, 'createdAt',j."createdAt", 'description',j.description,
         'requiredSkills',string_to_array(j."requiredSkills",','),
         'salaryMin',j."salaryMin", 'salaryMax',j."salaryMax", 'salaryPeriod',j."salaryPeriod",
-        'workMode',j."workMode", 'workSchedule',j."workSchedule",
+        'workMode',j."workMode", 'workModes',hiring_post_modes(j."workModes", j."workMode"),
+        'workSchedule',j."workSchedule",
+        'workSchedules',hiring_post_schedules(j."workSchedules", j."workSchedule"),
         'matchedProfileId',a."sharedProfile"->>'id', 'matchedProfileName',a."sharedProfile"->>'name',
         'matchedPosition',a."sharedProfile"->>'position',
         'businessName',b.name, 'businessLocation',b.location, 'businessDescription',b.description,

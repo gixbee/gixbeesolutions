@@ -46,8 +46,6 @@ import 'services/notification_service.dart';
 import 'services/socket_service.dart';
 import 'shared/widgets/dribbble_background.dart';
 import 'core/main_tab_provider.dart';
-import 'core/navigator_key.dart';
-import 'features/onboarding/welcome_screen.dart';
 
 /// Push `data.type` values that mean "this booking changed" — every one of
 /// them should refresh the booking lists and the live status stream.
@@ -77,7 +75,6 @@ class MainWrapper extends ConsumerStatefulWidget {
 
 class _MainWrapperState extends ConsumerState<MainWrapper>
     with WidgetsBindingObserver {
-  int _currentIndex = 0;
   StreamSubscription? _notifSub; // AUDIT FIX: was leaked (never cancelled)
   StreamSubscription? _voiceSub;
   StreamSubscription<String>? _tokenSub;
@@ -107,7 +104,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   /// duplicate pushes from socket + FCM racing.
   bool _incomingJobOpen = false;
 
-  /// Body screens, indexed by [_currentIndex]. Eligible workers get a center
+  /// Body screens, indexed by [mainTabIndexProvider]. Eligible workers get a center
   /// availability FAB (online/offline toggle); others see four even tabs.
   /// Tab order: Home · Activity · Messages · Profile.
   final List<Widget> _screens = [
@@ -118,16 +115,15 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   ];
 
   void _goToTab(int index) {
-    if (_sessionExitStarted) return;
+    if (!_hasSession) return;
     unawaited(() async {
       final authed = await ref.read(authTokenServiceProvider).hasToken();
+      if (!_hasSession) return;
       if (!authed) {
         _forceSessionEnd();
         return;
       }
-      if (!mounted) return;
       ref.read(mainTabIndexProvider.notifier).state = index;
-      if (_currentIndex != index) setState(() => _currentIndex = index);
     }());
   }
 
@@ -135,22 +131,11 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
 
   /// Leave the shell entirely (no bottom nav / Go Live) on sign-out or expiry.
   void _forceSessionEnd() {
-    if (_sessionExitStarted) return;
+    // A sign-out already handled by the repository changes the session before
+    // notifying this shell. Don't run its cleanup again or replace a new login.
+    if (!_hasSession) return;
     _sessionExitStarted = true;
-    clearWorkerAvailabilitySessionStateWidget(ref);
-    unawaited(() async {
-      await forceLogoutToWelcomeFromWidget(ref);
-      // forceLogout skips nav when the JWT was already deleted. Still replace
-      // the shell so Home / Bookings stay unreachable after Profile expiry.
-      if (!mounted) return;
-      final nav = rootNavigatorKey.currentState ??
-          Navigator.of(context, rootNavigator: true);
-      if (!nav.mounted) return;
-      nav.pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const WelcomeScreen()),
-        (route) => false,
-      );
-    }());
+    unawaited(forceLogoutToWelcomeFromWidget(ref));
   }
 
   /// Soft check used on resume/tab — only exit when there is truly no token.
@@ -774,21 +759,11 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       }
     });
     ref.listen(authStateProvider, (prev, next) {
-      if (next.asData?.value == false) {
-        clearWorkerAvailabilitySessionStateWidget(ref);
-      }
       if (shouldLeaveAppShell(next, ref.read(currentUserProvider))) {
         _forceSessionEnd();
       }
     });
-    // Profile back / Home avatar write [mainTabIndexProvider]; keep the
-    // bottom bar body in sync without Navigator.pop on the shell.
-    ref.listen<int>(mainTabIndexProvider, (prev, next) {
-      if (next != _currentIndex) {
-        setState(() => _currentIndex = next);
-      }
-    });
-
+    final currentIndex = ref.watch(mainTabIndexProvider);
     final authAsync = ref.watch(authStateProvider);
     final userAsync = ref.watch(currentUserProvider);
     // JWT gone or profile 401/null while "authed" ⇒ leave the whole shell.
@@ -842,11 +817,11 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       body: DribbbleBackground(
         child: Stack(
           children: [
-            _screens[_currentIndex],
+            _screens[currentIndex],
             // Gixbee 2026: Uber-style persistent activity pill — the active
             // booking stays visible on every tab. Home (index 0) already
             // renders ActiveBookingCard inline, so skip it there.
-            if (_currentIndex != 0)
+            if (currentIndex != 0)
               const Positioned(
                 left: 0,
                 right: 0,
@@ -881,14 +856,14 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            _navItem(scheme, index: 0, icon: Icons.home_outlined,
+            _navItem(scheme, currentIndex, index: 0, icon: Icons.home_outlined,
                 activeIcon: Icons.home, label: 'Home'),
-            _navItem(scheme, index: 1, icon: Icons.timeline_outlined,
+            _navItem(scheme, currentIndex, index: 1, icon: Icons.timeline_outlined,
                 activeIcon: Icons.timeline, label: 'Activity'),
             if (showAvailabilityControl) const SizedBox(width: 72),
-            _navItem(scheme, index: 2, icon: Icons.chat_bubble_outline,
+            _navItem(scheme, currentIndex, index: 2, icon: Icons.chat_bubble_outline,
                 activeIcon: Icons.chat_bubble, label: 'Messages'),
-            _navItem(scheme, index: 3, icon: Icons.person_outline,
+            _navItem(scheme, currentIndex, index: 3, icon: Icons.person_outline,
                 activeIcon: Icons.person, label: 'Profile'),
           ],
         ),
@@ -897,13 +872,14 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   }
 
   Widget _navItem(
-    ColorScheme scheme, {
+    ColorScheme scheme,
+    int currentIndex, {
     required int index,
     required IconData icon,
     required IconData activeIcon,
     required String label,
   }) {
-    final selected = _currentIndex == index;
+    final selected = currentIndex == index;
     final color = selected ? context.gxAccentInk : scheme.onSurfaceVariant;
     return Expanded(
       child: LayoutBuilder(builder: (context, constraints) {

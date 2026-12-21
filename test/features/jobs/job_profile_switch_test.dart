@@ -22,6 +22,7 @@ class ProfileMatchingRepository extends MatchingRepository {
     {'id': 'teacher', 'jobType': 'Teacher', 'matchingPaused': false},
   ];
   final updates = <String>[];
+  final deleted = <String>[];
   final payloads = <Map<String, dynamic>>[];
   Completer<void>? pending;
   bool matchingDetailsReady = true;
@@ -53,6 +54,12 @@ class ProfileMatchingRepository extends MatchingRepository {
   @override
   Future<List<Map<String, dynamic>>> listPreferences() async =>
       profiles.map((profile) => Map<String, dynamic>.from(profile)).toList();
+
+  @override
+  Future<void> deletePreference(String id) async {
+    deleted.add(id);
+    profiles.removeWhere((profile) => profile['id'] == id);
+  }
 
   @override
   Future<Map<String, dynamic>> updatePreference(
@@ -121,6 +128,246 @@ Future<void> _openProfiles(
 }
 
 void main() {
+  testWidgets('details belong to the selected card and share its summary',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 1560));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = ProfileMatchingRepository();
+    repository.profiles.first['seekerDetails'] = {'workSchedule': 'NIGHT'};
+    repository.profiles.last.addAll({
+      'sectorLabel': 'Mechanical, HVAC & Appliances',
+      'positionLabel': 'AC Installer',
+      'qualificationLabel': 'Diploma',
+      'specializationLabels': ['AC installation', 'Servicing'],
+      'employmentType': 'FT',
+      'expectedSalaryPeriod': 'WEEKLY',
+      'expectedSalary': '25000.00',
+      'salaryNegotiable': true,
+      'noticePeriod': 'DAYS_15',
+      'experienceYears': 2,
+      'skillLabels': ['AC Servicing', 'Troubleshooting'],
+      'skills': ['AC Servicing'],
+      'resumeSizeBytes': 1258291,
+      'seekerDetails': {
+        'workMode': 'ONSITE',
+        'workModes': ['ONSITE', 'HYBRID', 'REMOTE'],
+        'workSchedules': ['DAY', 'NIGHT', 'SHIFT', 'DAY'],
+        'locations': [
+          {'label': 'Kozhikode'},
+          {'label': 'Feroke'},
+        ],
+        'travelRadiusKm': 25,
+        'qualificationMarksBps': 6035,
+        'resumeId': 'resume-2',
+        'resumeName': 'My_Resume.pdf',
+      },
+    });
+    await _openProfiles(tester, repository);
+    final first = _profileCard('developer');
+    final second = _profileCard('teacher');
+    for (final schedule in ['Day Time', 'Shift-Based', 'Night Time']) {
+      expect(find.descendant(of: first, matching: find.text(schedule)),
+          schedule == 'Night Time' ? findsOneWidget : findsNothing);
+      expect(find.descendant(of: second, matching: find.text(schedule)),
+          findsOneWidget);
+    }
+    const summary = [
+      'Sector: Mechanical, HVAC & Appliances',
+      'AC Installer',
+      'Full Time',
+      '₹25,000 per week',
+      'Kozhikode · Feroke'
+    ];
+    for (final text in summary) {
+      expect(find.descendant(of: second, matching: find.text(text)),
+          findsOneWidget);
+    }
+    for (final text in [
+      'Profile Strength',
+      'Diploma',
+      'Troubleshooting',
+      'AC Servicing'
+    ]) {
+      expect(find.text(text), findsNothing);
+    }
+    await tester
+        .tap(find.descendant(of: second, matching: find.text('View Details')));
+    await tester.pumpAndSettle();
+    for (final text in [
+      ...summary,
+      'Job Profile Details',
+      'Profile Overview',
+      'Specialization',
+      'AC installation, Servicing',
+      'Qualifications & Skills',
+      'Diploma',
+      '60.35%',
+      '2 Years',
+      'AC Servicing',
+      'Troubleshooting',
+      'Work Preferences',
+      'Onsite',
+      'Hybrid',
+      'Remote',
+      'Kozhikode',
+      'Feroke',
+      'Within 25 km',
+      'Day Time Job',
+      'Shift-Based Job',
+      'Night Time Job',
+      'Pay & Availability',
+      'Yes',
+      'Within 15 days',
+      'My_Resume.pdf',
+      '1.2 MB',
+      'View',
+      'Edit',
+      'Delete',
+    ]) {
+      expect(find.text(text),
+          text == '₹25,000 per week' ? findsNWidgets(2) : findsOneWidget,
+          reason: text);
+    }
+    for (final text in [
+      'Software Developer',
+      'Duplicate',
+      'Job Description',
+      'Work Mode'
+    ]) {
+      expect(find.text(text), findsNothing);
+    }
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Job Profiles'), findsOneWidget);
+    expect(find.text('View Details'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'details edit and confirmed deletion affect only the chosen profile',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 950));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = ProfileMatchingRepository();
+    repository.profiles.last.addAll({
+      'createdAt': '2023-01-01',
+      'seekerDetails': {'workSchedule': 'NIGHT', 'workMode': 'REMOTE'},
+      'employmentType': 'GIG',
+    });
+    await _openProfiles(tester, repository);
+    await tester.tap(find.text('View Details').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Resume'), findsNothing);
+    expect(find.text('Specialization'), findsNothing);
+    expect(find.text('Qualifications & Skills'), findsNothing);
+    expect(find.text('Gig'), findsOneWidget);
+    expect(find.byIcon(Icons.check_box_rounded), findsOneWidget);
+    expect(
+        find.byIcon(Icons.check_box_outline_blank_rounded), findsNWidgets(2));
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    final wizard =
+        tester.widget<SeekerProfileWizard>(find.byType(SeekerProfileWizard));
+    expect(wizard.existing, repository.profiles.last);
+    Navigator.pop(tester.element(find.byType(SeekerProfileWizard)));
+    await tester.pumpAndSettle();
+    expect(find.text('Job Profile Details'), findsOneWidget);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Remove "Teacher"'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(repository.deleted, isEmpty);
+    expect(find.text('Job Profile Details'), findsOneWidget);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.text('Delete')));
+    await tester.pumpAndSettle();
+    expect(repository.deleted, ['teacher']);
+    expect(find.text('Job Profiles'), findsOneWidget);
+    expect(find.text('Software Developer'), findsOneWidget);
+    expect(find.text('Teacher'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('saving from details returns to the refreshed matching card',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = ProfileMatchingRepository();
+    await _openProfiles(tester, repository);
+    await tester.tap(find.text('View Details').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    final wizard = find.byType(SeekerProfileWizard);
+    expect(tester.widget<SeekerProfileWizard>(wizard).existing?['id'],
+        'developer');
+    repository.profiles.first.addAll({
+      'expectedSalary': 31000,
+      'expectedSalaryPeriod': 'MONTHLY',
+      'seekerDetails': {
+        'workSchedules': ['SHIFT', 'DAY']
+      },
+    });
+    Navigator.pop(tester.element(wizard), SeekerProfileResult.profiles);
+    await tester.pumpAndSettle();
+    expect(find.text('Job Profiles'), findsOneWidget);
+    for (final label in ['₹31,000 per month', 'Day Time', 'Shift-Based']) {
+      expect(
+          find.descendant(
+              of: _profileCard('developer'), matching: find.text(label)),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: _profileCard('teacher'), matching: find.text(label)),
+          findsNothing);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'large text on a narrow phone still scrolls above details actions',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 680));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = ProfileMatchingRepository();
+    repository.profiles.removeLast();
+    repository.profiles.single.addAll({
+      'sectorLabel': 'Engineering and mechanical services',
+      'skills': ['Raspberry Pi programming', 'Validation and automation'],
+      'employmentType': 'CONTRACT',
+      'expectedSalary': 123456,
+      'salaryNegotiable': false,
+      'noticePeriod': 'CUSTOM_DATE',
+      'availableOn': '2027-05-12',
+      'seekerDetails': {
+        'locations': [
+          {'label': 'Thiruvananthapuram, Kerala'}
+        ],
+        'workModes': ['ONSITE', 'REMOTE'],
+        'workSchedules': ['DAY', 'SHIFT'],
+        'resumeId': 'saved',
+        'resumeName': 'Very long software development resume.pdf',
+      },
+    });
+    await _openProfiles(tester, repository, textScale: 1.5);
+    await tester.scrollUntilVisible(find.text('View Details'), 250);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View Details'));
+    await tester.pumpAndSettle();
+    final edit = tester.getRect(find.text('Edit'));
+    await tester.scrollUntilVisible(find.text('View'), 300);
+    await tester.pumpAndSettle();
+    expect(find.text('No'), findsOneWidget);
+    expect(find.text('12 May 2027'), findsOneWidget);
+    expect(find.text('₹1,23,456 per month'), findsWidgets);
+    expect(tester.getRect(find.text('Edit')), edit);
+    expect(find.text('Delete').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'default and custom profile names show the role and location once',
       (tester) async {
@@ -271,7 +518,7 @@ void main() {
     expect(find.textContaining(RegExp('open to work', caseSensitive: false)),
         findsNothing);
     expect(find.byType(Switch), findsNWidgets(2));
-    expect(find.text('2/2 Profiles Used'), findsOneWidget);
+    expect(find.text('2/2 Free'), findsOneWidget);
     expect(find.text('Receive matching job notifications for this profile'),
         findsNWidgets(2));
     for (final id in ['developer', 'teacher']) {
@@ -320,7 +567,9 @@ void main() {
 
     expect(find.text('Kollam, Kerala'), findsOneWidget);
     expect(find.textContaining('₹20,000 per job'), findsOneWidget);
-    expect(find.text('Mobile app development'), findsOneWidget);
+    expect(find.text('Mobile app development'), findsNothing);
+    expect(find.text('Profile Strength'), findsNothing);
+    expect(find.text('View Details'), findsOneWidget);
     final card = tester.getRect(
         find.ancestor(of: find.byType(Switch), matching: find.byType(Card)));
     final toggle = tester.getRect(find.byType(Switch));

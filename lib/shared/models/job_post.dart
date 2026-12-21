@@ -1,3 +1,6 @@
+import 'work_mode.dart';
+import 'work_schedule.dart';
+
 class JobPost {
   final String id;
   final String title;
@@ -30,13 +33,16 @@ class JobPost {
   final String? matchedPosition;
   final DateTime? expiresAt;
   final int openings;
-  final String workMode;
-  final String? workSchedule;
+  final List<String> workModes;
+  String get workMode => workModes.firstOrNull ?? 'ONSITE';
+  final List<String> workSchedules;
+  String? get workSchedule => workSchedules.firstOrNull;
   final String salaryPeriod;
   final double? lat;
   final double? lng;
   final String? sectorId;
   final String? positionId;
+  final List<String> drivingPreferences;
   final String? qualificationId;
   final String? qualificationLabel;
   final bool qualificationRequired;
@@ -76,20 +82,27 @@ class JobPost {
     this.matchedPosition,
     this.expiresAt,
     this.openings = 1,
-    this.workMode = 'ONSITE',
-    this.workSchedule,
+    String workMode = 'ONSITE',
+    List<String>? workModes,
+    String? workSchedule,
+    List<String>? workSchedules,
     this.salaryPeriod = 'MONTHLY',
     this.lat,
     this.lng,
     this.sectorId,
     this.positionId,
+    this.drivingPreferences = const [],
     this.qualificationId,
     this.qualificationLabel,
     this.qualificationRequired = false,
     this.skillIds = const [],
     this.locationId,
     this.addressText,
-  });
+  }) : workModes = readWorkModes({'workModes': workModes, 'workMode': workMode}),
+       workSchedules = readWorkSchedules({
+          'workSchedules': workSchedules,
+          'workSchedule': workSchedule,
+        });
 
   factory JobPost.fromJson(Map<String, dynamic> json) {
     // Older recommendation responses used zero for a missing pay bound.
@@ -100,6 +113,8 @@ class JobPost {
     dynamic field(String key) =>
         json[key] ?? (match is Map ? match[key] : null);
     final openings = _num(field('openings'))?.toInt() ?? 1;
+    final schedules = field('workSchedules');
+    final modes = field('workModes');
     return JobPost(
       id: json['id']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
@@ -107,6 +122,7 @@ class JobPost {
       requiredSkills: _stringList(json['requiredSkills']),
       sectorId: json['sectorId']?.toString(),
       positionId: json['positionId']?.toString(),
+      drivingPreferences: _stringList(json['drivingPreferences']),
       qualificationId: json['qualificationId']?.toString(),
       qualificationLabel: json['qualificationLabel']?.toString(),
       qualificationRequired: json['qualificationRequired'] == true,
@@ -141,8 +157,13 @@ class JobPost {
       businessCategory: json['businessCategory'] as String?,
       businessDescription: json['businessDescription'] as String?,
       businessLocation: json['businessLocation'] as String?,
-      workMode: json['workMode']?.toString() ?? 'ONSITE',
-      workSchedule: json['workSchedule'] as String?,
+      workMode: field('workMode')?.toString() ?? 'ONSITE',
+      workModes: modes is List ? modes.whereType<String>().toList() : null,
+      locationId: json['locationId']?.toString(),
+      addressText: json['addressText']?.toString(),
+      workSchedule: field('workSchedule')?.toString(),
+      workSchedules:
+          schedules is List ? schedules.whereType<String>().toList() : null,
       salaryPeriod: json['salaryPeriod']?.toString() ?? 'MONTHLY',
       lat: (json['lat'] as num?)?.toDouble(),
       lng: (json['lng'] as num?)?.toDouble(),
@@ -194,13 +215,19 @@ class JobPost {
       'experience': experience,
       'location': location,
       'workMode': workMode,
-      if (workSchedule != null) 'workSchedule': workSchedule,
+      'workModes': workModes,
+      if (workSchedules.isNotEmpty) ...{
+        'workSchedules': workSchedules,
+        'workSchedule': workSchedule,
+      },
       'salaryPeriod': salaryPeriod,
       if (lat != null) 'lat': lat,
       if (lng != null) 'lng': lng,
       if (sectorId != null && sectorId!.isNotEmpty) 'sectorId': sectorId,
       if (positionId != null && positionId!.isNotEmpty)
         'positionId': positionId,
+      if (drivingPreferences.isNotEmpty)
+        'drivingPreferences': drivingPreferences,
       if (qualificationId != null && qualificationId!.isNotEmpty) ...{
         'qualificationId': qualificationId,
         'qualificationRequired': qualificationRequired,

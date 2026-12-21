@@ -196,6 +196,7 @@ mod tests {
             (Method::GET, "/hiring/jobs", Some(FIND)),
             (Method::HEAD, "/hiring/jobs/", Some(FIND)),
             (Method::POST, "/hiring/jobs", Some(HIRE)),
+            (Method::PATCH, "/hiring/jobs/abc/schedules", Some(HIRE)),
             (Method::POST, "/hiring/jobs/abc/interest", Some(FIND)),
             (Method::GET, "/hiring/jobs/abc/applications", Some(HIRE)),
             (Method::GET, "/hiring/match/preferences", Some(FIND)),

@@ -206,7 +206,9 @@
               }
               <div><dt>Employment</dt><dd>{{ label(profile.employmentType) }}</dd></div>
               <div><dt>Work mode</dt><dd>{{ label(profile.workMode) }}</dd></div>
-              <div><dt>Schedule</dt><dd>{{ label(profile.workSchedule) }}</dd></div>
+              @if (scheduleLabel(profile); as schedules) {
+                <div class="wide"><dt>Work schedule</dt><dd>{{ schedules }}</dd></div>
+              }
               @if (profile.travelRadiusKm != null) {
                 <div><dt>Travel radius</dt><dd>{{ profile.travelRadiusKm }} km</dd></div>
               }

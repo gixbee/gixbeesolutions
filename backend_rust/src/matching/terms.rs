@@ -8,6 +8,8 @@ use crate::error::{AppError, AppResult};
 pub(super) struct HiringTerms {
     pub internship_pay: Option<String>,
     pub work_schedule: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub work_schedules: Vec<String>,
     pub genders: Vec<String>,
     pub minimum_age: Option<i32>,
     pub maximum_age: Option<i32>,
@@ -15,8 +17,74 @@ pub(super) struct HiringTerms {
     pub food: bool,
 }
 
+pub(super) const SCHEDULES: [&str; 3] = ["DAY", "SHIFT", "NIGHT"];
+pub(super) const MODES: [&str; 3] = ["ONSITE", "HYBRID", "REMOTE"];
+
 pub(crate) fn valid_schedule(schedule: &str) -> bool {
-    matches!(schedule, "DAY" | "SHIFT" | "NIGHT")
+    SCHEDULES.contains(&schedule)
+}
+
+// A missing field is valid for legacy jobs. An explicit list must contain
+// distinct supported codes, and takes precedence over the older scalar.
+pub(crate) fn work_schedules(value: &Value) -> AppResult<Vec<String>> {
+    work_choices(
+        value,
+        "workSchedules",
+        "workSchedule",
+        &SCHEDULES,
+        "schedules",
+    )
+}
+
+pub(crate) fn work_modes(value: &Value) -> AppResult<Vec<String>> {
+    work_choices(value, "workModes", "workMode", &MODES, "arrangements")
+}
+
+pub(crate) fn request_modes(value: &Value) -> AppResult<Vec<String>> {
+    let mut modes = work_modes(value)?;
+    if modes.is_empty() {
+        modes.push("ONSITE".to_owned());
+    }
+    Ok(modes)
+}
+
+fn work_choices(
+    value: &Value,
+    multiple: &str,
+    single: &str,
+    supported: &[&str],
+    label: &str,
+) -> AppResult<Vec<String>> {
+    let invalid = || AppError::BadRequest(format!("Choose one or more distinct work {label}"));
+    let choices = match value.get(multiple) {
+        Some(Value::Array(values)) if (1..=supported.len()).contains(&values.len()) => {
+            values.as_slice()
+        }
+        Some(_) => return Err(invalid()),
+        None => match value.get(single) {
+            Some(value) if !value.is_null() => std::slice::from_ref(value),
+            _ => return Ok(Vec::new()),
+        },
+    };
+    let mut selected = Vec::with_capacity(choices.len());
+    for choice in choices {
+        let code = choice
+            .as_str()
+            .filter(|code| supported.contains(code))
+            .ok_or_else(invalid)?;
+        if selected.iter().any(|existing| existing == code) {
+            return Err(invalid());
+        }
+        selected.push(code.to_owned());
+    }
+    Ok(selected)
+}
+
+pub(super) fn for_display(mut terms: Value) -> Value {
+    if terms.get("workSchedules").is_none() && terms["workSchedule"].is_string() {
+        terms["workSchedules"] = serde_json::json!([terms["workSchedule"]]);
+    }
+    terms
 }
 
 impl HiringTerms {
@@ -24,13 +92,15 @@ impl HiringTerms {
         if value.is_null() {
             return Ok(None);
         }
-        let terms: Self = serde_json::from_value(value.clone())
+        let mut terms: Self = serde_json::from_value(value.clone())
             .map_err(|_| AppError::BadRequest("Invalid hiring preferences".into()))?;
+        terms.work_schedules = work_schedules(value)?;
+        terms.work_schedule = terms.work_schedules.first().cloned();
         let valid_age = matches!(
             (terms.minimum_age, terms.maximum_age),
             (Some(min), Some(max)) if (18..=65).contains(&min) && (min..=65).contains(&max)
         );
-        if !terms.work_schedule.as_deref().is_some_and(valid_schedule)
+        if terms.work_schedules.is_empty()
             || !valid_age
             || terms.genders.is_empty()
             || terms.genders.len() > 4
@@ -56,5 +126,64 @@ impl HiringTerms {
 
     pub fn unpaid(&self) -> bool {
         self.internship_pay.as_deref() == Some("UNPAID")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn arrangements_use_legacy_scalar_or_onsite_default_and_reject_invalid_lists() {
+        assert_eq!(request_modes(&json!({})).unwrap(), ["ONSITE"]);
+        assert_eq!(
+            work_modes(&json!({"workMode":"REMOTE"})).unwrap(),
+            ["REMOTE"]
+        );
+        assert_eq!(
+            work_modes(&json!({"workMode":"ONSITE","workModes":["HYBRID","REMOTE"]})).unwrap(),
+            ["HYBRID", "REMOTE"]
+        );
+        for invalid in [
+            json!([]),
+            json!(null),
+            json!("REMOTE"),
+            json!(["REMOTE", "REMOTE"]),
+            json!(["OFFICE"]),
+        ] {
+            assert!(request_modes(&json!({"workModes":invalid})).is_err());
+        }
+    }
+
+    #[test]
+    fn schedules_accept_legacy_scalar_and_mirror_first_choice() {
+        assert!(work_schedules(&json!({})).unwrap().is_empty());
+        let mut body =
+            json!({"workSchedule":"DAY","minimumAge":18,"maximumAge":60,"genders":["OTHER"]});
+        let parse = |body: &Value| HiringTerms::parse(body, None).unwrap().unwrap();
+        assert_eq!(parse(&body).work_schedules, ["DAY"]);
+        body["workSchedules"] = json!(["SHIFT", "NIGHT"]);
+        let parsed = parse(&body);
+        assert_eq!(parsed.work_schedule.as_deref(), Some("SHIFT"));
+        assert_eq!(parsed.work_schedules, ["SHIFT", "NIGHT"]);
+    }
+
+    #[test]
+    fn schedules_reject_invalid_or_repeated_selections() {
+        for choices in [
+            json!([]),
+            json!(null),
+            json!("DAY"),
+            json!(["DAY", "DAY"]),
+            json!(["NIGHT", "WEEKEND"]),
+            json!([1]),
+            json!(["DAY", "NIGHT", "SHIFT", "DAY"]),
+        ] {
+            assert!(
+                work_schedules(&json!({"workSchedule":"DAY", "workSchedules":choices})).is_err()
+            );
+        }
+        assert!(work_schedules(&json!({"workSchedule":"UNKNOWN"})).is_err());
     }
 }

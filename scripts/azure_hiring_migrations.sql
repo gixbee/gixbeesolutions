@@ -157,6 +157,47 @@ ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "sectorId" varchar;
 -- Older listings have no declared schedule. Keep them in unfiltered searches.
 ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "workSchedule" varchar
   CHECK ("workSchedule" IN ('DAY', 'SHIFT', 'NIGHT'));
+ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "workSchedules" text[]
+  CHECK ("workSchedules" <@ ARRAY['DAY', 'SHIFT', 'NIGHT'] AND cardinality("workSchedules") <= 3);
+ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "workModes" text[]
+  CHECK ("workModes" <@ ARRAY['ONSITE', 'HYBRID', 'REMOTE'] AND cardinality("workModes") BETWEEN 1 AND 3);
+ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "workModes" text[]
+  CHECK ("workModes" <@ ARRAY['ONSITE', 'HYBRID', 'REMOTE'] AND cardinality("workModes") BETWEEN 1 AND 3);
+
+-- Legacy postings default to on-site. An empty candidate preference has
+-- no overlap, even if the employer offers a remote arrangement.
+CREATE OR REPLACE FUNCTION hiring_post_modes(modes text[], legacy text)
+RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT COALESCE(modes, ARRAY[COALESCE(NULLIF(upper(btrim(legacy)), ''), 'ONSITE')])
+$$;
+
+CREATE OR REPLACE FUNCTION hiring_work_modes(details jsonb, fallback text)
+RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN jsonb_typeof(details->'workModes') = 'array'
+    THEN ARRAY(SELECT jsonb_array_elements_text(details->'workModes'))
+    ELSE array_remove(ARRAY[COALESCE(NULLIF(upper(btrim(details->>'workMode')), ''),
+                                    NULLIF(upper(btrim(fallback)), ''))], NULL) END
+$$;
+
+-- No backfill is required. Older clients and existing records have a single code.
+CREATE OR REPLACE FUNCTION hiring_post_schedules(schedules text[], legacy text)
+RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT COALESCE(schedules, CASE WHEN legacy IS NULL THEN '{}'::text[] ELSE ARRAY[legacy] END)
+$$;
+
+CREATE OR REPLACE FUNCTION hiring_work_schedules(details jsonb)
+RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN jsonb_typeof(details->'workSchedules') = 'array'
+    THEN ARRAY(SELECT jsonb_array_elements_text(details->'workSchedules'))
+    ELSE hiring_post_schedules(NULL, details->>'workSchedule') END
+$$;
+
+CREATE OR REPLACE FUNCTION hiring_schedule_match(offered text[], seeker jsonb)
+RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT COALESCE(cardinality(offered), 0) = 0 OR cardinality(accepted) = 0 OR offered && accepted
+  FROM (SELECT hiring_work_schedules(seeker) AS accepted) preferences
+$$;
+
 ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "positionId" varchar;
 ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "specializationIds" text NOT NULL DEFAULT '';
 ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "skillIds" text NOT NULL DEFAULT '';
@@ -186,6 +227,31 @@ ALTER TABLE job_posts ADD COLUMN IF NOT EXISTS "languageIds" text NOT NULL DEFAU
 
 -- 1756700000000-SeekerProfileDetails (keep existing profiles intact).
 ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS "seekerDetails" jsonb;
+
+-- The talent account also mirrors the first saved profile. Its arrangement
+-- may fill a legacy profile only when it cannot belong to a different role.
+CREATE OR REPLACE FUNCTION hiring_profile_modes(p job_preferences, t talent_profiles)
+RETURNS text[] LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN p."seekerDetails" IS NOT NULL
+      THEN hiring_work_modes(p."seekerDetails", NULL)
+    WHEN t."userId" IS DISTINCT FROM p."userId" OR NULLIF(btrim(t."preferredWorkMode"), '') IS NULL
+      THEN '{}'::text[]
+    WHEN NULLIF(btrim(t."positionIds"), '') IS NOT NULL
+      AND NOT (COALESCE(p."positionId", '') = ANY(regexp_split_to_array(btrim(t."positionIds"), '\s*,\s*')))
+      THEN '{}'::text[]
+    WHEN NULLIF(btrim(t."positionIds"), '') IS NULL AND NULLIF(btrim(t."preferredRoles"), '') IS NOT NULL
+      AND NOT (lower(btrim(p."jobType")) = ANY(regexp_split_to_array(lower(btrim(t."preferredRoles")), '\s*,\s*')))
+      THEN '{}'::text[]
+    WHEN EXISTS (
+      SELECT FROM job_preferences other
+      WHERE other."userId" = p."userId" AND other.id <> p.id AND other."isActive"
+        AND other."seekerDetails" ?| ARRAY['workModes', 'workMode']
+    ) THEN '{}'::text[]
+    ELSE hiring_work_modes(NULL, t."preferredWorkMode")
+  END
+$$;
+
 CREATE TABLE IF NOT EXISTS seeker_resume_uploads (
   id uuid PRIMARY KEY,
   "userId" uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -207,6 +273,27 @@ ALTER TABLE hiring_requests
   ADD COLUMN IF NOT EXISTS "hiringTerms" jsonb,
   ADD COLUMN IF NOT EXISTS "candidatePackage" int CHECK ("candidatePackage" IN (5, 10, 15));
 ALTER TABLE hiring_position_skills ADD COLUMN IF NOT EXISTS "isActive" boolean NOT NULL DEFAULT true;
+
+-- Driving work is opt-in per position. Never infer a preference for older records.
+ALTER TABLE hiring_positions
+  ADD COLUMN IF NOT EXISTS "drivingPreferencesEnabled" boolean NOT NULL DEFAULT false;
+ALTER TABLE job_preferences
+  ADD COLUMN IF NOT EXISTS "drivingPreferences" text[] NOT NULL DEFAULT '{}'
+    CHECK ("drivingPreferences" <@ ARRAY['local', 'long_distance']);
+ALTER TABLE hiring_requests
+  ADD COLUMN IF NOT EXISTS "drivingPreferences" text[] NOT NULL DEFAULT '{}'
+    CHECK ("drivingPreferences" <@ ARRAY['local', 'long_distance']);
+ALTER TABLE job_posts
+  ADD COLUMN IF NOT EXISTS "drivingPreferences" text[] NOT NULL DEFAULT '{}'
+    CHECK ("drivingPreferences" <@ ARRAY['local', 'long_distance']);
+
+CREATE OR REPLACE FUNCTION hiring_driving_match(
+  position_id text, offered text[], accepted text[]
+) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT NOT EXISTS (
+    SELECT 1 FROM hiring_positions p WHERE p.id = position_id AND p."drivingPreferencesEnabled"
+  ) OR COALESCE(offered && accepted, false)
+$$;
 
 -- Enforce new mappings without deleting or rewriting legacy rows. Existing
 -- deployments may already have equivalent constraints under different names.

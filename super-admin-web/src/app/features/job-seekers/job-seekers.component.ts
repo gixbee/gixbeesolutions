@@ -14,6 +14,12 @@ const emptyFilters = (): JobSeekerFilters => ({
   name: '', minAge: null, maxAge: null, dateOfBirth: '', gender: '', disabilityStatus: '', stateId: '',
 });
 
+const scheduleOptions = [
+  ['DAY', 'Day Time Job'],
+  ['SHIFT', 'Shift-Based Job'],
+  ['NIGHT', 'Night Time Job'],
+] as const;
+
 @Component({
   selector: 'app-job-seekers',
   standalone: true,
@@ -170,6 +176,11 @@ export class JobSeekersComponent implements OnInit {
 
   private withPermittedContact<T extends JobSeeker>(item: T): T {
     return { ...item, phoneNumber: this.canViewContact ? item.phoneNumber?.trim() || null : null };
+  }
+
+  scheduleLabel(profile: JobSeekerDetail['profiles'][number]) {
+    const selected = profile.workSchedules ?? [profile.workSchedule];
+    return scheduleOptions.filter(([code]) => selected.includes(code)).map(([, text]) => text).join(', ');
   }
 
   label(value: string | null) {

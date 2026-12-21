@@ -86,6 +86,39 @@ impl Catalogue {
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL hiring catalogue"]
+async fn driving_preferences_follow_the_admin_setting_on_cached_public_reads() {
+    let c = Catalogue::new().await;
+    let sector = c.sector().await;
+    let position = c.position(&sector).await;
+    let detail = format!("/positions/{position}");
+    let search = format!("/positions?sectorId={sector}");
+    let flag = "drivingPreferencesEnabled";
+    assert_eq!(c.get(&detail).await[flag], false);
+    assert_eq!(c.get(&search).await["items"][0][flag], false);
+    c.request(
+        "PATCH",
+        &format!("/admin{detail}"),
+        json!({"drivingPreferencesEnabled":"true"}),
+        400,
+    )
+    .await;
+    for enabled in [true, false] {
+        c.patch(
+            "positions",
+            &position,
+            json!({"drivingPreferencesEnabled":enabled}),
+        )
+        .await;
+        c.patch("positions", &position, json!({"subtitle":"Updated"}))
+            .await;
+        assert_eq!(c.get(&detail).await[flag], enabled);
+        assert_eq!(c.get(&search).await["items"][0][flag], enabled);
+        assert_eq!(c.get(&format!("/admin{detail}")).await[flag], enabled);
+    }
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL hiring catalogue"]
 async fn catalogue_refreshes_cached_lists_and_respects_each_sector_mapping() {
     let c = Catalogue::new().await;
     let before = c.get("").await;

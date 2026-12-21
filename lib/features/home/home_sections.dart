@@ -155,6 +155,8 @@ class DealEntry {
   final bool requiresClaim;
   final DateTime? endsAt;
 
+  bool get hasPoster => imageUrl?.isNotEmpty == true;
+
   const DealEntry({
     required this.id,
     required this.title,
@@ -290,11 +292,8 @@ class DealsStrip extends ConsumerWidget {
           const _OfferStatus('Some offers could not be loaded.'),
         _OffersCarousel(
           key: ValueKey((ads.map((ad) => ad.id).join(','), items.length)),
-          posters: [
-            for (final ad in ads)
-              AdvertisementCard(
-                  key: ValueKey(ad.viewId), ad: ad, events: events),
-          ],
+          posters: ads,
+          events: events,
           deals: items,
           myLoc: myLoc,
         ),
@@ -322,9 +321,14 @@ class _OfferStatus extends StatelessWidget {
 /// Targeted posters share Today's Offers with the original deal cards.
 class _OffersCarousel extends StatefulWidget {
   const _OffersCarousel(
-      {super.key, required this.posters, required this.deals, this.myLoc});
+      {super.key,
+      required this.posters,
+      required this.events,
+      required this.deals,
+      this.myLoc});
 
-  final List<AdvertisementCard> posters;
+  final List<Advertisement> posters;
+  final AdvertisementEvents events;
   final List<DealEntry> deals;
   final ({double lat, double lng, String address})? myLoc;
 
@@ -334,6 +338,36 @@ class _OffersCarousel extends StatefulWidget {
 
 class _OffersCarouselState extends State<_OffersCarousel> {
   int _current = 0;
+  final _heights = <int, double>{};
+
+  // PageView normally forces every child into the same height. Measure the
+  // actual card, including its caption, on first layout and when it changes.
+  Widget _slide(int index, Widget card, {required bool visible}) => OverflowBox(
+        alignment: Alignment.topCenter,
+        minHeight: 0,
+        maxHeight: double.infinity,
+        child: Builder(builder: (context) {
+          void measure() {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!context.mounted) return;
+              final height = context.size?.height;
+              if (height == null || _heights[index] == height) return;
+              _heights[index] = height;
+              // Preloaded slides should not interrupt an in-progress swipe.
+              if (visible) setState(() {});
+            });
+          }
+
+          measure();
+          return NotificationListener<SizeChangedLayoutNotification>(
+            onNotification: (_) {
+              measure();
+              return true;
+            },
+            child: SizeChangedLayoutNotifier(child: card),
+          );
+        }),
+      );
 
   /// Straight-line distance from the customer's picked location to the
   /// partner outlet — shown as "2.8 km away" like the mockup. Null (line
@@ -357,22 +391,43 @@ class _OffersCarouselState extends State<_OffersCarousel> {
     final deals = widget.deals;
     final count = widget.posters.length + deals.length;
     final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-    final breakpoint = widget.posters.isEmpty ? 370 : 640;
+    final hasPosters =
+        widget.posters.isNotEmpty || deals.any((d) => d.hasPoster);
+    final breakpoint = hasPosters ? 640 : 370;
     final single =
         count == 1 || MediaQuery.sizeOf(context).width < breakpoint * scale;
     final scrolls = count > (single ? 1 : 2);
+    final defaultHeight = 116 + 94 * scale;
+    final cards = [
+      for (final ad in widget.posters)
+        AdvertisementCard(
+          key: ValueKey(ad.viewId),
+          ad: ad,
+          events: widget.events,
+        ),
+      for (final deal in deals)
+        SizedBox(
+          height: deal.hasPoster ? null : defaultHeight,
+          child: _OfferCard(deal: deal, distanceKm: _kmTo(deal)),
+        ),
+    ];
+    final visible = {_current, if (!single) (_current + 1) % count};
+    final height = hasPosters
+        ? visible.map((i) => _heights[i] ?? defaultHeight).reduce(math.max)
+        : defaultHeight;
     return Column(
       children: [
         Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: CarouselSlider(
-              items: [
-                ...widget.posters,
-                for (final d in deals)
-                  _OfferCard(deal: d, distanceKm: _kmTo(d)),
-              ],
+              items: hasPosters
+                  ? [
+                      for (final (i, card) in cards.indexed)
+                        _slide(i, card, visible: visible.contains(i)),
+                    ]
+                  : cards,
               options: CarouselOptions(
-                height: 116 + 94 * scale,
+                height: height,
                 viewportFraction: single ? 1 : 0.5,
                 padEnds: false,
                 enableInfiniteScroll: count > 2,
@@ -422,6 +477,23 @@ class _OfferCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final discount = deal.discount;
+    final badge = discount == null || discount.isEmpty
+        ? null
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: GixbeeTheme.greenAction,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(discount,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    color: context.gx.onAccent)),
+          );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6),
       child: GxPressable(
@@ -435,60 +507,49 @@ class _OfferCard extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: context.gx.card,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: deal.hasPoster
+                ? const BorderRadius.vertical(bottom: Radius.circular(16))
+                : BorderRadius.circular(16),
             border: Border.all(color: context.gx.border),
           ),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Image header + discount badge ──
-              SizedBox(
-                height: 88,
-                width: double.infinity,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (deal.imageUrl != null && deal.imageUrl!.isNotEmpty)
-                      Image.network(
-                        deal.imageUrl!,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => _imageFallback(context),
-                      )
-                    else
+              if (deal.hasPoster)
+                OfferPoster(url: deal.imageUrl!)
+              else
+                SizedBox(
+                  height: 88,
+                  width: double.infinity,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
                       _imageFallback(context),
-                    if ((deal.discount ?? '').isNotEmpty)
-                      Positioned(
-                        top: 8,
-                        right: 8,
-                        left: 8,
-                        child: Align(
-                            alignment: Alignment.topRight,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: GixbeeTheme.greenAction,
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(deal.discount!,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: context.gx.onAccent)),
-                            )),
-                      ),
-                  ],
+                      if (badge != null)
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          left: 8,
+                          child: Align(
+                              alignment: Alignment.topRight, child: badge),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
               // ── Text body ──
-              Expanded(
+              Flexible(
+                fit: deal.hasPoster ? FlexFit.loose : FlexFit.tight,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (deal.hasPoster && badge != null)
+                        Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: badge),
                       Text(deal.title,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -497,7 +558,8 @@ class _OfferCard extends StatelessWidget {
                               fontWeight: FontWeight.w800,
                               color: context.gx.ink)),
                       const SizedBox(height: 3),
-                      Expanded(
+                      Flexible(
+                        fit: deal.hasPoster ? FlexFit.loose : FlexFit.tight,
                         child: Text(
                             deal.description ?? deal.subtitle ?? deal.code,
                             maxLines: 2,

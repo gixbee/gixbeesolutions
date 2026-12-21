@@ -14,6 +14,7 @@ import '../../repositories/auth_repository.dart';
 import '../../providers/hiring_catalogue_provider.dart';
 import '../../repositories/matching_repository.dart';
 import '../../services/journey_tracker.dart';
+import '../jobs/driving_preferences.dart';
 import '../jobs/hiring_catalog.dart';
 import '../jobs/hiring_master_picker.dart';
 import '../jobs/qualification_marks.dart';
@@ -89,7 +90,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   String? _qualificationId;
   String? _qualificationCourseStatus;
   String _salaryPeriod = 'MONTHLY';
-  String _workMode = 'ONSITE';
+  Set<String> _workModes = {'ONSITE'};
   String _typeLabel = 'Type';
   String _fieldPattern = 'typeChips';
   bool get _allowsMultipleTypes => _fieldPattern == 'specializationMulti';
@@ -98,7 +99,18 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   bool _skillSheetShowAll = false;
   String? _locationId;
   String? _locationLabel;
+  bool get _needsLocation => needsWorkLocation(_workModes);
+  bool get _workplaceReady =>
+      _workModes.isNotEmpty && (!_needsLocation || _locationId != null);
+  String get _advertisedLocation => _needsLocation
+      ? [
+          if (_locationLabel?.isNotEmpty == true) _locationLabel!,
+          if (_locationCtrl.text.trim().isNotEmpty) _locationCtrl.text.trim(),
+        ].join(' · ')
+      : 'Remote';
   final List<String> _specializationIds = [];
+  bool _drivingPreferencesEnabled = false;
+  Set<String> _drivingPreferences = {};
   final List<String> _skillIds = [];
   final _minimumMarksCtrl = TextEditingController();
   final _jobTypeCtrl = TextEditingController();
@@ -129,7 +141,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   int? get _fee => _packages[_candidatePackage];
   bool _paidInternship = true;
   bool get _unpaidInternship => _isIntern && !_paidInternship;
-  String _workSchedule = defaultWorkSchedule;
+  Set<String> _workSchedules = {defaultWorkSchedule};
   final _preferredGenders = {'MALE', 'FEMALE'};
   RangeValues _ageRange = const RangeValues(30, 50);
   bool _accommodation = false;
@@ -137,7 +149,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
 
   Map<String, Object?> get _hiringTerms => {
         if (_isIntern) 'internshipPay': _paidInternship ? 'PAID' : 'UNPAID',
-        'workSchedule': _workSchedule,
+        'workSchedule': _workSchedules.first,
+        'workSchedules': _workSchedules.toList(),
         'genders': _preferredGenders.toList(),
         'minimumAge': _ageRange.start.round(),
         'maximumAge': _ageRange.end.round(),
@@ -235,7 +248,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   bool get _isIntern => _employmentType == 'INTERN';
   bool get _isPursuing => _isIntern && _qualificationCourseStatus == 'PURSUING';
   int? get _minimumMarks => parseQualificationMarks(_minimumMarksCtrl.text);
-  bool get _hasQualificationRequirement =>
+  bool get _requirementsReady =>
+      (!_drivingPreferencesEnabled || _drivingPreferences.isNotEmpty) &&
       _qualificationId != null &&
       _minimumMarks != null &&
       (!_isIntern || _qualificationCourseStatus != null);
@@ -285,8 +299,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     final gen = ++_estimateGen;
     if (jobType.isEmpty ||
         pay == null ||
-        (_workMode != 'REMOTE' && _locationId == null) ||
-        !_hasQualificationRequirement) {
+        _workSchedules.isEmpty ||
+        !_workplaceReady ||
+        !_requirementsReady) {
       setState(() {
         _estimated = null;
         _estimating = false;
@@ -306,12 +321,13 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         salaryMax: pay.max,
         salaryNegotiable: !_unpaidInternship && _salaryNegotiable,
         employmentType: _employmentType,
-        location: _workMode == 'REMOTE' ? '' : _locationCtrl.text.trim(),
+        location: _needsLocation ? _locationCtrl.text.trim() : '',
         experienceMin: int.tryParse(_expCtrl.text.trim()) ?? 0,
         skills: _skills.toList(),
         sectorId: _sectorId,
         positionId: _positionId,
         specializationIds: _specializationIds,
+        drivingPreferences: _drivingPreferences.toList(),
         skillIds: _skillIds,
         qualificationId: _qualificationId,
         qualificationRequired: true,
@@ -319,8 +335,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         qualificationCourseStatus: _qualificationCourseStatus,
         salaryPeriod: _isIntern ? 'MONTHLY' : _salaryPeriod,
         hiringTerms: _hiringTerms,
-        locationId: _workMode == 'REMOTE' ? null : _locationId,
-        workMode: _workMode,
+        locationId: _needsLocation ? _locationId : null,
+        workMode: _workModes.first,
+        workModes: _workModes.toList(),
         languageIds: _languageIds,
       );
       if (!mounted || gen != _estimateGen) return;
@@ -368,15 +385,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       'jobType': _resolvedJobType,
       if (widget.businessId != null) 'businessId': widget.businessId,
       'skills': _skills.toList(),
-      'location': _workMode == 'REMOTE'
-          ? 'Remote'
-          : [
-              if (_locationLabel != null && _locationLabel!.isNotEmpty)
-                _locationLabel!,
-              if (_locationCtrl.text.trim().isNotEmpty)
-                _locationCtrl.text.trim(),
-            ].join(' · '),
-      'workMode': _workMode,
+      'location': _advertisedLocation,
+      'workMode': _workModes.first,
+      'workModes': _workModes.toList(),
       'salaryOffered': pay.max,
       'salaryMin': pay.min,
       'salaryMax': pay.max,
@@ -393,14 +404,16 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       if (_positionId != null) 'positionId': _positionId,
       if (_specializationIds.isNotEmpty)
         'specializationIds': _specializationIds,
+      if (_drivingPreferencesEnabled)
+        'drivingPreferences': _drivingPreferences.toList(),
       if (_skillIds.isNotEmpty) 'skillIds': _skillIds,
       if (_qualificationId != null) 'qualificationId': _qualificationId,
       'qualificationRequired': true,
       'minimumMarksBps': _minimumMarks,
       if (_isIntern) 'qualificationCourseStatus': _qualificationCourseStatus,
-      if (_workMode != 'REMOTE' && _locationId != null)
+      if (_needsLocation && _locationId != null)
         'locationId': _locationId,
-      if (_workMode != 'REMOTE' && _locationCtrl.text.trim().isNotEmpty)
+      if (_needsLocation && _locationCtrl.text.trim().isNotEmpty)
         'addressText': _locationCtrl.text.trim(),
       if (_descriptionCtrl.text.trim().isNotEmpty)
         'description': _descriptionCtrl.text.trim(),
@@ -410,8 +423,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
 
   Future<void> _submit() async {
     if (_submitting || _fee == null || !_packageTermsAccepted) return;
-    if (!_hasQualificationRequirement) {
+    if (!_requirementsReady) {
       setState(() => _step = 2);
+      return;
+    }
+    if (!_workplaceReady || _workSchedules.isEmpty) {
+      setState(() => _step = 3);
       return;
     }
     if (_resolvedJobType.isEmpty) {
@@ -696,10 +713,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       case 1:
         return _positionId != null && !_positionLoadFailed;
       case 2:
-        if (_languageIds.isEmpty || !_hasQualificationRequirement) return false;
-        return true;
+        return _languageIds.isNotEmpty && _requirementsReady;
       case 3:
-        if ((_workMode != 'REMOTE' && _locationId == null) ||
+        if (!_workplaceReady ||
+            _workSchedules.isEmpty ||
             _salaryIssue() != null ||
             _preferredGenders.isEmpty) {
           return false;
@@ -975,6 +992,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     _positionDetailGen++;
     _positionLoading = _positionLoadFailed = _skillSheetShowAll = false;
     _specializationIds.clear();
+    _drivingPreferencesEnabled = false;
+    _drivingPreferences = {};
     _skillIds.clear();
     _skills.clear();
     _specializationChoices = [];
@@ -1011,11 +1030,14 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       final specializations = activeHiringRows(detail['specializations']);
       final skills = activeHiringRows(detail['skills']);
       final selected = _skillIds.length + _specializationIds.length;
+      final wasDrivingEnabled = _drivingPreferencesEnabled;
       setState(() {
         _positionLabel = detail['label'] as String? ?? _positionLabel;
         _jobTypeCtrl.text = _positionLabel!;
         _typeLabel = '${detail['typeLabel'] ?? 'Type'}';
         _fieldPattern = '${detail['fieldPattern'] ?? 'typeChips'}';
+        _drivingPreferencesEnabled = detail['drivingPreferencesEnabled'] == true;
+        if (!_drivingPreferencesEnabled) _drivingPreferences = {};
         _specializationChoices = specializations;
         _skillChoices = skills;
         _specializationIds
@@ -1025,11 +1047,13 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           ..clear()
           ..addAll(_skillIds.map(_skillLabel));
         if (_step > 2 &&
-            selected != _skillIds.length + _specializationIds.length) {
+            (selected != _skillIds.length + _specializationIds.length ||
+                !_requirementsReady)) {
           _step = 2;
         }
         _positionLoading = false;
       });
+      if (wasDrivingEnabled != _drivingPreferencesEnabled) _scheduleEstimate();
       if (selected != _skillIds.length + _specializationIds.length) {
         showGxSnack(context,
             'Some selections are no longer available. Review the job requirements.',
@@ -1095,7 +1119,20 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionTitle(_typeLabel, 'Choices come from the selected position.'),
+        if (_drivingPreferencesEnabled)
+          DrivingPreferences(
+            employer: true,
+            value: _drivingPreferences,
+            onChanged: (next) {
+              _startQualification();
+              setState(() => _drivingPreferences = next);
+              _scheduleEstimate();
+            },
+          ),
+        if (_drivingPreferencesEnabled && _specializationChoices.isNotEmpty)
+          const SizedBox(height: 12),
+        if (!_drivingPreferencesEnabled || _specializationChoices.isNotEmpty)
+          _sectionTitle(_typeLabel, 'Choices come from the selected position.'),
         if (_positionId == null) const Text('Select a position first.'),
         if (_specializationChoices.isNotEmpty) ...[
           Text(
@@ -1547,18 +1584,19 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               'Where do you need help?',
               'Set the work location and salary to help us find matching candidates.',
             ),
-            HiringWorkModeCards(
-              selected: _workMode,
+            HiringWorkModeCards.multiple(
+              employer: true,
+              selected: _workModes,
               onSelect: (mode) {
-                if (mode == 'REMOTE' && mode != _workMode) {
+                setState(() => _workModes = toggleWorkMode(_workModes, mode));
+                if (_workModes.isNotEmpty && !_needsLocation) {
                   _track('location_entered');
                 }
-                setState(() => _workMode = mode);
                 _scheduleEstimate();
               },
             ),
             const SizedBox(height: 24),
-            if (_workMode != 'REMOTE') ...[
+            if (_needsLocation) ...[
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
@@ -1784,11 +1822,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 _scheduleEstimate();
               },
             ),
-            const HiringFieldCaption('Work schedule'),
             WorkScheduleChoices(
-              selected: _workSchedule,
+              employer: true,
+              selected: _workSchedules,
               onSelect: (schedule) {
-                setState(() => _workSchedule = schedule);
+                setState(() => _workSchedules =
+                    toggleWorkSchedule(_workSchedules, schedule));
                 _scheduleEstimate();
               },
             ),
@@ -1932,13 +1971,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   // ── hj4: candidate-facing preview card ──────────────────────────────────
   Widget _hj4Preview(int? due, int creditApplied, HiringCatalog catalog) {
     final pay = _salaryRange;
-    final location = _workMode == 'REMOTE'
-        ? 'Remote'
-        : [
-            if (_locationLabel != null && _locationLabel!.isNotEmpty)
-              _locationLabel!,
-            if (_locationCtrl.text.trim().isNotEmpty) _locationCtrl.text.trim(),
-          ].join(' · ');
+    final location = _advertisedLocation;
     final exp = _expCtrl.text.trim();
     final unit = hiringSalaryUnitLabel(_isIntern ? 'MONTHLY' : _salaryPeriod);
     final salaryLabel = _unpaidInternship
@@ -1963,6 +1996,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         .map((s) => '${s['label']}')
         .firstOrNull;
     final specText = _specializationIds.map(_specLabel).join(', ');
+    final arrangements = _workModes.map(hiringWorkModeLabel);
+    final schedules = _workSchedules.map((code) => workScheduleLabels[code]!);
     final langText =
         _languageIds.map(HiringLanguageCatalog.labelFor).join(', ');
     final skillsText = _skills.join(', ');
@@ -2012,6 +2047,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   'Employment type', empLabel.isNotEmpty ? empLabel : '—'),
               _summaryRow('Sector', sectorLabel ?? '—'),
               _summaryRow('Position', _positionLabel ?? _resolvedJobType),
+              if (_drivingPreferencesEnabled)
+                _summaryRow('Driving preferences',
+                    drivingPreferencesLabel(_drivingPreferences)),
               if (specText.isNotEmpty)
                 _summaryRow('Types / specializations', specText),
               if (qualLabel != null) _summaryRow('Qualification', qualLabel),
@@ -2028,11 +2066,11 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               if (langText.isNotEmpty) _summaryRow('Languages', langText),
               if (_descriptionCtrl.text.trim().isNotEmpty)
                 _summaryRow('Description', _descriptionCtrl.text.trim()),
-              _summaryRow('Work mode', hiringWorkModeLabel(_workMode)),
+              _summaryRow('Work arrangement', arrangements.join(', ')),
               if (location.isNotEmpty) _summaryRow('Location', location),
               _summaryRow(_isIntern ? 'Stipend' : 'Salary',
                   '$salaryLabel${!_unpaidInternship && _salaryNegotiable ? ' (negotiable)' : ''}'),
-              _summaryRow('Work schedule', workScheduleLabels[_workSchedule]!),
+              _summaryRow('Work schedule', schedules.join(', ')),
               _summaryRow(
                   'Preferred gender',
                   _preferredGenders
@@ -2156,8 +2194,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   children: [
                     if (exp.isNotEmpty && exp != '0')
                       _previewTag('$exp+ yrs exp'),
-                    _previewTag(hiringWorkModeLabel(_workMode)),
-                    _previewTag(workScheduleLabels[_workSchedule]!),
+                    for (final arrangement in arrangements)
+                      _previewTag(arrangement),
+                    for (final schedule in schedules) _previewTag(schedule),
                     _previewTag(
                         '$_vacancies vacancy${_vacancies > 1 ? 'ies' : ''}'),
                     for (final s in _skills) _previewTag(s),
@@ -2604,11 +2643,11 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (_step == 3) ...[
-            if (!_canContinue)
+            if (!_canContinue && _workModes.isNotEmpty && _workSchedules.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
-                  _workMode != 'REMOTE' && _locationId == null
+                  !_workplaceReady
                       ? 'Pick a job location from search results to continue.'
                       : 'Enter a valid salary to continue.',
                   textAlign: TextAlign.center,

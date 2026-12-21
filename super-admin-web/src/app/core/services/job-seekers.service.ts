@@ -56,6 +56,7 @@ export interface JobSeekerDetail extends JobSeeker {
     travelRadiusKm: number | null;
     workMode: string | null;
     workSchedule: string | null;
+    workSchedules?: string[] | null;
     availableOn: string | null;
     experienceYears: number | null;
     noticePeriod: string | null;

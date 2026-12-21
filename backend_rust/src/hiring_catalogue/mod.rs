@@ -204,7 +204,7 @@ async fn search_positions(
     let (term, limit, offset) = page(&q)?;
     let sector = q.sector_id.unwrap_or_default();
     let suffix = format!(
-        "pos:v2:{}:{limit}:{offset}",
+        "pos:v3:{}:{limit}:{offset}",
         crate::cache::cache_key_hash(&[&sector, &term])
     );
     let if_none = headers
@@ -252,7 +252,8 @@ async fn load_position_search(
     // must have an active path through the requested sector.
     let result: Value = sqlx::query_scalar(r#"
         WITH matches AS (
-          SELECT p.id,p.label,p.subtitle,p."fieldPattern",p."typeLabel",p.shared,p."isActive"
+          SELECT p.id,p.label,p.subtitle,p."fieldPattern",p."typeLabel",p.shared,p."isActive",
+                 p."drivingPreferencesEnabled"
           FROM hiring_positions p
           WHERE ($5 OR p."isActive")
             AND (($5 AND $1 = '') OR EXISTS (
@@ -280,7 +281,7 @@ async fn position_detail(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> AppResult<Response> {
-    let suffix = format!("posdetail:v2:{id}");
+    let suffix = format!("posdetail:v3:{id}");
     let if_none = headers
         .get(axum::http::header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok());
@@ -321,6 +322,7 @@ async fn load_position_detail(state: &AppState, id: &str, admin: bool) -> AppRes
         SELECT jsonb_build_object(
           'id',p.id,'label',p.label,'subtitle',p.subtitle,'fieldPattern',p."fieldPattern",
           'typeLabel',p."typeLabel",'shared',p.shared,'isActive',p."isActive",
+          'drivingPreferencesEnabled',p."drivingPreferencesEnabled",
           'sectors',COALESCE((SELECT jsonb_agg(jsonb_build_object(
             'id',id,'label',label,'isActive',"isActive") ORDER BY "sortOrder",label,id)
             FROM sectors),'[]'::jsonb),
@@ -474,6 +476,8 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         if !id.is_empty() {
             bundled_position_ids.insert(id.clone());
         }
+        // Driving preferences are managed per position by admins. Imports use
+        // the database default on insert and leave the setting alone on sync.
         sqlx::query(
             r#"INSERT INTO hiring_positions (id, label, subtitle, "fieldPattern", "typeLabel", shared, "isActive")
                VALUES ($1,$2,$3,$4,$5,$6,$7)

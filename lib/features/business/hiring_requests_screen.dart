@@ -22,6 +22,7 @@ import '../jobs/pending_payments_screen.dart';
 import '../jobs/qualification_marks.dart';
 import '../messages/chat_thread_screen.dart';
 import 'hiring_location_pay.dart';
+import 'edit_job_preferences.dart';
 
 /// Employer's Smart Hiring requests list.
 class HiringRequestsScreen extends ConsumerStatefulWidget {
@@ -172,8 +173,10 @@ class _HiringRequestsScreenState extends ConsumerState<HiringRequestsScreen> {
                                       const SizedBox(height: 6),
                                       Text(
                                         [
-                                          if (workScheduleLabels[
-                                                  (r['hiringTerms'] as Map?)?['workSchedule']]
+                                          if (workModesLabel(r) case final String modes)
+                                            modes,
+                                          if (workSchedulesLabel(
+                                                  r['hiringTerms'] as Map?)
                                               case final String schedule)
                                             schedule,
                                           '$interested interested',
@@ -304,7 +307,8 @@ class _HiringRequestDetailScreenState
                         '${d['interestedCount'] ?? 0} interested',
                         '${d['notifiedCount'] ?? 0} recommended',
                         if (formatOfferSalary(d).isNotEmpty) formatOfferSalary(d),
-                        if (workScheduleLabels[(d['hiringTerms'] as Map?)?['workSchedule']]
+                        if (workModesLabel(d) case final String modes) modes,
+                        if (workSchedulesLabel(d['hiringTerms'] as Map?)
                             case final String schedule)
                           schedule,
                       ].join(' · '),
@@ -313,6 +317,25 @@ class _HiringRequestDetailScreenState
                         color: context.gxMutedInk,
                       ),
                     ),
+                    if (status == 'COLLECTING' && d['filled'] != true &&
+                        DateTime.tryParse('${d['deadlineAt']}')?.isAfter(DateTime.now()) == true)
+                      EditJobPreferences(
+                        modes: readWorkModes(d),
+                        hasLocation: d['locationId']?.toString().isNotEmpty == true,
+                        schedules: readWorkSchedules(d['hiringTerms'] as Map?),
+                        allInvitationsSent: d['allInvitationsSent'] == true,
+                        saveModes: (modes, place) async {
+                          final updated = await ref.read(matchingRepositoryProvider)
+                              .updateRequestWorkModes(widget.requestId, modes,
+                                  locationId: place?.id, location: place?.label);
+                          if (mounted) setState(() => _detail = updated);
+                        },
+                        saveSchedules: (schedules) async {
+                          final updated = await ref.read(matchingRepositoryProvider)
+                              .updateRequestSchedules(widget.requestId, schedules);
+                          if (mounted) setState(() => _detail = updated);
+                        },
+                      ),
                     if (d['minimumMarksBps'] case final int marks) ...[
                       const SizedBox(height: 8),
                       Text(

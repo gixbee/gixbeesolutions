@@ -80,12 +80,13 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
     let rid = Uuid::parse_str(request_id)?;
     let mut tx = state.db.begin().await?;
     let request = sqlx::query(&format!(
-        r#"SELECT status::text AS status, "employerId", "jobType", skills, location,
+        r#"SELECT status::text AS status, "employerId", "jobType", skills, "displayLocation" AS location,
                   "salaryOffered", "salaryMin", "salaryMax", "salaryNegotiable",
                   "employmentType"::text AS "employmentType", "experienceMinYears",
                   "targetInterested", "batchesSent", "deadlineAt" > NOW() AS open,
-                  "positionId", "specializationIds", "skillIds", "qualificationId",
-                  "qualificationRequired", "salaryPeriod", "locationId", "workMode", "languageIds",
+                  "positionId", "drivingPreferences", "specializationIds", "skillIds", "qualificationId",
+                  "qualificationRequired", "salaryPeriod", "locationId", "languageIds",
+                  hiring_post_modes("workModes", "workMode") AS modes,
                   "minimumMarksBps", "qualificationCourseStatus", "hiringTerms"
            FROM {} WHERE id = $1 AND NOT user_access_blocked("employerId",'hire_service')
            FOR UPDATE SKIP LOCKED"#,
@@ -135,6 +136,7 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         .try_get::<Option<String>, _>("positionId")
         .ok()
         .flatten();
+    let driving_preferences: Vec<String> = request.try_get("drivingPreferences")?;
     let specialization_ids = split_ids(
         request
             .try_get::<String, _>("specializationIds")
@@ -158,9 +160,7 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         .try_get::<Option<String>, _>("locationId")
         .ok()
         .flatten();
-    let work_mode = request
-        .try_get::<String, _>("workMode")
-        .unwrap_or_else(|_| "ONSITE".into());
+    let work_modes = request.get::<Vec<String>, _>("modes");
     let language_ids = split_ids(
         request
             .try_get::<String, _>("languageIds")
@@ -168,6 +168,7 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
     );
     let query = MatchQuery {
         position_id: position_id.as_deref(),
+        driving_preferences: &driving_preferences,
         job_type: &request.get::<String, _>("jobType"),
         specialization_ids: &specialization_ids,
         skill_ids: &skill_ids,
@@ -182,7 +183,7 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         location_id: location_id.as_deref(),
         location_text: location.as_deref(),
         experience_min,
-        work_mode: &work_mode,
+        work_modes: &work_modes,
         language_ids: &language_ids,
     };
     let matches =
@@ -200,18 +201,28 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
     for m in &matches {
         // Ranking ran outside this transaction. Recheck and lock the specific
         // preference until both the invitation and its notification commit.
-        let inserted = sqlx::query(
+        let inserted = sqlx::query(concat!(
             r#"INSERT INTO hiring_interests (id, "requestId", "candidateId", "preferenceId", response, "notifiedAt")
                SELECT $1, $2, p."userId", p.id, 'PENDING', NOW()
                FROM job_preferences p
+               CROSS JOIN (SELECT $8::text[] AS modes, $9::text AS place_id, $10::text AS place_text) opening
+               "#, include_str!("work_location.sql"), r#"
                WHERE p."userId"=$3 AND p.id=$4 AND p."isActive" AND NOT p."matchingPaused"
+                 AND hiring_driving_match($5, $6, p."drivingPreferences")
+                 AND hiring_schedule_match(hiring_work_schedules($7), p."seekerDetails")
                FOR SHARE OF p
-               ON CONFLICT ("requestId", "candidateId") DO NOTHING"#,
-        )
+               ON CONFLICT ("requestId", "candidateId") DO NOTHING"#
+        ))
         .bind(Uuid::new_v4())
         .bind(rid)
         .bind(m.user_id)
         .bind(m.preference_id)
+        .bind(position_id.as_deref())
+        .bind(&driving_preferences)
+        .bind(hiring_terms.as_ref())
+        .bind(&work_modes)
+        .bind(location_id.as_deref())
+        .bind(location.as_deref().unwrap_or_default().trim().to_lowercase())
         .execute(&mut *tx)
         .await?;
         if inserted.rows_affected() == 0 {
@@ -372,6 +383,7 @@ async fn count_interested(state: &AppState, request_id: Uuid) -> AppResult<i64> 
 
 pub struct MatchQuery<'a> {
     pub position_id: Option<&'a str>,
+    pub driving_preferences: &'a [String],
     pub job_type: &'a str,
     pub specialization_ids: &'a [String],
     pub skill_ids: &'a [String],
@@ -386,7 +398,7 @@ pub struct MatchQuery<'a> {
     pub location_id: Option<&'a str>,
     pub location_text: Option<&'a str>,
     pub experience_min: i32,
-    pub work_mode: &'a str,
+    pub work_modes: &'a [String],
     pub language_ids: &'a [String],
 }
 
@@ -401,7 +413,8 @@ fn split_ids(value: String) -> Vec<String> {
 
 // Compare the cosine of the central angle against the allowed radius
 // (same 6371 km sphere as the board). This also works without PostGIS.
-const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
+const MATCHING_SQL: &str = concat!(
+    r#"SELECT id, "userId" FROM (
         SELECT DISTINCT ON (p."userId")
           p.id,
           p."userId",
@@ -437,27 +450,11 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
             WHERE g.user_id=p."userId" AND g.family='CAREER' AND g.valid_until>NOW()
             LIMIT 1
         ) career ON true
-        LEFT JOIN talent_profiles t ON t."userId" = p."userId"
         LEFT JOIN worker_profiles w ON w."userId" = p."userId"
-        LEFT JOIN LATERAL (
-          SELECT min(place.priority) AS priority
-          FROM jsonb_array_elements(COALESCE(p."seekerDetails"->'locations', '[]'::jsonb))
-            WITH ORDINALITY AS place(item, priority)
-          JOIN hiring_locations cand ON cand.id = place.item->>'id'
-          LEFT JOIN hiring_locations req ON req.id = $12
-          WHERE $16 = 'REMOTE'
-             OR ($12::text IS NULL AND (
-                 $13 = '' OR POSITION($13 IN LOWER(place.item->>'label')) > 0
-             ))
-             OR req.id = cand.id
-             OR (p."seekerDetails"->>'travelRadiusKm' IS NULL AND req."districtId" IS NOT NULL AND req."districtId" = cand."districtId")
-             OR (req.lat IS NOT NULL AND req.lng IS NOT NULL
-                 AND cand.lat IS NOT NULL AND cand.lng IS NOT NULL
-                 AND sin(radians(req.lat)) * sin(radians(cand.lat))
-                     + cos(radians(req.lat)) * cos(radians(cand.lat)) * cos(radians(req.lng - cand.lng))
-                     >= cos(least(pi(), COALESCE((p."seekerDetails"->>'travelRadiusKm')::integer,
-                                                t."travelRadiusKm", 25) / 6371.0)))
-        ) ranked ON true
+        CROSS JOIN (SELECT $16::text[] AS modes, $12::text AS place_id, $13::text AS place_text) opening
+        "#,
+    include_str!("work_location.sql"),
+    r#"
         WHERE p."isActive" = true
           AND NOT user_access_blocked(p."userId",'find_job')
           AND jsonb_typeof(candidate."jobMatchingDetails"->'consentAt') = 'string'
@@ -471,10 +468,13 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
                 AND COALESCE(p."expectedSalaryPeriod", 'MONTHLY') = $3
                 AND p."expectedSalary" <= $4 AND (p."salaryNegotiable" OR p."expectedSalary" >= $5)
               END
+          AND hiring_schedule_match(hiring_work_schedules($20::jsonb), p."seekerDetails")
+          -- A legacy request may have gained only a schedule through an edit.
           AND ($20::jsonb IS NULL OR (
-                (p."seekerDetails"->>'workSchedule' IS NULL
-                  OR p."seekerDetails"->>'workSchedule' = $20::jsonb->>'workSchedule')
-                AND ($20::jsonb->'genders') ? COALESCE(
+                $20::jsonb->'genders'='[]'::jsonb AND $20::jsonb->>'minimumAge' IS NULL
+                AND $20::jsonb->>'maximumAge' IS NULL
+              ) OR (
+                ($20::jsonb->'genders') ? COALESCE(
                     NULLIF(candidate.gender::text, ''), candidate."jobMatchingDetails"->>'gender')
                 AND EXTRACT(YEAR FROM age((now() AT TIME ZONE 'Asia/Kolkata')::date,
                     COALESCE(candidate."dateOfBirth", (candidate."jobMatchingDetails"->>'dateOfBirth')::date)))
@@ -484,10 +484,6 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
           AND ($6::text IS NULL OR p."employmentType" IS NULL OR p."employmentType"::text = $6
                OR (p."seekerDetails" IS NULL AND t."employmentTypes" IS NOT NULL
                    AND $6 = ANY(string_to_array(t."employmentTypes", ','))))
-          AND (
-            NULLIF(BTRIM(COALESCE(p."seekerDetails"->>'workMode', t."preferredWorkMode", '')), '') IS NULL
-            OR UPPER(COALESCE(p."seekerDetails"->>'workMode', t."preferredWorkMode")) = UPPER($16)
-          )
           AND (
             ($7::text IS NOT NULL AND p."positionId" = $7)
             OR ($7::text IS NOT NULL AND EXISTS (
@@ -505,6 +501,11 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
                ))
             OR ($7::text IS NULL AND LOWER(p."jobType") = LOWER($8))
           )
+          -- One position per search: keep the master lookup independent
+          -- of p so PostgreSQL can evaluate it once for the whole pool.
+          AND (NOT EXISTS (
+                SELECT FROM hiring_positions pos WHERE pos.id=$7 AND pos."drivingPreferencesEnabled"
+              ) OR p."drivingPreferences" && $21::text[])
           AND (
             cardinality($9::text[]) = 0
             OR COALESCE(p."specializationIds", '') = ''
@@ -542,47 +543,6 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
               AND p."seekerDetails"->'qualificationMarksBps' >= to_jsonb($18::int)
             )
           )
-          AND (
-            $16 = 'REMOTE'
-            OR (p."seekerDetails" IS NOT NULL AND ranked.priority IS NOT NULL)
-            OR (p."seekerDetails" IS NULL AND ((
-              $12::text IS NOT NULL AND (
-                p."locationId" = $12 OR t."locationId" = $12
-                OR EXISTS (
-                  SELECT 1 FROM hiring_locations req
-                  JOIN hiring_locations cand ON cand.id = COALESCE(p."locationId", t."locationId")
-                  WHERE req.id = $12 AND req."districtId" IS NOT NULL AND req."districtId" = cand."districtId"
-                )
-                OR EXISTS (
-                  SELECT 1 FROM hiring_locations req
-                  JOIN hiring_locations cand ON cand.id = COALESCE(p."locationId", t."locationId")
-                  WHERE req.id = $12 AND req.lat IS NOT NULL AND req.lng IS NOT NULL
-                    AND cand.lat IS NOT NULL AND cand.lng IS NOT NULL
-                    AND sin(radians(req.lat)) * sin(radians(cand.lat))
-                        + cos(radians(req.lat)) * cos(radians(cand.lat)) * cos(radians(req.lng - cand.lng))
-                        >= cos(least(pi(), COALESCE(t."travelRadiusKm", 25) / 6371.0))
-                )
-                OR (
-                  COALESCE(NULLIF(p."locationId", ''), NULLIF(t."locationId", '')) IS NULL
-                  AND t.lat IS NOT NULL AND t.lng IS NOT NULL
-                  AND EXISTS (
-                    SELECT 1 FROM hiring_locations req
-                    WHERE req.id = $12 AND req.lat IS NOT NULL AND req.lng IS NOT NULL
-                      AND sin(radians(req.lat)) * sin(radians(t.lat))
-                          + cos(radians(req.lat)) * cos(radians(t.lat)) * cos(radians(req.lng - t.lng))
-                          >= cos(least(pi(), COALESCE(t."travelRadiusKm", 25) / 6371.0))
-                  )
-                )
-              )
-            )
-            OR (
-              $12::text IS NULL AND (
-                $13 = ''
-                OR POSITION($13 IN LOWER(COALESCE(p."preferredLocation",''))) > 0
-                OR POSITION($13 IN LOWER(COALESCE(t."addressText",''))) > 0
-              )
-            )))
-          )
         ORDER BY p."userId",
           location_rank ASC,
           skill_score DESC,
@@ -592,7 +552,8 @@ const MATCHING_SQL: &str = r#"SELECT id, "userId" FROM (
           p.id ASC
         ) best
         ORDER BY career_priority DESC, location_rank ASC, skill_score DESC, lang_score DESC, avail_rank ASC, pref_created ASC, id ASC
-        LIMIT $15"#;
+        LIMIT $15"#
+);
 
 pub(super) async fn find_matching_preferences(
     state: &AppState,
@@ -666,11 +627,12 @@ fn matching_query<'a>(
         .bind(query.location_text.unwrap_or("").trim().to_lowercase())
         .bind(skill_ids)
         .bind(limit)
-        .bind(query.work_mode)
+        .bind(query.work_modes)
         .bind(language_ids)
         .bind(query.minimum_marks_bps)
         .bind(query.qualification_course_status)
         .bind(query.hiring_terms.map(sqlx::types::Json))
+        .bind(query.driving_preferences)
 }
 
 fn employer_salary_from_row(row: &sqlx::postgres::PgRow) -> EmployerSalary {

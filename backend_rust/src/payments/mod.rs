@@ -178,6 +178,7 @@ struct HiringMatchBody {
     vacancies: Option<i32>,
     sectorId: Option<String>,
     positionId: Option<String>,
+    drivingPreferences: Option<Vec<String>>,
     specializationIds: Option<Vec<String>>,
     skillIds: Option<Vec<String>>,
     qualificationId: Option<String>,
@@ -192,6 +193,7 @@ struct HiringMatchBody {
     locationId: Option<String>,
     addressText: Option<String>,
     workMode: Option<String>,
+    workModes: Option<Vec<String>>,
     description: Option<String>,
     languageIds: Option<Vec<String>>,
 }
@@ -210,6 +212,7 @@ struct ExtraJobTypeBody {
     noticePeriod: Option<String>,
     sectorId: Option<String>,
     positionId: Option<String>,
+    drivingPreferences: Option<Vec<String>>,
     specializationIds: Option<Vec<String>>,
     skillIds: Option<Vec<String>>,
     qualificationId: Option<String>,
@@ -325,6 +328,7 @@ async fn create_hiring_match_order(
         "creditApplied": credit_applied,
         "sectorId": body.sectorId,
         "positionId": body.positionId,
+        "drivingPreferences": body.drivingPreferences.unwrap_or_default(),
         "specializationIds": body.specializationIds.unwrap_or_default(),
         "skillIds": body.skillIds.unwrap_or_default(),
         "qualificationId": body.qualificationId,
@@ -341,8 +345,11 @@ async fn create_hiring_match_order(
         "description": body.description,
         "languageIds": body.languageIds.unwrap_or_default(),
     });
+    if let Some(modes) = body.workModes {
+        meta["workModes"] = json!(modes);
+    }
     crate::matching::validate_new_request(&meta)?;
-    crate::matching::validate_catalogue(&state, &meta).await?;
+    meta["drivingPreferences"] = json!(crate::matching::validate_catalogue(&state, &meta).await?);
     meta["businessId"] =
         json!(crate::matching::resolve_business(&state, &user.user_id, &meta).await?);
     let Json(mut response) = create_razorpay_order(
@@ -401,7 +408,7 @@ async fn create_extra_job_type_order(
     }
     let fee = crate::master_admin::plan_value(&state.db, "extra_profile_fee").await?;
     let days = crate::master_admin::plan_value(&state.db, "extra_profile_days").await?;
-    let meta = json!({
+    let mut meta = json!({
         "durationDays": days,
         "renewPreferenceId":body.renewPreferenceId,
         "seekerDetails":body.seekerDetails,
@@ -415,6 +422,7 @@ async fn create_extra_job_type_order(
         "noticePeriod": body.noticePeriod.as_deref().unwrap_or("IMMEDIATE"),
         "sectorId": body.sectorId,
         "positionId": body.positionId,
+        "drivingPreferences": body.drivingPreferences.unwrap_or_default(),
         "specializationIds": body.specializationIds.unwrap_or_default(),
         "skillIds": body.skillIds.unwrap_or_default(),
         "qualificationId": body.qualificationId,
@@ -428,7 +436,8 @@ async fn create_extra_job_type_order(
         crate::matching::validate_renewal_profile_catalogue(&state, &meta, profile_id, uid).await?;
     } else {
         crate::matching::validate_seeker_checkout(&state, &meta, uid).await?;
-        crate::matching::validate_profile_catalogue(&state, &meta).await?;
+        meta["drivingPreferences"] =
+            json!(crate::matching::validate_profile_catalogue(&state, &meta).await?);
     }
     create_razorpay_order(
         &state,

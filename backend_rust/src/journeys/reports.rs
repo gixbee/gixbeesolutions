@@ -293,7 +293,18 @@ pub(super) async fn detail(
             SELECT coalesce(jsonb_agg(jsonb_build_object(
                 'sessionId', e.session_id, 'event', e.event, 'currentStep', e.event,
                 'timestamp', e.occurred_at, 'lastCompletedStep', e.last_completed_step,
-                'selection', e.selection, 'platform', e.platform, 'device', e.device,
+                -- Resolve the original picker ID even if the skill has since been deactivated.
+                'selection', CASE
+                    WHEN e.event NOT IN ('skill_selected', 'skill_added') THEN e.selection
+                    WHEN e.selection='OTHER' THEN 'Other'
+                    WHEN pg_input_is_valid(e.selection, 'uuid') THEN coalesce((
+                        SELECT concat_ws(' · ', nullif(trim(m.category), ''), m.label)
+                        FROM master_entries m
+                        WHERE m.id=e.selection::uuid AND m.type='PRO_SUB_SKILL'
+                    ), 'Skill unavailable')
+                    ELSE e.selection
+                END,
+                'platform', e.platform, 'device', e.device,
                 'failed', e.status='FAILED', 'status', e.status
             ) ORDER BY e.occurred_at, e.id),'[]')
             FROM user_journey_events e WHERE e.journey_id=p.id

@@ -51,6 +51,13 @@ class _WorkModeRepository extends MatchingRepository {
       {'id': id, 'label': 'Electrician'};
 
   @override
+  Future<List<Map<String, dynamic>>> searchHiringLocations(String query,
+          {int offset = 0}) async =>
+      [
+        {'id': 'place-1', 'name': 'Kochi', 'stateName': 'Kerala'},
+      ];
+
+  @override
   Future<Map<String, dynamic>> createPreference(
       Map<String, dynamic> body) async {
     saved = body;
@@ -69,6 +76,7 @@ Future<_WorkModeRepository> _openSchedule(
   WidgetTester tester, {
   bool editing = false,
   String? schedule,
+  Map<String, dynamic>? saved,
 }) async {
   await tester.binding.setSurfaceSize(const Size(440, 1100));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -88,6 +96,7 @@ Future<_WorkModeRepository> _openSchedule(
       'workSchedule': schedule,
       'qualificationMarksBps': 8000,
     },
+    ...?saved,
   };
   await tester.pumpWidget(ProviderScope(
     overrides: [matchingRepositoryProvider.overrideWithValue(repository)],
@@ -119,22 +128,67 @@ Future<_WorkModeRepository> _openSchedule(
   return repository;
 }
 
+Set<String> _selected(WidgetTester tester) => tester
+    .widget<WorkScheduleChoices>(find.byType(WorkScheduleChoices))
+    .selected;
+
 void main() {
-  testWidgets('work mode cards adapt to large text without clipping',
+  test('saved arrays supersede legacy fields and follow display order', () {
+    final details = {
+      'workMode': 'ONSITE',
+      'workModes': ['REMOTE', 'HYBRID', 'REMOTE', 'UNKNOWN'],
+      'workSchedule': 'DAY',
+      'workSchedules': [],
+    };
+    expect(
+        candidateWorkModes({'seekerDetails': details, 'workMode': 'ONSITE'})
+            .toList(),
+        ['HYBRID', 'REMOTE']);
+    expect(profileChoices(details, 'workSchedule', workScheduleLabels.keys),
+        isEmpty);
+  });
+
+  test('legacy preferences and mixed workplace requirements are respected', () {
+    expect(candidateWorkModes({'workMode': 'hybrid'}), {'HYBRID'});
+    expect(
+        candidateWorkModes({
+          'seekerDetails': {'workMode': 'REMOTE'}
+        }),
+        {'REMOTE'});
+    expect(
+        candidateWorkModes({
+          'seekerDetails': {'workModes': []},
+          'workMode': 'ONSITE'
+        }),
+        isEmpty);
+    expect(candidateWorkModes({'preferredWorkMode': 'REMOTE'}), isEmpty);
+    final account = <String, dynamic>{
+      'preferredRoles': ['Painter'],
+      'employmentTypes': ['FULL_TIME'],
+      'preferredWorkMode': 'REMOTE',
+      'workModes': ['REMOTE', 'HYBRID'],
+    };
+    expect(jobProfileNeedsWizard(account), isTrue);
+    account['workModes'] = ['REMOTE'];
+    expect(jobProfileNeedsWizard(account), isFalse);
+  });
+
+  testWidgets('work preferences adapt to large text without clipping',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    var mode = 'ONSITE';
+    var modes = {'ONSITE'};
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: MediaQuery(
           data: const MediaQueryData(textScaler: TextScaler.linear(1.8)),
           child: StatefulBuilder(
-            builder: (context, update) => Padding(
+            builder: (context, update) => SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: HiringWorkModeCards(
-                selected: mode,
-                onSelect: (value) => update(() => mode = value),
+              child: HiringWorkModeCards.multiple(
+                selected: modes,
+                onSelect: (value) =>
+                    update(() => modes = toggleWorkMode(modes, value)),
               ),
             ),
           ),
@@ -144,73 +198,165 @@ void main() {
     expect(tester.getTopLeft(find.text('Onsite')).dy,
         lessThan(tester.getTopLeft(find.text('Hybrid')).dy));
     for (final subtitle in [
-      'Work at location',
-      'Office + remote',
-      'Work remotely'
+      'Willing to work at the employer’s location.',
+      'Willing to work at the office and remotely.',
+      'Willing to work remotely.'
     ]) {
       final paragraph =
           tester.renderObject<RenderParagraph>(find.text(subtitle));
       expect(paragraph.didExceedMaxLines, isFalse);
     }
+    await tester.ensureVisible(find.text('Remote'));
     await tester.tap(find.text('Remote'));
     await tester.pumpAndSettle();
-    expect(mode, 'REMOTE');
+    expect(modes, {'ONSITE', 'REMOTE'});
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'all seven selections work in the profile form and clearing all prevents saving',
+      (tester) async {
+    final repo = await _openSchedule(tester, editing: true, saved: {
+      'seekerDetails': {'qualificationMarksBps': 8000},
+    });
+    final cards = find.byType(HiringWorkModeCards);
+    expect(tester.widget<HiringWorkModeCards>(cards).selected, isEmpty);
+    expect(find.text('Work Preferences'), findsOneWidget);
+    expect(find.text('Select all work arrangements you are willing to accept.'),
+        findsOneWidget);
+    expect(find.text('Work mode'), findsNothing);
+    for (final (label, expected) in [
+      ('Onsite', ['ONSITE']),
+      ('Hybrid', ['ONSITE', 'HYBRID']),
+      ('Onsite', ['HYBRID']),
+      ('Willing to work remotely.', ['HYBRID', 'REMOTE']),
+      ('Onsite', ['ONSITE', 'HYBRID', 'REMOTE']),
+      ('Hybrid', ['ONSITE', 'REMOTE']),
+      ('Onsite', ['REMOTE']),
+      ('Remote', <String>[]),
+    ]) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(tester.widget<HiringWorkModeCards>(cards).selected.toList(),
+          expected);
+      expect(find.descendant(of: cards, matching: find.byIcon(Icons.check)),
+          findsNWidgets(expected.length));
+      expect(
+          find.descendant(
+              of: cards,
+              matching: find.byIcon(Icons.check_box_outline_blank_rounded)),
+          findsNWidgets(3 - expected.length));
+    }
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select at least one work preference.'), findsWidgets);
+    expect(cards, findsOneWidget);
+    expect(repo.saved, isNull);
   });
 
   testWidgets(
       'new profiles show the three hiring choices and save Day by default',
       (tester) async {
     final repository = await _openSchedule(tester);
-    expect(find.widgetWithText(HiringFieldCaption, 'Work schedule'),
+    expect(find.text('Work Schedule'), findsOneWidget);
+    expect(find.text('Select one or more shifts you are willing to work.'),
         findsOneWidget);
-    final chips = find.descendant(
-      of: find.byType(WorkScheduleChoices),
-      matching: find.byType(ChoiceChip),
-    );
-    final choices = tester.widgetList<ChoiceChip>(chips);
-    expect(choices.map((chip) => (chip.label as Text).data),
-        ['Day-Time Job', 'Shift-Based Job', 'Night-Time Job']);
-    expect(choices.map((chip) => chip.selected), [true, false, false]);
-    expect(find.text('Any schedule'), findsNothing);
-    expect(tester.getTopLeft(chips.first).dy,
-        tester.getBottomLeft(find.text('Work schedule')).dy + 6);
+    for (final label in workScheduleLabels.values) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(_selected(tester), {'DAY'});
 
     await tester.tap(find.text('Remote'));
     await tester.pumpAndSettle();
+    expect(find.text('Preferred work locations (0/5)'), findsOneWidget);
+    await tester.tap(find.text('Onsite'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preferred work locations (0/5)'), findsNothing);
     await tester.enterText(find.byType(TextField).first, '25000');
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect(find.text('Work schedule: Day-Time Job'), findsOneWidget);
+    expect(find.text('Work schedule: Day Time Job'), findsOneWidget);
     await tester.tap(find.text('Save profile'));
     await tester.pumpAndSettle();
     expect(repository.saved?['seekerDetails']['workSchedule'], 'DAY');
+    expect(repository.saved?['seekerDetails']['workSchedules'], ['DAY']);
+    expect(repository.saved?['seekerDetails']['workModes'], ['REMOTE']);
+    expect(repository.saved?['seekerDetails']['workMode'], 'REMOTE');
   });
 
-  testWidgets('narrow screens restore Night and allow a single selection',
+  testWidgets(
+      'create a profile with all arrangements and reopen with the same workplace',
+      (tester) async {
+    final repository = await _openSchedule(tester);
+    Future<void> tap(String text) async {
+      final target = find.text(text);
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Remote');
+    await tap('Hybrid');
+    await tester.enterText(find.byType(TextField).first, 'Koc');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    await tap('Kochi');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Expected pay (₹)'), '25000');
+    await tap('Continue');
+    expect(find.text('Onsite, Hybrid, Remote'), findsOneWidget);
+    await tap('Save profile');
+    final saved = repository.saved!;
+    expect(saved['seekerDetails']['workModes'], ['ONSITE', 'HYBRID', 'REMOTE']);
+    expect(saved['seekerDetails']['workMode'], 'ONSITE');
+    expect(saved['locationId'], 'place-1');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _openSchedule(tester, editing: true, saved: saved);
+    expect(
+        tester
+            .widget<HiringWorkModeCards>(find.byType(HiringWorkModeCards))
+            .selected,
+        {'ONSITE', 'HYBRID', 'REMOTE'});
+    expect(find.text('1. Kochi, Kerala'), findsOneWidget);
+  });
+
+  testWidgets('mixed remote and onsite modes still require a work location',
+      (tester) async {
+    await _openSchedule(tester);
+    await tester.tap(find.text('Remote'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Add at least one preferred work location.'), findsOneWidget);
+  });
+
+  testWidgets('narrow screens restore Night and toggle Day independently',
       (tester) async {
     await _openSchedule(tester, editing: true, schedule: 'NIGHT');
     await tester.binding.setSurfaceSize(const Size(320, 760));
     await tester.pumpAndSettle();
-    final night = find.widgetWithText(ChoiceChip, 'Night-Time Job');
+    final night = find.text('Night Time Job');
     await tester.scrollUntilVisible(night, 240,
         scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
-    expect(tester.widget<ChoiceChip>(night).selected, isTrue);
+    expect(_selected(tester).contains('NIGHT'), isTrue);
     for (final label in workScheduleLabels.values) {
-      final rect = tester.getRect(find.widgetWithText(ChoiceChip, label));
+      final rect = tester.getRect(find.text(label));
       expect(rect.left, greaterThanOrEqualTo(20));
       expect(rect.right, lessThanOrEqualTo(300));
     }
-    final day = find.widgetWithText(ChoiceChip, 'Day-Time Job');
-    await tester.ensureVisible(day);
+    final day = find.text('Day Time Job');
+    await Scrollable.ensureVisible(tester.element(day), alignment: 0.5);
+    await tester.pumpAndSettle();
     await tester.tap(day);
     await tester.pumpAndSettle();
-    expect(tester.widget<ChoiceChip>(night).selected, isFalse);
-    expect(tester.widget<ChoiceChip>(day).selected, isTrue);
+    expect(_selected(tester).contains('NIGHT'), isTrue);
+    expect(_selected(tester).contains('DAY'), isTrue);
     await tester.tap(day);
     await tester.pumpAndSettle();
-    expect(tester.widget<ChoiceChip>(day).selected, isTrue);
+    expect(_selected(tester).contains('DAY'), isFalse);
+    expect(_selected(tester).contains('NIGHT'), isTrue);
   });
 
   testWidgets(
@@ -222,22 +368,41 @@ void main() {
         tester
             .widget<WorkScheduleChoices>(find.byType(WorkScheduleChoices))
             .selected,
-        isEmpty);
+        {'DAY', 'SHIFT', 'NIGHT'});
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect(find.text('Work schedule: Any schedule'), findsOneWidget);
+    expect(
+        find.text(
+            'Work schedule: Day Time Job, Shift-Based Job, Night Time Job'),
+        findsOneWidget);
     await tester.tap(find.text('Save profile'));
     await tester.pumpAndSettle();
-    expect(repository.saved!['seekerDetails']['workSchedule'], isNull);
+    expect(repository.saved!['seekerDetails']['workSchedule'], 'DAY');
+    expect(repository.saved!['seekerDetails']['workSchedules'],
+        ['DAY', 'SHIFT', 'NIGHT']);
   });
 
-  testWidgets('seeker preferences restore and save work mode and schedule',
+  testWidgets('clearing every shift prevents saving an unrestricted new choice',
+      (tester) async {
+    final repository =
+        await _openSchedule(tester, editing: true, schedule: 'SHIFT');
+    await tester.ensureVisible(find.text('Shift-Based Job'));
+    await tester.tap(find.text('Shift-Based Job'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select at least one work schedule.'), findsOneWidget);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.byType(WorkScheduleChoices), findsOneWidget);
+    expect(repository.saved, isNull);
+  });
+
+  testWidgets('legacy choices survive adding, saving and reopening selections',
       (tester) async {
     final repository =
         await _openSchedule(tester, editing: true, schedule: 'SHIFT');
 
     final cards = find.byType(HiringWorkModeCards);
-    expect(tester.widget<HiringWorkModeCards>(cards).selected, 'HYBRID');
+    expect(tester.widget<HiringWorkModeCards>(cards).selected, {'HYBRID'});
     expect(tester.getTopLeft(find.text('Onsite')).dy,
         tester.getTopLeft(find.text('Hybrid')).dy);
     expect(tester.getTopLeft(find.text('Hybrid')).dy,
@@ -245,27 +410,56 @@ void main() {
     await tester.ensureVisible(find.text('Remote'));
     await tester.tap(find.text('Remote'));
     await tester.pumpAndSettle();
-    expect(tester.widget<HiringWorkModeCards>(cards).selected, 'REMOTE');
+    expect(tester.widget<HiringWorkModeCards>(cards).selected,
+        {'HYBRID', 'REMOTE'});
 
-    final schedule = find.widgetWithText(ChoiceChip, 'Shift-Based Job');
+    final schedule = find.text('Shift-Based Job');
     await tester.ensureVisible(schedule);
-    expect(tester.widget<ChoiceChip>(schedule).selected, isTrue);
-    expect(find.text('Day-Time Job'), findsOneWidget);
+    expect(_selected(tester).contains('SHIFT'), isTrue);
+    expect(find.text('Day Time Job'), findsOneWidget);
     expect(find.text('Any schedule'), findsNothing);
-    await tester.ensureVisible(find.text('Night-Time Job'));
-    await tester.tap(find.text('Night-Time Job'));
+    await tester.ensureVisible(find.text('Night Time Job'));
+    await tester.tap(find.text('Night Time Job'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect(find.text('Work mode: Remote'), findsOneWidget);
-    expect(find.text('Work schedule: Night-Time Job'), findsOneWidget);
+    expect(find.text('Work Preferences'), findsOneWidget);
+    expect(find.text('Hybrid, Remote'), findsOneWidget);
+    expect(find.text('Work schedule: Shift-Based Job, Night Time Job'),
+        findsOneWidget);
     await tester.tap(find.text('Save profile'));
     await tester.pumpAndSettle();
-    expect(repository.saved?['seekerDetails']['workMode'], 'REMOTE');
-    expect(repository.saved?['seekerDetails']['workSchedule'], 'NIGHT');
+    final saved = repository.saved!;
+    expect(saved['locationId'], 'place-1');
+    expect(saved['seekerDetails']['workMode'], 'HYBRID');
+    expect(saved['seekerDetails']['workModes'], ['HYBRID', 'REMOTE']);
+    expect(saved['seekerDetails']['workSchedule'], 'SHIFT');
+    expect(saved['seekerDetails']['workSchedules'], ['SHIFT', 'NIGHT']);
     // The availability switch owns this field. Editing a schedule must not
     // overwrite an availability change made while editing.
     expect(repository.saved, isNot(contains('matchingPaused')));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final edited = await _openSchedule(tester, editing: true, saved: saved);
+    expect(tester.widget<HiringWorkModeCards>(cards).selected,
+        {'HYBRID', 'REMOTE'});
+    expect(_selected(tester).contains('SHIFT'), isTrue);
+    expect(_selected(tester), {'SHIFT', 'NIGHT'});
+    await tester.tap(find.text('Hybrid'));
+    await tester.pumpAndSettle();
+    await tester.tap(schedule);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Work Preferences'), findsOneWidget);
+    expect(find.text('Remote'), findsOneWidget);
+    expect(find.text('Work schedule: Night Time Job'), findsOneWidget);
+    await tester.tap(find.text('Save profile'));
+    await tester.pumpAndSettle();
+    expect(edited.saved!['seekerDetails']['workModes'], ['REMOTE']);
+    expect(edited.saved!['seekerDetails']['workSchedules'], ['NIGHT']);
+    expect(edited.saved!['seekerDetails']['locations'], isEmpty);
+    expect(edited.saved!['locationId'], isNull);
   });
 }

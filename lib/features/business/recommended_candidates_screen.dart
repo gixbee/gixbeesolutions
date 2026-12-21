@@ -6,7 +6,8 @@ import '../../services/journey_tracker.dart';
 import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
-import 'hiring_location_pay.dart' show workScheduleLabels;
+import 'edit_job_preferences.dart';
+import 'hiring_location_pay.dart' show workModeListLabel, workScheduleListLabel;
 
 // Keep candidates and their invite target tied to the same job, even if a
 // different selection fails or a previous lookup finishes late.
@@ -75,6 +76,14 @@ class _RecommendedCandidatesScreenState
     }
   }
 
+  void _refreshJob(JobPost updated) {
+    if (!mounted) return;
+    final index = _jobs.indexWhere((job) => job.id == updated.id);
+    if (index < 0) return;
+    setState(() => _jobs[index] = updated);
+    ref.invalidate(_recommendations(updated.id));
+  }
+
   @override
   Widget build(BuildContext context) {
     final jobId = _jobId;
@@ -91,6 +100,7 @@ class _RecommendedCandidatesScreenState
     AsyncValue<List<CandidateMatch>>? candidates,
   ) {
     final cs = Theme.of(context).colorScheme;
+    final selectedJob = _jobs.where((j) => j.id == jobId).firstOrNull;
     return Scaffold(
       backgroundColor: cs.surface,
       appBar: AppBar(title: const Text('Recommended Candidates')),
@@ -104,6 +114,7 @@ class _RecommendedCandidatesScreenState
                 else
                   DropdownButton<String>(
                     isExpanded: true,
+                    itemHeight: null,
                     value: jobId,
                     items: [
                       for (final job in _jobs)
@@ -112,11 +123,10 @@ class _RecommendedCandidatesScreenState
                           child: Text(
                             [
                               job.title,
-                              if (workScheduleLabels[job.workSchedule]
+                              if (workScheduleListLabel(job.workSchedules)
                                   case final String schedule)
                                 schedule,
                             ].join(' · '),
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                     ],
@@ -125,6 +135,30 @@ class _RecommendedCandidatesScreenState
                       setState(() => _jobId = id);
                     },
                   ),
+                if (selectedJob != null) ...[
+                  Text(
+                      'Work arrangement · ${workModeListLabel(selectedJob.workModes)}',
+                      style: Theme.of(context).textTheme.bodyMedium),
+                  EditJobPreferences(
+                    modes: selectedJob.workModes,
+                    hasLocation: selectedJob.locationId?.isNotEmpty == true ||
+                        (selectedJob.location.trim().isNotEmpty &&
+                            selectedJob.location.trim().toUpperCase() !=
+                                'REMOTE'),
+                    schedules: selectedJob.workSchedules,
+                    saveModes: (modes, place) async {
+                      _refreshJob(await ref
+                          .read(hiringRepositoryProvider)
+                          .updateJobWorkModes(selectedJob.id, modes,
+                              locationId: place?.id, location: place?.label));
+                    },
+                    saveSchedules: (schedules) async {
+                      _refreshJob(await ref
+                          .read(hiringRepositoryProvider)
+                          .updateJobSchedules(selectedJob.id, schedules));
+                    },
+                  ),
+                ],
                 const SizedBox(height: 12),
                 if (jobId != null && candidates != null)
                   ...candidates.when<List<Widget>>(

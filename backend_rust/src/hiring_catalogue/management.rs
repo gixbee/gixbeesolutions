@@ -160,10 +160,14 @@ fn subtitle(body: &Value) -> AppResult<Option<&str>> {
 }
 
 fn active(body: &Value) -> AppResult<Option<bool>> {
-    body.get("isActive")
+    optional_bool(body, "isActive")
+}
+
+fn optional_bool(body: &Value, key: &str) -> AppResult<Option<bool>> {
+    body.get(key)
         .map(|v| {
             v.as_bool()
-                .ok_or_else(|| AppError::BadRequest("isActive must be true or false".into()))
+                .ok_or_else(|| AppError::BadRequest(format!("{key} must be true or false")))
         })
         .transpose()
 }
@@ -313,9 +317,12 @@ pub(super) async fn create_position(
     let name = label(&body)?;
     let sectors = sector_ids(&mut tx, &body).await?;
     check_name(&mut tx, "position", &id, &name, &sectors).await?;
-    sqlx::query(r#"INSERT INTO hiring_positions (id,label,subtitle,"fieldPattern","typeLabel",shared) VALUES ($1,$2,$3,$4,$5,$6)"#)
+    sqlx::query(r#"INSERT INTO hiring_positions (id,label,subtitle,"fieldPattern","typeLabel",shared,"drivingPreferencesEnabled")
+        VALUES ($1,$2,$3,$4,$5,$6,$7)"#)
         .bind(&id).bind(name).bind(subtitle(&body)?.unwrap_or_default()).bind(body["fieldPattern"].as_str().unwrap_or("typeChips"))
-        .bind(body["typeLabel"].as_str().unwrap_or("Type")).bind(sectors.len()>1 || body["shared"]==true).execute(&mut *tx).await?;
+        .bind(body["typeLabel"].as_str().unwrap_or("Type")).bind(sectors.len()>1 || body["shared"]==true)
+        .bind(optional_bool(&body, "drivingPreferencesEnabled")?.unwrap_or(false))
+        .execute(&mut *tx).await?;
     assign_sectors(&mut tx, &id, &sectors).await?;
     save(tx, &user, "position", id, "create", body).await
 }
@@ -361,9 +368,11 @@ pub(super) async fn patch_position(
         }
     }
     let changed = sqlx::query(r#"UPDATE hiring_positions SET label=COALESCE($2,label),subtitle=COALESCE($3,subtitle),
-        "isActive"=COALESCE($4,"isActive"),shared=COALESCE($5,shared),"updatedAt"=NOW() WHERE id=$1"#)
+        "isActive"=COALESCE($4,"isActive"),shared=COALESCE($5,shared),
+        "drivingPreferencesEnabled"=COALESCE($6,"drivingPreferencesEnabled"),"updatedAt"=NOW() WHERE id=$1"#)
         .bind(&id).bind(name).bind(subtitle(&body)?).bind(active(&body)?)
-        .bind(shared).execute(&mut *tx).await?;
+        .bind(shared).bind(optional_bool(&body, "drivingPreferencesEnabled")?)
+        .execute(&mut *tx).await?;
     found(changed.rows_affected())?;
     save(tx, &user, "position", id, "update", body).await
 }
@@ -461,4 +470,24 @@ pub(super) async fn link_skill(
     )
     .await?;
     Ok(Json(json!({"linked":enabled})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn driving_preferences_distinguishes_omitted_from_explicit_false() {
+        let key = "drivingPreferencesEnabled";
+        assert_eq!(optional_bool(&json!({}), key).unwrap(), None);
+        for value in [true, false] {
+            assert_eq!(
+                optional_bool(&json!({(key): value}), key).unwrap(),
+                Some(value)
+            );
+        }
+        for value in [json!(null), json!(1), json!("false")] {
+            assert!(optional_bool(&json!({(key): value}), key).is_err());
+        }
+    }
 }

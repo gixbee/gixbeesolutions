@@ -62,6 +62,7 @@ describe('Hiring catalogue', () => {
     positions().flush({ items: [], total: 0 });
     const createPosition = add('positions', position.label);
     expect(createPosition.request.body.sectorId).toBe(sector.id);
+    expect(createPosition.request.body.drivingPreferencesEnabled).toBeFalse();
     createPosition.flush({ id: position.id });
     positions(position.label).flush({ items: [position], total: 1 });
     detail();
@@ -70,6 +71,43 @@ describe('Hiring catalogue', () => {
     createSkill.flush({ id: skill.id });
     detail(true);
     expect(fixture.nativeElement.textContent).toContain(skill.label);
+  });
+
+  it('enables Driving Preferences on create and restores the switch for editing any position', async () => {
+    snapshot();
+    positions().flush({ items: [], total: 0 });
+    const toggle = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      return fixture.nativeElement.querySelector('input[name="drivingPreferencesEnabled"]') as HTMLInputElement;
+    };
+
+    view.begin('positions');
+    view.draft.label = position.label;
+    const on = await toggle();
+    expect(on.checked).toBeFalse();
+    on.click();
+    view.submit();
+    const create = http.expectOne({ method: 'POST', url: api + '/positions' });
+    expect(create.request.body.drivingPreferencesEnabled).toBeTrue();
+    create.flush({ id: position.id });
+    positions(position.label).flush({ items: [position], total: 1 });
+    http.expectOne(api + '/positions/' + position.id).flush({
+      ...position, sectors: [sector], skills: [], specializations: [], drivingPreferencesEnabled: true,
+    });
+
+    view.begin('positions', view.detail!);
+    const off = await toggle();
+    expect(off.checked).toBeTrue();
+    off.click();
+    view.submit();
+    const update = http.expectOne({ method: 'PATCH', url: api + '/positions/' + position.id });
+    expect(update.request.body.drivingPreferencesEnabled).toBeFalse();
+    update.flush({ id: position.id });
+    positions(position.label).flush({ items: [position], total: 1 });
+    detail();
+    view.begin('skills');
+    expect(await toggle()).toBeNull();
   });
 
   it('links a skill from the library without creating another skill record', () => {

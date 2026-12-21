@@ -286,7 +286,7 @@ pub(super) async fn list(
     .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
     require_service_verification(&status, catering, hall)?;
     let rows = sqlx::query(
-        r#"SELECT o."userId",o.role,o.status,u.name
+        r#"SELECT o."userId",o.role,o.status,u.name,u."phoneNumber"
            FROM business_operators o JOIN users u ON u.id=o."userId"
            WHERE o."businessId"=$1 AND o.status IN ('ACTIVE','INVITED')
            ORDER BY o."updatedAt" DESC"#,
@@ -302,6 +302,7 @@ pub(super) async fn list(
                     "role": row.get::<String, _>("role"),
                     "status": row.get::<String, _>("status"),
                     "name": row.get::<Option<String>, _>("name"),
+                    "phoneNumber": row.get::<String, _>("phoneNumber"),
                 })
             })
             .collect(),

@@ -15,6 +15,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../business/hiring_employment_cards.dart';
 import '../business/hiring_location_pay.dart';
 import '../business/hiring_sector_grid.dart';
+import 'driving_preferences.dart';
 import 'hiring_master_picker.dart';
 import 'job_matching_details_screen.dart';
 import 'pending_payments_screen.dart';
@@ -26,10 +27,14 @@ bool jobProfileNeedsWizard(Map<String, dynamic> profile) {
   final lng = profile['lng'];
   final location = _text(profile['locationId']);
   final hasPin = lat is num && lng is num && !(lat == 0 && lng == 0);
+  final modes = candidateWorkModes(profile);
+  final needsLocation = modes.isEmpty
+      ? profile['preferredWorkMode'] != 'REMOTE'
+      : needsWorkLocation(modes);
   return profile['profileStatus'] == 'INCOMPLETE' ||
       _strings(profile['preferredRoles']).isEmpty ||
       _strings(profile['employmentTypes']).isEmpty ||
-      (profile['preferredWorkMode'] != 'REMOTE' && location == null && !hasPin);
+      (needsLocation && location == null && !hasPin);
 }
 
 String? _text(Object? value) {
@@ -89,6 +94,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   final _locations = <({String id, String label})>[];
   final _skillIds = <String>{};
   final _specializations = <String>{};
+  Set<String> _drivingPreferences = {};
+  bool get _drivingPreferencesEnabled =>
+      _position?['drivingPreferencesEnabled'] == true;
   List<String> _languages = [];
   List<String> _legacySkills = [];
   Map<String, dynamic>? _catalogue, _position;
@@ -96,17 +104,19 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   int _step = 0, _positionLoad = 0, _locationPickerKey = 0;
   String? _sectorId, _positionId, _positionLabel, _employment, _qualification;
   String? _qualificationCourseStatus;
-  String? _workSchedule;
+  Set<String> _modes = {'ONSITE'};
+  Set<String> _schedules = {defaultWorkSchedule};
   bool _paidInternship = true;
   String? _resumeId, _resumeName, _orderId;
   int? _radius;
-  String _mode = 'ONSITE', _period = 'MONTHLY', _notice = 'IMMEDIATE';
+  String _period = 'MONTHLY', _notice = 'IMMEDIATE';
   DateTime? _availableOn;
   bool _saving = false, _uploading = false, _positionLoading = false;
   bool _negotiable = false, _saved = false;
   Razorpay? _razorpay;
 
   bool get _editing => widget.existing != null;
+  bool get _needsLocation => needsWorkLocation(_modes);
   bool _qualificationEntered = false;
 
   void _track(String event, {String? selection, bool failed = false}) {
@@ -158,10 +168,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   void initState() {
     super.initState();
     final saved = widget.existing;
-    if (saved == null) {
-      // Existing profiles without a schedule still match all shifts.
-      _workSchedule = defaultWorkSchedule;
-    } else {
+    if (saved != null) {
       final details = saved['seekerDetails'] as Map? ?? {};
       _name.text = _text(details['profileName']) ?? '';
       _bio.text = _text(details['bio']) ?? '';
@@ -169,8 +176,12 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       _positionLabel = _text(saved['jobType']);
       _sectorId = _text(saved['sectorId']);
       _employment = _text(saved['employmentType']);
-      final schedule = _text(details['workSchedule']);
-      if (workScheduleLabels.containsKey(schedule)) _workSchedule = schedule;
+      _modes = candidateWorkModes(saved);
+      // Existing profiles without a schedule still match all shifts.
+      final schedules = readWorkSchedules(details);
+      _schedules = schedules.isEmpty
+          ? workScheduleLabels.keys.toSet()
+          : schedules.toSet();
       _paidInternship = details['internshipPay'] != 'UNPAID';
       _qualification = _text(saved['qualificationId']);
       final marks = details['qualificationMarksBps'];
@@ -192,7 +203,6 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       }
       _experience.text = '${saved['experienceYears'] ?? 0}';
       _radius = (details['travelRadiusKm'] as num?)?.toInt();
-      _mode = _text(details['workMode']) ?? 'ONSITE';
       _period = _text(saved['expectedSalaryPeriod']) ?? 'MONTHLY';
       _notice = _text(saved['noticePeriod']) ?? 'IMMEDIATE';
       _availableOn = DateTime.tryParse(
@@ -202,6 +212,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       _resumeName = _text(details['resumeName']);
       _skillIds.addAll(_strings(saved['skillIds']));
       _specializations.addAll(_strings(saved['specializationIds']));
+      _drivingPreferences = readDrivingPreferences(saved['drivingPreferences']);
       _languages = _strings(saved['languageIds']);
       // Legacy names are only a fallback for profiles without catalogue IDs.
       if (_skillIds.isEmpty) _legacySkills = _strings(saved['skills']);
@@ -307,6 +318,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
     _positionLoading = false;
     _positionError = null;
     _specializations.clear();
+    _drivingPreferences = {};
     _skillIds.clear();
     _legacySkills = [];
     _search.clear();
@@ -349,12 +361,14 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       final selected = _skillIds.length + _specializations.length;
       setState(() {
         _position = {...item, 'skills': skills, 'specializations': specs};
+        if (!_drivingPreferencesEnabled) _drivingPreferences = {};
         _positionLabel = _text(item['label']) ?? _positionLabel;
         _skillIds.retainAll(skills.map((s) => s['id']));
         _specializations.retainAll(specs.map((s) => s['id']));
         _positionLoading = false;
         if (_step > 2 &&
-            selected != _skillIds.length + _specializations.length) {
+            (selected != _skillIds.length + _specializations.length ||
+                (_drivingPreferencesEnabled && _drivingPreferences.isEmpty))) {
           _step = 2;
         }
       });
@@ -386,6 +400,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       return 'Choose a position and wait for its details to load.';
     }
     if (step == 2) {
+      if (_drivingPreferencesEnabled && _drivingPreferences.isEmpty) {
+        return 'Choose at least one driving preference.';
+      }
       if (_qualification == null) return 'Choose your qualification.';
       if (_isIntern && _qualificationCourseStatus == null) {
         return 'Choose whether you are studying or have completed this qualification.';
@@ -405,7 +422,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       if (_languages.isEmpty) return 'Choose at least one language.';
     }
     if (step == 3) {
-      if (_mode != 'REMOTE' && _locations.isEmpty) {
+      if (_modes.isEmpty) return 'Select at least one work preference.';
+      if (_schedules.isEmpty) return 'Select at least one work schedule.';
+      if (_needsLocation && _locations.isEmpty) {
         return 'Add at least one preferred work location.';
       }
       final salary = num.tryParse(_salary.text.trim());
@@ -445,12 +464,10 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
 
   String get _profileName => _name.text.trim().isNotEmpty
       ? _name.text.trim()
-      : [_positionLabel, if (_locations.isNotEmpty) _locations.first.label]
-          .whereType<String>()
-          .join(' · ')
-          .characters
-          .take(100)
-          .toString();
+      : [
+          _positionLabel,
+          if (_needsLocation && _locations.isNotEmpty) _locations.first.label,
+        ].whereType<String>().join(' · ').characters.take(100).toString();
 
   Map<String, dynamic> _draft() {
     final skillNames = _rows(_position?['skills'])
@@ -458,6 +475,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         .map((row) => '${row['label']}')
         .where((label) => !label.contains(',') && label.length <= 100);
     final names = _skillIds.isEmpty ? _legacySkills : skillNames.toList();
+    final location = _needsLocation ? _locations.first : null;
     return {
       'jobType': _positionLabel,
       'sectorId': _sectorId,
@@ -466,6 +484,8 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       'experienceYears': int.parse(_experience.text.trim()),
       'qualificationId': _qualification,
       'specializationIds': _specializations.toList(),
+      if (_drivingPreferencesEnabled)
+        'drivingPreferences': _drivingPreferences.toList(),
       'skillIds': _skillIds.toList(),
       'skills': names.take(50).toList(),
       'languageIds': [
@@ -474,10 +494,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
               .any((row) => row['id'] == id && row['isActive'] != false))
             id,
       ],
-      'preferredLocation':
-          _mode == 'REMOTE' ? 'Remote' : _locations.first.label,
-      'locationId': _mode == 'REMOTE' ? null : _locations.first.id,
-      'addressText': _mode == 'REMOTE' ? null : _locations.first.label,
+      'preferredLocation': location?.label ?? 'Remote',
+      'locationId': location?.id,
+      'addressText': location?.label,
       'expectedSalary': _unpaidInternship ? 0 : num.parse(_salary.text.trim()),
       'expectedSalaryPeriod': _isIntern ? 'MONTHLY' : _period,
       'salaryNegotiable': !_unpaidInternship && _negotiable,
@@ -486,18 +505,19 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         'accountMatching': true,
         'profileName': _profileName,
         'bio': _bio.text.trim(),
-        'workMode': _mode,
-        'workSchedule': _workSchedule,
+        'workModes': _modes.toList(),
+        'workSchedules': _schedules.toList(),
+        'workMode': _modes.first,
+        'workSchedule': _schedules.firstOrNull,
         'acceptUnpaidInternships': _unpaidInternship,
         'internshipPay':
             _isIntern ? (_paidInternship ? 'PAID' : 'UNPAID') : null,
-        if (_mode != 'REMOTE' && _radius != null) 'travelRadiusKm': _radius,
-        'locations': _mode == 'REMOTE'
-            ? []
-            : [
-                for (final place in _locations)
-                  {'id': place.id, 'label': place.label}
-              ],
+        if (_needsLocation && _radius != null) 'travelRadiusKm': _radius,
+        'locations': [
+          if (_needsLocation)
+            for (final place in _locations)
+              {'id': place.id, 'label': place.label},
+        ],
         'availableOn':
             _notice == 'CUSTOM_DATE' ? _dateOnly(_availableOn!) : null,
         'resumeId': _resumeId,
@@ -813,7 +833,18 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   }
 
   List<Widget> _requirements() => [
+        if (_drivingPreferencesEnabled) ...[
+          DrivingPreferences(
+            employer: false,
+            value: _drivingPreferences,
+            onChanged: (next) {
+              _qualificationChanged();
+              setState(() => _drivingPreferences = next);
+            },
+          ),
+        ],
         if (_rows(_position?['specializations']).isNotEmpty) ...[
+          if (_drivingPreferencesEnabled) const SizedBox(height: 12),
           _heading(_specializationLabel),
           _catalogueChips('specializations', _specializations),
         ],
@@ -930,15 +961,18 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   }
 
   List<Widget> _locationAndPay() => [
-        HiringWorkModeCards(
-          selected: _mode,
+        const Divider(height: 24),
+        HiringWorkModeCards.multiple(
+          selected: _modes,
           onSelect: (mode) {
-            if (mode == 'REMOTE' && _mode != mode) _track('location_selected');
-            setState(() => _mode = mode);
+            setState(() => _modes = toggleWorkMode(_modes, mode));
+            if (_modes.isNotEmpty && !_needsLocation) {
+              _track('location_selected');
+            }
           },
         ),
         const SizedBox(height: 12),
-        if (_mode != 'REMOTE') ...[
+        if (_needsLocation) ...[
           _heading('Preferred work locations (${_locations.length}/5)'),
           const Text(
               'Order your locations by preference. Priority 1 is matched first.'),
@@ -1014,10 +1048,10 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
           ),
           const SizedBox(height: 12),
         ],
-        const HiringFieldCaption('Work schedule'),
         WorkScheduleChoices(
-          selected: _workSchedule ?? '',
-          onSelect: (value) => setState(() => _workSchedule = value),
+          selected: _schedules,
+          onSelect: (value) => setState(
+              () => _schedules = toggleWorkSchedule(_schedules, value)),
         ),
         if (_isIntern) ...[
           _heading('Internship stipend'),
@@ -1094,6 +1128,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         Text(
             '${_options('employmentTypes', 'code', _employment)[_employment]} · ${_positionLabel ?? ''}'),
         Text(_options('sectors', 'id', _sectorId)[_sectorId] ?? ''),
+        if (_drivingPreferencesEnabled)
+          Text(
+              'Driving preferences: ${drivingPreferencesLabel(_drivingPreferences)}'),
         if (_specializations.isNotEmpty)
           Text(
               'Specializations: ${_selectedLabels('specializations', _specializations, position: true)}'),
@@ -1112,17 +1149,16 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
               'Skills: ${_selectedLabels('skills', _skillIds, position: true)}'),
         Text('Languages: ${_selectedLabels('languages', _languages)}'),
         if (_bio.text.trim().isNotEmpty) Text(_bio.text.trim()),
-        _heading('Work preferences'),
-        if (_mode != 'REMOTE' && _radius != null)
+        _heading('Work Preferences'),
+        Text(workModeListLabel(_modes)),
+        if (_needsLocation && _radius != null)
           Text('Travel distance: $_radius km'),
-        for (var i = 0; _mode != 'REMOTE' && i < _locations.length; i++)
+        for (var i = 0; _needsLocation && i < _locations.length; i++)
           Text('${i + 1}. ${_locations[i].label}'),
         Text(_unpaidInternship
             ? 'Unpaid internship'
             : '₹${_salary.text} · ${_isIntern ? "Monthly stipend" : _options('salaryPeriods', 'code', _period)[_period] ?? _period}${_negotiable ? ' · Negotiable' : ''}'),
-        Text('Work mode: ${hiringWorkModeLabel(_mode)}'),
-        Text(
-            'Work schedule: ${workScheduleLabels[_workSchedule] ?? 'Any schedule'}'),
+        Text('Work schedule: ${workScheduleListLabel(_schedules)}'),
         Text(
             'Available: ${_notice == 'CUSTOM_DATE' && _availableOn != null ? _dateOnly(_availableOn!) : _joinChoices[_notice]}'),
         if (_resumeName != null) Text('Resume: $_resumeName'),

@@ -47,6 +47,9 @@ class _Home {
     bool dealOffline = false,
     Size size = const Size(360, 600),
     double textScale = 1,
+    Size posterSize = const Size(8, 4),
+    Future<void>? posterReady,
+    DealEntry? masterDeal,
   }) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     tester.view.devicePixelRatio = 1;
@@ -55,13 +58,21 @@ class _Home {
     addTearDown(tester.view.resetPhysicalSize);
     // Use decoded in-memory frames so a test can distinguish a visible
     // poster from a request or an offscreen preload without network access.
-    for (final id in ['a', 'b']) {
-      final image =
-          await tester.runAsync(() => createTestImage(width: 8, height: 4));
+    final posters = {
+      '$_base/advertisements/a/poster?v=1': posterSize,
+      '$_base/advertisements/b/poster?v=1': const Size(8, 4),
+      if (masterDeal?.imageUrl case final url?) url: posterSize,
+    };
+    for (final MapEntry(key: url, value: dimensions) in posters.entries) {
+      final image = await tester.runAsync(() => createTestImage(
+          width: dimensions.width.toInt(), height: dimensions.height.toInt()));
+      final key = NetworkImage(url);
+      imageCache.evict(key);
       imageCache.putIfAbsent(
-          NetworkImage('$_base/advertisements/$id/poster?v=1'),
+          key,
           () => OneFrameImageStreamCompleter(
-              Future.value(ImageInfo(image: image!))));
+              (posterReady ?? Future<void>.value())
+                  .then((_) => ImageInfo(image: image!))));
     }
     final dio = Dio(BaseOptions(baseUrl: '$_base/'));
     dio.interceptors.add(InterceptorsWrapper(onRequest: (req, handler) async {
@@ -92,6 +103,7 @@ class _Home {
             : AsyncData((
                 incomplete: false,
                 items: [
+                  if (masterDeal != null) masterDeal,
                   if (includeDeal)
                     const DealEntry(
                         id: 'd', title: 'Member offer', code: 'DEAL')
@@ -128,6 +140,71 @@ ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(DealsStrip)));
 
 void main() {
+  testWidgets('a sponsored poster fills the card at its uploaded aspect ratio',
+      (tester) async {
+    final home = _Home()..items = [_ad('a'), _ad('b')];
+    final ready = Completer<void>();
+    await home.show(tester,
+        size: const Size(320, 568),
+        posterSize: const Size(4, 5),
+        posterReady: ready.future);
+    expect(home.events, isEmpty);
+    ready.complete();
+    await tester.pumpAndSettle();
+
+    void checkPoster(String id, double ratio) {
+      final poster =
+          find.image(NetworkImage('$_base/advertisements/$id/poster?v=1'));
+      expect(tester.widget<Image>(poster).fit, BoxFit.contain);
+      final rect = tester.getRect(poster);
+      final slider = tester.getRect(find.byType(CarouselSlider));
+      expect(rect.width, closeTo(slider.width - 12, 0.01));
+      expect(rect.center.dx, closeTo(slider.center.dx, 0.01));
+      expect(rect.width / rect.height, closeTo(ratio, 0.001));
+      expect(rect.top, closeTo(slider.top, 0.01));
+      expect(
+          rect.bottom, lessThan(tester.getTopLeft(find.text('Poster $id')).dy));
+      expect(tester.getBottomLeft(find.text('Limited offer').hitTestable()).dy,
+          closeTo(slider.bottom - 10, 0.01));
+    }
+
+    checkPoster('a', 4 / 5);
+    expect(home.events.single.data['viewId'], 'view-a');
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    checkPoster('a', 4 / 5);
+    await tester.drag(find.byType(CarouselSlider), const Offset(-340, 0));
+    await tester.pumpAndSettle();
+    checkPoster('b', 2);
+    expect(
+        home.events.map((event) => event.data['viewId']), ['view-a', 'view-b']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'a master DEAL poster keeps its full image and opens offer details',
+      (tester) async {
+    const url = 'https://example.test/master/poster.png';
+    final deal = DealEntry.fromMap({
+      'id': 'd',
+      'label': 'Shop promotion',
+      'value': '{"code":"DEAL","discount":"25% off","imageUrl":"$url"}',
+    });
+    final home = _Home()..items = [];
+    await home.show(tester, masterDeal: deal, posterSize: const Size(5, 5));
+    final poster = find.image(const NetworkImage(url));
+    final rect = tester.getRect(poster);
+    expect(rect.width, closeTo(rect.height, 0.01));
+    expect(rect.center.dx, closeTo(180, 0.01));
+    expect(tester.widget<Image>(poster).fit, BoxFit.contain);
+    expect(tester.getTopLeft(find.text('25% off')).dy,
+        greaterThanOrEqualTo(rect.bottom));
+    await tester.tap(poster);
+    await tester.pumpAndSettle();
+    expect(find.text('Offer details'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('long campaign text fits compact screens at double text size',
       (tester) async {
     final home = _Home()
@@ -154,8 +231,17 @@ void main() {
   testWidgets('tablet counts both visible posters in the same carousel',
       (tester) async {
     final home = _Home()..items = [_ad('a'), _ad('b')];
-    await home.show(tester, size: const Size(820, 600));
+    await home.show(tester,
+        size: const Size(820, 600), posterSize: const Size(4, 5));
     expect(find.byType(CarouselSlider), findsOneWidget);
+    final images = find.byType(OfferPoster);
+    final tall = tester.getRect(images.first);
+    final wide = tester.getRect(images.last);
+    expect(tall.width / tall.height, closeTo(0.8, 0.001));
+    expect(wide.width / wide.height, closeTo(2, 0.001));
+    expect(tall.top, wide.top);
+    expect(tall.bottom,
+        lessThan(tester.getBottomLeft(find.byType(CarouselSlider)).dy));
     expect(home.events.map((e) => e.data['viewId']),
         unorderedEquals(['view-a', 'view-b']));
     expect(tester.takeException(), isNull);

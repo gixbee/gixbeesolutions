@@ -1,7 +1,7 @@
 # Find a Job — Module Status
 
 > **Module PM:** Kelly (`kelly-mtg2wmci`)  
-> **Last updated:** 2026-12-18<br>
+> **Last updated:** 2026-12-21<br>
 > **Shipped truth:** [CURRENT_STATUS.md](../CURRENT_STATUS.md) · **v147 study:** [PROTOTYPE_v147_HIRING_FLOWS.md](../architecture/PROTOTYPE_v147_HIRING_FLOWS.md) · **Direction:** [ADR-008](../architecture/adr/008-v147-profiles-alerts-ux.md)
 
 ---
@@ -43,11 +43,42 @@ The admin portal sends filters and pagination in the JSON body of `POST /admin-u
 
 ### Availability by job profile
 
-In **Find a Job → Profile**, use **Available for Work** on each card. Turning off Painter stops new Painter matches, invitations and reminders while Electrician can stay on. Previously received offers and applications remain accessible. Profile Strength shows how many of eight profile details are complete. It does not affect matching.
+In **Find a Job → Profile**, use **Available for Work** on each card. Turning off Painter stops new Painter matches, invitations and reminders while Electrician can stay on. Answered offers and applications remain in the candidate’s history.
 
 The app sends `matchingPaused` to `PATCH /hiring/match/preferences/{id}`. Pausing keeps the saved profile and its slot. Each profile still needs completed matching details and valid plan access where applicable. The Jobs tab and employer matching use the enabled profiles. Queued alerts recheck availability before delivery. Older clients attempting account-wide changes receive HTTP 409 and instructions to use the individual cards.
 
 Apply `scripts/job_profile_availability.sql` with the API release. It converts previous account-wide opt-outs into paused profiles. Replaying the migration preserves later individual choices. The deployment script includes this step.
+
+### Candidate work preferences and employer work arrangements
+
+In Find a Job, choose **Work Preferences** under **Location & pay expectations**. Onsite, Hybrid and Remote can be toggled independently. New profiles start with Onsite selected. A candidate must choose at least one option before continuing. Remote alone needs no workplace, and any selection that includes Onsite or Hybrid needs at least one preferred location.
+
+Profile creation and editing use `seekerDetails.workModes`, for example `["ONSITE","HYBRID"]`. The review and details screens show all selected preferences. The API keeps `seekerDetails.workMode` in sync with the first selected mode for older apps. An older client editing unrelated fields can send the unchanged scalar without losing other choices.
+
+Hire Employee and Post a Job both accept one to three distinct `workModes` from `ONSITE`, `HYBRID` and `REMOTE`. The employer selects the arrangements offered, and each candidate profile has its own `seekerDetails.workModes`. A profile must share at least one arrangement and at least one schedule with the job. A shared Remote option bypasses the distance check for that pair. When the only shared options involve the workplace, the usual location rules apply.
+
+| Opening | Where to edit | API |
+|---|---|---|
+| Smart Hiring request | Open request → Edit work arrangement | `PATCH /hiring/match/requests/{id}` |
+| Job board posting | Recommended Candidates → Edit work arrangement | `PATCH /hiring/jobs/{id}/work-modes` |
+
+Both APIs accept a body such as `{"workModes":["ONSITE","REMOTE"]}`. When adding Onsite or Hybrid without an existing workplace, the editor also supplies the selected `locationId` and `location` label. Estimates accept the same codes as a comma-separated `workModes` query parameter. Changes preserve the existing schedules, charges, deadlines and answered applications. Pending offers are checked against the updated requirements.
+
+Apply `scripts/azure_hiring_migrations.sql` before deploying the updated API, then release the clients. Legacy job postings use their stored `workMode`, with Onsite as the original default. The API mirrors the first selection for older clients. Older candidate profiles can use their own single saved mode. For records without `seekerDetails`, the API resolves the account's `preferredWorkMode` only when it applies to the role and cannot come from a different active profile. A profile with no recorded preference cannot qualify until the candidate chooses an arrangement.
+
+### Work schedules
+
+Find a Job and Hire Employee use the same shift cards. A new selection must contain one to three distinct codes from `DAY`, `SHIFT` and `NIGHT`. The candidate profile and job must share at least one shift to pass this part of matching. Each profile is evaluated separately. A candidate with Day selected for Painter and Night selected for Electrician will only match Painter listings that include Day.
+
+| Record | Field on creation | Where to edit | API for changes |
+|---|---|---|---|
+| Candidate profile | `seekerDetails.workSchedules` | Job Profiles → Edit | `PATCH /hiring/match/preferences/{id}` |
+| Smart Hiring request | `hiringTerms.workSchedules` | Open request → Edit work schedule | `PATCH /hiring/match/requests/{id}` |
+| Job board posting | `workSchedules` | Recommended Candidates → Edit work schedule | `PATCH /hiring/jobs/{id}/schedules` |
+
+Both employer edits accept a body such as `{"workSchedules":["DAY","NIGHT"]}`. The original `PATCH /hiring/jobs/{id}` closes the posting. Schedule changes recheck pending offers, keep answered applications and preserve the deadline, charges and invitation rounds. After the last round, editing a request sends no new invitations.
+
+Apply `scripts/azure_hiring_migrations.sql` before updating the Rust API, then release the clients. The API reads the older `workSchedule` field when the array is missing and mirrors the first selected shift for older clients. Legacy records without a preference remain unrestricted. The editor represents this as all three shifts selected.
 
 ### Managing sectors, positions and skills
 

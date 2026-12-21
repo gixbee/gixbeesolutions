@@ -14,7 +14,7 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_empty.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
-import '../business/hiring_location_pay.dart' show workScheduleLabels;
+import '../business/hiring_location_pay.dart' show workModesLabel, workSchedulesLabel;
 import '../messages/chat_thread_screen.dart';
 
 /// Smart Hiring alerts — Interested / Not Interested + employer decisions.
@@ -310,6 +310,8 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                               final savedUntil = _savedUntil(o);
                               final requestId = o['requestId'] as String?;
                               final salaryLine = formatOfferSalary(o);
+                              final arrangements = workModesLabel(o);
+                              final location = o['location']?.toString().trim() ?? '';
                               final terms = o['hiringTerms'] as Map?;
                               final empLabel = catalog
                                   .labelForCode(o['employmentType']?.toString());
@@ -368,14 +370,13 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                               '${o['businessName']}',
                                             if (empLabel.isNotEmpty) empLabel,
                                             if (salaryLine.isNotEmpty) salaryLine,
-                                            if (workScheduleLabels[terms?['workSchedule']]
+                                            if (arrangements != null) arrangements,
+                                            if (workSchedulesLabel(terms ?? o)
                                                 case final String schedule) schedule,
                                             if (terms?['accommodation'] == true) 'Accommodation provided',
                                             if (terms?['food'] == true) 'Food provided',
-                                            if ((o['location'] ?? '')
-                                                .toString()
-                                                .isNotEmpty)
-                                              '${o['location']}',
+                                            if (location.isNotEmpty && location != arrangements)
+                                              location,
                                             if (notified != null)
                                               DateFormat.MMMd()
                                                   .add_jm()

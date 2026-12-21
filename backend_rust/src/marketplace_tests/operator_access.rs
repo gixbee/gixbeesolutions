@@ -148,6 +148,17 @@ async fn operator_invitation_role_changes_downgrade_and_revocation() {
         api(&app, &owner, "POST", &invite, role.clone()).await.0,
         409
     );
+    let phone = format!("test-{}", staff_id.simple());
+    let (status, invited) = api(&app, &owner, "GET", &invite, Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(invited[0]["userId"], json!(staff_id));
+    assert_eq!(invited[0]["name"], "Contract User");
+    assert_eq!(invited[0]["phoneNumber"], phone);
+    assert_eq!(invited[0]["status"], "INVITED");
+    assert_eq!(
+        api(&app, &stranger, "GET", &invite, Value::Null).await.0,
+        404
+    );
     assert_eq!(
         api(&app, &staff, "GET", &schedule, Value::Null).await.0,
         404
@@ -183,6 +194,11 @@ async fn operator_invitation_role_changes_downgrade_and_revocation() {
         200
     );
     let (_, grants) = api(&app, &staff, "GET", access, Value::Null).await;
+    assert!(grants[0].get("phoneNumber").is_none());
+    assert_eq!(api(&app, &staff, "GET", &invite, Value::Null).await.0, 404);
+    let (_, active) = api(&app, &owner, "GET", &invite, Value::Null).await;
+    assert_eq!(active[0]["phoneNumber"], phone);
+    assert_eq!(active[0]["status"], "ACTIVE");
     assert_eq!(grants[0]["role"], "RECEPTIONIST");
     assert_eq!(grants[0]["canManageSchedule"], true);
     assert_eq!(grants[0]["canManageHiring"], false);
@@ -218,6 +234,10 @@ async fn operator_invitation_role_changes_downgrade_and_revocation() {
     assert_eq!(
         api(&app, &owner, "DELETE", &update, Value::Null).await.0,
         200
+    );
+    assert_eq!(
+        api(&app, &owner, "GET", &invite, Value::Null).await.1,
+        json!([])
     );
     assert_eq!(
         api(&app, &staff, "GET", &schedule, Value::Null).await.0,

@@ -63,6 +63,68 @@ Future<void> _tap(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets('operator cards pair each registered number with its own account',
+      (tester) async {
+    final requests = await _open(tester, _owner('SERVICE'), (request) {
+      if (request.method == 'DELETE') return {'status': 'REMOVED'};
+      return [
+        {
+          'userId': 'first',
+          'name': 'Abraham Paul',
+          'role': 'OPERATOR',
+          'status': 'INVITED',
+          'phoneNumber': '+919876543210',
+        },
+        {
+          'userId': 'second',
+          'name': 'Abraham Paul',
+          'role': 'OPERATOR',
+          'status': 'INVITED',
+          'phoneNumber': '9847012345',
+        },
+        {
+          'userId': 'manager',
+          'name': 'Sara',
+          'role': 'MANAGER',
+          'status': 'ACTIVE',
+          'phoneNumber': '919123456789',
+        },
+      ];
+    }, width: 320);
+
+    expect(requests.single.path, _staffPath);
+    expect(find.text('Abraham Paul'), findsNWidgets(2));
+    expect(find.text('Operator · Invited'), findsNWidgets(2));
+    expect(find.text('Edit role'), findsNWidgets(3));
+    expect(find.text('Cancel'), findsNWidgets(2));
+    expect(find.text('Remove'), findsOneWidget);
+    expect(find.byIcon(Icons.call), findsNothing);
+    expect(find.byIcon(Icons.phone), findsNothing);
+    expect(find.text('Call'), findsNothing);
+    for (final entry in const {
+      'first': '+91 98765 43210',
+      'second': '+91 98470 12345',
+      'manager': '+91 91234 56789',
+    }.entries) {
+      final card = find.byKey(ValueKey(entry.key));
+      final number =
+          find.descendant(of: card, matching: find.text(entry.value));
+      final status = find.descendant(
+        of: card,
+        matching: find.text(
+            entry.key == 'manager' ? 'Manager · Active' : 'Operator · Invited'),
+      );
+      expect(number, findsOneWidget);
+      expect(tester.getTopLeft(number).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(status).dy));
+    }
+    expect(tester.takeException(), isNull);
+    await _tap(tester, 'Cancel');
+    await _tap(tester, 'Cancel invitation');
+    expect(requests.singleWhere((r) => r.method == 'DELETE').path,
+        '$_staffPath/second');
+  });
+
   testWidgets('shop invites use registered mobile numbers and shop roles only',
       (tester) async {
     var invited = false;
@@ -98,6 +160,8 @@ void main() {
     expect(invite.path, _staffPath);
     expect(invite.data, {'role': 'CASHIER', 'phone': '9876543210'});
     expect(find.text('Sam'), findsOneWidget);
+    expect(find.text('Mobile number unavailable'), findsOneWidget);
+    expect(find.text('+91 98765 43210'), findsNothing);
     await _tap(tester, 'Cancel');
     expect(requests.any((r) => r.method == 'DELETE'), isFalse);
     await _tap(tester, 'Cancel invitation');

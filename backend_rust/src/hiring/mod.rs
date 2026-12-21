@@ -14,6 +14,7 @@ mod privacy;
 use crate::common::pg::JOB_POST_COLS;
 use crate::error::{AppError, AppResult};
 use crate::match_engine::recommend::{salary_amount, MatchPage};
+use crate::matching::terms::{request_modes, work_modes, work_schedules};
 use crate::matching::{id_list, validate_profile_catalogue};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
@@ -59,6 +60,8 @@ pub fn routes() -> Router<AppState> {
         .route("/jobs/{id}/interest", post(apply))
         .route("/jobs/{id}/not-interested", post(job_not_interested))
         .route("/jobs/{id}", get(get_job).patch(close_job))
+        .route("/jobs/{id}/schedules", patch(update_schedules))
+        .route("/jobs/{id}/work-modes", patch(update_work_modes))
         .route("/jobs/{id}/apply", post(apply))
         .route("/jobs/{id}/applications", get(job_applications))
         .route("/applications/{id}/withdraw", post(withdraw))
@@ -66,13 +69,6 @@ pub fn routes() -> Router<AppState> {
             "/applications/{id}/status",
             patch(update_application_status),
         )
-}
-
-fn checked_schedule(value: Option<&str>) -> AppResult<Option<&str>> {
-    if value.is_some_and(|code| !crate::matching::valid_schedule(code)) {
-        return Err(AppError::BadRequest("Invalid work schedule".into()));
-    }
-    Ok(value)
 }
 
 // Hire Service can operate independently of the business management screens.
@@ -97,22 +93,22 @@ async fn list_jobs(
     _user: AuthUser,
     Query(q): Query<MatchPage>,
 ) -> AppResult<Json<Vec<Value>>> {
-    let schedule = checked_schedule(q.work_schedule.as_deref())?;
+    let schedules = q.schedules()?;
     let rows = sqlx::query(&format!(
         r#"SELECT * FROM {} WHERE "isActive" AND status='PUBLISHED'
         AND "createdAt" > NOW() - INTERVAL '24 hours'
         AND NOT user_access_blocked("employerId",'hire_service')
-        AND ($1::text IS NULL OR "workSchedule" = $1)
+        AND (cardinality($1::text[]) = 0 OR "workSchedules" && $1)
         ORDER BY "createdAt" DESC LIMIT 100"#,
         employer_jobs()
     ))
-    .bind(schedule)
+    .bind(schedules)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(
         rows.iter()
             .map(|row| {
-                let mut job = post_json(row);
+                let mut job = post_json(row, false);
                 redact_job(&mut job);
                 job
             })
@@ -125,7 +121,6 @@ async fn matched_jobs(
     user: AuthUser,
     Query(q): Query<MatchPage>,
 ) -> AppResult<Json<Value>> {
-    checked_schedule(q.work_schedule.as_deref())?;
     let mut body =
         crate::match_engine::recommend::jobs_for_seeker(&state, Uuid::parse_str(&user.user_id)?, q)
             .await?;
@@ -152,21 +147,55 @@ async fn my_jobs(
     .bind(filter.business_id)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows.iter().map(post_json).collect()))
+    Ok(Json(rows.iter().map(|row| post_json(row, true)).collect()))
+}
+
+// Remote-only postings never carry a stale physical address. On-site or
+// hybrid work can use a catalogue place, a pin or a free-text board location.
+fn post_location(body: &mut Value, modes: &[String]) -> AppResult<()> {
+    if modes.iter().all(|mode| mode == "REMOTE") {
+        body["location"] = json!("Remote");
+        for key in ["locationId", "addressText", "lat", "lng"] {
+            body[key] = Value::Null;
+        }
+        return Ok(());
+    }
+    let pin = body["lat"].as_f64().zip(body["lng"].as_f64());
+    if (!body["lat"].is_null() || !body["lng"].is_null())
+        && !pin.is_some_and(|(lat, lng)| lat.abs() <= 90.0 && lng.abs() <= 180.0)
+    {
+        return Err(AppError::BadRequest(
+            "Provide a valid work location pin".into(),
+        ));
+    }
+    let place = body["locationId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let location = body["location"].as_str().unwrap_or_default().trim();
+    if location.eq_ignore_ascii_case("Remote")
+        || (location.is_empty() && place.is_none() && pin.is_none())
+    {
+        return Err(AppError::BadRequest(
+            "Provide a work location for on-site or hybrid work".into(),
+        ));
+    }
+    body["locationId"] = json!(place);
+    Ok(())
 }
 
 async fn create_job(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(body): Json<Value>,
+    Json(mut body): Json<Value>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let id = Uuid::new_v4();
-    let schedule = match body.get("workSchedule") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(code)) => checked_schedule(Some(code))?,
-        _ => return Err(AppError::BadRequest("Invalid work schedule".into())),
-    };
+    let schedules = work_schedules(&body)?;
+    let modes = request_modes(&body)?;
+    if body.get("workModes").is_some() {
+        post_location(&mut body, &modes)?;
+    }
     let title = body
         .get("title")
         .and_then(Value::as_str)
@@ -217,7 +246,7 @@ async fn create_job(
             "Choose a minimum qualification".into(),
         ));
     }
-    validate_profile_catalogue(&state, &body).await?;
+    let driving_preferences = validate_profile_catalogue(&state, &body).await?;
     let skills: Vec<String> = body
         .get("requiredSkills")
         .and_then(|v| v.as_array())
@@ -231,9 +260,9 @@ async fn create_job(
     let business = crate::matching::lock_hiring_business(&mut tx, uid, &body).await?;
     sqlx::query(
         r#"INSERT INTO job_posts (id, "employerId", title, description, "requiredSkills", "jobType", experience, location, "salaryMin", "salaryMax", "isActive","businessId","workMode","salaryPeriod",lat,lng,"experienceMin",status,openings,
-              "sectorId","positionId","specializationIds","skillIds","qualificationId","qualificationRequired","locationId","addressText","locationMatchStatus","workSchedule")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true,$11,$12,$13,$14,$15,$16,'PUBLISHED',$26,
-              $17,$18,$19,$20,$21,$22,$23,$24,CASE WHEN $23 IS NULL THEN 'UNRESOLVED' ELSE 'MAPPED' END,$25)"#,
+              "sectorId","positionId","specializationIds","skillIds","qualificationId","qualificationRequired","locationId","addressText","locationMatchStatus","workSchedules","workSchedule","drivingPreferences","workModes")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true,$11,($12::text[])[1],$13,$14,$15,$16,'PUBLISHED',$26,
+              $17,$18,$19,$20,$21,$22,$23,$24,CASE WHEN $23 IS NULL THEN 'UNRESOLVED' ELSE 'MAPPED' END,$25,($25::text[])[1],$27,$12)"#,
     )
     .bind(id)
     .bind(uid)
@@ -246,7 +275,7 @@ async fn create_job(
     .bind(body.get("salaryMin").and_then(|v| v.as_f64()))
     .bind(body.get("salaryMax").and_then(|v| v.as_f64()))
     .bind(business)
-    .bind(body.get("workMode").and_then(|v| v.as_str()).unwrap_or("ONSITE"))
+    .bind(modes)
     .bind(body.get("salaryPeriod").and_then(|v| v.as_str()).unwrap_or("MONTHLY"))
     .bind(body.get("lat").and_then(|v| v.as_f64()))
     .bind(body.get("lng").and_then(|v| v.as_f64()))
@@ -263,8 +292,9 @@ async fn create_job(
     .bind(qualification_required)
     .bind(body.get("locationId").and_then(|v| v.as_str()))
     .bind(body.get("addressText").and_then(|v| v.as_str()))
-    .bind(schedule)
+    .bind(schedules)
     .bind(openings)
+    .bind(driving_preferences)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -304,8 +334,9 @@ async fn get_job(
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Job post not found".into()))?;
-    let mut value = post_json(&row);
-    if row.get::<Uuid, _>("employerId") != uid {
+    let owner = row.get::<Uuid, _>("employerId") == uid;
+    let mut value = post_json(&row, owner);
+    if !owner {
         if let Some(block) = crate::match_engine::recommend::annotate_job(&state, uid, pid).await? {
             value["match"] = block;
         }
@@ -429,11 +460,13 @@ async fn update_application_status(
     Ok(Json(json!({ "status": body.status })))
 }
 
-fn post_json(row: &sqlx::postgres::PgRow) -> Value {
+fn post_json(row: &sqlx::postgres::PgRow, owner: bool) -> Value {
+    let modes: Vec<String> = row.get("workModes");
+    let schedules: Vec<String> = row.get("workSchedules");
     let expires = crate::common::pg::timestamp_utc(row, "createdAt")
         .map(|dt| dt + chrono::Duration::hours(24));
     let expired = expires.is_some_and(|dt| dt <= chrono::Utc::now());
-    json!({
+    let mut post = json!({
         "expiresAt":expires,
         "id": row.get::<Uuid, _>("id").to_string(),
         "employerId": row.get::<Uuid, _>("employerId").to_string(),
@@ -449,6 +482,7 @@ fn post_json(row: &sqlx::postgres::PgRow) -> Value {
         "qualificationLabel": row.get::<Option<String>, _>("qualificationLabel"),
         "qualificationRequired": row.get::<bool, _>("qualificationRequired"),
         "specializationIds": crate::common::pg::string_list(row, "specializationIds"),
+        "drivingPreferences": row.get::<Vec<String>, _>("drivingPreferences"),
         "skillIds": crate::common::pg::string_list(row, "skillIds"),
         "jobType": row.get::<Option<String>, _>("jobType"),
         "experience": row.get::<Option<String>, _>("experience"),
@@ -456,8 +490,10 @@ fn post_json(row: &sqlx::postgres::PgRow) -> Value {
         "salaryMin": salary_amount(row, "salaryMin"),
         "salaryMax": salary_amount(row, "salaryMax"),
         "isActive": !expired && row.get::<bool, _>("isActive"),
-        "workMode": row.try_get::<String, _>("workMode").unwrap_or_else(|_| "ONSITE".into()),
-        "workSchedule": row.get::<Option<String>, _>("workSchedule"),
+        "workMode": modes.first(),
+        "workModes": modes,
+        "workSchedules": schedules,
+        "workSchedule": schedules.first(),
         "salaryPeriod": row.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
         "experienceMin": row.try_get::<Option<f64>, _>("experienceMin").ok().flatten(),
         "experienceMax": row.try_get::<Option<f64>, _>("experienceMax").ok().flatten(),
@@ -467,7 +503,103 @@ fn post_json(row: &sqlx::postgres::PgRow) -> Value {
         "status": if expired { "CLOSED".into() } else { row.try_get::<String, _>("status").unwrap_or_else(|_| "PUBLISHED".into()) },
         "createdAt": crate::common::pg::date_json(row,"createdAt"),
         "updatedAt": crate::common::pg::date_json(row,"updatedAt"),
-    })
+    });
+    if owner {
+        post["locationId"] = json!(row.get::<Option<String>, _>("locationId"));
+        post["addressText"] = json!(row.get::<Option<String>, _>("addressText"));
+    }
+    post
+}
+
+async fn update_schedules(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let schedules = work_schedules(&body)?;
+    if schedules.is_empty() {
+        return Err(AppError::BadRequest(
+            "Choose at least one work schedule".into(),
+        ));
+    }
+    let result = sqlx::query(&format!(
+        r#"UPDATE job_posts j SET "workSchedules"=$3, "workSchedule"=($3::text[])[1], "updatedAt"=NOW()
+           FROM {ELIGIBLE_EMPLOYERS} b
+           WHERE j.id=$1 AND j."employerId"=$2 AND b.id=j."businessId" AND b."ownerId"=$2
+             AND j."isActive" AND j.status='PUBLISHED' AND j."createdAt" > NOW()-INTERVAL '24 hours'"#
+    ))
+    .bind(Uuid::parse_str(&id)?)
+    .bind(Uuid::parse_str(&user.user_id)?)
+    .bind(schedules)
+    .execute(&state.db)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound(
+            "Active job post not found on your account".into(),
+        ));
+    }
+    get_job(State(state), user, Path(id)).await
+}
+
+async fn update_work_modes(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(mut body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let modes = work_modes(&body)?;
+    if modes.is_empty() {
+        return Err(AppError::BadRequest(
+            "Choose at least one work arrangement".into(),
+        ));
+    }
+    let job_id = Uuid::parse_str(&id)?;
+    let uid = Uuid::parse_str(&user.user_id)?;
+    let new_location = ["location", "locationId", "lat", "lng"]
+        .iter()
+        .any(|key| !body[*key].is_null());
+    if new_location && modes.iter().any(|code| code != "REMOTE") {
+        validate_profile_catalogue(&state, &json!({"locationId":body["locationId"]})).await?;
+    }
+    let mut tx = state.db.begin().await?;
+    let current: Value = sqlx::query_scalar(&format!(
+        r#"SELECT jsonb_build_object('location', j.location, 'locationId', j."locationId",
+                                      'addressText', j."addressText", 'lat', j.lat, 'lng', j.lng)
+           FROM job_posts j JOIN {ELIGIBLE_EMPLOYERS} b
+             ON b.id=j."businessId" AND b."ownerId"=j."employerId"
+           WHERE j.id=$1 AND j."employerId"=$2
+             AND j."isActive" AND j.status='PUBLISHED' AND j."createdAt" > NOW()-INTERVAL '24 hours'
+           FOR UPDATE OF j FOR SHARE OF b"#
+    ))
+    .bind(job_id)
+    .bind(uid)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Active job post not found on your account".into()))?;
+    // Reuse the previous location only as a unit. A changed place must not
+    // inherit the previous pin, which would take precedence over the new ID.
+    if !new_location {
+        body = current;
+    }
+    post_location(&mut body, &modes)?;
+    sqlx::query(
+        r#"UPDATE job_posts SET "workModes"=$2, "workMode"=($2::text[])[1],
+              location=$3, "locationId"=$4, "addressText"=$5, lat=$6, lng=$7,
+              "locationMatchStatus"=CASE WHEN $4 IS NULL THEN 'UNRESOLVED' ELSE 'MAPPED' END,
+              "updatedAt"=NOW() WHERE id=$1"#,
+    )
+    .bind(job_id)
+    .bind(modes)
+    .bind(body["location"].as_str())
+    .bind(body["locationId"].as_str())
+    .bind(body["addressText"].as_str())
+    .bind(body["lat"].as_f64())
+    .bind(body["lng"].as_f64())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    get_job(State(state), user, Path(id)).await
 }
 
 async fn close_job(

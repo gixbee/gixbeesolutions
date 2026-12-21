@@ -15,7 +15,12 @@ type Kind = keyof typeof names;
 type Tier = 'suggested' | 'more';
 interface Entry { id: string; label: string; isActive: boolean; subtitle?: string }
 interface Skill extends Entry { tier: Tier; skillActive: boolean; linkActive: boolean }
-interface Position extends Entry { skills: Skill[]; specializations: Entry[]; sectors: Entry[] }
+interface Position extends Entry {
+  skills: Skill[];
+  specializations: Entry[];
+  sectors: Entry[];
+  drivingPreferencesEnabled: boolean;
+}
 interface Snapshot {
   sectors: Entry[];
   qualifications: Entry[];
@@ -72,7 +77,10 @@ export class HiringCatalogueComponent implements OnInit {
 
   kind: Kind = 'sectors';
   editing = false;
-  draft = { id: '', label: '', subtitle: '', isActive: true, sectorIds: [] as string[], tier: 'suggested' as Tier };
+  draft = {
+    id: '', label: '', subtitle: '', isActive: true, sectorIds: [] as string[],
+    drivingPreferencesEnabled: false, tier: 'suggested' as Tier,
+  };
   editorError = '';
   reuse = false;
   library: Entry[] = [];
@@ -172,10 +180,12 @@ export class HiringCatalogueComponent implements OnInit {
     this.editorError = this.message = '';
     this.reuse = false;
     const selected = this.sector ? [this.sector.id] : [];
+    const position = kind === 'positions' && entry ? this.detail : null;
     this.draft = {
       id: entry?.id ?? '', label: entry?.label ?? '', subtitle: entry?.subtitle ?? '',
       isActive: kind === 'skills' && entry ? (entry as Skill).skillActive : entry?.isActive ?? true,
-      sectorIds: kind === 'positions' && entry ? this.detail!.sectors.map(s => s.id) : selected,
+      sectorIds: position?.sectors.map(s => s.id) ?? selected,
+      drivingPreferencesEnabled: position?.drivingPreferencesEnabled ?? false,
       tier: 'suggested',
     };
     this.editor.nativeElement.showModal();
@@ -254,6 +264,7 @@ export class HiringCatalogueComponent implements OnInit {
     if (this.editing) body['isActive'] = isActive;
     if (kind === 'sectors' || kind === 'positions') body['subtitle'] = subtitle.trim();
     if (kind === 'positions') {
+      body['drivingPreferencesEnabled'] = this.draft.drivingPreferencesEnabled;
       if (!this.editing && sectorIds.length === 1) body['sectorId'] = sectorIds[0];
       else body['sectorIds'] = sectorIds;
     }

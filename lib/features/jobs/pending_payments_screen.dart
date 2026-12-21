@@ -8,7 +8,7 @@ import '../../services/journey_tracker.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/access_guard.dart';
-import '../business/hiring_location_pay.dart' show workScheduleLabels;
+import '../business/hiring_location_pay.dart' show workModesLabel, workSchedulesLabel;
 
 String paymentStateMessage(String status) => switch (status) {
   'CREDITED' => 'Payment confirmed. Your purchase is ready.',
@@ -78,6 +78,7 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
 
   String _hiringSummary(Map<dynamic, dynamic> meta) {
     final terms = meta['hiringTerms'] as Map?;
+    final arrangements = workModesLabel(meta);
     final candidates = meta['candidatePackage'];
     final min = meta['salaryMin'];
     final max = meta['salaryMax'] ?? meta['salaryOffered'];
@@ -95,12 +96,13 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
     return [
       [
         if (meta['vacancies'] != null) "${meta['vacancies']} vacancies",
-        if (meta['location'] != null) meta['location'].toString(),
+        if (arrangements != null) arrangements,
+        if (meta['location'] != null && meta['location'] != arrangements)
+          meta['location'].toString(),
       ].join(' · '),
       if (candidates != null)
         'Package: Up to $candidates interested candidates',
-      if (workScheduleLabels[terms?['workSchedule']] case final String schedule)
-        schedule,
+      if (workSchedulesLabel(terms) case final String schedule) schedule,
       if (terms?['internshipPay'] == 'UNPAID')
         'Unpaid internship'
       else if (max != null)

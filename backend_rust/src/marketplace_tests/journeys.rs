@@ -329,6 +329,66 @@ async fn anonymous_history_can_only_be_claimed_once_and_continues_across_session
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL journey schema"]
+async fn skill_timeline_resolves_each_master_id_without_rewriting_history() {
+    let _lock = SERIAL.lock().await;
+    let (state, app) = fixture().await;
+    let admin = staff(&state, "user-journeys").await;
+    let (_, visitor) = user(&state).await;
+    ok(&app, &admin, "POST", RESET, json!({})).await;
+    let skills: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT id FROM master_entries WHERE type='PRO_SUB_SKILL'
+           AND category='Plumber' AND label IN ('Drain blockage', 'Leakage')
+           AND "isActive" ORDER BY label"#,
+    )
+    .fetch_all(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(skills.len(), 2);
+    let mut input = event("instant_help", "registration_started");
+    input["selection"] = json!("Plumber");
+    let opened = track(&app, &visitor, &input).await;
+    let id = opened["journeyId"].as_str().unwrap();
+    for selection in [
+        json!(skills[0]),
+        json!(skills[1]),
+        json!("OTHER"),
+        json!(Uuid::new_v4()),
+    ] {
+        advance(&mut input, "skill_selected");
+        input["selection"] = selection;
+        track(&app, &visitor, &input).await;
+    }
+    let timeline = get(&app, &admin, &format!("{LOGS}/{id}")).await;
+    let events = timeline["events"].as_array().unwrap();
+    assert_eq!(events.len(), 5);
+    assert_eq!(events[0]["selection"], "Plumber");
+    assert_eq!(events[1]["selection"], "Plumber · Drain blockage");
+    assert_eq!(events[2]["selection"], "Plumber · Leakage");
+    assert_eq!(events[3]["selection"], "Other");
+    assert_eq!(events[4]["selection"], "Skill unavailable");
+    let saved: String = sqlx::query_scalar(
+        "SELECT selection FROM user_journey_events WHERE journey_id=$1
+         AND event='skill_selected' ORDER BY occurred_at LIMIT 1",
+    )
+    .bind(Uuid::parse_str(id).unwrap())
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(saved, skills[0].to_string());
+
+    let mut worker = event("earn_hourly", "skill_added");
+    worker["selection"] = json!(skills[1]);
+    let added = track(&app, &visitor, &worker).await;
+    let worker_path = format!("{LOGS}/{}", added["journeyId"].as_str().unwrap());
+    let worker_history = get(&app, &admin, &worker_path).await;
+    assert_eq!(
+        worker_history["events"][0]["selection"],
+        "Plumber · Leakage"
+    );
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL journey schema"]
 async fn inactivity_is_configurable_and_a_failed_attempt_can_recover() {
     let _lock = SERIAL.lock().await;
     let (state, app) = fixture().await;

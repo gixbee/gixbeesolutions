@@ -31,6 +31,7 @@ pub fn routes() -> Router<AppState> {
             "/hiring/seeker-resumes",
             post(upload_seeker_resume).layer(DefaultBodyLimit::max(5 * 1024 * 1024 + 64 * 1024)),
         )
+        .route("/hiring/seeker-resumes/{id}", get(seeker_resume))
 }
 
 fn upload_filename(name: &str) -> AppResult<&str> {
@@ -202,6 +203,23 @@ pub(crate) fn private_attachment(mime: String, content: Vec<u8>) -> Response {
         content,
     )
         .into_response()
+}
+
+async fn seeker_resume(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Response> {
+    let (name, content): (String, Vec<u8>) = sqlx::query_as(
+        r#"SELECT filename, content FROM seeker_resume_uploads WHERE id=$1 AND "userId"=$2"#,
+    )
+    .bind(id)
+    .bind(Uuid::parse_str(&user.user_id)?)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Resume not available".into()))?;
+    let mime = mime_guess::from_path(name).first_or_octet_stream();
+    Ok(private_attachment(mime.to_string(), content))
 }
 
 async fn upload_seeker_resume(

@@ -108,9 +108,10 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
   final _noteCtrl = TextEditingController();
 
   String get _tradeName => tradeDisplayName(widget.skill);
+  bool get _isDriver => widget.skill.trim().toLowerCase() == 'driver';
   List<String> get _subSkillIds => _selectedSkills.keys.toList();
   String get _description => _other
-      ? 'Other: ${_otherIssueCtrl.text.trim()}'
+      ? '${_isDriver ? driverRequirementLabel : 'Other'}: ${_otherIssueCtrl.text.trim()}'
       : [
           _selectedSkills.values.map((s) => s.label).join(', '),
           if (_noteCtrl.text.trim().isNotEmpty) _noteCtrl.text.trim(),
@@ -982,6 +983,28 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
         .track('instant_help', 'skill_selected', selection: id);
   }
 
+  Widget _driverRequirement() {
+    final decoration =
+        _dec(context, 'Enter vehicle type or special driving requirement...')
+            .copyWith(
+      hintStyle: TextStyle(color: context.gxMutedInk, fontSize: 14),
+      hintMaxLines: 4,
+    );
+    // The preview selects the card. Only the selected option accepts input.
+    if (!_other) {
+      return InputDecorator(decoration: decoration, isEmpty: true);
+    }
+    return TextField(
+      controller: _otherIssueCtrl,
+      autofocus: true,
+      onChanged: (_) => setState(() {}),
+      minLines: 2,
+      maxLines: 4,
+      style: TextStyle(color: context.gx.ink, fontSize: 14),
+      decoration: decoration,
+    );
+  }
+
   Widget _stepSkills(AsyncValue<List<ProSkill>> options) {
     return options.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -1003,6 +1026,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
             skills: skills,
             selectedIds: _selectedSkills.keys.toSet(),
             other: _other,
+            driverRequirement: _isDriver ? _driverRequirement() : null,
             onToggle: (skill) => setState(() {
               _other = false;
               if (_selectedSkills.containsKey(skill.id)) {
@@ -1018,7 +1042,7 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
               if (_other) _selectedSkill('OTHER');
             }),
           ),
-          if (_other || _selectedSkills.isNotEmpty) ...[
+          if ((_other && !_isDriver) || _selectedSkills.isNotEmpty) ...[
             const SizedBox(height: 14),
             TextField(
               key: ValueKey(_other),
@@ -1476,7 +1500,9 @@ class _InstantRequestScreenState extends ConsumerState<InstantRequestScreen> {
                     liveRegion: true,
                     child: Text(
                       _other
-                          ? 'Other selected'
+                          ? (_isDriver
+                              ? 'Special requirement selected'
+                              : 'Other selected')
                           : _selectedSkills.isEmpty
                               ? 'No skill selected yet'
                               : '${_selectedSkills.length} selected',

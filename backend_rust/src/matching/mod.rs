@@ -23,11 +23,10 @@ mod flow;
 mod profiles;
 mod progress;
 pub(crate) mod saved_offers;
-mod terms;
+pub(crate) mod terms;
 pub use engine::run_scheduler;
 #[cfg(test)]
 pub(crate) use engine::send_batch as send_batch_for_tests;
-pub(crate) use terms::valid_schedule;
 #[cfg(test)]
 pub async fn poll_for_tests(state: &AppState) -> AppResult<()> {
     engine::poll_due(state).await
@@ -58,7 +57,10 @@ pub fn routes() -> Router<AppState> {
             post(saved_offers::save).delete(saved_offers::remove),
         )
         .route("/requests", get(list_requests).post(create_request))
-        .route("/requests/{id}", get(get_request))
+        .route(
+            "/requests/{id}",
+            get(get_request).patch(update_request_preferences),
+        )
         .route("/requests/{id}/close", post(close_request))
         .route("/interests/{id}/decision", patch(interest_decision))
         .route("/interests/{id}/progress", get(progress::detail))
@@ -72,7 +74,32 @@ async fn list_preferences(
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
-        r#"SELECT {JOB_PREFERENCE_COLS} FROM job_preferences WHERE "userId" = $1 AND "isActive" = true ORDER BY "createdAt" ASC"#
+        r#"SELECT p.*, s.label AS "sectorLabel", s.icon AS "sectorIcon",
+                  pos.label AS "positionLabel", pos."drivingPreferencesEnabled",
+                  q.label AS "qualificationLabel", tp."availableOn",
+                  octet_length(r.content) AS "resumeSizeBytes",
+                  ARRAY(SELECT a.label FROM unnest(string_to_array(p."specializationIds", ','))
+                        WITH ORDINALITY v(id,n) JOIN hiring_specializations a
+                        ON a.id=btrim(v.id) AND a."positionId"=p."positionId"
+                        ORDER BY v.n) AS "specializationLabels",
+                  ARRAY(SELECT k.label FROM unnest(string_to_array(p."skillIds", ','))
+                        WITH ORDINALITY v(id,n) JOIN hiring_skills k ON k.id=btrim(v.id)
+                        ORDER BY v.n) AS "skillLabels"
+           FROM (SELECT {JOB_PREFERENCE_COLS},
+                        CASE WHEN jp."seekerDetails" IS NULL THEN hiring_profile_modes(jp,
+                            (SELECT t FROM talent_profiles t WHERE t."userId"=jp."userId"))
+                        END AS "legacyWorkModes"
+                 FROM job_preferences jp
+                 WHERE "userId"=$1 AND "isActive") p
+           LEFT JOIN hiring_sectors s ON s.id=p."sectorId"
+           LEFT JOIN hiring_positions pos ON pos.id=p."positionId"
+           LEFT JOIN hiring_qualifications q ON q.id=p."qualificationId"
+           LEFT JOIN talent_profiles tp ON tp."userId"=p."userId" AND p."noticePeriod"='CUSTOM_DATE'
+               AND p."seekerDetails"->>'availableOn' IS NULL
+           LEFT JOIN seeker_resume_uploads r ON r."userId"=p."userId" AND r.id=CASE
+               WHEN p."seekerDetails"->>'resumeId' ~* '^[0-9a-f]{{8}}(-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}$'
+               THEN (p."seekerDetails"->>'resumeId')::uuid END
+           ORDER BY p."createdAt", p.id"#
     ))
         .bind(uid)
         .fetch_all(&state.db)
@@ -88,6 +115,38 @@ async fn list_preferences(
         rows.iter()
             .map(|row| {
                 let mut profile = pref_json(row);
+                // Preserve null details on old profiles: renewal reuses this
+                // payload and a partial seekerDetails object is not valid.
+                if let Some(modes) = row.get::<Option<Vec<String>>, _>("legacyWorkModes") {
+                    profile["workMode"] = json!(modes.first());
+                    profile["workModes"] = json!(modes);
+                }
+                // Renewal reuses this payload. Express an unrestricted legacy
+                // schedule as all choices so a new write never submits [].
+                if profile["seekerDetails"]["workSchedules"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+                {
+                    profile["seekerDetails"]["workSchedules"] = json!(terms::SCHEDULES);
+                }
+                for key in [
+                    "sectorLabel",
+                    "sectorIcon",
+                    "positionLabel",
+                    "qualificationLabel",
+                ] {
+                    profile[key] = json!(row.get::<Option<String>, _>(key));
+                }
+                for key in ["specializationLabels", "skillLabels"] {
+                    profile[key] = json!(row.get::<Vec<String>, _>(key));
+                }
+                profile["drivingPreferencesEnabled"] = json!(row
+                    .get::<Option<bool>, _>("drivingPreferencesEnabled")
+                    .unwrap_or(false));
+                profile["resumeSizeBytes"] = json!(row.get::<Option<i32>, _>("resumeSizeBytes"));
+                if let Some(date) = row.get::<Option<chrono::NaiveDate>, _>("availableOn") {
+                    profile["availableOn"] = json!(date);
+                }
                 if profile["requiresCareerPlan"].as_bool() == Some(true) {
                     profile["careerPlanUntil"] = json!(expiry);
                 }
@@ -172,7 +231,9 @@ pub(crate) fn id_list(value: Option<&Value>) -> String {
 // including when an old link is reopened after verification or ownership changes.
 fn eligible_requests() -> String {
     format!(
-        r#"(SELECT r.*, b.name AS "businessName", b.phone AS "businessPhoneRaw"
+        r#"(SELECT r.*, b.name AS "businessName", b.phone AS "businessPhoneRaw",
+            CASE WHEN hiring_post_modes(r."workModes",r."workMode")=ARRAY['REMOTE']
+                 THEN 'Remote' ELSE r.location END AS "displayLocation"
             FROM hiring_requests r JOIN {ELIGIBLE_EMPLOYERS} b
             ON b.id=r."businessId" AND b."ownerId"=r."employerId") hr"#
     )
@@ -185,16 +246,37 @@ const SAME_EMPLOYER: &str =
 const SHARED_PROFILE: &str =
     "hi.response='INTERESTED' AND COALESCE(hi.progress->>'stage','')<>'WITHDRAWN'";
 
+// Recheck the invited profile after edits. Already answered offers remain
+// part of the application history even when preferences change.
+const PENDING_PROFILE_MATCH: &str = concat!(
+    r#"(hi.response <> 'PENDING' OR EXISTS (
+    SELECT FROM job_preferences p
+    CROSS JOIN LATERAL (
+        SELECT hiring_post_modes(hr."workModes", hr."workMode") AS modes,
+               hr."locationId" AS place_id, lower(btrim(coalesce(hr.location,''))) AS place_text
+    ) opening
+    "#,
+    include_str!("work_location.sql"),
+    r#"
+    WHERE p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
+      AND p."isActive" AND NOT p."matchingPaused"
+      AND hiring_driving_match(hr."positionId", hr."drivingPreferences", p."drivingPreferences")
+      AND hiring_schedule_match(hiring_work_schedules(hr."hiringTerms"), p."seekerDetails")
+    ))"#
+);
+
 async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(r#"SELECT hi.id, hi."requestId", hi.response::text AS response, hi.decision::text AS decision, hi."notifiedAt",
-        hi.progress, hi."savedOfferUntil", hr."employerId", hr."jobType", hr.description, hr.location, hr."salaryOffered", hr."salaryMin", hr."salaryMax", hr."salaryNegotiable", hr."salaryPeriod",
-        hr."employmentType"::text AS "employmentType", hr.skills, hr."businessName",
+        hi.progress, hi."savedOfferUntil", hr."employerId", hr."jobType", hr.description, hr."displayLocation" AS location, hr."salaryOffered", hr."salaryMin", hr."salaryMax", hr."salaryNegotiable", hr."salaryPeriod",
+        hr."employmentType"::text AS "employmentType", hr.skills, hr."businessName", hr."drivingPreferences",
+        hiring_post_modes(hr."workModes", hr."workMode") AS modes,
         hr."hiringTerms" - 'genders' - 'minimumAge' - 'maximumAge' AS "hiringTerms",
         (hr.status::text = 'COLLECTING' AND hr."deadlineAt" > NOW() AND hi.response::text = 'PENDING') AS open
         FROM hiring_interests hi JOIN {} ON hr.id = hi."requestId"
         WHERE hi."candidateId" = $1
           AND {SAME_EMPLOYER}
+          AND {PENDING_PROFILE_MATCH}
           AND (hi.response::text <> 'PENDING' OR NOT user_access_blocked(hr."employerId",'hire_service'))
         ORDER BY hi."notifiedAt" DESC"#, eligible_requests()))
     .bind(uid)
@@ -202,6 +284,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
     .await?;
     let mut offers: Vec<Value> = rows.iter().map(|r| {
         let progress: Value = r.try_get("progress").ok().unwrap_or(json!({}));
+        let modes = r.get::<Vec<String>, _>("modes");
         let response = r.get::<String, _>("response");
         let decision = r.get::<String, _>("decision");
         let mut offer = json!({
@@ -224,7 +307,9 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
         "salaryMin": r.get::<rust_decimal::Decimal, _>("salaryMin").to_f64(),
         "salaryMax": r.get::<rust_decimal::Decimal, _>("salaryMax").to_f64(),
         "salaryNegotiable": r.get::<bool, _>("salaryNegotiable"),
-        "hiringTerms": r.get::<Option<Value>, _>("hiringTerms"),
+        "hiringTerms": r.get::<Option<Value>, _>("hiringTerms").map(terms::for_display),
+        "drivingPreferences": r.get::<Vec<String>, _>("drivingPreferences"),
+        "workMode": modes.first(), "workModes": modes,
         "salaryPeriod": r.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
         "employmentType": r.get::<Option<String>, _>("employmentType"),
         "skills": crate::common::pg::string_list(r, "skills"), "open": r.get::<bool, _>("open"),
@@ -238,7 +323,9 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
     }).collect();
     let board = sqlx::query(&format!(
         r#"SELECT e."jobPostId", e."createdAt", j.title, j."jobType", j.location, j."salaryMin", j."salaryMax", j."salaryPeriod",
-                  j."employerId", j."isActive", b.name AS "businessName",
+                  j."employerId", j."isActive", b.name AS "businessName", j."drivingPreferences",
+                  hiring_post_schedules(j."workSchedules", j."workSchedule") AS schedules,
+                  hiring_post_modes(j."workModes", j."workMode") AS modes,
                   NOT EXISTS (
                       SELECT 1 FROM job_applications a
                       WHERE a."jobPostId" = j.id AND a."applicantId" = $1
@@ -258,8 +345,18 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
     .bind(uid)
     .fetch_all(&state.db)
     .await?;
+    let ids = board
+        .iter()
+        .map(|row| row.get::<Uuid, _>("jobPostId"))
+        .collect::<Vec<_>>();
+    let eligible = crate::match_engine::recommend::eligible_invites(&state, uid, &ids).await?;
     for row in board {
         let job_id = row.get::<Uuid, _>("jobPostId");
+        if !eligible.contains(&job_id) {
+            continue;
+        }
+        let schedules = row.get::<Vec<String>, _>("schedules");
+        let modes = row.get::<Vec<String>, _>("modes");
         let mut invite = json!({
             "id": format!("board-{}", job_id),
             "jobId": job_id.to_string(),
@@ -268,6 +365,11 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
             "response": Value::Null,
             "decision": Value::Null,
             "boardInvite": true,
+            "workModes": modes,
+            "workMode": modes.first(),
+            "workSchedules": schedules,
+            "workSchedule": schedules.first(),
+            "drivingPreferences": row.get::<Vec<String>, _>("drivingPreferences"),
             "invited": true,
             "open": row.try_get::<bool, _>("open").unwrap_or(false),
             "canChat": false,
@@ -308,6 +410,7 @@ async fn respond_offer(
            JOIN hiring_interests hi ON hi."requestId" = hr.id
            WHERE hi."requestId" = $1 AND hi."candidateId" = $2
              AND {SAME_EMPLOYER}
+             AND {PENDING_PROFILE_MATCH}
              AND NOT user_access_blocked(hr."employerId",'hire_service')
            FOR UPDATE OF hr, hi FOR SHARE OF b"#
     ))
@@ -396,7 +499,7 @@ async fn create_request(
     Json(body): Json<Value>,
 ) -> AppResult<Json<Value>> {
     validate_new_request(&body)?;
-    validate_catalogue(&state, &body).await?;
+    let driving_preferences = validate_catalogue(&state, &body).await?;
     let business = resolve_business(&state, &user.user_id, &body).await?;
     let vacancies = body.get("vacancies").and_then(Value::as_i64).unwrap_or(1) as i32;
     let (fee, credit_applied, amount_due) =
@@ -408,6 +511,7 @@ async fn create_request(
         ));
     }
     let mut meta = body;
+    meta["drivingPreferences"] = json!(driving_preferences);
     meta["businessId"] = json!(business);
     meta["fee"] = json!(fee);
     meta["creditApplied"] = json!(credit_applied);
@@ -423,7 +527,8 @@ async fn get_request(
 ) -> AppResult<Json<Value>> {
     let rid = Uuid::parse_str(&id)?;
     let row = sqlx::query(&format!(
-        r#"SELECT {HIRING_REQUEST_COLS}, hr."businessName" FROM {} WHERE id = $1 AND "employerId" = $2"#,
+        r#"SELECT {HIRING_REQUEST_COLS}, hr."businessName", hr."batchesSent"
+           FROM {} WHERE id = $1 AND "employerId" = $2"#,
         eligible_requests()
     ))
     .bind(rid)
@@ -432,6 +537,8 @@ async fn get_request(
     .await?
     .ok_or_else(|| AppError::NotFound("Request not found".into()))?;
     let mut result = request_json(&row);
+    result["allInvitationsSent"] =
+        json!(row.get::<i32, _>("batchesSent") >= engine::BATCH_SIZES.len() as i32);
     let job_skills = crate::common::pg::string_list(&row, "skills");
     let job_loc = row
         .get::<Option<String>, _>("location")
@@ -450,7 +557,9 @@ async fn get_request(
         hi."respondedAt", hi.progress, u.name, u."phoneNumber" AS phone,
         p.skills, p."expectedSalary", p."experienceYears", p."noticePeriod"::text AS "noticePeriod",
         p."preferredLocation", p."employmentType"::text AS "prefEmployment",
-        p."expectedSalaryPeriod", p."seekerDetails"
+        p."expectedSalaryPeriod", p."seekerDetails",
+        CASE WHEN EXISTS (SELECT 1 FROM hiring_positions WHERE id=p."positionId" AND "drivingPreferencesEnabled")
+             THEN p."drivingPreferences" ELSE ARRAY[]::text[] END AS "drivingPreferences"
         FROM hiring_interests hi JOIN users u ON u.id = hi."candidateId"
         JOIN {} ON hr.id=hi."requestId"
         LEFT JOIN job_preferences p ON p.id = hi."preferenceId" AND p."userId"=hi."candidateId"
@@ -521,6 +630,7 @@ async fn get_request(
                 "contactShared": progress.get("contactShared").and_then(Value::as_bool).unwrap_or(false),
                 "respondedAt": crate::common::pg::date_json(r, "respondedAt"),
                 "skills": cand_skills,
+                "drivingPreferences": r.get::<Vec<String>, _>("drivingPreferences"),
                 "expectedSalary": r.get::<Option<rust_decimal::Decimal>, _>("expectedSalary"),
                 "expectedSalaryPeriod": r.get::<Option<String>, _>("expectedSalaryPeriod"),
                 "availableOn": details.as_ref().and_then(|value| value.get("availableOn")),
@@ -581,6 +691,109 @@ async fn download_resume(
         mime,
         file.try_get("content")?,
     ))
+}
+
+async fn update_request_preferences(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let schedules = terms::work_schedules(&body)?;
+    let modes = terms::work_modes(&body)?;
+    let needs_place = modes.iter().any(|mode| mode != "REMOTE");
+    if (schedules.is_empty() && modes.is_empty())
+        || !body.as_object().is_some_and(|fields| {
+            fields.iter().all(|(key, value)| match key.as_str() {
+                "workSchedules" | "workSchedule" | "workModes" | "workMode" => true,
+                "locationId" | "location" | "addressText" => {
+                    value.is_null()
+                        || (needs_place && value.as_str().is_some_and(|v| v.chars().count() <= 300))
+                }
+                _ => false,
+            })
+        })
+    {
+        return Err(AppError::BadRequest(
+            "Submit the work arrangements or schedules to change".into(),
+        ));
+    }
+    let rid = Uuid::parse_str(&id)?;
+    let uid = Uuid::parse_str(&user.user_id)?;
+    let mut tx = state.db.begin().await?;
+    let (open, saved_place) = sqlx::query_as::<_, (bool, Option<String>)>(&format!(
+        r#"SELECT r.status='COLLECTING' AND r."deadlineAt">NOW()
+              AND (SELECT COUNT(*) FROM hiring_interests hi
+                   WHERE hi."requestId"=r.id AND hi.decision='HIRED') < r.vacancies, r."locationId"
+           FROM hiring_requests r JOIN {ELIGIBLE_EMPLOYERS} b
+             ON b.id=r."businessId" AND b."ownerId"=r."employerId"
+           WHERE r.id=$1 AND r."employerId"=$2 AND NOT user_access_blocked($2,'hire_service')
+           FOR UPDATE OF r FOR SHARE OF b"#
+    ))
+    .bind(rid)
+    .bind(uid)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Hiring request not found".into()))?;
+    if !open {
+        return Err(AppError::Conflict(
+            "Only an open request can change work arrangements or schedules".into(),
+        ));
+    }
+    let mut place_id = None;
+    let mut place_label = None;
+    let mut address = None;
+    if needs_place {
+        let supplied = text_field(&body, "locationId");
+        let chosen = if supplied.is_empty() {
+            saved_place.as_deref().unwrap_or_default()
+        } else {
+            &supplied
+        };
+        let name = sqlx::query_scalar::<_, String>(
+            r#"SELECT name FROM hiring_locations WHERE id=$1 AND "isActive" FOR SHARE"#,
+        )
+        .bind(chosen)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| {
+            AppError::BadRequest("Choose an active work location for onsite or hybrid work".into())
+        })?;
+        if !supplied.is_empty() {
+            let label = text_field(&body, "location");
+            let text = text_field(&body, "addressText");
+            let label = if label.is_empty() { name } else { label };
+            address = Some(if text.is_empty() { label.clone() } else { text });
+            place_id = Some(supplied);
+            place_label = Some(label);
+        }
+    }
+    // Preserve unrelated terms, the last mapped place, paid entitlements and batch counters.
+    sqlx::query(
+        r#"UPDATE hiring_requests SET
+           "hiringTerms"=CASE WHEN $2::jsonb IS NULL THEN "hiringTerms"
+                              ELSE COALESCE("hiringTerms",'{}'::jsonb) || $2 END,
+           "workModes"=COALESCE($3::text[], "workModes"),
+           "workMode"=COALESCE(($3::text[])[1], "workMode"),
+           "locationId"=COALESCE($4::text, "locationId"),
+           "locationMatchStatus"=CASE WHEN $4 IS NULL THEN "locationMatchStatus" ELSE 'MAPPED' END,
+           location=COALESCE($5, location), "addressText"=COALESCE($6, "addressText"),
+           "updatedAt"=NOW() WHERE id=$1"#,
+    )
+    .bind(rid)
+    .bind(
+        schedules
+            .first()
+            .map(|first| json!({"workSchedule": first, "workSchedules":schedules})),
+    )
+    .bind((!modes.is_empty()).then_some(&modes))
+    .bind(place_id)
+    .bind(place_label)
+    .bind(address)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    get_request(State(state), user, Path(id)).await
 }
 
 async fn close_request(
@@ -686,6 +899,10 @@ async fn interest_decision(
 }
 
 fn pref_json(row: &sqlx::postgres::PgRow) -> Value {
+    let mut details = row.get::<Option<Value>, _>("seekerDetails");
+    if let Some(details) = &mut details {
+        profiles::expand_work_choices(details);
+    }
     json!({
         "id": row.get::<Uuid, _>("id").to_string(),
         "jobType": row.get::<String, _>("jobType"),
@@ -700,13 +917,14 @@ fn pref_json(row: &sqlx::postgres::PgRow) -> Value {
         "sectorId": row.try_get::<Option<String>, _>("sectorId").ok().flatten(),
         "positionId": row.try_get::<Option<String>, _>("positionId").ok().flatten(),
         "specializationIds": crate::common::pg::string_list(row, "specializationIds"),
+        "drivingPreferences": row.get::<Vec<String>, _>("drivingPreferences"),
         "skillIds": crate::common::pg::string_list(row, "skillIds"),
         "qualificationId": row.try_get::<Option<String>, _>("qualificationId").ok().flatten(),
         "locationId": row.try_get::<Option<String>, _>("locationId").ok().flatten(),
         "addressText": row.try_get::<Option<String>, _>("addressText").ok().flatten(),
         "locationMatchStatus": row.try_get::<String, _>("locationMatchStatus").unwrap_or_else(|_| "UNRESOLVED".into()),
         "languageIds": crate::common::pg::string_list(row, "languageIds"),
-        "seekerDetails": row.get::<Option<Value>, _>("seekerDetails"),
+        "seekerDetails": details,
         "isActive": row.get::<bool, _>("isActive"),
         "matchingPaused": row.try_get::<bool, _>("matchingPaused").unwrap_or(false),
         "requiresCareerPlan": row.get::<bool, _>("requiresCareerPlan"),
@@ -739,11 +957,12 @@ fn request_json(row: &sqlx::postgres::PgRow) -> Value {
         "sectorId": row.try_get::<Option<String>, _>("sectorId").ok().flatten(),
         "positionId": row.try_get::<Option<String>, _>("positionId").ok().flatten(),
         "specializationIds": crate::common::pg::string_list(row, "specializationIds"),
+        "drivingPreferences": row.get::<Vec<String>, _>("drivingPreferences"),
         "skillIds": crate::common::pg::string_list(row, "skillIds"),
         "qualificationId": row.try_get::<Option<String>, _>("qualificationId").ok().flatten(),
         "qualificationRequired": row.try_get::<bool, _>("qualificationRequired").unwrap_or(false),
         "minimumMarksBps": row.get::<Option<i32>, _>("minimumMarksBps"),
-        "hiringTerms": row.get::<Option<Value>, _>("hiringTerms"),
+        "hiringTerms": row.get::<Option<Value>, _>("hiringTerms").map(terms::for_display),
         "candidatePackage": row.get::<Option<i32>, _>("candidatePackage"),
         "qualificationCourseStatus": row.get::<Option<String>, _>("qualificationCourseStatus"),
         "salaryPeriod": row.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
@@ -751,7 +970,8 @@ fn request_json(row: &sqlx::postgres::PgRow) -> Value {
         "addressText": row.try_get::<Option<String>, _>("addressText").ok().flatten(),
         "locationMatchStatus": row.try_get::<String, _>("locationMatchStatus").unwrap_or_else(|_| "UNRESOLVED".into()),
         "languageIds": crate::common::pg::string_list(row, "languageIds"),
-        "workMode": row.try_get::<String, _>("workMode").unwrap_or_else(|_| "ONSITE".into()),
+        "workMode": row.get::<String, _>("workMode"),
+        "workModes": row.get::<Vec<String>, _>("workModes"),
         "targetInterested": row.get::<i32, _>("targetInterested"),
         "creditApplied": row.get::<rust_decimal::Decimal, _>("creditApplied").to_f64(),
         "hiringCoinsReturned": row.get::<rust_decimal::Decimal, _>("noResponseCredit").to_f64(),
@@ -1002,6 +1222,8 @@ struct MarksRequirement {
     hiring_terms: Option<terms::HiringTerms>,
     #[serde(skip)]
     candidate_package: Option<i32>,
+    #[serde(skip)]
+    work_modes: Vec<String>,
 }
 
 pub fn validate_new_request(meta: &Value) -> AppResult<()> {
@@ -1050,6 +1272,7 @@ fn validate_request(meta: &Value, require_marks: bool) -> AppResult<MarksRequire
     let mut criteria: MarksRequirement = serde_json::from_value(meta.clone())
         .map_err(|_| AppError::BadRequest("Invalid qualification marks or course status".into()))?;
     criteria.hiring_terms = hiring_terms;
+    criteria.work_modes = terms::request_modes(meta)?;
     criteria.candidate_package = candidate_package(meta)?;
     if criteria.candidate_package.is_some() && vacancies > 20 {
         return Err(AppError::BadRequest(
@@ -1066,13 +1289,13 @@ fn validate_request(meta: &Value, require_marks: bool) -> AppResult<MarksRequire
     Ok(criteria)
 }
 
-pub async fn validate_catalogue(state: &AppState, meta: &Value) -> AppResult<()> {
+pub async fn validate_catalogue(state: &AppState, meta: &Value) -> AppResult<Vec<String>> {
     validate_catalogue_ids(state, meta, true).await
 }
 
 /// `required` is for a new Hire Employee request. Candidate profiles only
 /// check the ids they actually send, including an explicit clear.
-pub async fn validate_profile_catalogue(state: &AppState, meta: &Value) -> AppResult<()> {
+pub async fn validate_profile_catalogue(state: &AppState, meta: &Value) -> AppResult<Vec<String>> {
     validate_catalogue_ids(state, meta, false).await
 }
 
@@ -1127,7 +1350,7 @@ async fn validate_position_mapping(
     previous: &Value,
     positions: &[String],
     prev_positions: &[String],
-) -> AppResult<()> {
+) -> AppResult<bool> {
     for key in ["sectorId", "positionId"] {
         if merged
             .get(key)
@@ -1159,14 +1382,14 @@ async fn validate_position_mapping(
         specs.retain(|id| !old_specs.contains(id));
         skills.retain(|id| !old_skills.contains(id));
         if specs.is_empty() && skills.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
     }
     // A position-only legacy submission may refer to a role that predates
     // sector mapping, but not to a role whose sectors have all been disabled.
-    let (roles_ok, specs_ok, skills_ok): (bool, bool, bool) = sqlx::query_as(
+    let (roles_ok, specs_ok, skills_ok, driving_enabled): (bool, bool, bool, bool) = sqlx::query_as(
         r#"WITH active_roles AS (
-             SELECT p.id FROM hiring_positions p
+             SELECT p.id, p."drivingPreferencesEnabled" FROM hiring_positions p
              WHERE p.id = ANY($2::text[]) AND p."isActive" AND (
                EXISTS (SELECT 1 FROM hiring_sector_positions sp
                        JOIN hiring_sectors s ON s.id = sp."sectorId" AND s."isActive"
@@ -1186,7 +1409,8 @@ async fn validate_position_mapping(
               JOIN active_roles r ON r.id = ps."positionId"
               JOIN hiring_skills s ON s.id = ps."skillId"
               WHERE ps."isActive" AND s."isActive" AND ps."skillId" = ANY($5::text[]))
-              = cardinality($5::text[])"#,
+              = cardinality($5::text[]),
+             EXISTS(SELECT 1 FROM active_roles WHERE "drivingPreferencesEnabled")"#,
     )
     .bind(&sector)
     .bind(positions)
@@ -1215,13 +1439,36 @@ async fn validate_position_mapping(
             "A skill is not on the selected position".into(),
         ));
     }
-    Ok(())
+    Ok(driving_enabled)
 }
 
 /// The jobs board and estimates can also use legacy free-text descriptions.
-/// Only structured role IDs participate in the catalogue checks.
-pub(crate) async fn validate_job_mapping(state: &AppState, meta: &Value) -> AppResult<()> {
-    validate_position_mapping(state, meta, &Value::Null, &preference_position(meta), &[]).await
+/// Only structured roles can require driving preferences.
+pub(crate) async fn validate_job_mapping(state: &AppState, meta: &Value) -> AppResult<Vec<String>> {
+    let enabled =
+        validate_position_mapping(state, meta, &Value::Null, &preference_position(meta), &[])
+            .await?;
+    driving_preferences(enabled, meta)
+}
+
+fn driving_preferences(enabled: bool, meta: &Value) -> AppResult<Vec<String>> {
+    if !enabled {
+        return Ok(Vec::new());
+    }
+    let invalid = || AppError::BadRequest("Choose Local, Long Distance or both".into());
+    let choices = meta["drivingPreferences"].as_array().ok_or_else(invalid)?;
+    if choices.is_empty() || choices.len() > 2 {
+        return Err(invalid());
+    }
+    let selected: Vec<_> = ["local", "long_distance"]
+        .into_iter()
+        .filter(|&key| choices.iter().any(|choice| choice == key))
+        .map(str::to_owned)
+        .collect();
+    if selected.len() != choices.len() {
+        return Err(invalid());
+    }
+    Ok(selected)
 }
 
 async fn validate_position_set(
@@ -1310,11 +1557,18 @@ fn same_ids(left: &[String], right: &[String]) -> bool {
     left == right
 }
 
-async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) -> AppResult<()> {
+async fn validate_catalogue_ids(
+    state: &AppState,
+    meta: &Value,
+    required: bool,
+) -> AppResult<Vec<String>> {
     let sector_id = text_field(meta, "sectorId");
     let position_id = text_field(meta, "positionId");
     let location_id = text_field(meta, "locationId");
-    let needs_place = required && text_field(meta, "workMode") != "REMOTE";
+    let needs_place = required
+        && terms::request_modes(meta)?
+            .iter()
+            .any(|mode| mode != "REMOTE");
     if required
         && (position_id.is_empty()
             || sector_id.is_empty()
@@ -1324,7 +1578,7 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
             "Choose a sector, position and work location from the catalogue".into(),
         ));
     }
-    validate_job_mapping(state, meta).await?;
+    let driving_preferences = validate_job_mapping(state, meta).await?;
     let spec_ids = id_values(meta.get("specializationIds"));
     if required && spec_ids.len() > 1 {
         let allows_multiple: bool = sqlx::query_scalar(
@@ -1389,7 +1643,7 @@ async fn validate_catalogue_ids(state: &AppState, meta: &Value, required: bool) 
             ));
         }
     }
-    Ok(())
+    Ok(driving_preferences)
 }
 
 fn id_values(value: Option<&Value>) -> Vec<String> {
@@ -1440,11 +1694,9 @@ async fn start_request(
         }
     }
     let qualification = validate_request(meta, payment_order_id.is_none())?;
-    // The order was checked before Razorpay opened. A later catalogue
-    // deactivation must not strand a captured payment.
-    if payment_order_id.is_none() {
-        validate_catalogue(state, meta).await?;
-    }
+    // Both entry points stored the validated selections before checkout.
+    // Rechecking the master here could strand a captured payment.
+    let driving_preferences = id_values(meta.get("drivingPreferences"));
     let employer = Uuid::parse_str(employer_id)?;
     let job_type = meta
         .get("jobType")
@@ -1645,15 +1897,7 @@ async fn start_request(
     } else {
         "UNRESOLVED"
     };
-    let work_mode = match meta
-        .get("workMode")
-        .and_then(|v| v.as_str())
-        .unwrap_or("ONSITE")
-    {
-        "REMOTE" => "REMOTE",
-        "HYBRID" => "HYBRID",
-        _ => "ONSITE",
-    };
+    let work_modes = &qualification.work_modes;
     let language_ids = id_list(meta.get("languageIds"));
     let request_id = Uuid::new_v4();
     sqlx::query(
@@ -1663,11 +1907,11 @@ async fn start_request(
             "feeAmount", "creditApplied", "paymentOrderId", "razorpayPaymentId", status, "deadlineAt", "businessId", description,
             "sectorId", "positionId", "specializationIds", "skillIds", "qualificationId", "qualificationRequired",
             "salaryPeriod", "locationId", "addressText", "locationMatchStatus", "workMode", "languageIds",
-            "minimumMarksBps", "qualificationCourseStatus", "hiringTerms", "candidatePackage"
+            "minimumMarksBps", "qualificationCourseStatus", "hiringTerms", "candidatePackage", "drivingPreferences", "workModes"
         ) VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::hiring_requests_employmenttype_enum, $11, $12, $13, $14, $15, $16, $17, 'COLLECTING',
             NOW() + INTERVAL '24 hours', $18, $19,
-            $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35
+            $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37
         )"#,
     )
     .bind(request_id)
@@ -1699,12 +1943,14 @@ async fn start_request(
     .bind(location_id)
     .bind(address_text)
     .bind(location_status)
-    .bind(work_mode)
+    .bind(&work_modes[0])
     .bind(language_ids)
     .bind(qualification.minimum_marks_bps)
     .bind(qualification.qualification_course_status)
     .bind(qualification.hiring_terms.map(sqlx::types::Json))
     .bind(qualification.candidate_package)
+    .bind(driving_preferences)
+    .bind(work_modes)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1720,4 +1966,46 @@ pub async fn create_preference_from_payment(
 ) -> AppResult<()> {
     profiles::create(state, user_id, meta, true, Some(payment_id)).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod driving_preference_tests {
+    use super::*;
+
+    #[test]
+    fn configured_positions_allow_either_or_both_choices() {
+        for choices in [
+            json!(["local"]),
+            json!(["long_distance"]),
+            json!(["local", "long_distance"]),
+        ] {
+            let input = json!({"drivingPreferences": choices});
+            assert_eq!(json!(driving_preferences(true, &input).unwrap()), choices);
+        }
+        let reversed = json!({"drivingPreferences": ["long_distance", "local"]});
+        assert_eq!(
+            driving_preferences(true, &reversed).unwrap(),
+            ["local", "long_distance"]
+        );
+    }
+
+    #[test]
+    fn configured_positions_reject_missing_invalid_or_repeated_choices() {
+        assert!(driving_preferences(true, &json!({})).is_err());
+        for choices in [
+            json!([]),
+            json!("local"),
+            json!([false]),
+            json!(["local", "unknown"]),
+            json!(["local", "local"]),
+        ] {
+            assert!(driving_preferences(true, &json!({"drivingPreferences": choices})).is_err());
+        }
+    }
+
+    #[test]
+    fn stale_choices_and_client_flags_cannot_enable_a_position() {
+        let input = json!({"drivingPreferencesEnabled": true, "drivingPreferences": ["local"]});
+        assert!(driving_preferences(false, &input).unwrap().is_empty());
+    }
 }

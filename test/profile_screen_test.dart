@@ -360,7 +360,7 @@ void main() {
       expect(container.read(mainTabIndexProvider), 0);
     });
 
-    testWidgets('sign out → clears token + lands on WelcomeScreen',
+    testWidgets('sign out clears the token and resets the tab for the next login',
         (tester) async {
       _phoneView(tester);
       final tokenService = _FakeAuthTokenService(hasToken: true);
@@ -370,6 +370,12 @@ void main() {
         useRootNavigatorKey: true,
       ));
       await settle(tester);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ProfileScreen)),
+        listen: false,
+      );
+      container.read(mainTabIndexProvider.notifier).state = 3;
 
       final signOut = find.text('Sign Out');
       expect(signOut, findsOneWidget);
@@ -383,6 +389,7 @@ void main() {
 
       expect(tokenService.deleted, isTrue);
       expect(find.byType(WelcomeScreen), findsOneWidget);
+      expect(container.read(mainTabIndexProvider), 0);
     });
   });
 }

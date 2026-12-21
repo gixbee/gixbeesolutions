@@ -276,10 +276,12 @@ async fn board_schedules_round_trip_and_filter_before_paging() {
         let (status, created) = api(&app, &owner, "POST", "/hiring/jobs", post).await;
         assert_eq!(status, 200, "{created}");
         assert_eq!(created["workSchedule"], json!(code));
+        assert_eq!(created["workSchedules"], json!(code.as_slice()));
         let path = format!("/hiring/jobs/{}", created["id"].as_str().unwrap());
         let (status, detail) = api(&app, &seeker, "GET", &path, Value::Null).await;
         assert_eq!(status, 200, "{detail}");
         assert_eq!(detail["workSchedule"], json!(code));
+        assert_eq!(detail["workSchedules"], json!(code.as_slice()));
     }
     let (status, mine) = api(&app, &owner, "GET", "/hiring/my-jobs", Value::Null).await;
     assert_eq!(status, 200, "{mine}");
@@ -300,6 +302,90 @@ async fn board_schedules_round_trip_and_filter_before_paging() {
     );
     let path = "/hiring/jobs/matched?workSchedule=INVALID";
     assert_eq!(api(&app, &seeker, "GET", path, Value::Null).await.0, 400);
+    for path in [
+        "/hiring/jobs?workSchedules=DAY,INVALID",
+        "/hiring/jobs/matched?workSchedules=",
+    ] {
+        assert_eq!(api(&app, &seeker, "GET", path, Value::Null).await.0, 400);
+    }
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated board, matching and hiring PostgreSQL schema"]
+async fn board_schedule_edits_recheck_both_sides_and_preserve_legacy_posts() {
+    use admin_dispatch::ok;
+    let (state, app) = fixture().await;
+    let (owner_id, owner) = user(&state).await;
+    let (uid, seeker) = user(&state).await;
+    direct_employer(&state, owner_id).await;
+    let role = format!("Schedule-{owner_id}");
+    sqlx::query(
+        r#"INSERT INTO job_preferences ("userId","jobType","expectedSalary","seekerDetails")
+        VALUES ($1,$2,18000,'{"workMode":"REMOTE","workSchedule":"SHIFT","workSchedules":["SHIFT","NIGHT"]}')"#,
+    )
+    .bind(uid)
+    .bind(&role)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let jobs = "/hiring/jobs";
+    let post = json!({"title":role, "description":"Board listing", "jobType":"Full Time",
+        "workMode":"REMOTE", "workSchedules":["DAY","NIGHT"]});
+    let saved = ok(&app, &owner, "POST", jobs, post.clone()).await;
+    let id = saved["id"].as_str().unwrap();
+    let path = format!("{jobs}/{id}");
+    let schedules = format!("{path}/schedules");
+    let matches = format!("{path}/matches");
+    let feed = format!("{jobs}/matched?category={role}&profilesOnly=true");
+    assert_eq!(saved["workSchedule"], "DAY");
+    assert_eq!(saved["workSchedules"], post["workSchedules"]);
+    for key in ["workSchedule=NIGHT", "workSchedules=SHIFT,NIGHT"] {
+        let result = ok(&app, &seeker, "GET", &format!("{feed}&{key}"), Value::Null).await;
+        assert_eq!(result["total"], 1, "{result}");
+        assert_eq!(result["items"][0]["workSchedules"], post["workSchedules"]);
+    }
+    let candidates = ok(&app, &owner, "GET", &matches, Value::Null).await;
+    assert_eq!(candidates["items"][0]["candidateId"], json!(uid));
+    for invalid in [
+        json!([]),
+        json!(["INVALID"]),
+        json!(["DAY", "DAY"]),
+        json!("DAY"),
+    ] {
+        let mut rejected = post.clone();
+        rejected["workSchedules"] = invalid.clone();
+        assert_eq!(api(&app, &owner, "POST", jobs, rejected).await.0, 400);
+        let patch = json!({"workSchedules": invalid});
+        assert_eq!(api(&app, &owner, "PATCH", &schedules, patch).await.0, 400);
+    }
+    let patch = json!({"workSchedules":["DAY"]});
+    assert_eq!(
+        api(&app, &seeker, "PATCH", &schedules, patch.clone())
+            .await
+            .0,
+        404
+    );
+    let updated = ok(&app, &owner, "PATCH", &schedules, patch.clone()).await;
+    assert_eq!(updated["workSchedules"], patch["workSchedules"]);
+    assert_eq!(updated["createdAt"], saved["createdAt"]);
+    assert_eq!(
+        ok(&app, &seeker, "GET", &feed, Value::Null).await["total"],
+        0
+    );
+    assert_eq!(
+        ok(&app, &owner, "GET", &matches, Value::Null).await["items"],
+        json!([])
+    );
+    sqlx::query(r#"UPDATE job_posts SET "workSchedules"=NULL, "workSchedule"='SHIFT' WHERE id=$1"#)
+        .bind(Uuid::parse_str(id).unwrap())
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let legacy = ok(&app, &seeker, "GET", &feed, Value::Null).await;
+    assert_eq!(legacy["items"][0]["workSchedules"], json!(["SHIFT"]));
+    let closed = ok(&app, &owner, "PATCH", &path, Value::Null).await;
+    assert_eq!(closed["status"], "CLOSED");
+    assert_eq!(api(&app, &owner, "PATCH", &schedules, patch).await.0, 404);
 }
 
 #[tokio::test]
@@ -863,6 +949,20 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
         api(&app, &owner, "GET", &progress, Value::Null).await.0,
         404
     );
+    // An invitation cannot bypass a missing work preference. The older
+    // account-level scalar is sufficient once the candidate has selected it.
+    assert_eq!(
+        admin_dispatch::ok(&app, &stranger, "GET", "/hiring/match/offers", Value::Null).await,
+        json!([])
+    );
+    sqlx::query(
+        r#"INSERT INTO talent_profiles ("userId","preferredWorkMode") VALUES ($1,'REMOTE')
+           ON CONFLICT ("userId") DO UPDATE SET "preferredWorkMode"='REMOTE'"#,
+    )
+    .bind(candidate_id)
+    .execute(&state.db)
+    .await
+    .unwrap();
     let offers =
         admin_dispatch::ok(&app, &stranger, "GET", "/hiring/match/offers", Value::Null).await;
     assert_eq!(offers[0]["businessName"], "Contract Company");

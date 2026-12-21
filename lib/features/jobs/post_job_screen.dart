@@ -12,6 +12,7 @@ import '../../shared/models/job_post.dart';
 import '../booking/location_pin_screen.dart';
 import '../business/hiring_location_pay.dart';
 import '../profile/addresses/address_place_picker.dart';
+import 'driving_preferences.dart';
 import 'hiring_master_picker.dart';
 
 class PostJobScreen extends ConsumerStatefulWidget {
@@ -35,6 +36,8 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   final List<String> _customSkills = [];
   final Set<String> _skillIds = {};
   Map<String, String> _skillChoices = {};
+  bool _drivingPreferencesEnabled = false;
+  Set<String> _drivingPreferences = {};
   Map<String, String> _sectors = {};
   HiringPositionPick? _position;
   String? _positionError;
@@ -48,8 +51,8 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
 
   String _selectedJobType = 'Full Time';
   final List<String> _jobTypeOptions = ['Full Time', 'Part Time', 'Contract'];
-  String _workMode = 'ONSITE';
-  String _workSchedule = 'DAY';
+  Set<String> _workModes = {'ONSITE'};
+  Set<String> _workSchedules = {defaultWorkSchedule};
   String _salaryPeriod = 'MONTHLY';
   PinnedLocation? _pin;
 
@@ -71,13 +74,17 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
           (_titleController.text.trim().isEmpty || _titleController.text == _position?.label)) {
         _titleController.text = pick.label;
       }
+      if (pick?.id != _position?.id) {
+        _sectorId = null;
+        _sectors = {};
+        _skillChoices = {};
+        _skillIds.clear();
+        _drivingPreferencesEnabled = false;
+        _drivingPreferences = {};
+      }
       _position = pick;
       _loadingSkills = pick != null;
       _positionError = null;
-      _sectorId = null;
-      _sectors = {};
-      _skillChoices = {};
-      _skillIds.clear();
     });
     if (pick == null) return;
     try {
@@ -91,8 +98,12 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
           return;
         }
         _sectors = sectors;
+        if (!sectors.containsKey(_sectorId)) _sectorId = null;
         if (sectors.length == 1) _sectorId = sectors.keys.single;
         _skillChoices = _activeOptions(detail['skills'] as List?);
+        _skillIds.retainAll(_skillChoices.keys);
+        _drivingPreferencesEnabled = detail['drivingPreferencesEnabled'] == true;
+        if (!_drivingPreferencesEnabled) _drivingPreferences = {};
       });
     } catch (_) {
       if (!mounted || request != _positionRequest) return;
@@ -113,8 +124,17 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   }
 
   void _submitJob() async {
-    if (!_formKey.currentState!.validate()) return;
-    if (_workMode != 'REMOTE' && _locationController.text.trim().isEmpty) {
+    if (_workModes.isEmpty ||
+        _workSchedules.isEmpty ||
+        !_formKey.currentState!.validate()) {
+      return;
+    }
+    if (_drivingPreferencesEnabled && _drivingPreferences.isEmpty) {
+      showGxSnack(context, 'Choose at least one driving preference.');
+      return;
+    }
+    final needsLocation = needsWorkLocation(_workModes);
+    if (needsLocation && _locationController.text.trim().isEmpty) {
       showGxSnack(context, 'Choose a workplace or confirm a map pin');
       return;
     }
@@ -134,6 +154,12 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
     final sectorId = _sectorId;
     final qualificationId = _qualificationId;
     final skillIds = _skillIds.toList();
+    final drivingPreferences = _drivingPreferences.toList();
+    final workModes = _workModes.toList();
+    final locationText = needsLocation ? _locationController.text.trim() : 'Remote';
+    final pin = needsLocation ? _pin : null;
+    final locationId = needsLocation ? _locationId : null;
+    final workSchedules = _workSchedules.toList();
     final skillLabels = [
       for (final id in skillIds) _skillChoices[id]!,
       ..._customSkills,
@@ -171,7 +197,6 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         if (!mounted || businessId == null) return;
       }
 
-      final locationText = _workMode == 'REMOTE' ? 'Remote' : _locationController.text.trim();
       final jobPost = JobPost(
         id: '',
         title: _titleController.text,
@@ -184,18 +209,21 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         location: locationText,
         isActive: true,
         employerId: '',
-        workMode: _workMode,
-        workSchedule: _workSchedule,
+        workMode: workModes.first,
+        workModes: workModes,
+        workSchedule: workSchedules.first,
+        workSchedules: workSchedules,
         salaryPeriod: _salaryPeriod,
-        lat: _workMode == 'REMOTE' ? null : _pin?.lat,
-        lng: _workMode == 'REMOTE' ? null : _pin?.lng,
+        lat: pin?.lat,
+        lng: pin?.lng,
         sectorId: sectorId,
         positionId: positionId,
+        drivingPreferences: drivingPreferences,
         qualificationId: qualificationId,
         qualificationRequired: qualificationId != null,
         skillIds: skillIds,
-        locationId: _workMode == 'REMOTE' ? null : _locationId,
-        addressText: locationText,
+        locationId: locationId,
+        addressText: needsLocation ? locationText : null,
       );
 
       await ref.read(hiringRepositoryProvider).postJob(jobPost, businessId: businessId);
@@ -231,6 +259,13 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final catalogue = ref.watch(hiringCatalogueSnapshotProvider);
+    ref.listen(hiringCatalogueSnapshotProvider, (previous, next) {
+      final data = next.asData?.value;
+      if (!_isLoading && _position != null && data != null &&
+          !identical(previous?.value, data)) {
+        _selectPosition(_position);
+      }
+    });
     final qualifications =
         _activeOptions(catalogue.value?['qualifications'] as List?)
           ..remove('below-class-10');
@@ -314,6 +349,14 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                   onChanged: (id) => setState(() => _sectorId = id),
                   validator: (id) => id == null ? 'Choose a sector for this position' : null,
                 ),
+              if (_drivingPreferencesEnabled) ...[
+                const SizedBox(height: 16),
+                DrivingPreferences(
+                  employer: true,
+                  value: _drivingPreferences,
+                  onChanged: (next) => setState(() => _drivingPreferences = next),
+                ),
+              ],
               const SizedBox(height: 16),
               Text('Skills Required', style: theme.textTheme.titleSmall),
               const SizedBox(height: 8),
@@ -438,16 +481,18 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                 },
               ),
               const SizedBox(height: 16),
-              HiringWorkModeCards(
-                selected: _workMode,
-                onSelect: (mode) => setState(() => _workMode = mode),
+              HiringWorkModeCards.multiple(
+                employer: true,
+                selected: _workModes,
+                onSelect: (code) => setState(() =>
+                    _workModes = toggleWorkMode(_workModes, code)),
               ),
               const SizedBox(height: 16),
-              Text('Work schedule', style: theme.textTheme.titleSmall),
-              const SizedBox(height: 8),
               WorkScheduleChoices(
-                selected: _workSchedule,
-                onSelect: (schedule) => setState(() => _workSchedule = schedule),
+                employer: true,
+                selected: _workSchedules,
+                onSelect: (code) => setState(() =>
+                    _workSchedules = toggleWorkSchedule(_workSchedules, code)),
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
@@ -483,8 +528,10 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                 },
               ),
               const SizedBox(height: 16),
-              if (_workMode != 'REMOTE')
-                AddressPlacePicker(
+              Visibility(
+                visible: needsWorkLocation(_workModes),
+                maintainState: true,
+                child: AddressPlacePicker(
                   pin: _pin,
                   onPin: (pin) => setState(() {
                     _pin = pin;
@@ -497,6 +544,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                         (_pin?.address.trim().isNotEmpty == true ? _pin!.address : place.label);
                   }),
                 ),
+              ),
               const SizedBox(height: 16),
               GxTextField(
                 controller: _descriptionController,
@@ -508,7 +556,9 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
               const SizedBox(height: 32),
               GxButton(
                 label: 'Post Job',
-                onTap: _isLoading || _loadingSkills || _positionError != null ? null : _submitJob,
+                onTap: _isLoading || _loadingSkills || _positionError != null || _workModes.isEmpty || _workSchedules.isEmpty
+                    ? null
+                    : _submitJob,
                 loading: _isLoading,
                 gradient: const [GixbeeTheme.accentBlue, Color(0xFF1D4ED8)],
                 accent: GixbeeTheme.accentBlue,

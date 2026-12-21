@@ -14,13 +14,21 @@ final matchingRepositoryProvider = Provider<MatchingRepository>((ref) {
 
 /// Smart Hiring client for `/hiring/match/*` (FRD Find a Job + Hire Employee).
 class MatchingRepository {
-  Future<Uint8List> downloadResume(String interestId) async {
+  Future<Uint8List> downloadResume(String interestId) =>
+      _resumeBytes('/hiring/match/interests/$interestId/resume');
+
+  Future<Uint8List> downloadSeekerResume(String resumeId) =>
+      _resumeBytes('/hiring/seeker-resumes/${Uri.encodeComponent(resumeId)}');
+
+  Future<Uint8List> _resumeBytes(String path) async {
     final response = await _dio.get<List<int>>(
-      '/hiring/match/interests/$interestId/resume',
+      path,
       options: Options(responseType: ResponseType.bytes),
     );
-    return Uint8List.fromList(response.data!);
+    final bytes = response.data!;
+    return bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
   }
+
   final Dio _dio;
 
   MatchingRepository(this._dio);
@@ -124,6 +132,7 @@ class MatchingRepository {
     String? sectorId,
     String? positionId,
     List<String> specializationIds = const [],
+    List<String> drivingPreferences = const [],
     List<String> skillIds = const [],
     String? qualificationId,
     bool qualificationRequired = false,
@@ -133,6 +142,7 @@ class MatchingRepository {
     String? salaryPeriod,
     String? locationId,
     String? workMode,
+    List<String> workModes = const [],
     List<String> languageIds = const [],
   }) async {
     final max = salaryMax ?? salary;
@@ -150,6 +160,8 @@ class MatchingRepository {
       if (sectorId != null && sectorId.isNotEmpty) 'sectorId': sectorId,
       if (positionId != null && positionId.isNotEmpty) 'positionId': positionId,
       if (specializationIds.isNotEmpty) 'specializationIds': specializationIds.join(','),
+      if (drivingPreferences.isNotEmpty)
+        'drivingPreferences': drivingPreferences.join(','),
       if (skillIds.isNotEmpty) 'skillIds': skillIds.join(','),
       if (qualificationId != null && qualificationId.isNotEmpty) 'qualificationId': qualificationId,
       if (qualificationRequired) 'qualificationRequired': 'true',
@@ -159,6 +171,7 @@ class MatchingRepository {
       if (salaryPeriod != null && salaryPeriod.isNotEmpty) 'salaryPeriod': salaryPeriod,
       if (locationId != null && locationId.isNotEmpty) 'locationId': locationId,
       if (workMode != null && workMode.isNotEmpty) 'workMode': workMode,
+      if (workModes.isNotEmpty) 'workModes': workModes.join(','),
       if (languageIds.isNotEmpty) 'languageIds': languageIds.join(','),
     });
     return Map<String, dynamic>.from(res.data as Map);
@@ -185,6 +198,26 @@ class MatchingRepository {
 
   Future<Map<String, dynamic>> getRequestDetail(String id) async {
     final res = await _dio.get('/hiring/match/requests/$id');
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  Future<Map<String, dynamic>> updateRequestSchedules(
+      String id, List<String> schedules) {
+    return _updateRequest(id, {'workSchedules': schedules});
+  }
+
+  Future<Map<String, dynamic>> updateRequestWorkModes(
+      String id, List<String> modes, {String? locationId, String? location}) {
+    return _updateRequest(id, {
+      'workModes': modes,
+      if (locationId != null) 'locationId': locationId,
+      if (location != null) 'location': location,
+    });
+  }
+
+  Future<Map<String, dynamic>> _updateRequest(
+      String id, Map<String, dynamic> changes) async {
+    final res = await _dio.patch('/hiring/match/requests/$id', data: changes);
     return Map<String, dynamic>.from(res.data as Map);
   }
 

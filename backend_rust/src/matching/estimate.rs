@@ -20,6 +20,7 @@ pub(super) struct EstimateQuery {
     job_type: Option<String>,
     sector_id: Option<String>,
     position_id: Option<String>,
+    driving_preferences: Option<String>,
     specialization_ids: Option<String>,
     skill_ids: Option<String>,
     qualification_id: Option<String>,
@@ -38,6 +39,7 @@ pub(super) struct EstimateQuery {
     experience_min: Option<i32>,
     skills: Option<String>,
     work_mode: Option<String>,
+    work_modes: Option<String>,
     language_ids: Option<String>,
 }
 
@@ -93,13 +95,19 @@ pub(super) async fn estimate(
         .map_err(|_| AppError::BadRequest("Invalid hiring preferences".into()))?
         .unwrap_or(Value::Null);
     let hiring_terms = terms::HiringTerms::parse(&terms, employment.as_deref())?;
+    let modes = match &q.work_modes {
+        Some(csv) => json!({"workModes":csv.split(',').map(str::trim).collect::<Vec<_>>()}),
+        None => json!({"workMode":q.work_mode}),
+    };
+    let work_modes = terms::request_modes(&modes)?;
     // Validate before consulting the estimate cache. An admin may have
     // removed a mapping since this employer last requested a count.
-    super::validate_job_mapping(
+    let driving_preferences = super::validate_job_mapping(
         &state,
         &json!({
             "sectorId":q.sector_id,
             "positionId":q.position_id,
+            "drivingPreferences":split_csv(q.driving_preferences.as_deref()),
             "specializationIds":q.specialization_ids,
             "skillIds":q.skill_ids,
         }),
@@ -119,6 +127,7 @@ pub(super) async fn estimate(
             .map(str::trim)
             .filter(|id| !id.is_empty()),
         job_type: q.job_type.as_deref().unwrap_or(""),
+        driving_preferences: &driving_preferences,
         specialization_ids: &specialization_ids,
         skill_ids: &skill_ids,
         qualification_id: q.qualification_id.as_deref(),
@@ -132,7 +141,7 @@ pub(super) async fn estimate(
         location_id: q.location_id.as_deref(),
         location_text: q.location.as_deref(),
         experience_min: q.experience_min.unwrap_or(0),
-        work_mode: q.work_mode.as_deref().unwrap_or("ONSITE"),
+        work_modes: &work_modes,
         language_ids: &language_ids,
     };
     let user_id = user.user_id.clone();
@@ -142,6 +151,7 @@ pub(super) async fn estimate(
         crate::cache::cache_key_hash(&[
             query.job_type,
             query.position_id.unwrap_or(""),
+            &driving_preferences.join(","),
             &specialization_ids.join(","),
             &skill_ids.join(","),
             query.qualification_id.unwrap_or(""),
@@ -165,7 +175,7 @@ pub(super) async fn estimate(
             query.location_id.unwrap_or(""),
             query.location_text.unwrap_or(""),
             &query.experience_min.to_string(),
-            query.work_mode,
+            &work_modes.join(","),
             &language_ids.join(","),
         ])
     );
@@ -176,6 +186,7 @@ pub(super) async fn estimate(
         let user_id = user_id.clone();
         let job_type = query.job_type.to_string();
         let position_id = query.position_id.map(str::to_owned);
+        let driving_preferences = driving_preferences.clone();
         let specialization_ids = specialization_ids.clone();
         let skill_ids = skill_ids.clone();
         let qualification_id = query.qualification_id.map(str::to_owned);
@@ -189,11 +200,12 @@ pub(super) async fn estimate(
         let location_id = query.location_id.map(str::to_owned);
         let location_text = query.location_text.map(str::to_owned);
         let experience_min = query.experience_min;
-        let work_mode = query.work_mode.to_string();
+        let work_modes = work_modes.clone();
         let language_ids = language_ids.clone();
         Box::pin(async move {
             let query = engine::MatchQuery {
                 position_id: position_id.as_deref(),
+                driving_preferences: &driving_preferences,
                 job_type: &job_type,
                 specialization_ids: &specialization_ids,
                 skill_ids: &skill_ids,
@@ -208,7 +220,7 @@ pub(super) async fn estimate(
                 location_id: location_id.as_deref(),
                 location_text: location_text.as_deref(),
                 experience_min,
-                work_mode: &work_mode,
+                work_modes: &work_modes,
                 language_ids: &language_ids,
             };
             let count =

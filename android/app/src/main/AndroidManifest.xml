@@ -20,6 +20,15 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true">
+        <provider
+            android:name=".ResumeFileProvider"
+            android:authorities="${applicationId}.resume"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/resume_paths" />
+        </provider>
         
         <activity
             android:name=".MainActivity"

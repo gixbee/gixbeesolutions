@@ -105,7 +105,8 @@ CROSS JOIN LATERAL (
                    'preferredLocations', ARRAY(SELECT label FROM choices
                        WHERE id = p.id AND label IS NOT NULL ORDER BY rank),
                    'travelRadiusKm', p.d->'travelRadiusKm', 'workMode', p.d->>'workMode',
-                   'workSchedule', p.d->>'workSchedule', 'availableOn', p.d->>'availableOn',
+                   'workSchedule', p.d->>'workSchedule', 'workSchedules', hiring_work_schedules(p.d),
+                   'availableOn', p.d->>'availableOn',
                    'experienceYears', p."experienceYears", 'noticePeriod', p."noticePeriod",
                    'employmentType', p."employmentType", 'expectedSalary', p."expectedSalary",
                    'expectedSalaryPeriod', p."expectedSalaryPeriod", 'salaryNegotiable', p."salaryNegotiable",

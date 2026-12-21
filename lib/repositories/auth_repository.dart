@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/config/app_config.dart';
+import '../core/main_tab_provider.dart';
 import '../core/navigator_key.dart';
 import '../features/onboarding/welcome_screen.dart';
 import '../services/app_data_cache.dart';
@@ -256,9 +257,16 @@ Future<void> forceLogoutToWelcome(Ref ref) =>
     _forceLogoutToWelcome(ref.container);
 
 Future<void> forceLogoutToWelcomeFromWidget(WidgetRef ref) =>
-    _forceLogoutToWelcome(ref.container);
+    _forceLogoutToWelcome(
+      ref.container,
+      navigator: rootNavigatorKey.currentState ??
+          Navigator.maybeOf(ref.context, rootNavigator: true),
+    );
 
-Future<void> _forceLogoutToWelcome(ProviderContainer container) async {
+Future<void> _forceLogoutToWelcome(
+  ProviderContainer container, {
+  NavigatorState? navigator,
+}) async {
   final tokenService = container.read(authTokenServiceProvider);
   final socketService = container.read(socketServiceProvider);
   if (_logoutGate != null) {
@@ -271,8 +279,6 @@ Future<void> _forceLogoutToWelcome(ProviderContainer container) async {
     try {
       socketService.disconnect();
     } catch (_) {}
-    // Late 401s (FCM, polls) after the user already signed out must not
-    // pushAndRemoveUntil(Welcome) — that wipes Login → OTP.
     final session = tokenService.session;
     final access = await tokenService.getToken();
     final device = tokenService.registeredDevice;
@@ -286,12 +292,16 @@ Future<void> _forceLogoutToWelcome(ProviderContainer container) async {
     container.invalidate(currentCityProvider);
     container.invalidate(myBookingsProvider);
     container.invalidate(userStatsProvider);
+    container.invalidate(mainTabIndexProvider);
     container.invalidate(authStateProvider);
     container.invalidate(currentUserProvider);
     final signedOut = tokenService.session;
     if (access != null) await _releaseDevice(access, device);
-    if (access == null || access.isEmpty || signedOut != tokenService.session) return;
-    final nav = rootNavigatorKey.currentState;
+    if (signedOut != tokenService.session) return;
+    // A mounted shell must exit even if the token is already missing. A late
+    // interceptor 401 without a token must leave Login / OTP alone.
+    if (navigator == null && (access == null || access.isEmpty)) return;
+    final nav = rootNavigatorKey.currentState ?? navigator;
     if (nav == null || !nav.mounted) return;
     nav.pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const WelcomeScreen()),

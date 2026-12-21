@@ -12,7 +12,7 @@ use crate::state::AppState;
 
 use super::events;
 use super::features::{self, PairInput};
-use super::hard_filter::{self, GateInput};
+use super::hard_filter::{self, Arrangement, GateInput};
 use super::reciprocal;
 use super::semantic;
 use super::skills::{self, SkillNeed};
@@ -31,9 +31,12 @@ const BOARD_PROFILES: &str = r#"
            p.skills, p."jobType" AS "preferredRoles", p."expectedSalary",
            COALESCE(NULLIF(btrim(p."seekerDetails"->>'profileName'), ''), p."jobType") AS profile_name,
            p."experienceYears"::text AS experience, h.lat, h.lng,
-           p."noticePeriod"::text AS availability, p."seekerDetails"->>'workMode' AS "preferredWorkMode",
+           p."noticePeriod"::text AS availability,
+           hiring_profile_modes(p, t) AS "workModes",
+           p."locationId", p."preferredLocation", p."seekerDetails"->'locations' AS places,
+           hiring_work_schedules(p."seekerDetails") AS "workSchedules",
            p."employmentType"::text AS "employmentTypes", p."expectedSalaryPeriod",
-           p."positionId" AS "positionIds",
+           p."positionId" AS "positionIds", p."drivingPreferences",
            COALESCE((p."seekerDetails"->>'travelRadiusKm')::float8, 25) AS "travelRadiusKm",
            (SELECT jsonb_agg(jsonb_build_array(place_location.lat, place_location.lng) ORDER BY place.priority)
             FROM jsonb_array_elements(p."seekerDetails"->'locations') WITH ORDINALITY AS place(item, priority)
@@ -51,14 +54,18 @@ fn board_jobs(conditions: &str) -> String {
         r#"
     SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
            j.location, j."salaryMin", j."salaryMax", j."isActive", j."employerId", j."businessId",
-           j."workMode", j."workSchedule", j."salaryPeriod", j."experienceMin", j.openings, j.status,
+           j."locationId", hiring_post_modes(j."workModes", j."workMode") AS "workModes",
+           hiring_post_schedules(j."workSchedules", j."workSchedule") AS "workSchedules",
+           j."salaryPeriod", j."experienceMin", j.openings, j.status,
            j."createdAt", j."positionId", b.name AS "businessName",
+           CASE WHEN pos."drivingPreferencesEnabled" THEN j."drivingPreferences" END AS "drivingPreferences",
            j."qualificationId", j."qualificationRequired", q.label AS "qualificationLabel",
            (b.status::text = 'VERIFIED') AS business_ok,
            CASE WHEN j.lat IS NOT NULL AND j.lng IS NOT NULL THEN j.lat ELSE h.lat END AS lat,
            CASE WHEN j.lat IS NOT NULL AND j.lng IS NOT NULL THEN j.lng ELSE h.lng END AS lng
     FROM job_posts j
     JOIN {ELIGIBLE_EMPLOYERS} b ON b.id = j."businessId" AND b."ownerId" = j."employerId"
+    LEFT JOIN hiring_positions pos ON pos.id = j."positionId"
     LEFT JOIN hiring_qualifications q ON q.id = j."qualificationId"
     LEFT JOIN hiring_locations h ON h.id = j."locationId" AND (j.lat IS NULL OR j.lng IS NULL)
     WHERE j."createdAt" > NOW() - INTERVAL '24 hours'
@@ -86,18 +93,60 @@ struct Seeker {
     expected_period: String,
     years: f32,
     origins: Vec<(f64, f64)>,
+    location_id: Option<String>,
+    preferred_location: Option<String>,
+    places: Option<Value>,
     radius: f64,
     availability: String,
-    work_mode: Option<String>,
+    work_modes: Vec<String>,
+    work_schedules: Vec<String>,
     position_ids: String,
+    driving_preferences: Vec<String>,
 }
 
 impl Seeker {
+    fn arrangement(&self, job: &JobView) -> Option<Arrangement> {
+        // People without a saved profile can still browse. Never substitute
+        // the posting's choices for a saved profile with no preferences.
+        let accepted = if self.preference_id.is_none() && self.work_modes.is_empty() {
+            &job.work_modes
+        } else {
+            &self.work_modes
+        };
+        hard_filter::arrangement(&job.work_modes, accepted)
+    }
+
+    // For unmapped coordinates use the catalogue IDs, or exact labels for
+    // legacy free-text postings. Never override a measured travel distance.
+    fn same_place(&self, job: &JobView) -> bool {
+        let matches = |id: Option<&str>, label: Option<&str>| {
+            if let (Some(expected), Some(actual)) = (id, job.location_id.as_deref()) {
+                return !expected.is_empty() && expected == actual;
+            }
+            !job.location.trim().is_empty()
+                && label.is_some_and(|value| value.trim().eq_ignore_ascii_case(job.location.trim()))
+        };
+        if let Some(places) = self
+            .places
+            .as_ref()
+            .and_then(Value::as_array)
+            .filter(|p| !p.is_empty())
+        {
+            return places
+                .iter()
+                .any(|item| matches(item["id"].as_str(), item["label"].as_str()));
+        }
+        matches(
+            self.location_id.as_deref(),
+            self.preferred_location.as_deref(),
+        )
+    }
+
     fn distance(&self, job: &JobView) -> (Option<f64>, usize) {
         let Some((lat, lng)) = job.lat.zip(job.lng) else {
             return (None, 0);
         };
-        if job.work_mode.eq_ignore_ascii_case("REMOTE") {
+        if self.arrangement(job) == Some(Arrangement::Remote) {
             return (None, 0);
         }
         // Use the closest point for radius and Nearby. Best Match also
@@ -130,11 +179,12 @@ struct JobView {
     qualification_label: Option<String>,
     qualification_required: bool,
     location: String,
+    location_id: Option<String>,
     salary_min: Option<f64>,
     salary_max: Option<f64>,
     salary_period: String,
-    work_mode: String,
-    work_schedule: Option<String>,
+    work_modes: Vec<String>,
+    work_schedules: Vec<String>,
     lat: Option<f64>,
     lng: Option<f64>,
     business_name: Option<String>,
@@ -143,6 +193,7 @@ struct JobView {
     openings: i32,
     created_at: Option<chrono::DateTime<chrono::Utc>>,
     position_id: Option<String>,
+    driving_preferences: Option<Vec<String>>,
 }
 
 #[derive(serde::Deserialize, Default, Clone, Copy)]
@@ -184,13 +235,24 @@ pub struct MatchPage {
     profiles_only: bool,
     #[serde(default)]
     saved_only: bool,
-    pub work_schedule: Option<String>,
+    work_schedule: Option<String>,
+    work_schedules: Option<String>,
     category: Option<String>,
     #[serde(default)]
     sort: MatchOrder,
     pay_min: Option<f64>,
     pay_max: Option<f64>,
     experience: Option<Experience>,
+}
+
+impl MatchPage {
+    pub(crate) fn schedules(&self) -> AppResult<Vec<String>> {
+        let mut value = json!({"workSchedule": self.work_schedule});
+        if let Some(codes) = &self.work_schedules {
+            value["workSchedules"] = json!(codes.split(',').collect::<Vec<_>>());
+        }
+        crate::matching::terms::work_schedules(&value)
+    }
 }
 
 type Ranked = (JobView, Card, usize);
@@ -231,6 +293,7 @@ pub async fn jobs_for_seeker(
     query: MatchPage,
 ) -> AppResult<Value> {
     let page = query.page.unwrap_or(1).max(1);
+    let schedules = query.schedules()?;
     let limit = query.limit.unwrap_or(20).clamp(1, 50);
     let category = query
         .category
@@ -301,12 +364,12 @@ pub async fn jobs_for_seeker(
     let jobs_sql = board_jobs(&format!(
         r#"{UNANSWERED}
           AND j."isActive" AND COALESCE(j.status, 'PUBLISHED')='PUBLISHED' AND j."employerId"<>$1
-          AND ($2::text IS NULL OR j."workSchedule"=$2)
+          AND (cardinality($2::text[]) = 0 OR hiring_post_schedules(j."workSchedules",j."workSchedule") && $2)
           AND ($3::text IS NULL OR strpos(lower(j.title),lower($3))>0
                                OR strpos(lower(j."jobType"),lower($3))>0)
           AND ($4::float8 IS NULL OR coalesce(j."salaryMax",j."salaryMin") >= $4)
           AND ($5::float8 IS NULL OR coalesce(j."salaryMin",j."salaryMax") <= $5)
-          AND (cardinality($6::float8[]) = 0 OR upper(btrim(j."workMode"))='REMOTE'
+          AND (cardinality($6::float8[]) = 0 OR 'REMOTE'=ANY(hiring_post_modes(j."workModes", j."workMode"))
                OR j.lat IS NULL OR j.lng IS NULL OR EXISTS (
                     SELECT 1 FROM unnest($6::float8[]) AS origin(lat)
                     WHERE j.lat BETWEEN origin.lat-$7::float8 AND origin.lat+$7))
@@ -319,7 +382,7 @@ pub async fn jobs_for_seeker(
         // before ranking and pagination below, including place-only jobs.
         let rows = sqlx::query(&jobs_sql)
             .bind(user_id)
-            .bind(query.work_schedule.as_deref())
+            .bind(&schedules)
             .bind(category)
             .bind(query.pay_min)
             .bind(query.pay_max)
@@ -612,7 +675,7 @@ fn score_pair(
         distance_km,
         distance_exact: exact,
         travel_radius_km: seeker.radius,
-        remote: job.work_mode.eq_ignore_ascii_case("REMOTE"),
+        remote: seeker.arrangement(job) == Some(Arrangement::Remote),
         job_employment: job.employment.clone(),
         seeker_employment: seeker.employment.clone(),
         job_salary_min: job.salary_min.unwrap_or_default() as f32,
@@ -650,6 +713,32 @@ pub(crate) async fn available_for_invite(
     user_id: Uuid,
 ) -> AppResult<bool> {
     Ok(matching_profile(db, job_id, user_id, None).await?.is_some())
+}
+
+/// Recheck all pending board invitations with the current profiles in two
+/// queries, including geography and arrangement edits made since invitation.
+pub(crate) async fn eligible_invites(
+    state: &AppState,
+    user_id: Uuid,
+    jobs: &[Uuid],
+) -> AppResult<HashSet<Uuid>> {
+    if jobs.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let seekers = load_seekers(state, user_id, false).await?;
+    let rows = sqlx::query(&board_jobs(
+        r#"AND j.id = ANY($1::uuid[]) AND j."employerId" <> $2"#,
+    ))
+    .bind(jobs)
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(job_from_row)
+        .filter(|job| seekers.iter().any(|seeker| eligible(seeker, job)))
+        .map(|job| job.id)
+        .collect())
 }
 
 /// Recheck the posting and lock the candidate's preferences in the caller's
@@ -700,19 +789,30 @@ fn eligible(seeker: &Seeker, job: &JobView) -> bool {
     {
         return false;
     }
+    let arrangement = seeker.arrangement(job);
     let (distance_km, _) = seeker.distance(job);
+    if arrangement == Some(Arrangement::Physical)
+        && seeker.preference_id.is_some()
+        && distance_km.is_none()
+        && !seeker.same_place(job)
+    {
+        return false;
+    }
     hard_filter::admit(&GateInput {
         job_published: job.published,
         business_verified: job.business_ok,
         profile_active: true,
-        work_mode: job.work_mode.clone(),
-        seeker_work_mode: seeker.work_mode.clone(),
+        arrangement,
+        job_schedules: &job.work_schedules,
+        seeker_schedules: &seeker.work_schedules,
         job_employment: job.employment.clone(),
         seeker_employment: seeker.employment.clone(),
         distance_km,
         travel_radius_km: seeker.radius,
         job_position_id: job.position_id.clone(),
         seeker_position_ids: Some(seeker.position_ids.clone()),
+        job_driving_preferences: job.driving_preferences.as_deref(),
+        seeker_driving_preferences: &seeker.driving_preferences,
     })
     .is_ok()
 }
@@ -742,8 +842,11 @@ fn job_card(job: &JobView, card: &Card, seeker: &Seeker) -> Value {
         "salaryMin": job.salary_min,
         "salaryMax": job.salary_max,
         "salaryPeriod": job.salary_period,
-        "workMode": job.work_mode,
-        "workSchedule": job.work_schedule,
+        "workMode": job.work_modes.first(),
+        "workModes": job.work_modes,
+        "workSchedule": job.work_schedules.first(),
+        "workSchedules": job.work_schedules,
+        "drivingPreferences": job.driving_preferences.as_deref().unwrap_or_default(),
         "openings": job.openings,
         "isActive": job.published,
         "createdAt": job.created_at.map(|value| value.to_rfc3339()),
@@ -796,8 +899,12 @@ async fn load_seekers(
         // expired or deleted preference from the legacy account projection.
         let row = sqlx::query(
             r#"SELECT t.id, t.skills, t."preferredRoles", t."expectedSalary", t.experience,
-                      t.lat, t.lng, t.availability, t."preferredWorkMode", t."employmentTypes",
+                      t.lat, t.lng, t.availability, t."employmentTypes",
+                      hiring_work_modes(NULL,t."preferredWorkMode") AS "workModes",
+                      NULL::text AS "locationId", NULL::text AS "preferredLocation", NULL::jsonb AS places,
+                      ARRAY[]::text[] AS "workSchedules",
                       t."expectedSalaryPeriod", t."positionIds", t."travelRadiusKm",
+                      ARRAY[]::text[] AS "drivingPreferences",
                       NULL::jsonb AS origins, NULL::uuid AS preference_id, NULL::text AS profile_name, true AS available
                FROM users u LEFT JOIN talent_profiles t ON t."userId" = u.id
                WHERE u.id = $1 AND NOT EXISTS (SELECT FROM job_preferences p WHERE p."userId" = u.id)"#,
@@ -859,11 +966,13 @@ fn seeker_from_candidate_row(row: &sqlx::postgres::PgRow) -> Seeker {
         availability: row
             .try_get::<String, _>("availability")
             .unwrap_or_else(|_| "IMMEDIATE".into()),
-        work_mode: row
-            .try_get::<Option<String>, _>("preferredWorkMode")
-            .ok()
-            .flatten(),
+        work_modes: row.get("workModes"),
+        location_id: row.get("locationId"),
+        preferred_location: row.get("preferredLocation"),
+        places: row.get("places"),
+        work_schedules: row.get("workSchedules"),
         position_ids: row.try_get::<String, _>("positionIds").unwrap_or_default(),
+        driving_preferences: row.get("drivingPreferences"),
     }
 }
 
@@ -883,7 +992,7 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
             .flatten()
             .unwrap_or_else(|| skills::parse_years(&experience_label) as f64) as f32;
     JobView {
-        work_schedule: row.get("workSchedule"),
+        work_schedules: row.get("workSchedules"),
         id: row.get("id"),
         employer_id: row.get("employerId"),
         business_id: row.try_get::<Option<Uuid>, _>("businessId").ok().flatten(),
@@ -915,9 +1024,8 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
         salary_period: row
             .try_get::<String, _>("salaryPeriod")
             .unwrap_or_else(|_| "MONTHLY".into()),
-        work_mode: row
-            .try_get::<String, _>("workMode")
-            .unwrap_or_else(|_| "ONSITE".into()),
+        work_modes: row.get("workModes"),
+        location_id: row.get("locationId"),
         lat: row.try_get::<Option<f64>, _>("lat").ok().flatten(),
         lng: row.try_get::<Option<f64>, _>("lng").ok().flatten(),
         business_name: row
@@ -932,6 +1040,7 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
             .try_get::<Option<String>, _>("positionId")
             .ok()
             .flatten(),
+        driving_preferences: row.get("drivingPreferences"),
     }
 }
 

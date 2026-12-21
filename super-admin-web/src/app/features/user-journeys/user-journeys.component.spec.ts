@@ -136,6 +136,22 @@ describe('User journey tracking', () => {
     expect(host.querySelector('dialog')?.textContent).toContain('business viewed');
   });
 
+  it('shows the trade and the specific skills on their own timeline entries', () => {
+    const journey = { ...row, module: 'instant_help', currentStep: 'skill_selected' };
+    page.inspect(journey);
+    const event = { sessionId: 'abc', timestamp: row.lastActivity, device: 'phone', platform: 'android', status: 'IN_PROGRESS' };
+    http.expectOne(url + '/logs/example').flush({ ...journey, events: [
+      { ...event, event: 'registration_started', selection: 'Plumber' },
+      { ...event, event: 'skill_selected', selection: 'Plumber · Drain blockage' },
+      { ...event, event: 'skill_selected', selection: 'Plumber · Leakage' },
+    ] });
+    fixture.detectChanges();
+    const entries = host.querySelectorAll('dialog ol li');
+    expect(entries[0].textContent).toContain('Selection · Plumber');
+    expect(entries[1].textContent).toContain('Selection · Plumber · Drain blockage');
+    expect(entries[2].textContent).toContain('Selection · Plumber · Leakage');
+  });
+
   it('cancels stale log requests and allows a separate filter for failures', () => {
     click('Journey Logs');
     const previous = http.expectOne(req => req.url === url + '/logs');

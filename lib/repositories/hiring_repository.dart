@@ -63,6 +63,22 @@ class HiringRepository {
     await _dio.patch('/hiring/jobs/$jobId');
   }
 
+  Future<JobPost> updateJobSchedules(String jobId, List<String> schedules) async {
+    final res = await _dio.patch('/hiring/jobs/$jobId/schedules',
+        data: {'workSchedules': schedules});
+    return JobPost.fromJson(Map<String, dynamic>.from(res.data as Map));
+  }
+
+  Future<JobPost> updateJobWorkModes(String jobId, List<String> modes,
+      {String? locationId, String? location}) async {
+    final res = await _dio.patch('/hiring/jobs/$jobId/work-modes', data: {
+      'workModes': modes,
+      if (locationId != null) 'locationId': locationId,
+      if (location != null) 'location': location,
+    });
+    return JobPost.fromJson(Map<String, dynamic>.from(res.data as Map));
+  }
+
   Future<JobPost> getJob(String jobId) async {
     final res = await _dio.get('/hiring/jobs/$jobId');
     return JobPost.fromJson(Map<String, dynamic>.from(res.data as Map));
@@ -74,6 +90,7 @@ class HiringRepository {
     String? profileId,
     bool savedOnly = false,
     String? workSchedule,
+    Iterable<String> workSchedules = const [],
     String? category,
     String? sort,
     int? payMin,
@@ -86,7 +103,10 @@ class HiringRepository {
       'profilesOnly': true,
       if (savedOnly) 'savedOnly': true,
       if (profileId != null && profileId.isNotEmpty) 'profileId': profileId,
-      if (workSchedule != null) 'workSchedule': workSchedule,
+      if (workSchedules.isNotEmpty)
+        'workSchedules': workSchedules.join(',')
+      else if (workSchedule != null)
+        'workSchedule': workSchedule,
       if (category != null) 'category': category,
       if (sort != null) 'sort': sort,
       if (payMin != null) 'payMin': payMin,
