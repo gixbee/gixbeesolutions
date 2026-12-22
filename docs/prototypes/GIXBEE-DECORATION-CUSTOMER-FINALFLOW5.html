@@ -212,6 +212,7 @@ body{margin:0;background:#FDF2F8;font-family:Inter,system-ui,sans-serif;color:va
     </datalist>
     <div class="fld"><label>Event Date</label><div class="box date-box" id="dcDateBox"><span aria-hidden="true">📅</span><span id="dcDateLabel" class="date-readout">Tue, 15 Dec 2026</span><button type="button" class="date-open" id="dcDateOpen">Select date</button><input id="dcDate" type="date" class="date-native" value="2026-12-15" aria-label="Event date"></div></div>
     <p class="fld" style="margin-bottom:8px"><label>Function type *</label></p>
+    <p class="sub" style="margin:-6px 0 10px;font-size:12px;font-weight:700;color:#64748B">Nothing selected until you tap Wedding &amp; Related or Other Functions.</p>
     <div id="dcFunctions"></div>
     <div id="dcWeddingCommunityBlock" class="pad" style="padding-left:0;padding-right:0;margin-bottom:8px" hidden>
       <p class="fld" style="margin-bottom:8px"><label>Wedding community *</label></p>
@@ -1351,9 +1352,9 @@ const DECORATORS = [
 const state = {
   location: 'Pathanamthitta',
   date: '2026-12-15',
-  functionType: 'wedding',
-  weddingCommunity: 'Hindu',
-  otherFunctionType: 'birthday',
+  functionType: '',
+  weddingCommunity: '',
+  otherFunctionType: '',
   budgetMin: 0,
   budgetMax: 150000,
   decoratorId: '',
@@ -1720,13 +1721,14 @@ function renderFunctions() {
     .join('');
   host.querySelectorAll('[data-fn]').forEach(function (btn) {
     btn.onclick = function () {
-      state.functionType = btn.getAttribute('data-fn') || 'wedding';
-      if (state.functionType !== 'wedding') {
-        state.weddingCommunity = '';
-        if (!state.otherFunctionType) state.otherFunctionType = 'birthday';
-      } else {
+      state.functionType = btn.getAttribute('data-fn') || '';
+      if (state.functionType === 'wedding') {
         state.otherFunctionType = '';
-        if (!state.weddingCommunity) state.weddingCommunity = 'Hindu';
+      } else if (state.functionType === 'other') {
+        state.weddingCommunity = '';
+      } else {
+        state.weddingCommunity = '';
+        state.otherFunctionType = '';
       }
       renderFunctions();
       renderSearchSubFilters();
@@ -1762,7 +1764,7 @@ function renderWeddingCommunitySearch() {
     .join('');
   chips.querySelectorAll('[data-comm]').forEach(function (btn) {
     btn.onclick = function () {
-      state.weddingCommunity = btn.getAttribute('data-comm') || 'Hindu';
+      state.weddingCommunity = btn.getAttribute('data-comm') || '';
       renderWeddingCommunitySearch();
     };
   });
@@ -1790,7 +1792,7 @@ function renderOtherFunctionSearch() {
     .join('');
   chips.querySelectorAll('[data-ofn]').forEach(function (btn) {
     btn.onclick = function () {
-      state.otherFunctionType = btn.getAttribute('data-ofn') || 'birthday';
+      state.otherFunctionType = btn.getAttribute('data-ofn') || '';
       renderOtherFunctionSearch();
     };
   });
@@ -1992,9 +1994,9 @@ function openMenu() {
   state.menuTab = state.menuTab || 'packages';
   state.levelFilter = 'all';
   if (state.functionType === 'wedding') {
-    state.menuCommunity = state.weddingCommunity || 'Hindu';
+    state.menuCommunity = state.weddingCommunity;
   } else if (state.functionType === 'other') {
-    state.menuOtherFunction = state.otherFunctionType || 'birthday';
+    state.menuOtherFunction = state.otherFunctionType;
   }
   renderMenu();
   show('dcMenu');
