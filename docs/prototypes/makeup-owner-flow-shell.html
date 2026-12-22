@@ -133,9 +133,9 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-offer-preview{margin-top:12px;padding:12px 14px;border-radius:12px;background:#fff;border:1.5px solid #FBCFE8}
 .mu-offer-preview .lbl{margin:0 0 8px;font-size:11px;font-weight:800;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
 .mu-offer-price{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
-.mu-offer-price s{font-size:15px;font-weight:700;color:#94A3B8;text-makeup:line-through}
+.mu-offer-price s{font-size:15px;font-weight:700;color:#94A3B8;text-decoration:line-through}
 .mu-offer-price b{font-size:20px;font-weight:900;color:#BE185D;letter-spacing:-.02em}
-.mu-preview-price s{color:#94A3B8;font-weight:700;text-makeup:line-through;margin-right:6px}
+.mu-preview-price s{color:#94A3B8;font-weight:700;text-decoration:line-through;margin-right:6px}
 .mu-pill{font-size:10px;font-weight:800;padding:3px 8px;border-radius:99px;display:inline-block;margin-top:6px}
 .mu-pill.live{background:#DCFCE7;color:#166534}.mu-pill.draft{background:#F3F4F6;color:#475569}
 .mu-card-actions{display:flex;gap:6px;margin-top:10px}.mu-card-actions button{flex:1;border:1px solid var(--line);border-radius:99px;padding:7px 4px;font-size:11px;font-weight:800;background:#fff;cursor:pointer;color:var(--mu-navy)}
@@ -775,22 +775,22 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 <section class="scr" id="muPkgStep1">
   <div class="top gx-top"><button type="button" class="back" id="muPkgStep1Back">←</button><h1><em>Gixbee</em><span>|</span>Create Package</h1><span class="hub-more">⋮</span></div>
   <div class="dec-progress"><i class="on"></i><i></i><i></i><i></i><i></i></div>
-  <p class="dec-wiz-step" id="muWizStepLabel">Step 1 of 5</p>
+  <p class="mu-wiz-step" id="muWizStepLabel">Step 1 of 5</p>
   <p class="dec-lvl-head pad" style="margin-bottom:4px"><span aria-hidden="true">📋</span> Select package category<span class="req">*</span></p>
   <p class="sub pad" style="margin-top:0;padding-top:0">Choose the category that best describes this package.</p>
-  <div class="dec-pkg-ev-grid" id="muPkgCatGrid"></div>
+  <div class="mu-pkg-ev-grid" id="muPkgCatGrid"></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-mu" id="muPkgStep1Next">Next →</button></div>
 </section>
 
 <section class="scr" id="muPkgStep2">
   <div class="top gx-top"><button type="button" class="back" id="muPkgStep2Back">←</button><h1><em>Gixbee</em><span>|</span>Package Details</h1><span class="hub-more">⋮</span></div>
   <div class="dec-progress"><i class="done"></i><i class="on"></i><i></i><i></i><i></i></div>
-  <p class="dec-wiz-step">Step 2 of 5</p>
+  <p class="mu-wiz-step">Step 2 of 5</p>
   <div class="dec-ban"><span>📦</span><b id="muPkgCatBanner">—</b><button type="button" id="muPkgChangeCategory">Change</button></div>
   <div class="pad">
   <p class="sub" id="muPkgCategoryHint" style="margin:0 0 12px">Event category is from step 1 — list makeup and grooming inclusions for this package only.</p>
   <p class="dec-lvl-head"><span aria-hidden="true">📋</span> Package level<span class="req">*</span></p>
-  <div class="dec-pkg-type-seg" id="muPkgTypeSeg"></div>
+  <div class="mu-pkg-type-seg" id="muPkgTypeSeg"></div>
   <div id="muCommunityBlock">
   <p class="dec-lvl-head" style="margin-top:4px"><span aria-hidden="true">🕌</span> Community (select one)<span class="req">*</span></p>
   <p class="sub" style="margin:0 0 10px">One community per wedding package. Categories in step 3 depend on this.</p>
@@ -812,7 +812,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="fld"><label>Package name *</label><input id="muPkgName" placeholder="Bridal Makeup Package"></div>
   <p class="sub" id="muPkgTitlePreview">Your package name</p>
   <div class="fld"><label>Description (optional)</label><textarea id="muPkgDesc" rows="2" placeholder="Short note for customers"></textarea></div>
-  <div class="fld dec-pkg-cover-zone"><label>Package images</label>
+  <div class="fld mu-pkg-cover-zone"><label>Package images</label>
   <p class="sub" style="margin:0 0 10px">Cover photo first — customers see this on search and booking. Add more portfolio shots (optional).</p>
   <button type="button" class="svc-cover-upload" id="muPkgCoverUpload">
     <span class="svc-cover-upload-ico" aria-hidden="true">📷</span>
@@ -826,8 +826,8 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 <section class="scr" id="muPkgStep3">
   <div class="top gx-top"><button type="button" class="back" id="muPkgStep3Back">←</button><h1><em>Gixbee</em><span>|</span>Add Items</h1><span class="hub-more">⋮</span></div>
   <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="on"></i><i></i><i></i></div>
-  <p class="dec-wiz-step">Step 3 of 5</p>
-  <div class="dec-pkg-step3-banner" id="muPkgStep3Banner"></div>
+  <p class="mu-wiz-step">Step 3 of 5</p>
+  <div class="mu-pkg-step3-banner" id="muPkgStep3Banner"></div>
   <div class="dec-items-tabseg" id="muItemsTabSeg"></div>
   <p class="sub pad" id="muItemsTabHint" style="margin-top:0">These items are part of your package price.</p>
   <p class="sub pad" id="muPkgCatalogHint" style="margin:0;padding-top:0">Wedding: community + common. Other functions: stage for every function + items for your function type + shared categories.</p>
@@ -861,7 +861,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 <section class="scr" id="muModPick">
   <div class="top gx-top"><button type="button" class="back" id="muModPickBack">←</button><h1 id="muPickModTitle">Category</h1><span class="hub-more">⋮</span></div>
   <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="on"></i><i></i><i></i></div>
-  <p class="dec-wiz-step">Step 3 of 5</p>
+  <p class="mu-wiz-step">Step 3 of 5</p>
   <div class="dec-items-tabseg" id="muPickItemsTabSeg"></div>
   <p class="sub pad" id="muPickItemsTabHint" style="margin-top:0">These items are part of your package price.</p>
   <p class="sub pad" id="muPickModCount" style="margin:0 0 8px">0 selected</p>
@@ -890,7 +890,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 <section class="scr" id="muPkgStep4">
   <div class="top gx-top"><button type="button" class="back" id="muPkgStep4Back">←</button><h1><em>Gixbee</em><span>|</span>Package Price</h1><span class="hub-more">⋮</span></div>
   <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="on"></i><i></i></div>
-  <p class="dec-wiz-step">Step 4 of 5</p>
+  <p class="mu-wiz-step">Step 4 of 5</p>
   <p class="pad sub" id="muPkgPriceIntro">One price for this package level — create separate packages for Basic, Standard and Premium.</p>
   <div class="pad">
     <div class="fld"><label id="muPkgPriceLabel">Package amount (₹) *</label><input type="number" id="muPkgListPrice" min="0" placeholder="40,000" inputmode="numeric"></div>
@@ -902,12 +902,12 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
     <div id="muOfferLivePreview" class="dec-offer-preview" hidden aria-live="polite"></div>
   </div></div>
   <div class="pad">
-    <div id="muPkgGstBlock" class="dec-svc-gst-block" style="margin-top:0;padding-top:0;border-top:none">
-      <label class="dec-svc-gst-check"><input type="checkbox" id="muPkgGstIncluded" checked> GST included in price</label>
+    <div id="muPkgGstBlock" class="mu-svc-gst-block" style="margin-top:0;padding-top:0;border-top:none">
+      <label class="mu-svc-gst-check"><input type="checkbox" id="muPkgGstIncluded" checked> GST included in price</label>
       <div id="muPkgGstExtraOpts" hidden>
         <p class="sub" style="margin:8px 0 6px;font-weight:800">How GST shows for customers</p>
-        <label class="dec-svc-gst-radio"><input type="radio" name="muPkgGstMode" value="Additional" checked> GST additional (as applicable)</label>
-        <label class="dec-svc-gst-radio"><input type="radio" name="muPkgGstMode" value="Not Applicable"> GST not applicable</label>
+        <label class="mu-svc-gst-radio"><input type="radio" name="muPkgGstMode" value="Additional" checked> GST additional (as applicable)</label>
+        <label class="mu-svc-gst-radio"><input type="radio" name="muPkgGstMode" value="Not Applicable"> GST not applicable</label>
       </div>
       <div id="muPkgGstLivePreview" class="dec-offer-preview" style="margin-top:10px" aria-live="polite"></div>
     </div>
@@ -919,7 +919,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 <section class="scr" id="muPkgStep5">
   <div class="top gx-top"><button type="button" class="back" id="muPkgStep5Back">←</button><h1><em>Gixbee</em><span>|</span>Preview</h1><span class="hub-more">⋮</span></div>
   <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i class="on"></i></div>
-  <p class="dec-wiz-step">Step 5 of 5</p>
+  <p class="mu-wiz-step">Step 5 of 5</p>
   <div class="pad" id="muPkgPreviewBody"></div>
   <div class="cat-wiz-foot" style="flex-direction:column;gap:8px"><button type="button" class="btn btn-mu" id="muPkgPublish">Publish Package</button><button type="button" class="btn btn-ghost" id="muPkgSaveDraft">Save as Draft</button></div>
 </section>
@@ -933,8 +933,8 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 
 <section class="scr" id="muSvcStep1">
   <div class="top gx-top"><button type="button" class="back" id="muSvcWizardBack">←</button><h1><em>Gixbee</em><span>|</span>Add Service</h1><span class="hub-more">⋮</span></div>
-  <div class="dec-svc-progress"><i class="on"></i><i></i><i></i><i></i></div>
-  <p class="dec-svc-step">Step 1 of 4</p>
+  <div class="mu-svc-progress"><i class="on"></i><i></i><i></i><i></i></div>
+  <p class="mu-svc-step">Step 1 of 4</p>
   <p class="sub pad" id="muSvcCatHint">Choose the service type — one price per booking (no wedding community).</p>
   <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muSvcCatSearch" placeholder="Search categories" autocomplete="off"></form>
   <div class="dec-mod-list" id="muSvcCatList"></div>
@@ -943,30 +943,30 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 
 <section class="scr" id="muSvcStep2">
   <div class="top gx-top"><button type="button" class="back" id="muSvcStep2TopBack">←</button><h1><em>Gixbee</em><span>|</span>Service details</h1><span class="hub-more">⋮</span></div>
-  <div class="dec-svc-progress"><i class="done"></i><i class="on"></i><i></i><i></i></div>
-  <p class="dec-svc-step">Step 2 of 4</p>
+  <div class="mu-svc-progress"><i class="done"></i><i class="on"></i><i></i><i></i></div>
+  <p class="mu-svc-step">Step 2 of 4</p>
   <p class="sub pad" style="margin-top:0">Service title is the category below. Add description (optional), photos, then price.</p>
   <div class="dec-ban"><span>✨</span><b id="muSvcCatBanner">—</b><button type="button" id="muSvcChangeCat">Change</button></div>
   <p class="sub pad" style="margin-top:4px;font-weight:800;color:var(--mu-navy)">Customers see this as the service name</p>
   <div class="pad">
-  <div class="dec-svc-wiz-block"><p class="dec-sec-h">1 · Short description <span class="sub" style="font-weight:700;text-transform:none;letter-spacing:0">(optional)</span></p>
+  <div class="mu-svc-wiz-block"><p class="mu-sec-h">1 · Short description <span class="sub" style="font-weight:700;text-transform:none;letter-spacing:0">(optional)</span></p>
   <textarea id="muSvcDesc" rows="2" placeholder="What is included — only if you want to explain more" style="width:100%;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit;resize:vertical;min-height:72px"></textarea></div>
-  <div class="dec-svc-wiz-block"><p class="dec-sec-h">2 · Photos</p>
+  <div class="mu-svc-wiz-block"><p class="mu-sec-h">2 · Photos</p>
   <p class="sub" style="margin:0 0 10px">Add 3 sample photos for this category (tap each slot).</p>
   <div class="mu-svc-photo-grid" id="muSvcPhotoGrid"></div></div>
-  <div class="dec-svc-wiz-block"><p class="dec-sec-h" id="muSvcPriceSecTitle">3 · Price for this service</p>
+  <div class="mu-svc-wiz-block"><p class="mu-sec-h" id="muSvcPriceSecTitle">3 · Price for this service</p>
   <div class="fld"><label>Amount (₹) *</label><input type="number" id="muSvcPrice" min="0" placeholder="e.g. 8000" inputmode="numeric"></div>
   <div class="fld"><label>Price unit</label><select id="muSvcPriceUnit"></select></div>
   <div class="dec-offer" style="margin-top:4px"><label><input type="checkbox" id="muSvcOfferOn"> Discount for customers</label>
   <div id="muSvcOfferFields" hidden style="margin-top:8px"><label class="sub">Discount % (1–90)</label><input type="number" id="muSvcOfferPct" min="1" max="90" placeholder="e.g. 10" inputmode="numeric" style="width:100%;margin-top:6px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit"></div></div>
   <div id="muSvcOfferLivePreview" class="dec-offer-preview" hidden aria-live="polite"></div>
   <div id="muSvcPricePreview" style="margin-top:10px"></div>
-  <div id="muSvcGstBlock" class="dec-svc-gst-block">
-    <label class="dec-svc-gst-check"><input type="checkbox" id="muSvcGstIncluded" checked> GST included in price</label>
+  <div id="muSvcGstBlock" class="mu-svc-gst-block">
+    <label class="mu-svc-gst-check"><input type="checkbox" id="muSvcGstIncluded" checked> GST included in price</label>
     <div id="muSvcGstExtraOpts" hidden>
       <p class="sub" style="margin:8px 0 6px;font-weight:800">How GST shows for customers</p>
-      <label class="dec-svc-gst-radio"><input type="radio" name="muSvcGstMode" value="Additional" checked> GST additional (as applicable)</label>
-      <label class="dec-svc-gst-radio"><input type="radio" name="muSvcGstMode" value="Not Applicable"> GST not applicable</label>
+      <label class="mu-svc-gst-radio"><input type="radio" name="muSvcGstMode" value="Additional" checked> GST additional (as applicable)</label>
+      <label class="mu-svc-gst-radio"><input type="radio" name="muSvcGstMode" value="Not Applicable"> GST not applicable</label>
     </div>
     <div id="muSvcGstLivePreview" class="dec-offer-preview" style="margin-top:10px" aria-live="polite"></div>
   </div></div>
@@ -976,8 +976,8 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 
 <section class="scr" id="muSvcStep3">
   <div class="top gx-top"><button type="button" class="back" id="muSvcStep3TopBack">←</button><h1><em>Gixbee</em><span>|</span>Preview</h1><span class="hub-more">⋮</span></div>
-  <div class="dec-svc-progress"><i class="done"></i><i class="done"></i><i class="on"></i><i></i></div>
-  <p class="dec-svc-step">Step 3 of 4</p>
+  <div class="mu-svc-progress"><i class="done"></i><i class="done"></i><i class="on"></i><i></i></div>
+  <p class="mu-svc-step">Step 3 of 4</p>
   <p class="sub pad">How customers will see this individual service.</p>
   <div class="pad" id="muSvcPreviewBody"></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-mu" id="muSvcStep3Next">Next: Publish →</button></div>
@@ -985,8 +985,8 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 
 <section class="scr" id="muSvcStep4">
   <div class="top gx-top"><button type="button" class="back" id="muSvcStep4TopBack">←</button><h1><em>Gixbee</em><span>|</span>Publish</h1><span class="hub-more">⋮</span></div>
-  <div class="dec-svc-progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="on"></i></div>
-  <p class="dec-svc-step">Step 4 of 4</p>
+  <div class="mu-svc-progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="on"></i></div>
+  <p class="mu-svc-step">Step 4 of 4</p>
   <p class="sub pad">Setup and transport (optional). Price and GST are set on step 2.</p>
   <div class="pad">
     <p class="lbl">Setup charges</p><div class="dec-chip-wrap" id="muSvcSetupChips"></div>
