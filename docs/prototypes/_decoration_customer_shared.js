@@ -93,9 +93,39 @@ function dcPackageTraditionLabel(pkg) {
   return t;
 }
 
-function dcFunctionMatchesPackage(pkg, fn, community) {
+function dcOtherFunctionOptions() {
+  if (typeof DECORATION_OTHER_FUNCTION_TYPES !== 'undefined' && DECORATION_OTHER_FUNCTION_TYPES.length) {
+    return DECORATION_OTHER_FUNCTION_TYPES.slice();
+  }
+  return [
+    { id: 'birthday', label: 'Birthday' },
+    { id: 'baptism', label: 'Baptism / Christening' },
+    { id: 'housewarming', label: 'Housewarming' },
+    { id: 'corporate', label: 'Corporate / Inauguration' },
+    { id: 'other', label: 'Other function' },
+  ];
+}
+
+function dcOtherFunctionLabel(id) {
+  const opts = dcOtherFunctionOptions();
+  for (let i = 0; i < opts.length; i++) {
+    if (opts[i].id === id) return opts[i].label;
+  }
+  return id || 'Function';
+}
+
+function dcPackageMatchesOtherFunctionType(pkg, typeId) {
+  if (!typeId) return true;
+  const id = String((pkg && pkg.otherFunctionType) || '').toLowerCase();
+  return id === String(typeId).toLowerCase();
+}
+
+function dcFunctionMatchesPackage(pkg, fn, community, otherFunctionType) {
   const cat = pkg.packageCategory || 'wedding';
-  if (fn === 'other') return cat === 'other';
+  if (fn === 'other') {
+    if (cat !== 'other') return false;
+    return dcPackageMatchesOtherFunctionType(pkg, otherFunctionType);
+  }
   if (fn === 'wedding') {
     if (cat !== 'wedding') return false;
     if (!community) return true;

@@ -1,6 +1,6 @@
 /** Gixbee decoration customer flow — search → decorator → packages / individual services → interest. */
 
-const DC_BUILD = 'decoration-customer-v6';
+const DC_BUILD = 'decoration-customer-v7';
 const DC_BUDGET_CAP = 500000;
 const DC_MONTH_NAMES = [
   'January',
@@ -107,6 +107,18 @@ const DECORATORS = [
           { moduleId: 'o03', customName: 'Cake table setup', inclusionType: 'included' },
         ],
       },
+      {
+        id: 'dm-baptism',
+        name: 'Baptism Celebration',
+        level: 'Basic',
+        packageCategory: 'other',
+        otherFunctionType: 'baptism',
+        blurb: 'Church or hall setup for baptism with floral accents.',
+        listPrice: 14000,
+        gstTreatment: 'Included',
+        images: ['🕊️'],
+        items: [{ moduleId: 'o02', customName: 'Altar & backdrop florals', inclusionType: 'included' }],
+      },
     ],
     services: [
       {
@@ -188,6 +200,7 @@ const state = {
   menuTab: 'packages',
   levelFilter: 'all',
   menuCommunity: 'Hindu',
+  menuOtherFunction: 'birthday',
   saved: {},
   selection: null,
   selectedServiceIds: [],
@@ -252,8 +265,20 @@ function packagesFor(d, opts) {
   const forMenu = !!opts.forMenu;
   const comm =
     opts.community != null ? opts.community : forMenu ? state.menuCommunity : state.weddingCommunity;
+  const otherFn =
+    opts.otherFunctionType != null
+      ? opts.otherFunctionType
+      : forMenu
+        ? state.menuOtherFunction
+        : '';
   list = list.filter(function (p) {
-    return dcFunctionMatchesPackage(p, fn || state.functionType, fn === 'wedding' ? comm : '');
+    if (fn === 'wedding') {
+      return dcFunctionMatchesPackage(p, 'wedding', comm, '');
+    }
+    if (fn === 'other') {
+      return dcFunctionMatchesPackage(p, 'other', '', otherFn);
+    }
+    return dcFunctionMatchesPackage(p, fn || state.functionType, '', '');
   });
   if (lvl && lvl !== 'all') {
     list = list.filter(function (p) {
@@ -294,37 +319,65 @@ function menuPackageCountLine(n) {
   let line = 'Showing ' + n + ' ';
   if (state.functionType === 'wedding' && state.menuCommunity) {
     line += state.menuCommunity + ' ';
+  } else if (state.functionType === 'other' && state.menuOtherFunction) {
+    line += dcOtherFunctionLabel(state.menuOtherFunction) + ' ';
   }
   if (state.levelFilter && state.levelFilter !== 'all') {
     line += state.levelFilter + ' ';
   }
   return line + word;
 }
-function renderMenuCommunityChips() {
-  const label = el('dcMenuCommunityLabel');
-  const chips = el('dcMenuCommunityChips');
+function renderMenuSubFilterChips() {
+  const label = el('dcMenuSubFilterLabel');
+  const chips = el('dcMenuSubFilterChips');
   if (!label || !chips) return;
-  const show = state.menuTab === 'packages' && state.functionType === 'wedding';
+  const wedding = state.menuTab === 'packages' && state.functionType === 'wedding';
+  const other = state.menuTab === 'packages' && state.functionType === 'other';
+  const show = wedding || other;
   label.hidden = !show;
   chips.hidden = !show;
   if (!show) return;
-  chips.innerHTML = dcWeddingCommunityOptions()
-    .map(function (c) {
-      const on = state.menuCommunity === c;
-      return (
-        '<button type="button" class="chip' +
-        (on ? ' on' : '') +
-        '" data-mcomm="' +
-        esc(c) +
-        '">' +
-        esc(c) +
-        '</button>'
-      );
-    })
-    .join('');
-  chips.querySelectorAll('[data-mcomm]').forEach(function (btn) {
+  if (wedding) {
+    label.textContent = 'Community';
+    chips.innerHTML = dcWeddingCommunityOptions()
+      .map(function (c) {
+        const on = state.menuCommunity === c;
+        return (
+          '<button type="button" class="chip' +
+          (on ? ' on' : '') +
+          '" data-sub="w-' +
+          esc(c) +
+          '">' +
+          esc(c) +
+          '</button>'
+        );
+      })
+      .join('');
+  } else {
+    label.textContent = 'Function type';
+    chips.innerHTML = dcOtherFunctionOptions()
+      .map(function (t) {
+        const on = state.menuOtherFunction === t.id;
+        return (
+          '<button type="button" class="chip' +
+          (on ? ' on' : '') +
+          '" data-sub="o-' +
+          esc(t.id) +
+          '">' +
+          esc(t.label) +
+          '</button>'
+        );
+      })
+      .join('');
+  }
+  chips.querySelectorAll('[data-sub]').forEach(function (btn) {
     btn.onclick = function () {
-      state.menuCommunity = btn.getAttribute('data-mcomm') || 'Hindu';
+      const raw = btn.getAttribute('data-sub') || '';
+      if (raw.indexOf('w-') === 0) {
+        state.menuCommunity = raw.slice(2) || 'Hindu';
+      } else if (raw.indexOf('o-') === 0) {
+        state.menuOtherFunction = raw.slice(2) || 'birthday';
+      }
       renderMenu();
     };
   });
@@ -740,6 +793,8 @@ function openMenu() {
   state.levelFilter = 'all';
   if (state.functionType === 'wedding') {
     state.menuCommunity = state.weddingCommunity || 'Hindu';
+  } else if (state.functionType === 'other') {
+    state.menuOtherFunction = 'birthday';
   }
   renderMenu();
   show('dcMenu');
@@ -772,12 +827,12 @@ function renderMenu() {
   if (levelChips) levelChips.hidden = state.menuTab !== 'packages';
   if (state.menuTab === 'packages') {
     renderLevelChips();
-    renderMenuCommunityChips();
+    renderMenuSubFilterChips();
   } else {
-    const commLabel = el('dcMenuCommunityLabel');
-    const commChips = el('dcMenuCommunityChips');
-    if (commLabel) commLabel.hidden = true;
-    if (commChips) commChips.hidden = true;
+    const subLabel = el('dcMenuSubFilterLabel');
+    const subChips = el('dcMenuSubFilterChips');
+    if (subLabel) subLabel.hidden = true;
+    if (subChips) subChips.hidden = true;
   }
   if (state.menuTab === 'services') {
     el('dcMenuCount').textContent = svcN + ' services';
@@ -853,7 +908,11 @@ function renderMenu() {
         ? '<div class="empty">No ' +
           esc(state.menuCommunity || 'wedding') +
           ' packages from this decorator. Try another community tab or change level.</div>'
-        : '<div class="empty">No packages match filters.</div>';
+        : state.functionType === 'other'
+          ? '<div class="empty">No ' +
+            esc(dcOtherFunctionLabel(state.menuOtherFunction)) +
+            ' packages from this decorator. Try another function tab or change level.</div>'
+          : '<div class="empty">No packages match filters.</div>';
   }
   renderServiceSelectBar();
   el('dcMenuList').querySelectorAll('[data-pkg]').forEach(function (btn) {
