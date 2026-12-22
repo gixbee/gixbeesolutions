@@ -1,5 +1,5 @@
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3c';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3d';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {

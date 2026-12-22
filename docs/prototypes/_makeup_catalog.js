@@ -313,6 +313,13 @@ function muNormalizeWeddingEventChips(d) {
   return out;
 }
 
+/** Inferred from how many events the owner selects (not a separate wizard step). */
+function muSyncPackageKindFromChips(d) {
+  if (!d) return;
+  const n = muNormalizeWeddingEventChips(d).length;
+  d.packageKind = n > 1 ? 'combination' : 'single';
+}
+
 function muPkgNeedsWeddingCommunity(d) {
   return muNormalizeWeddingEventChips(d).some(function (id) {
     const hit = muWeddingEventChipMeta(id);

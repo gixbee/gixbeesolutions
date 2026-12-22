@@ -8,7 +8,7 @@ PRIMARY DEMO:
 Owner flow (parity with decoration / photo owner):
 
   List My Business → Manage → Packages | Individual Services
-  Package wizard (5 steps): event type → details & community/occasion → inclusions → price/GST → preview/publish
+  Package wizard (5 steps): Wedding & Related | Beauty & Grooming → events (single/combo) + level + name → included items + extra add-ons → price/GST → preview/publish
   Individual service wizard (4 steps): category → photos/price/GST → customer preview → setup & publish
   Calendar, service areas, operators, profile (shared owner platform)
 
