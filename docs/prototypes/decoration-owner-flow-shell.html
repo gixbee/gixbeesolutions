@@ -114,6 +114,12 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .dec-cat-sec-h{margin:14px 16px 6px;font-size:11px;font-weight:900;color:var(--decor-navy);letter-spacing:.03em}
 .dec-preview-cat{margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#FAFAFA}
 .dec-preview-cat-h{margin:0 0 6px;font-size:12px;font-weight:900;color:var(--decor-navy)}
+.dec-svc-photo-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px}
+.dec-svc-photo-slot{border:2px dashed #E2E8F0;border-radius:14px;min-height:88px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:8px;cursor:pointer;background:#FAFAFA;font:inherit;color:var(--mut);font-size:10px;font-weight:800}
+.dec-svc-photo-slot.on{border-color:#F9A8D4;background:#FFF1F5;color:var(--decor2)}
+.dec-svc-photo-slot span{font-size:28px;line-height:1}
+.dec-svc-preview-photos{display:flex;gap:8px;margin:0 0 12px;overflow:auto}
+.dec-svc-preview-photos span{flex:none;width:72px;height:72px;border-radius:12px;background:#F3F4F6;display:grid;place-items:center;font-size:28px;border:1px solid var(--line)}
 .dec-chip-wrap.dec-comm-single .dec-chip{min-width:72px}
 .dec-pkg-price{margin-top:8px;font-weight:800;color:var(--decor);font-size:14px;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .dec-off{font-size:11px;color:#059669;font-weight:800}
@@ -922,35 +928,37 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <p class="dec-svc-step">Step 2 of 4</p>
   <div class="dec-ban"><span>✨</span><b id="decSvcCatBanner">—</b><button type="button" id="decSvcChangeCat">Change</button></div>
   <div class="pad"><div class="fld"><label>Service name *</label><input id="decSvcName" placeholder="Wedding car floral decoration"></div>
-  <div class="fld"><label>Short description</label><textarea id="decSvcDesc" rows="2" placeholder="What is included in this service?"></textarea></div></div>
-  <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="decSvcStep2Back">← Back</button><button type="button" class="btn btn-decor" id="decSvcStep2Next">Next →</button></div>
+  <div class="fld"><label>Short description</label><textarea id="decSvcDesc" rows="2" placeholder="What is included in this service?"></textarea></div>
+  <div class="fld dec-pkg-cover-zone"><label>Service photos *</label>
+  <p class="sub" style="margin:0 0 10px">Add 3 portfolio photos for this service (e.g. car decoration samples).</p>
+  <div class="dec-svc-photo-grid" id="decSvcPhotoGrid"></div></div>
+  <div class="fld"><label>Service price (₹) *</label><input type="number" id="decSvcPrice" min="0" placeholder="e.g. 8000" inputmode="numeric"></div>
+  <div class="fld"><label>Price unit</label><select id="decSvcPriceUnit"></select></div>
+  <div class="dec-offer" style="margin-top:8px"><label><input type="checkbox" id="decSvcOfferOn"> Offer for customers</label>
+  <div id="decSvcOfferFields" hidden style="margin-top:8px"><label class="sub">Discount %</label><input type="number" id="decSvcOfferPct" min="1" max="90" placeholder="e.g. 10" inputmode="numeric" style="width:100%;margin-top:6px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit"></div></div>
+  <div id="decSvcOfferLivePreview" class="dec-offer-preview" hidden aria-live="polite"></div>
+  <div id="decSvcPricePreview" style="margin-top:10px"></div></div>
+  <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="decSvcStep2Back">← Back</button><button type="button" class="btn btn-decor" id="decSvcStep2Next">Next: Preview →</button></div>
 </section>
 
 <section class="scr" id="decorSvcStep3">
-  <div class="top gx-top"><button type="button" class="back" id="decSvcStep3TopBack">←</button><h1><em>Gixbee</em><span>|</span>Portfolio</h1><span class="hub-more">⋮</span></div>
+  <div class="top gx-top"><button type="button" class="back" id="decSvcStep3TopBack">←</button><h1><em>Gixbee</em><span>|</span>Preview</h1><span class="hub-more">⋮</span></div>
   <div class="dec-svc-progress"><i class="done"></i><i class="done"></i><i class="on"></i><i></i></div>
   <p class="dec-svc-step">Step 3 of 4</p>
-  <p class="sub pad">Add design names so customers can choose a look (optional).</p>
-  <div class="pad"><p class="lbl">DESIGN OPTIONS</p><div id="decSvcDesigns"></div>
-  <button type="button" class="btn btn-ghost" id="decSvcAddDesign" style="width:100%;margin-top:4px">+ Add another design</button></div>
-  <button type="button" class="dec-skip-link" id="decSvcSkipDesigns">Skip — no design list for now</button>
-  <div class="cat-wiz-foot"><button type="button" class="btn btn-decor" id="decSvcStep3Next">Next: Set price →</button></div>
+  <p class="sub pad">How customers will see this individual service.</p>
+  <div class="pad" id="decSvcPreviewBody"></div>
+  <div class="cat-wiz-foot"><button type="button" class="btn btn-decor" id="decSvcStep3Next">Next: Publish →</button></div>
 </section>
 
 <section class="scr" id="decorSvcStep4">
-  <div class="top gx-top"><button type="button" class="back" id="decSvcStep4TopBack">←</button><h1><em>Gixbee</em><span>|</span>Service price</h1><span class="hub-more">⋮</span></div>
+  <div class="top gx-top"><button type="button" class="back" id="decSvcStep4TopBack">←</button><h1><em>Gixbee</em><span>|</span>Publish</h1><span class="hub-more">⋮</span></div>
   <div class="dec-svc-progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="on"></i></div>
   <p class="dec-svc-step">Step 4 of 4</p>
-  <p class="sub pad">One clear rate for this service — not Basic / Standard / Premium like packages.</p>
+  <p class="sub pad">Setup and transport (optional). Price is set in step 2.</p>
   <div class="pad">
-    <div class="fld"><label>Service price (₹) *</label><input type="number" id="decSvcPrice" min="0" placeholder="e.g. 8000" inputmode="numeric"></div>
-    <div class="fld"><label>Price unit</label><select id="decSvcPriceUnit"></select></div>
-    <div class="dec-offer"><label><input type="checkbox" id="decSvcOfferOn"> Offer for customers</label>
-    <div id="decSvcOfferFields" hidden><input type="number" id="decSvcOfferPct" min="1" max="90" placeholder="Discount %" inputmode="numeric"></div></div>
     <p class="lbl">GST</p><div class="dec-chip-wrap" id="decSvcGstChips"></div>
     <p class="lbl">Setup charges</p><div class="dec-chip-wrap" id="decSvcSetupChips"></div>
     <p class="lbl">Transport</p><div class="dec-chip-wrap" id="decSvcTransportChips"></div>
-    <div id="decSvcPricePreview"></div>
   </div>
   <div class="cat-wiz-foot" style="flex-direction:column;gap:8px">
     <button type="button" class="btn btn-decor" id="decSvcPublish">Publish service</button>

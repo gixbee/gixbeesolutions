@@ -2,15 +2,51 @@
 
 const DEC_SVC_SETUP = ['Included', 'Extra', 'Not applicable'];
 const DEC_SVC_TRANSPORT = ['Included', 'Extra', 'Not applicable'];
+const DEC_SVC_MAX_PHOTOS = 3;
 
 let decorSvcWizard = { editId: null, draft: null, catSearch: '' };
 
+function decorSvcDefaultSlotEmoji(categoryId) {
+  const mod = findDecorationModule(categoryId);
+  return mod ? mod.emoji : '🖼️';
+}
+
+function ensureDecorSvcImages(d) {
+  if (!d) return;
+  const em = decorSvcDefaultSlotEmoji(d.categoryId);
+  if (!d.images || d.images.length !== DEC_SVC_MAX_PHOTOS) {
+    const prev = d.images || [];
+    const up = d.imageUploaded || [];
+    d.images = [];
+    d.imageUploaded = [];
+    let i;
+    for (i = 0; i < DEC_SVC_MAX_PHOTOS; i++) {
+      d.imageUploaded.push(!!up[i]);
+      d.images.push(prev[i] || em);
+    }
+  }
+  while (d.imageUploaded.length < d.images.length) d.imageUploaded.push(false);
+  while (d.images.length < d.imageUploaded.length) d.images.push(em);
+}
+
+function decorSvcUploadedCount(d) {
+  ensureDecorSvcImages(d);
+  let n = 0;
+  d.imageUploaded.forEach(function (on) {
+    if (on) n++;
+  });
+  return n;
+}
+
 function newDecorServiceDraft() {
+  const cat = 'w06';
+  const em = decorSvcDefaultSlotEmoji(cat);
   return {
-    categoryId: 'w06',
+    categoryId: cat,
     name: '',
     description: '',
-    designs: [{ id: 'dsg-1', name: 'Design 1', note: '' }],
+    images: [em, em, em],
+    imageUploaded: [false, false, false],
     price: '',
     priceUnit: 'Per Event',
     offerEnabled: false,
@@ -70,6 +106,8 @@ function startDecorServiceWizard(editId) {
     delete decorSvcWizard.draft.tierPrices;
   }
   if (!decorSvcWizard.draft.priceUnit) decorSvcWizard.draft.priceUnit = 'Per Event';
+  ensureDecorSvcImages(decorSvcWizard.draft);
+  delete decorSvcWizard.draft.designs;
   renderDecorSvcStep1();
   show('decorSvcStep1');
 }
@@ -90,9 +128,11 @@ function renderDecorIndividualList() {
       const priceLine = pr.pct
         ? '<span class="dec-pkg-price"><s>' + inr(pr.base) + '</s> ' + inr(pr.offer) + ' <span class="dec-off">-' + pr.pct + '%</span></span>'
         : '<span class="dec-pkg-price">' + inr(pr.base) + '</span>';
+      const thumb =
+        s.imageUploaded && s.imageUploaded[0] ? '📷' : mod ? mod.emoji : '✨';
       return (
         '<article class="dec-pkg-card"><div class="dec-pkg-thumb">' +
-        (mod ? mod.emoji : '✨') +
+        thumb +
         '</div><div><b>' +
         esc(s.name) +
         '</b><p class="sub">' +
@@ -142,80 +182,74 @@ function renderDecorSvcStep1() {
     .join('');
   host.querySelectorAll('[data-svc-cat]').forEach(function (btn) {
     btn.onclick = function () {
-      decorSvcWizard.draft.categoryId = btn.getAttribute('data-svc-cat');
+      const next = btn.getAttribute('data-svc-cat');
+      const d = decorSvcWizard.draft;
+      const was = d.categoryId;
+      d.categoryId = next;
+      if (was !== next) {
+        const em = decorSvcDefaultSlotEmoji(next);
+        if (!decorSvcUploadedCount(d)) {
+          d.images = [em, em, em];
+          d.imageUploaded = [false, false, false];
+        }
+      }
       renderDecorSvcStep1();
     };
   });
   if (el('decSvcCatSearch')) el('decSvcCatSearch').value = decorSvcWizard.catSearch || '';
 }
 
+function renderDecorSvcPhotoGrid() {
+  const d = decorSvcWizard.draft;
+  ensureDecorSvcImages(d);
+  const host = el('decSvcPhotoGrid');
+  if (!host) return;
+  let html = '';
+  let i;
+  for (i = 0; i < DEC_SVC_MAX_PHOTOS; i++) {
+    const on = !!d.imageUploaded[i];
+    html +=
+      '<button type="button" class="dec-svc-photo-slot' +
+      (on ? ' on' : '') +
+      '" data-svc-img="' +
+      i +
+      '"><span>' +
+      (on ? '📷' : d.images[i] || '🖼️') +
+      '</span>' +
+      (on ? 'Photo ' + (i + 1) : 'Add photo') +
+      '</button>';
+  }
+  host.innerHTML = html;
+  host.querySelectorAll('[data-svc-img]').forEach(function (btn) {
+    btn.onclick = function () {
+      toggleDecorSvcImageSlot(+btn.getAttribute('data-svc-img'));
+    };
+  });
+}
+
+function toggleDecorSvcImageSlot(idx) {
+  const d = decorSvcWizard.draft;
+  ensureDecorSvcImages(d);
+  d.imageUploaded[idx] = !d.imageUploaded[idx];
+  if (d.imageUploaded[idx]) {
+    const em = decorSvcDefaultSlotEmoji(d.categoryId);
+    if (!d.images[idx] || d.images[idx] === em) d.images[idx] = '🖼️';
+  }
+  renderDecorSvcPhotoGrid();
+  toast(d.imageUploaded[idx] ? 'Photo ' + (idx + 1) + ' added (demo).' : 'Photo removed.');
+}
+
 function renderDecorSvcStep2() {
   setDecorSvcProgress(2);
   const d = decorSvcWizard.draft;
+  ensureDecorSvcImages(d);
   const mod = findDecorationModule(d.categoryId);
   el('decSvcCatBanner').textContent = mod ? mod.name : '—';
+  const banIco = document.querySelector('#decorSvcStep2 .dec-ban span');
+  if (banIco) banIco.textContent = mod ? mod.emoji : '✨';
   el('decSvcName').value = d.name || '';
   el('decSvcDesc').value = d.description || '';
-}
-
-function renderDecorSvcStep3() {
-  setDecorSvcProgress(3);
-  const d = decorSvcWizard.draft;
-  const host = el('decSvcDesigns');
-  host.innerHTML = (d.designs || [])
-    .map(function (dg, i) {
-      return (
-        '<div class="dec-design-card"><div class="fld"><label>Design name</label><input data-dgn="' +
-        i +
-        '" value="' +
-        esc(dg.name) +
-        '"></div><div class="fld"><label>Note for customer (optional)</label><input data-dgn-note="' +
-        i +
-        '" value="' +
-        esc(dg.note || '') +
-        '" placeholder="e.g. Roses with marigold border"></div></div>'
-      );
-    })
-    .join('');
-  host.querySelectorAll('[data-dgn]').forEach(function (inp) {
-    inp.oninput = function () {
-      const i = +inp.getAttribute('data-dgn');
-      decorSvcWizard.draft.designs[i].name = inp.value;
-    };
-  });
-  host.querySelectorAll('[data-dgn-note]').forEach(function (inp) {
-    inp.oninput = function () {
-      const i = +inp.getAttribute('data-dgn-note');
-      decorSvcWizard.draft.designs[i].note = inp.value;
-    };
-  });
-}
-
-function paintDecorSvcPricePreview() {
-  const d = decorSvcWizard.draft;
-  const base = Math.round(+(el('decSvcPrice').value || d.price || 0));
-  d.price = el('decSvcPrice').value === '' ? '' : base;
-  d.priceUnit = el('decSvcPriceUnit').value || 'Per Event';
-  d.offerEnabled = !!el('decSvcOfferOn').checked;
-  if (d.offerEnabled) d.discountPercent = el('decSvcOfferPct').value === '' ? '' : Math.round(+el('decSvcOfferPct').value);
-  const pr = decorSvcResolvedPrice(d);
-  const host = el('decSvcPricePreview');
-  if (!host) return;
-  if (!pr.base) {
-    host.innerHTML = '<p class="sub">Enter your service price above — customers see one clear rate.</p>';
-    return;
-  }
-  host.innerHTML =
-    '<div class="dec-tier-row"><span>Customer sees</span><span>' +
-    (pr.pct ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b>' : '<b>' + inr(pr.base) + '</b>') +
-    ' / ' +
-    esc(d.priceUnit) +
-    '</span></div>';
-}
-
-function renderDecorSvcStep4() {
-  setDecorSvcProgress(4);
-  const d = decorSvcWizard.draft;
+  renderDecorSvcPhotoGrid();
   el('decSvcPrice').value = d.price === '' || d.price == null ? '' : d.price;
   el('decSvcPriceUnit').innerHTML = DECORATION_UNITS.map(function (u) {
     return '<option' + (d.priceUnit === u ? ' selected' : '') + '>' + esc(u) + '</option>';
@@ -223,6 +257,100 @@ function renderDecorSvcStep4() {
   el('decSvcOfferOn').checked = !!d.offerEnabled;
   el('decSvcOfferFields').hidden = !d.offerEnabled;
   el('decSvcOfferPct').value = d.discountPercent === '' || d.discountPercent == null ? '' : d.discountPercent;
+  paintDecorSvcPricePreview();
+}
+
+function renderDecorSvcCustomerPreview() {
+  const d = decorSvcWizard.draft;
+  ensureDecorSvcImages(d);
+  const mod = findDecorationModule(d.categoryId);
+  const pr = decorSvcResolvedPrice(d);
+  const photos = [];
+  let i;
+  for (i = 0; i < d.images.length; i++) {
+    if (d.imageUploaded[i]) photos.push('<span>' + esc(d.images[i] || '📷') + '</span>');
+  }
+  const priceHtml = pr.pct
+    ? '<div class="dec-offer-price"><s>' +
+      inr(pr.base) +
+      '</s><b>' +
+      inr(pr.offer) +
+      '</b><span class="dec-off">-' +
+      pr.pct +
+      '%</span> <span class="sub">/ ' +
+      esc(d.priceUnit) +
+      '</span></div>'
+    : '<p style="margin:8px 0 0"><b>' + inr(pr.base) + '</b> <span class="sub">/ ' + esc(d.priceUnit) + '</span></p>';
+  return (
+    '<p class="lbl">' +
+    esc(mod ? mod.name : 'Service') +
+    '</p>' +
+    (photos.length ? '<div class="dec-svc-preview-photos">' + photos.join('') + '</div>' : '<p class="sub">No photos yet</p>') +
+    '<b style="font-size:16px">' +
+    esc(d.name || 'Service name') +
+    '</b>' +
+    (d.description ? '<p class="sub" style="margin-top:6px">' + esc(d.description) + '</p>' : '') +
+    '<p class="lbl" style="margin-top:14px">Price</p>' +
+    priceHtml
+  );
+}
+
+function renderDecorSvcStep3() {
+  setDecorSvcProgress(3);
+  syncDecorSvcPricingFromUi();
+  const host = el('decSvcPreviewBody');
+  if (host) host.innerHTML = renderDecorSvcCustomerPreview();
+}
+
+function paintDecorSvcPricePreview() {
+  syncDecorSvcPricingFromUi();
+  const d = decorSvcWizard.draft;
+  const pr = decorSvcResolvedPrice(d);
+  const offerOn = !!d.offerEnabled;
+  const live = el('decSvcOfferLivePreview');
+  if (live) {
+    if (!offerOn) {
+      live.hidden = true;
+      live.innerHTML = '';
+    } else if (!pr.base) {
+      live.hidden = false;
+      live.innerHTML = '<p class="sub" style="margin:0">Enter the service amount above first.</p>';
+    } else if (!pr.pct) {
+      live.hidden = false;
+      live.innerHTML = '<p class="sub" style="margin:0">Type discount % — original and offer price will show here.</p>';
+    } else {
+      live.hidden = false;
+      live.innerHTML =
+        '<p class="lbl">Customer sees</p><div class="dec-offer-price"><s>' +
+        inr(pr.base) +
+        '</s><b>' +
+        inr(pr.offer) +
+        '</b><span class="dec-off">-' +
+        pr.pct +
+        '%</span></div>';
+    }
+  }
+  const host = el('decSvcPricePreview');
+  if (!host) return;
+  if (offerOn) {
+    host.innerHTML = '';
+    return;
+  }
+  if (!pr.base) {
+    host.innerHTML = '<p class="sub" style="margin:0">Enter your service price — customers see one clear rate.</p>';
+    return;
+  }
+  host.innerHTML =
+    '<div class="dec-tier-row"><span>Customer sees</span><span><b>' +
+    inr(pr.base) +
+    '</b> / ' +
+    esc(d.priceUnit) +
+    '</span></div>';
+}
+
+function renderDecorSvcStep4() {
+  setDecorSvcProgress(4);
+  const d = decorSvcWizard.draft;
   el('decSvcGstChips').innerHTML = DECORATION_GST.map(function (g) {
     return (
       '<button type="button" class="dec-chip sm' +
@@ -267,11 +395,11 @@ function renderDecorSvcStep4() {
   bindChip('decSvcGstChips', 'svc-gst', 'gstTreatment');
   bindChip('decSvcSetupChips', 'svc-setup', 'setupIncluded');
   bindChip('decSvcTransportChips', 'svc-tr', 'transport');
-  paintDecorSvcPricePreview();
 }
 
-function syncDecorSvcFromStep4() {
+function syncDecorSvcPricingFromUi() {
   const d = decorSvcWizard.draft;
+  if (!el('decSvcPrice')) return;
   d.price = el('decSvcPrice').value === '' ? '' : Math.round(+el('decSvcPrice').value);
   d.priceUnit = el('decSvcPriceUnit').value;
   d.offerEnabled = !!el('decSvcOfferOn').checked;
@@ -279,11 +407,37 @@ function syncDecorSvcFromStep4() {
     const n = Math.round(+el('decSvcOfferPct').value || 0);
     d.discountPercent = el('decSvcOfferPct').value === '' ? '' : n;
   } else d.discountPercent = '';
-  paintDecorSvcPricePreview();
+}
+
+function validateDecorSvcStep2() {
+  const d = decorSvcWizard.draft;
+  d.name = (el('decSvcName').value || '').trim();
+  d.description = (el('decSvcDesc').value || '').trim();
+  if (!d.name) {
+    toast('Give this service a clear name');
+    return false;
+  }
+  if (decorSvcUploadedCount(d) < DEC_SVC_MAX_PHOTOS) {
+    toast('Add all 3 service photos (tap each slot)');
+    return false;
+  }
+  syncDecorSvcPricingFromUi();
+  if (!(+d.price > 0)) {
+    toast('Enter your service price (₹)');
+    return false;
+  }
+  if (d.offerEnabled) {
+    const n = Math.round(+d.discountPercent);
+    if (!(n >= 1 && n <= 90)) {
+      toast('Discount must be 1–90%');
+      return false;
+    }
+  }
+  return true;
 }
 
 function validateDecorSvcPricing() {
-  syncDecorSvcFromStep4();
+  syncDecorSvcPricingFromUi();
   const d = decorSvcWizard.draft;
   if (!(+d.price > 0)) {
     toast('Enter your service price (₹)');
@@ -300,7 +454,7 @@ function validateDecorSvcPricing() {
 }
 
 function saveDecorService(status) {
-  if (el('decSvcPrice')) syncDecorSvcFromStep4();
+  if (el('decSvcPrice')) syncDecorSvcPricingFromUi();
   const d = decorSvcWizard.draft;
   d.name = (d.name || el('decSvcName') && el('decSvcName').value || '').trim();
   if (!d.name) {
@@ -364,26 +518,13 @@ function bindDecorationIndividualUi() {
     show('decorSvcStep1');
   });
   bindClick('decSvcStep2Next', function () {
-    decorSvcWizard.draft.name = (el('decSvcName').value || '').trim();
-    decorSvcWizard.draft.description = (el('decSvcDesc').value || '').trim();
-    if (!decorSvcWizard.draft.name) {
-      toast('Give this service a clear name');
-      return;
-    }
+    if (!validateDecorSvcStep2()) return;
     renderDecorSvcStep3();
     show('decorSvcStep3');
   });
   bindClick('decSvcStep3TopBack', function () {
+    renderDecorSvcStep2();
     show('decorSvcStep2');
-  });
-  bindClick('decSvcSkipDesigns', function () {
-    decorSvcWizard.draft.designs = [];
-    renderDecorSvcStep4();
-    show('decorSvcStep4');
-  });
-  bindClick('decSvcAddDesign', function () {
-    decorSvcWizard.draft.designs.push({ id: uid('dsg'), name: 'Design ' + (decorSvcWizard.draft.designs.length + 1), note: '' });
-    renderDecorSvcStep3();
   });
   bindClick('decSvcStep3Next', function () {
     renderDecorSvcStep4();
@@ -395,11 +536,22 @@ function bindDecorationIndividualUi() {
   bindClick('decSvcStep4Back', function () {
     show('decorSvcStep3');
   });
-  bindOnInput('decSvcPrice', syncDecorSvcFromStep4);
-  bindOnInput('decSvcOfferPct', syncDecorSvcFromStep4);
+  bindOnInput('decSvcPrice', function () {
+    syncDecorSvcPricingFromUi();
+    paintDecorSvcPricePreview();
+  });
+  bindOnInput('decSvcOfferPct', function () {
+    syncDecorSvcPricingFromUi();
+    paintDecorSvcPricePreview();
+  });
+  bindOnInput('decSvcPriceUnit', function () {
+    syncDecorSvcPricingFromUi();
+    paintDecorSvcPricePreview();
+  });
   bindClick('decSvcOfferOn', function () {
     el('decSvcOfferFields').hidden = !el('decSvcOfferOn').checked;
-    syncDecorSvcFromStep4();
+    syncDecorSvcPricingFromUi();
+    paintDecorSvcPricePreview();
   });
   bindClick('decSvcPublish', function () {
     saveDecorService('live');
