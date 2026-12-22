@@ -957,6 +957,12 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
       <label class="dec-svc-gst-radio"><input type="radio" name="decSvcGstMode" value="Additional" checked> GST additional (as applicable)</label>
       <label class="dec-svc-gst-radio"><input type="radio" name="decSvcGstMode" value="Not Applicable"> GST not applicable</label>
     </div>
+    <div id="decSvcGstNaSection" class="dec-svc-gst-na" hidden>
+      <p class="dec-sec-h" style="margin-top:10px">GST not applicable</p>
+      <p class="sub" style="margin:0 0 10px">No GST line will appear on the customer preview or listing.</p>
+      <label class="sub" for="decSvcGstNaNote" style="font-weight:800">Your note (optional, owner only)</label>
+      <textarea id="decSvcGstNaNote" rows="2" placeholder="e.g. Small home service — no GST billing" style="width:100%;margin-top:6px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit;resize:vertical"></textarea>
+    </div>
     <div id="decSvcGstLivePreview" class="dec-offer-preview" style="margin-top:10px" aria-live="polite"></div>
   </div></div>
   </div>
