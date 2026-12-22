@@ -1034,15 +1034,19 @@ function renderDecorItemsTabSeg(opts) {
   const tab = muPkgItemsTab();
   const counts = muPkgCounts(muPkgWizard.draft);
   host.innerHTML =
-    '<button type="button" data-dec-items-tab="included"' +
-    (tab === 'included' ? ' class="on"' : '') +
-    '><b>Include in Package</b><small>(' +
+    '<button type="button" role="tab" class="mu-inc-tab' +
+    (tab === 'included' ? ' on' : '') +
+    '" data-dec-items-tab="included" aria-selected="' +
+    (tab === 'included' ? 'true' : 'false') +
+    '"><span class="mu-tab-ico" aria-hidden="true">✓</span><span class="mu-tab-lbl">Included</span><span class="mu-tab-cnt">' +
     counts.included +
-    ')</small></button><button type="button" data-dec-items-tab="extra"' +
-    (tab === 'extra' ? ' class="on"' : '') +
-    '><b>Extra Add-ons</b><small>(' +
+    '</span></button><button type="button" role="tab" class="mu-extra-tab' +
+    (tab === 'extra' ? ' on' : '') +
+    '" data-dec-items-tab="extra" aria-selected="' +
+    (tab === 'extra' ? 'true' : 'false') +
+    '"><span class="mu-tab-ico" aria-hidden="true">＋</span><span class="mu-tab-lbl">Add-ons</span><span class="mu-tab-cnt">' +
     counts.extra +
-    ')</small></button>';
+    '</span></button>';
   host.querySelectorAll('[data-dec-items-tab]').forEach(function (btn) {
     btn.onclick = function () {
       muPkgWizard.itemsTab = btn.getAttribute('data-dec-items-tab');
@@ -1180,7 +1184,7 @@ function renderDecorItemCard(it, mod, tab) {
         '" data-dec-toggle="include" data-cat-id="' +
         esc(it.id) +
         '">' +
-        (incOn ? '✓ Include' : 'Include') +
+        (incOn ? '✓ Included' : '＋ Include') +
         '</button>'
       : '') +
     (tab === 'extra'
@@ -1189,7 +1193,7 @@ function renderDecorItemCard(it, mod, tab) {
         '" data-dec-toggle="extra" data-cat-id="' +
         esc(it.id) +
         '">' +
-        extraLbl +
+        (extOn ? '✓ Add-on' : extraLbl) +
         '</button>'
       : '') +
     (row && ((tab === 'included' && isExt) || (tab === 'extra' && isInc))

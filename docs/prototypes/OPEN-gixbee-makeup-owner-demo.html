@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3e. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3f. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -159,7 +159,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-cat-card{display:block;width:100%;text-align:left;border:2px solid #E5E7EB;border-radius:14px;padding:14px;margin:0 0 10px;background:#fff;cursor:pointer;font:inherit;color:inherit}
 .mu-cat-card.on{border-color:var(--mu2);background:linear-gradient(180deg,#FFF1F2,#fff);box-shadow:0 0 0 1px #FBCFE8}
 .mu-cat-card b{display:block;font-size:14px;color:var(--mu-navy)}.mu-cat-card small{display:block;margin-top:6px;font-size:11px;color:var(--mut);line-height:1.4}
-.mu-chip-wrap{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin:8px 0 4px}
+.mu-chip-wrap,.dec-chip-wrap{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin:8px 0 4px}
 .mu-chip-wrap .mu-chip{margin:0}
 .mu-chip{border:1.5px solid #DDD6FE;background:#fff;border-radius:99px;padding:8px 12px;font-size:12px;font-weight:800;color:#5B21B6;cursor:pointer;line-height:1.2;text-align:center}
 .mu-chip.on{background:var(--mu2);color:#fff;border-color:var(--mu2)}
@@ -168,12 +168,19 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-ban button{margin-left:auto;border:1px solid #86EFAC;background:#fff;border-radius:99px;padding:4px 10px;font-size:11px;font-weight:800;color:#047857;cursor:pointer}
 .fld{margin:0 0 14px}.fld label{display:block;font-size:12px;font-weight:800;margin-bottom:6px;color:var(--mu-navy)}
 .fld input,.fld select,.fld textarea{width:100%;border:1.5px solid #DDD6FE;border-radius:12px;padding:10px 12px;font:inherit}
-.mu-items-tabseg{display:flex;gap:8px;margin:0 16px 10px;padding:4px;background:#F8FAFC;border-radius:14px;border:1px solid var(--line)}
-.mu-items-tabseg button{flex:1;border:2px solid transparent;border-radius:12px;padding:10px 6px;background:#fff;cursor:pointer;font:inherit;text-align:center;line-height:1.25}
-.mu-items-tabseg button.on{border-color:var(--mu2);background:linear-gradient(180deg,#FFF1F2,#fff);box-shadow:0 0 0 1px #FBCFE8}
-.mu-items-tabseg button b{display:block;font-size:12px;font-weight:900;color:var(--mu-navy)}
-.mu-items-tabseg button small{display:block;font-size:10px;font-weight:700;color:var(--mut);margin-top:3px}
-.mu-items-tabseg button.on b{color:var(--mu2)}
+.mu-items-tabseg,.dec-items-tabseg{display:flex;gap:10px;margin:0 16px 12px;padding:6px;background:#F8FAFC;border-radius:16px;border:1px solid var(--line)}
+.mu-items-tabseg button,.dec-items-tabseg button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:76px;border:2px solid #E2E8F0;border-radius:14px;padding:10px 8px;background:#fff;cursor:pointer;font:inherit;text-align:center;line-height:1.2;transition:border-color .15s,box-shadow .15s,background .15s}
+.mu-items-tabseg button .mu-tab-ico,.dec-items-tabseg button .mu-tab-ico{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:20px;line-height:1;background:#F1F5F9}
+.mu-items-tabseg button .mu-tab-lbl,.dec-items-tabseg button .mu-tab-lbl{font-size:11px;font-weight:900;color:var(--mu-navy);letter-spacing:.03em;text-transform:uppercase}
+.mu-items-tabseg button .mu-tab-cnt,.dec-items-tabseg button .mu-tab-cnt{min-width:28px;height:28px;padding:0 8px;border-radius:99px;background:#E2E8F0;font-size:12px;font-weight:900;color:#475569;display:inline-flex;align-items:center;justify-content:center}
+.mu-items-tabseg button.mu-inc-tab.on,.dec-items-tabseg button.mu-inc-tab.on{border-color:#86EFAC;background:linear-gradient(180deg,#ECFDF5 0%,#fff 100%);box-shadow:0 4px 14px rgba(22,163,74,.12)}
+.mu-items-tabseg button.mu-inc-tab.on .mu-tab-ico,.dec-items-tabseg button.mu-inc-tab.on .mu-tab-ico{background:#DCFCE7}
+.mu-items-tabseg button.mu-inc-tab.on .mu-tab-lbl,.dec-items-tabseg button.mu-inc-tab.on .mu-tab-lbl{color:#166534}
+.mu-items-tabseg button.mu-inc-tab.on .mu-tab-cnt,.dec-items-tabseg button.mu-inc-tab.on .mu-tab-cnt{background:#16A34A;color:#fff}
+.mu-items-tabseg button.mu-extra-tab.on,.dec-items-tabseg button.mu-extra-tab.on{border-color:#F9A8D4;background:linear-gradient(180deg,#FFF1F2 0%,#fff 100%);box-shadow:0 4px 14px rgba(190,24,93,.12)}
+.mu-items-tabseg button.mu-extra-tab.on .mu-tab-ico,.dec-items-tabseg button.mu-extra-tab.on .mu-tab-ico{background:#FCE7F3}
+.mu-items-tabseg button.mu-extra-tab.on .mu-tab-lbl,.dec-items-tabseg button.mu-extra-tab.on .mu-tab-lbl{color:#9D174D}
+.mu-items-tabseg button.mu-extra-tab.on .mu-tab-cnt,.dec-items-tabseg button.mu-extra-tab.on .mu-tab-cnt{background:var(--mu2);color:#fff}
 .mu-pkg-step3-banner{display:flex;align-items:flex-start;gap:10px;margin:0 16px 10px;padding:12px 14px;border-radius:14px;background:linear-gradient(180deg,#F5F3FF 0%,#fff 70%);border:1px solid #DDD6FE}
 .mu-pkg-step3-banner .body{flex:1;min-width:0}
 .mu-pkg-step3-banner b{display:block;font-size:14px;font-weight:900;color:var(--mu-navy);line-height:1.3}
@@ -195,20 +202,21 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-item-card-body b{font-size:12px;font-weight:900;display:block;color:var(--mu-navy);line-height:1.25}
 .mu-item-card-body .blurb{font-size:10px;color:var(--mut);margin:3px 0 8px;line-height:1.35}
 .mu-item-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mu-qty{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;overflow:hidden;background:#fff}
-.mu-qty button{width:28px;height:28px;border:0;background:#F8FAFC;font-weight:900;font-size:16px;line-height:1;cursor:pointer;color:var(--mu-navy)}
-.mu-qty span{min-width:22px;text-align:center;font-size:12px;font-weight:900}
-.mu-act-inc,.mu-act-extra{border-radius:99px;padding:6px 12px;font-size:10px;font-weight:900;cursor:pointer;border:1.5px solid;font:inherit;line-height:1.2}
-.mu-act-inc{border-color:#86EFAC;background:#fff;color:#166534}
-.mu-act-inc.on{background:#16A34A;color:#fff;border-color:#16A34A}
-.mu-act-extra{border-color:#E9D5FF;color:#7C3AED;background:#fff;text-align:center}
-.mu-act-extra.on{background:var(--mu2);color:#fff;border-color:var(--mu2)}
-.mu-act-extra .pr{display:block;font-size:9px;font-weight:800;margin-top:2px}
-.mu-add-custom-btn{display:block;width:calc(100% - 32px);margin:6px 16px 12px;border:2px dashed #F9A8D4;background:#FFF1F2;color:var(--mu2);font-weight:900;font-size:13px;padding:11px 12px;border-radius:12px;cursor:pointer;font:inherit}
+.mu-qty,.dec-qty{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;overflow:hidden;background:#fff}
+.mu-qty button,.dec-qty button{width:28px;height:28px;border:0;background:#F8FAFC;font-weight:900;font-size:16px;line-height:1;cursor:pointer;color:var(--mu-navy)}
+.mu-qty span,.dec-qty span{min-width:22px;text-align:center;font-size:12px;font-weight:900}
+.mu-act-inc,.mu-act-extra,.dec-act-inc,.dec-act-extra{border-radius:99px;padding:8px 14px;font-size:11px;font-weight:900;cursor:pointer;border:1.5px solid;font:inherit;line-height:1.2;min-height:36px}
+.mu-act-inc,.dec-act-inc{border-color:#86EFAC;background:#fff;color:#166534}
+.mu-act-inc.on,.dec-act-inc.on{background:#16A34A;color:#fff;border-color:#16A34A;box-shadow:0 2px 8px rgba(22,163,74,.25)}
+.mu-act-extra,.dec-act-extra{border-color:#E9D5FF;color:#7C3AED;background:#fff;text-align:center}
+.mu-act-extra.on,.dec-act-extra.on{background:var(--mu2);color:#fff;border-color:var(--mu2);box-shadow:0 2px 8px rgba(190,24,93,.2)}
+.mu-act-extra .pr,.dec-act-extra .pr{display:block;font-size:9px;font-weight:800;margin-top:2px}
+.mu-add-custom-btn,.dec-add-custom-btn{display:block;width:calc(100% - 32px);margin:6px 16px 12px;border:2px dashed #F9A8D4;background:#FFF1F2;color:var(--mu2);font-weight:900;font-size:13px;padding:12px 14px;border-radius:14px;cursor:pointer;font:inherit}
+.dec-chev{margin-left:auto;color:var(--mut);font-size:18px;font-weight:700;flex-shrink:0}
 .mu-pkg-sel-wrap{margin-top:4px;padding-top:0;border-top:1px solid var(--line)}
 .mu-custom-sec-hd{font-size:11px;font-weight:900;letter-spacing:.04em;text-transform:uppercase;color:var(--mu2);margin:16px 0 8px}
-.mu-item-card .mu-tag-custom{font-size:9px;font-weight:800;padding:2px 6px;border-radius:6px;background:#FEF3C7;color:#92400E;margin-left:6px;vertical-align:middle}
-.mu-items-empty{padding:20px 8px;text-align:center;font-size:12px;color:var(--mut);line-height:1.45}
+.mu-item-card .mu-tag-custom,.dec-item-card .dec-tag-custom,.dec-tag-custom{font-size:9px;font-weight:800;padding:2px 6px;border-radius:6px;background:#FEF3C7;color:#92400E;margin-left:6px;vertical-align:middle}
+.mu-items-empty,.dec-items-empty{padding:20px 8px;text-align:center;font-size:12px;color:var(--mut);line-height:1.45}
 .mu-custom-sheet{max-height:88%}
 .mu-custom-type{display:flex;gap:8px;margin:8px 0 12px}
 .mu-custom-type label{flex:1;display:flex;align-items:flex-start;gap:8px;padding:10px;border:1.5px solid var(--line);border-radius:12px;cursor:pointer;font-size:12px;font-weight:800}
@@ -228,7 +236,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-radio{display:flex;flex-direction:column;gap:10px;margin:12px 0}
 .mu-radio label{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:700;padding:10px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer}
 .mu-radio label:has(input:checked){border-color:var(--mu2);background:#FFF1F2}
-.mu-tag{font-size:10px;font-weight:800;padding:2px 6px;border-radius:6px;vertical-align:middle}.mu-tag.inc{background:#DCFCE7;color:#166534}.mu-tag.extra{background:#FCE7F3;color:#BE185D}
+.mu-tag,.dec-tag{font-size:10px;font-weight:800;padding:2px 6px;border-radius:6px;vertical-align:middle}.mu-tag.inc,.dec-tag.inc{background:#DCFCE7;color:#166534}.mu-tag.extra,.dec-tag.extra{background:#FCE7F3;color:#BE185D}
 .mu-items-intro{margin:0 16px 12px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:#F8FAFC}
 .mu-inc-extra-legend{display:flex;flex-direction:column;gap:8px;margin:0 0 12px}
 .mu-legend{font-size:11px;line-height:1.45;padding:8px 10px;border-radius:10px;border:1px solid}
@@ -236,29 +244,29 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-legend.extra{background:#FFF1F2;border-color:#FBCFE8;color:#9D174D}
 .mu-legend b{font-size:12px;font-weight:900}
 .mu-item-stats{display:flex;gap:8px}
-.mu-stat-pill{flex:1;text-align:center;padding:10px 8px;border-radius:12px;font-size:10px;font-weight:800;line-height:1.3}
-.mu-stat-pill b{display:block;font-size:20px;font-weight:900;line-height:1.1;margin-bottom:4px}
-.mu-stat-pill.inc{background:#DCFCE7;color:#166534}
-.mu-stat-pill.extra{background:#FCE7F3;color:#BE185D}
-.mu-sel-sec{margin:0 0 10px}
-.mu-sel-sec-hd{font-size:11px;font-weight:900;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);margin:12px 0 8px;display:flex;align-items:center;gap:6px}
-.mu-sel-sec-hd.inc{color:#166534}.mu-sel-sec-hd.extra{color:#BE185D}
+.mu-stat-pill,.dec-stat-pill{flex:1;text-align:center;padding:10px 8px;border-radius:12px;font-size:10px;font-weight:800;line-height:1.3}
+.mu-stat-pill b,.dec-stat-pill b{display:block;font-size:20px;font-weight:900;line-height:1.1;margin-bottom:4px}
+.mu-stat-pill.inc,.dec-stat-pill.inc{background:#DCFCE7;color:#166534}
+.mu-stat-pill.extra,.dec-stat-pill.extra{background:#FCE7F3;color:#BE185D}
+.mu-sel-sec,.dec-sel-sec{margin:0 0 10px}
+.mu-sel-sec-hd,.dec-sel-sec-hd{font-size:11px;font-weight:900;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);margin:12px 0 8px;display:flex;align-items:center;gap:6px}
+.mu-sel-sec-hd.inc,.dec-sel-sec-hd.inc{color:#166534}.mu-sel-sec-hd.extra,.dec-sel-sec-hd.extra{color:#BE185D}
 .mu-radio label span{display:flex;flex-direction:column;gap:2px;line-height:1.35}
 .mu-radio label span small{font-size:11px;font-weight:600;color:var(--mut)}
 .mu-radio label:has(input:checked) span small{color:#831843}
 .mu-tier-grid{display:grid;gap:12px}.mu-tier-grid .fld{margin:0}
-.mu-tier-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:#F8FAFC;font-size:13px}
-.mu-tier-row b{font-weight:900;color:var(--mu-navy)}
-.mu-sel-row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid #F1F5F9;font-size:13px}
-.mu-sel-row span{flex:1;min-width:0;line-height:1.4}
-.mu-link{border:0;background:none;color:var(--mu);font-weight:800;font-size:12px;cursor:pointer;padding:4px 0;flex-shrink:0}
+.mu-tier-row,.dec-tier-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:#F8FAFC;font-size:13px}
+.mu-tier-row b,.dec-tier-row b{font-weight:900;color:var(--mu-navy)}
+.mu-sel-row,.dec-sel-row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid #F1F5F9;font-size:13px}
+.mu-sel-row span,.dec-sel-row span{flex:1;min-width:0;line-height:1.4}
+.mu-link,.dec-link{border:0;background:none;color:var(--mu2);font-weight:800;font-size:12px;cursor:pointer;padding:6px 4px;flex-shrink:0}
+.mu-ul,.dec-ul{margin:0 0 12px;padding-left:18px;font-size:13px;line-height:1.5;color:#374151}
 .mu-offer{border:1px solid #FBCFE8;border-radius:14px;padding:12px 14px;background:#FFF1F2}
 .mu-offer label{display:flex;align-items:center;gap:8px;font-weight:800;font-size:13px}
 .mu-offer input[type=number]{margin-top:10px;width:100%;border:1.5px solid #FBCFE8;border-radius:10px;padding:10px}
 .mu-preview-hero{width:100%;height:128px;border-radius:16px;background:linear-gradient(145deg,#9D174D,#DB2777);display:grid;place-items:center;font-size:52px;margin:0 0 12px}
 .mu-preview-price{font-size:20px;font-weight:900;margin:8px 0 12px;color:var(--mu-navy);display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .mu-sec-h{font-size:13px;font-weight:800;margin:14px 0 8px;color:var(--mu-navy)}
-.mu-ul{margin:0 0 12px;padding-left:18px;font-size:13px;line-height:1.5;color:#374151}
 .mu-success{text-align:center;padding:28px 16px 24px}.mu-success .ok{width:64px;height:64px;border-radius:50%;background:#DCFCE7;color:#166534;display:grid;place-items:center;font-size:32px;margin:0 auto 12px;font-weight:900}
 .mu-success #muSuccessCard{margin:16px auto;padding:14px;border:1px solid var(--line);border-radius:14px;max-width:280px;text-align:left}
 .mu-design-card{border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px;background:#F8FAFC}
@@ -839,12 +847,12 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="on"></i><i></i><i></i></div>
   <p class="mu-wiz-step">Step 3 of 5</p>
   <div class="mu-pkg-step3-banner" id="muPkgStep3Banner"></div>
-  <div class="dec-items-tabseg" id="muItemsTabSeg"></div>
+  <div class="mu-items-tabseg" id="muItemsTabSeg" role="tablist" aria-label="Included or extra items"></div>
   <p class="sub pad" id="muItemsTabHint" style="margin-top:0">These items are part of your package price.</p>
   <p class="sub pad" id="muPkgCatalogHint" style="margin:0;padding-top:0">Catalogue lists inclusions that match the events you chose in step 2.</p>
   <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muModSearch" placeholder="Search categories" autocomplete="off"></form>
   <div class="dec-mod-list" id="muModList"></div>
-  <button type="button" class="dec-add-custom-btn" id="muOpenCustomItem">+ Add Custom Item</button>
+  <button type="button" class="mu-add-custom-btn" id="muOpenCustomItem">＋ Add custom item</button>
   <div class="pad dec-pkg-sel-wrap" id="muSelectedItemsCompact" hidden></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="muPkgStep3BackFoot">← Back</button><button type="button" class="btn btn-mu" id="muPkgStep3Next">Next: Set pricing →</button></div>
 </section>
@@ -873,12 +881,12 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="muModPickBack">←</button><h1 id="muPickModTitle">Category</h1><span class="hub-more">⋮</span></div>
   <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="on"></i><i></i><i></i></div>
   <p class="mu-wiz-step">Step 3 of 5</p>
-  <div class="dec-items-tabseg" id="muPickItemsTabSeg"></div>
+  <div class="mu-items-tabseg" id="muPickItemsTabSeg" role="tablist" aria-label="Included or extra items"></div>
   <p class="sub pad" id="muPickItemsTabHint" style="margin-top:0">These items are part of your package price.</p>
   <p class="sub pad" id="muPickModCount" style="margin:0 0 8px">0 selected</p>
   <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muPickModSearch" placeholder="Search items in this category" autocomplete="off"></form>
   <div class="dec-mod-items-list" id="muPickModList"></div>
-  <button type="button" class="dec-add-custom-btn" id="muPickOpenCustom">+ Add Custom Item</button>
+  <button type="button" class="mu-add-custom-btn" id="muPickOpenCustom">＋ Add custom item</button>
   <div class="hub-cta-sticky"><button type="button" class="btn btn-mu" id="muModPickDone">Done</button></div>
 </section>
 
@@ -3958,15 +3966,19 @@ function renderDecorItemsTabSeg(opts) {
   const tab = muPkgItemsTab();
   const counts = muPkgCounts(muPkgWizard.draft);
   host.innerHTML =
-    '<button type="button" data-dec-items-tab="included"' +
-    (tab === 'included' ? ' class="on"' : '') +
-    '><b>Include in Package</b><small>(' +
+    '<button type="button" role="tab" class="mu-inc-tab' +
+    (tab === 'included' ? ' on' : '') +
+    '" data-dec-items-tab="included" aria-selected="' +
+    (tab === 'included' ? 'true' : 'false') +
+    '"><span class="mu-tab-ico" aria-hidden="true">✓</span><span class="mu-tab-lbl">Included</span><span class="mu-tab-cnt">' +
     counts.included +
-    ')</small></button><button type="button" data-dec-items-tab="extra"' +
-    (tab === 'extra' ? ' class="on"' : '') +
-    '><b>Extra Add-ons</b><small>(' +
+    '</span></button><button type="button" role="tab" class="mu-extra-tab' +
+    (tab === 'extra' ? ' on' : '') +
+    '" data-dec-items-tab="extra" aria-selected="' +
+    (tab === 'extra' ? 'true' : 'false') +
+    '"><span class="mu-tab-ico" aria-hidden="true">＋</span><span class="mu-tab-lbl">Add-ons</span><span class="mu-tab-cnt">' +
     counts.extra +
-    ')</small></button>';
+    '</span></button>';
   host.querySelectorAll('[data-dec-items-tab]').forEach(function (btn) {
     btn.onclick = function () {
       muPkgWizard.itemsTab = btn.getAttribute('data-dec-items-tab');
@@ -4104,7 +4116,7 @@ function renderDecorItemCard(it, mod, tab) {
         '" data-dec-toggle="include" data-cat-id="' +
         esc(it.id) +
         '">' +
-        (incOn ? '✓ Include' : 'Include') +
+        (incOn ? '✓ Included' : '＋ Include') +
         '</button>'
       : '') +
     (tab === 'extra'
@@ -4113,7 +4125,7 @@ function renderDecorItemCard(it, mod, tab) {
         '" data-dec-toggle="extra" data-cat-id="' +
         esc(it.id) +
         '">' +
-        extraLbl +
+        (extOn ? '✓ Add-on' : extraLbl) +
         '</button>'
       : '') +
     (row && ((tab === 'included' && isExt) || (tab === 'extra' && isInc))
@@ -6254,7 +6266,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3e';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3f';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {
