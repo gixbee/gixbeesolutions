@@ -1,0 +1,2419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gixbee — Decoration Services (Customer)</title>
+<style>
+:root{--green:#BE185D;--green2:#DB2777;--ink:#111827;--mut:#64748B;--line:#E5E7EB;--soft:#FFF1F2;--shadow:0 10px 28px rgba(15,23,42,.08)}
+*{box-sizing:border-box}
+body{margin:0;background:#FDF2F8;font-family:Inter,system-ui,sans-serif;color:var(--ink)}
+.stage{min-height:100vh;display:flex;justify-content:center;padding:12px 8px 24px}
+.phone{width:min(100%,430px);background:#fff;min-height:920px;border-radius:36px;box-shadow:var(--shadow);overflow:hidden;position:relative;border:8px solid #111;display:flex;flex-direction:column}
+.notch{height:28px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:12px;font-weight:700}
+.scr{display:none;flex:1;overflow:auto;padding:0 0 24px;background:#fff}
+.scr.on{display:block}
+.top{display:flex;align-items:center;gap:8px;padding:8px 12px 10px;background:#fff;position:sticky;top:0;z-index:5}
+.top h1{margin:0;flex:1;text-align:center;font-size:17px;font-weight:900;color:#831843}
+.back,.icon-btn{border:0;background:#fff;width:36px;height:36px;border-radius:50%;font-size:20px;cursor:pointer;color:#831843}
+.icon-btn.on{background:#FFF1F2}
+.banner{margin:0 16px 14px;height:132px;border-radius:18px;background:linear-gradient(120deg,#9D174D 0%,#BE185D 42%,#CA8A04 100%);color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:16px;position:relative;overflow:hidden}
+.banner::after{content:"✨ 🥗 🥥 🍌";position:absolute;right:12px;top:16px;font-size:28px;letter-spacing:4px;opacity:.95}
+.banner b{font-size:22px;font-weight:900;line-height:1.15;position:relative}
+.banner span{font-size:12px;font-weight:600;opacity:.95;position:relative}
+.pad{padding:0 16px}
+.fld{margin:0 0 14px}
+.fld label{display:block;font-size:13px;font-weight:800;margin:0 0 6px;color:#831843}
+.fld .opt{font-weight:700;color:#64748B}
+.box{display:flex;align-items:center;gap:8px;border:1.5px solid #FBCFE8;background:#FFFBFC;border-radius:14px;padding:12px}
+.box input{border:0;background:transparent;flex:1;font:inherit;font-weight:800;font-size:15px;color:#831843;outline:none;min-width:0}
+.date-box{cursor:pointer;align-items:center}
+.date-readout{flex:1;font-weight:800;font-size:15px;color:#831843;text-align:left}
+.date-open{border:0;background:#FCE7F3;color:#BE185D;font:inherit;font-weight:800;font-size:12px;padding:8px 12px;border-radius:999px;cursor:pointer;flex-shrink:0}
+.date-native{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px}
+.budget-val{text-align:center;font-size:20px;font-weight:900;color:#BE185D;margin:10px 0 0;line-height:1.3}
+.budget-sliders{margin-top:4px}
+.dual-range{position:relative;height:40px;margin:10px 0 6px}
+.dual-range-track{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);height:8px;background:#E5E7EB;border-radius:999px;pointer-events:none}
+.dual-range-track span{position:absolute;top:0;height:100%;background:#DB2777;border-radius:999px;left:0;width:0}
+.dual-range input[type=range]{position:absolute;left:0;top:0;width:100%;height:40px;margin:0;background:transparent;pointer-events:none;-webkit-appearance:none;appearance:none}
+.dual-range input[type=range]::-webkit-slider-runnable-track{height:8px;background:transparent;border:0}
+.dual-range input[type=range]::-moz-range-track{height:8px;background:transparent;border:0}
+.dual-range input[type=range]::-webkit-slider-thumb{pointer-events:auto;-webkit-appearance:none;appearance:none;width:24px;height:24px;margin-top:-8px;border-radius:50%;background:#DB2777;border:3px solid #fff;box-shadow:0 2px 6px rgba(15,23,42,.18);cursor:pointer}
+.dual-range input[type=range]::-moz-range-thumb{pointer-events:auto;width:24px;height:24px;border-radius:50%;background:#DB2777;border:3px solid #fff;box-shadow:0 2px 6px rgba(15,23,42,.18);cursor:pointer}
+.range-ends{display:flex;justify-content:space-between;font-size:11px;font-weight:800;color:#64748B;margin-top:2px}
+.fn-card{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:1.5px solid #E5E7EB;background:#fff;border-radius:16px;padding:12px;margin:0 0 10px;cursor:pointer;font:inherit;color:inherit}
+.fn-card.on{border-color:#DB2777;background:#FFF1F2}
+.fn-ico{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:#FFF1F2;flex-shrink:0;font-size:18px}
+.fn-card b{display:block;font-size:14px;color:#831843}
+.fn-card small{display:block;margin-top:2px;color:#64748B;font-weight:600;font-size:12px;line-height:1.35}
+.fn-tick{margin-left:auto;width:22px;height:22px;border-radius:50%;border:1.5px solid #D1D5DB;display:grid;place-items:center;color:transparent;font-size:12px;font-weight:900;flex-shrink:0}
+.fn-card.on .fn-tick{background:#DB2777;border-color:#DB2777;color:#fff}
+.fld input[type=range]{width:100%;accent-color:#DB2777}
+.btn{width:100%;border:0;border-radius:999px;background:#DB2777;color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit;box-shadow:0 8px 18px rgba(190,24,93,.22)}
+.btn.ghost{background:#fff;color:#BE185D;border:1.5px solid #F9A8D4;box-shadow:none}
+.btn-row{display:flex;flex-direction:column;gap:10px;padding:8px 16px 16px}
+.ctx{padding:0 16px 8px;font-size:13px;font-weight:700;color:#64748B}
+.chips{display:flex;gap:8px;flex-wrap:wrap;padding:0 16px 12px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1.5px solid #FBCFE8;background:#fff;color:#9D174D;border-radius:999px;padding:8px 14px;font-weight:800;font-size:13px;cursor:pointer;font:inherit}
+.chip.on{background:#DB2777;color:#fff;border-color:#DB2777}
+.serve-filter-block{padding:0 0 2px}
+.serve-filter-title{margin:6px 16px 2px;font-size:12px;font-weight:900;color:#9D174D;letter-spacing:.02em}
+.serve-filter-lead{margin:0 16px 8px;font-size:11px;font-weight:700;color:#64748B;line-height:1.35}
+.serve-filters{display:flex;flex-wrap:nowrap;gap:6px;padding:0 12px 10px;align-items:stretch}
+.serve-opt{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;border:1.5px solid #FBCFE8;background:#fff;border-radius:12px;padding:8px 5px 7px;cursor:pointer;font:inherit;text-align:center}
+.serve-opt b{display:block;font-size:10px;font-weight:900;color:#831843;line-height:1.25}
+.serve-opt small{display:block;font-size:9px;font-weight:700;color:#64748B;line-height:1.3}
+.serve-opt.on{background:#DB2777;border-color:#DB2777;box-shadow:0 4px 10px rgba(22,163,74,.22)}
+.serve-opt.on b,.serve-opt.on small{color:#fff}
+.decorator{display:flex;gap:12px;width:calc(100% - 32px);margin:0 16px 12px;padding:10px;border:1px solid #E5E7EB;border-radius:18px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit;box-shadow:0 4px 14px rgba(15,23,42,.04)}
+.decorator.unavail{opacity:.92;border-color:#FECACA;background:#FFFBFB}
+.decorator.unavail .thumb{filter:grayscale(.35)}
+.badge.wait{background:#FFEDD5;color:#C2410C}
+.thumb{width:92px;height:92px;border-radius:14px;flex-shrink:0;display:grid;place-items:center;font-size:34px;color:#fff}
+.decorator b{display:block;font-size:15px;color:#831843}
+.meta{font-size:12px;font-weight:700;color:#64748B;margin-top:3px;line-height:1.4}
+.stars{color:#CA8A04;font-weight:800}
+.price{margin-top:6px;font-size:13px;font-weight:900;color:#BE185D}
+.badge{display:inline-block;margin-top:6px;font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px}
+.badge.ok{background:#FCE7F3;color:#9D174D}
+.badge.no{background:#FEE2E2;color:#B91C1C}
+.hero{height:168px;margin:0 16px 12px;border-radius:18px;display:flex;align-items:flex-end;padding:14px;color:#fff;font-size:40px;background:linear-gradient(145deg,#9D174D,#CA8A04)}
+.rate-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:0 16px 8px;font-size:13px;font-weight:800}
+.serves{display:inline-flex;align-items:center;gap:4px;background:#FCE7F3;color:#9D174D;border-radius:999px;padding:4px 8px;font-size:11px}
+.tabs{display:flex;gap:18px;padding:8px 16px 0;border-bottom:1px solid #E5E7EB}
+.tabs button{border:0;background:none;font:inherit;font-weight:800;color:#64748B;padding:10px 0;cursor:pointer;border-bottom:3px solid transparent}
+.tabs button.on{color:#BE185D;border-color:#DB2777}
+.detail-tabs{margin-top:0}
+.detail-tab-body{padding-bottom:16px}
+.about{padding:14px 16px;font-size:14px;line-height:1.5;color:#374151;font-weight:600}
+.about h3{margin:0 0 6px;font-size:14px;color:#831843}
+.spec{display:flex;gap:8px;flex-wrap:wrap;padding:0 16px 12px}
+.spec span{background:#FFF1F2;color:#9D174D;border-radius:999px;padding:6px 10px;font-size:12px;font-weight:800}
+.photo-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 16px}
+.photo-grid div{height:110px;border-radius:14px;display:grid;place-items:center;font-size:36px;color:#fff}
+.review{margin:0 16px 10px;padding:12px;border:1px solid #E5E7EB;border-radius:14px}
+.review b{display:block;font-size:13px}
+.review p{margin:4px 0 0;font-size:13px;color:#374151;font-weight:600;line-height:1.4}
+.sticky-cta{position:sticky;bottom:0;padding:12px 16px 16px;background:linear-gradient(transparent,#fff 28%)}
+.confirm{margin:0 16px 12px;padding:12px;border-radius:16px;background:#FFF1F2;border:1px solid #FBCFE8;display:flex;justify-content:space-between;gap:8px;align-items:center;cursor:pointer}
+.confirm b{display:block;font-size:14px;color:#831843}
+.confirm small{color:#9D174D;font-weight:700}
+.confirm button{border:0;background:#fff;color:#BE185D;font-weight:800;border-radius:999px;padding:8px 10px;cursor:pointer;font:inherit}
+.count-line{padding:0 16px 8px;font-size:12px;font-weight:700;color:#64748B}
+.pkg{display:flex;gap:12px;width:calc(100% - 32px);margin:0 16px 12px;padding:10px;border:0;border-radius:18px;background:#fff;box-shadow:0 6px 18px rgba(15,23,42,.06);text-align:left;cursor:pointer;font:inherit;color:inherit;border:1px solid #E5E7EB}
+.food-row{align-items:center;padding:8px 10px 8px 8px}
+.food-row.on{border-color:#F9A8D4;box-shadow:0 0 0 1px #FBCFE8}
+.food-check{width:44px;height:44px;flex-shrink:0;border:2px solid #FBCFE8;border-radius:14px;background:#FFF1F2;color:#BE185D;font-size:20px;font-weight:900;cursor:pointer;display:grid;place-items:center;padding:0}
+.food-check.on{background:#DB2777;border-color:#DB2777;color:#fff}
+.food-check:not(.on){font-size:22px;color:#DB2777;font-weight:800}
+.food-hint{margin:-4px 16px 10px;font-size:12px;font-weight:700;color:#64748B;line-height:1.45}
+.food-hint b{color:#831843}
+.food-group-h{margin:14px 16px 8px;font-size:12px;font-weight:900;letter-spacing:.02em;text-transform:uppercase;color:#9D174D}
+.food-select-actions{display:flex;flex-direction:column;gap:8px}
+.link-btn{border:0;background:none;font:inherit;font-size:13px;font-weight:800;color:#64748B;cursor:pointer;padding:4px 0;text-align:center}
+.link-btn:hover{color:#831843}
+.estimate-note{margin:0 16px 12px;padding:10px 12px;border-radius:12px;background:#FFF1F2;border:1px solid #FBCFE8;font-size:12px;font-weight:700;color:#9D174D;line-height:1.45}
+.detail-hint{margin:12px 16px 0;padding:10px 12px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:12px;font-weight:700;color:#64748B;line-height:1.45}
+.food-body{flex:1;display:flex;gap:12px;align-items:flex-start;border:0;background:transparent;padding:0;text-align:left;cursor:pointer;font:inherit;color:inherit;min-width:0}
+.food-body .thumb{width:72px;height:72px;font-size:28px;flex-shrink:0}
+#dcMenu.has-svc-bar #dcMenuList{padding-bottom:132px}
+.food-select-bar{position:sticky;bottom:0;margin-top:-4px;padding:10px 16px 16px;background:linear-gradient(transparent,#fff 22%);border-top:1px solid #E5E7EB;display:flex;flex-direction:column;gap:10px;z-index:5}
+.food-select-bar[hidden]{display:none!important}
+.food-select-meta{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:0 2px}
+.food-select-meta small{font-size:12px;font-weight:800;color:#64748B}
+.food-select-meta b{font-size:18px;font-weight:900;color:#BE185D}
+.sum-card.compact{margin-bottom:8px;padding:10px}
+.sum-card.compact .thumb{width:52px;height:52px;font-size:22px}
+.interest-lines{margin:0 16px 8px}
+.interest-line{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #F1F5F9;font-size:13px;font-weight:700}
+.interest-line b{color:#831843;font-size:14px}
+.interest-line span{color:#64748B;text-align:right;line-height:1.35}
+.btn.on{background:#BE185D;color:#fff}
+.pkg .thumb{width:84px;height:84px;font-size:32px}
+.pkg-top{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.lv{font-size:10px;font-weight:800;padding:3px 7px;border-radius:8px;background:#FCE7F3;color:#9D174D}
+.lv.standard{background:#FFEDD5;color:#C2410C}
+.lv.premium{background:#FEF3C7;color:#92400E}
+.cat-chip{font-size:10px;font-weight:800;padding:3px 7px;border-radius:8px;background:#FFF1F2;color:#047857}
+.pop{font-size:10px;font-weight:800;padding:3px 7px;border-radius:8px;background:#FEF3C7;color:#92400E}
+.diet-mark{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border:1.5px solid currentColor;border-radius:3px;background:#fff;flex-shrink:0}
+.diet-mark i{width:6px;height:6px;border-radius:50%;background:currentColor;display:block}
+.diet-mark.veg{color:#14804A}
+.diet-mark.non{color:#C2410C}
+.diet-line{display:flex;align-items:center;gap:4px;margin-top:4px;font-size:12px;font-weight:800;color:#0F172A}
+.was{color:#94A3B8;text-decoration:line-through;font-weight:700;font-size:12px;margin-right:4px}
+.off-pill{display:inline-flex;align-items:center;margin-left:4px;background:#FBCFE8;color:#BE185D;font-size:10px;font-weight:800;padding:2px 6px;border-radius:999px}
+.detail-price{display:flex;justify-content:space-between;gap:8px;margin:12px 16px;padding:12px;border-radius:16px;background:#FFF1F2}
+.detail-price b{display:block;font-size:18px;color:#BE185D}
+.detail-price span{font-size:12px;font-weight:700;color:#9D174D}
+.slab-box{margin:0 16px 10px;padding:12px;border-radius:16px;border:1px solid #FBCFE8;background:#FFFBFC}
+.slab-box-h{margin:0 0 8px;font-size:13px;font-weight:900;color:#831843}
+.slab-yours{margin:0 0 10px;padding:8px 10px;border-radius:12px;background:#FFF1F2;font-size:13px;font-weight:700;color:#9D174D;line-height:1.45}
+.slab-yours b{color:#831843}
+.slab-list{display:flex;flex-direction:column;gap:6px}
+.slab-row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 10px;border-radius:12px;background:#fff;border:1px solid #E5E7EB;font-size:12px;font-weight:800;color:#374151}
+.slab-row span:first-child{color:#64748B;font-weight:700}
+.slab-row.on{border-color:#F9A8D4;background:#FFF1F2;box-shadow:0 0 0 1px #FBCFE8}
+.slab-row.on span:first-child{color:#831843;font-weight:900}
+.slab-note{margin:8px 0 0;font-size:11px;font-weight:700;color:#64748B;line-height:1.4}
+.menu-inc-h{margin:4px 16px 4px;font-size:13px;font-weight:900;color:#831843}
+.menu-inc-sub{margin:0 16px 10px;font-size:11px;font-weight:700;color:#64748B;line-height:1.4}
+.inc-tag{display:inline-block;margin-left:6px;font-size:10px;font-weight:800;color:#047857;background:#FFF1F2;padding:2px 6px;border-radius:999px;vertical-align:middle}
+.inc{width:calc(100% - 32px);margin:0 16px 8px;border:1px solid #E5E7EB;border-radius:14px;background:#fff;text-align:left;font:inherit;cursor:pointer;padding:12px}
+.inc b{display:block;font-size:14px}
+.inc small{color:#64748B;font-weight:700}
+.inc ul{margin:8px 0 0;padding-left:18px}
+.inc li{font-size:13px;font-weight:600;color:#374151;margin:2px 0}
+.sum-card{margin:0 16px 12px;padding:12px;border-radius:16px;border:1px solid #E5E7EB;display:flex;gap:10px;align-items:center}
+.sum-card .thumb{width:64px;height:64px;font-size:28px}
+.kv{padding:0 16px 12px}
+.kv div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #F1F5F9;font-size:14px;font-weight:700}
+.kv span{color:#64748B}
+.note{width:calc(100% - 32px);margin:0 16px 12px;min-height:96px;border:1.5px solid #FBCFE8;border-radius:14px;padding:12px;font:inherit;font-weight:600}
+.sent{margin:0 16px 12px;padding:14px;border-radius:16px;background:#FFF1F2;border:1px solid #F9A8D4;color:#9D174D;font-weight:700;line-height:1.45}
+.empty{margin:24px 16px;padding:20px;text-align:center;color:#64748B;font-weight:700}
+.toast{position:absolute;left:16px;right:16px;bottom:16px;background:#831843;color:#fff;padding:10px 14px;border-radius:999px;font-size:12px;font-weight:800;display:none;z-index:120;text-align:center}
+.dc-gst-line{margin:6px 0 0;font-size:12px;font-weight:800;color:#9D174D}
+.cal-overlay{position:absolute;inset:0;background:rgba(15,23,42,.38);z-index:90;display:none;pointer-events:none;border-radius:28px}
+.cal-overlay.on{display:block;pointer-events:auto}
+.cal-sheet{position:absolute;left:10px;right:10px;top:36px;background:#fff;border-radius:16px;padding:8px 10px 10px;box-shadow:0 10px 28px rgba(15,23,42,.2);max-height:calc(100% - 48px);overflow:auto}
+.cal-bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-weight:800;color:#831843;font-size:12px;gap:6px}
+.cal-bar b{font-size:12px;flex:1;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-bar button{border:0;background:none;font:inherit;font-weight:800;cursor:pointer;color:#64748B;font-size:12px;padding:4px 2px;flex-shrink:0}
+.cal-bar .done{color:#DB2777}
+.cal-nav{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;gap:4px}
+.cal-nav button{border:0;background:#FFF1F2;color:#831843;width:28px;height:28px;border-radius:50%;font-size:16px;line-height:1;cursor:pointer;font-weight:900;flex-shrink:0}
+.cal-nav b{flex:1;text-align:center;font-size:13px;color:#831843;font-weight:800}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.cal-grid .h{padding:2px 0;font-weight:800;color:#64748B;font-size:9px}
+.cal-grid .d{padding:5px 0;border-radius:8px;cursor:pointer;font-weight:800;color:#831843;border:0;background:transparent;font:inherit;width:100%;font-size:11px;line-height:1.2}
+.cal-grid .d.off{color:#CBD5E1;pointer-events:none;background:transparent}
+.cal-grid .d.on{background:#DB2777;color:#fff}
+.cal-grid .d.past{opacity:.35;pointer-events:none}
+</style>
+</head>
+<body>
+<div class="stage"><div class="phone">
+<div class="notch"><span>9:41</span><span>●●●</span></div>
+
+<section class="scr on" id="dcSearch">
+  <div class="banner"><b>Find Decoration Services</b><span>Weddings, receptions &amp; other functions</span></div>
+  <div class="pad">
+    <div class="fld"><label>Location / Area</label><div class="box">📍<input id="dcLocation" list="dcAreas" value="Pathanamthitta" placeholder="Town or area"></div></div>
+    <datalist id="dcAreas">
+      <option value="Pathanamthitta"></option>
+      <option value="Pandalam"></option>
+      <option value="Adoor"></option>
+      <option value="Thiruvalla"></option>
+      <option value="Kozhencherry"></option>
+      <option value="Ranni"></option>
+    </datalist>
+    <div class="fld"><label>Event Date</label><div class="box date-box" id="dcDateBox"><span aria-hidden="true">📅</span><span id="dcDateLabel" class="date-readout">Tue, 15 Dec 2026</span><button type="button" class="date-open" id="dcDateOpen">Select date</button><input id="dcDate" type="date" class="date-native" value="2026-12-15" aria-label="Event date"></div></div>
+    <p class="fld" style="margin-bottom:8px"><label>Function type *</label></p>
+    <div id="dcFunctions"></div>
+    <div id="dcWeddingCommunityBlock" class="pad" style="padding-left:0;padding-right:0;margin-bottom:8px" hidden>
+      <p class="fld" style="margin-bottom:8px"><label>Wedding community *</label></p>
+      <div class="chips" id="dcCommunityChips"></div>
+    </div>
+    <div id="dcOtherFunctionBlock" class="pad" style="padding-left:0;padding-right:0;margin-bottom:8px" hidden>
+      <p class="fld" style="margin-bottom:8px"><label>Occasion *</label></p>
+      <div class="chips" id="dcOtherFunctionChips"></div>
+    </div>
+    <div class="fld">
+      <label>Package budget <span class="opt">(Optional · total ₹)</span></label>
+      <div class="budget-sliders">
+        <div class="dual-range" id="dcBudgetDual">
+          <div class="dual-range-track" aria-hidden="true"><span id="dcBudgetFill"></span></div>
+          <input id="dcBudgetMin" type="range" min="0" max="500000" step="5000" value="0" aria-label="Minimum budget">
+          <input id="dcBudgetMax" type="range" min="0" max="500000" step="5000" value="150000" aria-label="Maximum budget">
+        </div>
+        <div class="range-ends"><span>₹ 0</span><span>₹ 5,00,000</span></div>
+      </div>
+      <div class="budget-val" id="dcBudgetRangeVal">₹0 to ₹1,50,000 for packages</div>
+    </div>
+  </div>
+  <div class="pad" style="padding-bottom:16px"><button type="button" class="btn" id="dcSearchBtn">Search Decorators</button></div>
+</section>
+
+<section class="scr" id="dcResults">
+  <div class="top"><button type="button" class="back" id="dcResultsBack">←</button><h1 id="dcResultsTitle">Decoration Services</h1><span style="width:36px"></span></div>
+  <p class="ctx" id="dcResultsCtx"></p>
+  <div id="dcResultList"></div>
+</section>
+
+<section class="scr" id="dcProfile">
+  <div class="top"><button type="button" class="back" id="dcProfileBack">←</button><h1 id="dcProfileTitle">Decorator</h1><button type="button" class="icon-btn" id="dcSave" aria-label="Save">♡</button></div>
+  <div id="dcProfileBody"></div>
+  <div class="sticky-cta"><button type="button" class="btn" id="dcShowMenu">Show Packages / Individual Services</button></div>
+</section>
+
+<section class="scr" id="dcMenu">
+  <div class="top"><button type="button" class="back" id="dcMenuBack">←</button><h1 id="dcMenuTitle">Decorator</h1><span style="width:36px"></span></div>
+  <div class="tabs" id="dcMenuTabs">
+    <button type="button" id="dcTabPackages" class="on">Packages</button>
+    <button type="button" id="dcTabServices">Individual Services</button>
+  </div>
+  <div class="confirm" id="dcDateConfirm"><div><small>Confirm your event date</small><b id="dcWhenLabel"></b></div><button type="button" id="dcChangeDate">Change date</button></div>
+  <p class="count-line" id="dcMenuFilterLabel" style="padding-top:8px;margin-top:0">Package level</p>
+  <div class="chips" id="dcMenuLevelChips"></div>
+  <p class="count-line" id="dcMenuSubFilterLabel" style="padding-top:4px;margin-top:0" hidden>Community</p>
+  <div class="chips" id="dcMenuSubFilterChips" hidden></div>
+  <p class="count-line" id="dcMenuCount"></p>
+  <p class="food-hint" id="dcMenuPackageHint" hidden></p>
+  <p class="food-hint" id="dcMenuServiceHint" hidden></p>
+  <div id="dcMenuList"></div>
+  <div class="food-select-bar" id="dcSvcSelectBar" hidden>
+    <div class="food-select-meta"><small id="dcSvcSelectSummary">0 services selected</small><b id="dcSvcSelectTotal">₹0</b></div>
+    <div class="food-select-actions">
+      <button type="button" class="btn" id="dcSvcReviewBtn">Continue</button>
+      <button type="button" class="link-btn" id="dcSvcClearBtn">Clear selection</button>
+    </div>
+  </div>
+</section>
+
+<section class="scr" id="dcDetail">
+  <div class="top"><button type="button" class="back" id="dcDetailBack">←</button><h1 id="dcDetailTitle">Package</h1><span style="width:36px"></span></div>
+  <div id="dcDetailBody"></div>
+  <div class="btn-row">
+    <button type="button" class="btn ghost" id="dcCustomise">Customise Requirement</button>
+    <button type="button" class="btn" id="dcInitiate">Initiate Interest</button>
+  </div>
+</section>
+
+<section class="scr" id="dcInterest">
+  <div class="top"><button type="button" class="back" id="dcInterestBack">←</button><h1>Send Interest</h1><span style="width:36px"></span></div>
+  <div id="dcInterestBody"></div>
+  <div class="pad"><button type="button" class="btn" id="dcSend">Send Interest</button></div>
+</section>
+
+<div class="cal-overlay" id="dcCalOverlay" hidden aria-hidden="true">
+  <div class="cal-sheet" role="dialog" aria-labelledby="dcCalTitle">
+    <div class="cal-bar"><button type="button" id="dcCalCancel">Cancel</button><b id="dcCalTitle">Event date</b><button type="button" class="done" id="dcCalDone">Done</button></div>
+    <div class="cal-nav"><button type="button" id="dcCalPrev" aria-label="Previous month">‹</button><b id="dcCalMonth"></b><button type="button" id="dcCalNext" aria-label="Next month">›</button></div>
+    <div class="cal-grid" id="dcCalGrid"></div>
+  </div>
+</div>
+<div class="toast" id="dcToast" role="status"></div>
+
+</div></div>
+<!-- APP_START -->
+<script>
+/** Decoration package catalogue — community + common wedding categories. */
+const DECORATION_PACKAGE_MODULE_IDS = ["c01", "c02", "c03", "c04", "c05", "h01", "h02", "h03", "h04", "h05", "m01", "m02", "m03", "m04", "m05", "o01", "o02", "o03", "o04", "o05", "w01", "w02", "w03", "w04", "w05", "w06", "w07", "w08", "w09", "w10", "w11", "w12"];
+const DECORATION_PKG_LEVELS = ['Basic', 'Standard', 'Premium'];
+const DECORATION_PKG_LEVEL_HINTS = {
+  Basic: 'Essential décor for the function',
+  Standard: 'Popular look with balanced inclusions',
+  Premium: 'Grand setup with richer detailing',
+};
+const DECORATION_EVENT_CATEGORIES = [
+  { id: 'wedding', label: 'Wedding & Related Functions', hint: 'All wedding-related functions you offer in one package' },
+  { id: 'other', label: 'Other Functions', hint: 'Birthdays, baptisms, housewarming, corporate events, and more' },
+];
+const DECORATION_EVENT_TYPES = {
+  wedding: ['Wedding & related functions'],
+  other: ['Other functions'],
+};
+const DECORATION_TRADITIONS = ['Hindu','Muslim','Christian','Others'];
+const DECORATION_OTHER_FUNCTION_TYPES = [
+  { id: 'birthday', label: 'Birthday' },
+  { id: 'baptism', label: 'Baptism / Christening' },
+  { id: 'housewarming', label: 'Housewarming' },
+  { id: 'corporate', label: 'Corporate / Inauguration' },
+  { id: 'other', label: 'Other function' },
+];
+const DECORATION_STYLES = ['Traditional','Modern','Floral','Royal','Minimal','Luxury','Theme Based','Custom'];
+const DECORATION_CEREMONY_SETUP = ['Traditional Mandapam','Church Ceremony Setup','Nikah Setup','Reception Stage','Engagement Stage','General Stage','Custom'];
+const DECORATION_UNITS = ['Per Event','Per Set','Per Unit','Per Item','Per Hour','Custom Quotation'];
+const DECORATION_GST = ['Included','Additional','Not Applicable'];
+
+const DECORATION_CATALOG_DEFS = [
+  {
+    "id": "h01",
+    "name": "Stage / Mandapam",
+    "emoji": "\ud83c\udfaa",
+    "scope": "community",
+    "traditions": ["hindu"],
+    "functionTypes": [],
+    "items": [
+          "Traditional Mandapam",
+          "Floral Mandapam",
+          "Wooden Mandapam"
+    ]
+  },
+  {
+    "id": "h02",
+    "name": "Traditional Ritual Decoration",
+    "emoji": "\ud83e\ude94",
+    "scope": "community",
+    "traditions": ["hindu"],
+    "functionTypes": [],
+    "items": [
+          "Pooja Area Setup",
+          "Homam / Havan Setup",
+          "Kalash Arrangement"
+    ]
+  },
+  {
+    "id": "h03",
+    "name": "Nilavilakku Decoration",
+    "emoji": "\ud83e\ude94",
+    "scope": "community",
+    "traditions": ["hindu"],
+    "functionTypes": [],
+    "items": [
+          "Brass Nilavilakku",
+          "Traditional Lamp Arrangement",
+          "Decorative Lamp Setup"
+    ]
+  },
+  {
+    "id": "h04",
+    "name": "Traditional Entrance Decoration",
+    "emoji": "\ud83d\udeaa",
+    "scope": "community",
+    "traditions": ["hindu"],
+    "functionTypes": [],
+    "items": [
+          "Banana Stem Decoration",
+          "Thoranam",
+          "Traditional Welcome Arch"
+    ]
+  },
+  {
+    "id": "h05",
+    "name": "Pookalam & Rangoli",
+    "emoji": "\ud83c\udf38",
+    "scope": "community",
+    "traditions": ["hindu"],
+    "functionTypes": [],
+    "items": [
+          "Pookalam",
+          "Floral Rangoli",
+          "Kolam"
+    ]
+  },
+  {
+    "id": "c01",
+    "name": "Stage / Wedding Backdrop",
+    "emoji": "\ud83c\udfaa",
+    "scope": "community",
+    "traditions": ["christian"],
+    "functionTypes": [],
+    "items": [
+          "Wedding Stage",
+          "Floral Stage",
+          "Couple Backdrop"
+    ]
+  },
+  {
+    "id": "c02",
+    "name": "Church Decoration",
+    "emoji": "\u26ea",
+    "scope": "community",
+    "traditions": ["christian"],
+    "functionTypes": [],
+    "items": [
+          "Altar Floral Decoration",
+          "Church Aisle Decoration",
+          "Church Entrance Arch"
+    ]
+  },
+  {
+    "id": "c03",
+    "name": "Church Seating Decoration",
+    "emoji": "\ud83e\ude91",
+    "scope": "community",
+    "traditions": ["christian"],
+    "functionTypes": [],
+    "items": [
+          "Pew / Bench Floral Decoration",
+          "Reserved Family Seating",
+          "Chair Decoration"
+    ]
+  },
+  {
+    "id": "c04",
+    "name": "Wedding Ceremony Decoration",
+    "emoji": "\u271d\ufe0f",
+    "scope": "community",
+    "traditions": ["christian"],
+    "functionTypes": [],
+    "items": [
+          "Ceremony Backdrop",
+          "Cross Backdrop (if requested)",
+          "Prayer Area Decoration"
+    ]
+  },
+  {
+    "id": "c05",
+    "name": "Church Floral Decoration",
+    "emoji": "\ud83d\udc90",
+    "scope": "community",
+    "traditions": ["christian"],
+    "functionTypes": [],
+    "items": [
+          "White Rose Arrangement",
+          "Lily Arrangement",
+          "Orchid Arrangement"
+    ]
+  },
+  {
+    "id": "m01",
+    "name": "Stage / Nikah Stage",
+    "emoji": "\ud83c\udfaa",
+    "scope": "community",
+    "traditions": ["muslim"],
+    "functionTypes": [],
+    "items": [
+          "Nikah Stage",
+          "Floral Nikah Stage",
+          "Traditional Nikah Backdrop"
+    ]
+  },
+  {
+    "id": "m02",
+    "name": "Nikah Ceremony Decoration",
+    "emoji": "\ud83d\udcdc",
+    "scope": "community",
+    "traditions": ["muslim"],
+    "functionTypes": [],
+    "items": [
+          "Nikah Seating Setup",
+          "Nikah Signing Table",
+          "Ceremony Area Setup"
+    ]
+  },
+  {
+    "id": "m03",
+    "name": "Nikah Backdrop Decoration",
+    "emoji": "\ud83d\uddbc\ufe0f",
+    "scope": "community",
+    "traditions": ["muslim"],
+    "functionTypes": [],
+    "items": [
+          "Floral Nikah Backdrop",
+          "Fabric Backdrop",
+          "Personalised Nikah Backdrop"
+    ]
+  },
+  {
+    "id": "m04",
+    "name": "Family Seating Decoration",
+    "emoji": "\ud83e\ude91",
+    "scope": "community",
+    "traditions": ["muslim"],
+    "functionTypes": [],
+    "items": [
+          "Family Seating Setup",
+          "Separate Seating Arrangement (if requested)",
+          "VIP Family Seating"
+    ]
+  },
+  {
+    "id": "m05",
+    "name": "Nikah Welcome Decoration",
+    "emoji": "\ud83d\udeaa",
+    "scope": "community",
+    "traditions": ["muslim"],
+    "functionTypes": [],
+    "items": [
+          "Nikah Welcome Board",
+          "Personalised Nikah Signage",
+          "Ceremony Welcome Setup"
+    ]
+  },
+  {
+    "id": "o01",
+    "name": "Stage & Backdrop",
+    "emoji": "\ud83c\udfaa",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["all"],
+    "items": [
+          "Function Stage Setup",
+          "Floral Backdrop",
+          "Theme Backdrop"
+    ]
+  },
+  {
+    "id": "o02",
+    "name": "Baptism & Christening",
+    "emoji": "\u26ea",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["baptism"],
+    "items": [
+          "Baptism Altar / Font Florals",
+          "Church or Hall Aisle Decor",
+          "Welcome Arch (Christening)"
+    ]
+  },
+  {
+    "id": "o03",
+    "name": "Birthday & Celebration",
+    "emoji": "\ud83c\udf88",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["birthday"],
+    "items": [
+          "Balloon Arch",
+          "Balloon Ceiling / Garland",
+          "Theme Props & Backdrop"
+    ]
+  },
+  {
+    "id": "o04",
+    "name": "Housewarming & Traditional",
+    "emoji": "\ud83c\udfe0",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["housewarming"],
+    "items": [
+          "Traditional Entrance (Thoranam)",
+          "Pooja / Lamp Corner",
+          "Nilavilakku Setup"
+    ]
+  },
+  {
+    "id": "o05",
+    "name": "Corporate & Inauguration",
+    "emoji": "\ud83c\udfe2",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["corporate"],
+    "items": [
+          "Brand Backdrop",
+          "Registration Desk Florals",
+          "Podium / Stage Trim"
+    ]
+  },
+  {
+    "id": "w01",
+    "name": "Entrance & Welcome",
+    "emoji": "\ud83d\udeaa",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Floral Welcome Arch",
+          "Grand Entrance",
+          "Welcome Board"
+    ]
+  },
+  {
+    "id": "w02",
+    "name": "Pathway Decoration",
+    "emoji": "\ud83d\udee4\ufe0f",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Floral Pathway",
+          "Flower Carpet",
+          "Petal Decoration"
+    ]
+  },
+  {
+    "id": "w03",
+    "name": "Floral Decoration",
+    "emoji": "\ud83d\udc90",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Rose Decoration",
+          "Jasmine Decoration",
+          "Orchid Decoration"
+    ]
+  },
+  {
+    "id": "w04",
+    "name": "Lighting & Sound",
+    "emoji": "\ud83d\udca1",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Decorative Lighting",
+          "Stage Lighting",
+          "Sound System"
+    ]
+  },
+  {
+    "id": "w05",
+    "name": "General Seating & Furniture",
+    "emoji": "\ud83e\ude91",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Couple Sofa",
+          "Guest Chairs",
+          "VIP Seating"
+    ]
+  },
+  {
+    "id": "w06",
+    "name": "Car Decoration",
+    "emoji": "\ud83d\ude97",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Wedding Car Floral Decoration",
+          "Ribbon Decoration",
+          "Car Bonnet Floral"
+    ]
+  },
+  {
+    "id": "w07",
+    "name": "Photo & Display",
+    "emoji": "\ud83d\udcf8",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Couple Photo Display",
+          "Family Photo Display",
+          "Direction Board"
+    ]
+  },
+  {
+    "id": "w08",
+    "name": "Special Effects",
+    "emoji": "\u2728",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Flower Shower",
+          "Cold Pyro",
+          "Confetti"
+    ]
+  },
+  {
+    "id": "w09",
+    "name": "Ceiling & Hanging Decoration",
+    "emoji": "\ud83c\udf80",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Floral Ceiling",
+          "Hanging Flowers",
+          "Fabric Draping"
+    ]
+  },
+  {
+    "id": "w10",
+    "name": "Dining & Table Decoration",
+    "emoji": "\ud83c\udf7d\ufe0f",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Table Centrepieces",
+          "Dining Area Decoration",
+          "Buffet Counter Decoration"
+    ]
+  },
+  {
+    "id": "w11",
+    "name": "Photo, Booth & Displays",
+    "emoji": "\ud83e\udd33",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Selfie Booth / Photo Booth",
+          "Couple & Family Photo Display",
+          "Direction & Hashtag Board"
+    ]
+  },
+  {
+    "id": "w12",
+    "name": "Outdoor & Venue Decoration",
+    "emoji": "\ud83c\udf33",
+    "scope": "common",
+    "traditions": [],
+    "functionTypes": [],
+    "items": [
+          "Garden Decoration",
+          "Lawn Decoration",
+          "Building Exterior Decoration"
+    ]
+  },
+];
+function decorTraditionKey(tag) {
+  return String(tag || '')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+}
+
+function decorHasOthersTradition(tags) {
+  return (tags || []).some(function (t) {
+    return decorTraditionKey(t) === 'others';
+  });
+}
+
+function decorFormatTraditionTags(tags, otherText) {
+  const other = (otherText || '').trim();
+  return (tags || [])
+    .map(function (t) {
+      if (decorTraditionKey(t) === 'others' && other) return other;
+      return t;
+    })
+    .join(', ');
+}
+
+function decorPrimaryCommunityKey(ctx) {
+  const comm = (ctx && ctx.traditionTags) || [];
+  if (!comm.length) return '';
+  return decorTraditionKey(comm[0]);
+}
+
+function inferDecorationItemScopes(name) {
+  const n = String(name || '').toLowerCase();
+  const pkgScopes = ['wedding', 'other'];
+  const traditionScopes = ['hindu', 'muslim', 'christian', 'others'];
+  return { pkgScopes: pkgScopes, traditionScopes: traditionScopes };
+}
+
+function decorOtherFunctionKey(ctx) {
+  return String((ctx && ctx.otherFunctionType) || '').toLowerCase();
+}
+
+function decorCatalogContextFromDraft(draft) {
+  const d = draft || {};
+  const tags = (d.traditionTags || []).slice(0, 1);
+  return {
+    packageCategory: d.packageCategory || 'wedding',
+    traditionTags: tags,
+    otherFunctionType: d.otherFunctionType || '',
+  };
+}
+
+function decorShouldSuppressCommonModule(mod, ctx) {
+  const pkgCat = ctx.packageCategory || 'wedding';
+  if ((mod.moduleScope || 'common') !== 'common') return false;
+  const key = decorPrimaryCommunityKey(ctx);
+  if (mod.id === 'w05' && pkgCat === 'wedding' && (key === 'christian' || key === 'muslim')) {
+    return true;
+  }
+  if (mod.id === 'w07') {
+    return true;
+  }
+  return false;
+}
+
+function decorShouldSuppressFunctionModule(mod, ctx) {
+  if ((mod.moduleScope || 'common') !== 'function') return false;
+  if (mod.id === 'o01' && decorOtherFunctionKey(ctx) === 'corporate') return true;
+  return false;
+}
+
+function decorModuleVisibleForPackage(mod, ctx) {
+  if (!mod || !ctx) return true;
+  const pkgCat = ctx.packageCategory || 'wedding';
+  const scope = mod.moduleScope || 'common';
+  if (scope === 'common') {
+    if (pkgCat !== 'wedding' && pkgCat !== 'other') return false;
+    if (decorShouldSuppressCommonModule(mod, ctx)) return false;
+    return true;
+  }
+  if (scope === 'function') {
+    if (pkgCat !== 'other') return false;
+    if (decorShouldSuppressFunctionModule(mod, ctx)) return false;
+    const ft = decorOtherFunctionKey(ctx);
+    if (!ft) return false;
+    const types = mod.functionTypes || [];
+    if (!types.length || types.indexOf('all') >= 0) return true;
+    return types.indexOf(ft) >= 0;
+  }
+  if (pkgCat !== 'wedding') return false;
+  const gates = mod.moduleTraditions || [];
+  if (!gates.length) return false;
+  const key = decorPrimaryCommunityKey(ctx);
+  if (!key) return false;
+  if (key === 'others') return false;
+  return gates.indexOf(key) >= 0;
+}
+
+function decorCatalogContextForOwnerPick(draft) {
+  return Object.assign({}, decorCatalogContextFromDraft(draft), { ownerPick: true });
+}
+
+function decorItemVisibleForPackage(item, ctx) {
+  if (ctx && ctx.showAll) return true;
+  const scopes = {
+    pkgScopes: item.pkgScopes || inferDecorationItemScopes(item.name).pkgScopes,
+    traditionScopes: item.traditionScopes || inferDecorationItemScopes(item.name).traditionScopes,
+  };
+  const cat = ctx.packageCategory || 'wedding';
+  const pkgOk =
+    scopes.pkgScopes.indexOf('all') >= 0 ||
+    scopes.pkgScopes.indexOf(cat) >= 0 ||
+    (scopes.pkgScopes.indexOf('wedding') >= 0 && scopes.pkgScopes.indexOf('other') >= 0);
+  if (!pkgOk) return false;
+  if (ctx && ctx.ownerPick) return true;
+  const comm = ctx.traditionTags || [];
+  if (!comm.length) return true;
+  const key = decorTraditionKey(comm[0]);
+  return scopes.traditionScopes.indexOf('all') >= 0 || scopes.traditionScopes.indexOf(key) >= 0;
+}
+
+function decorFilteredModuleItems(mod, ctx, searchQ) {
+  const q = (searchQ || '').trim().toLowerCase();
+  return (mod.items || []).filter(function (it) {
+    if (!decorItemVisibleForPackage(it, ctx)) return false;
+    if (q && it.name.toLowerCase().indexOf(q) < 0) return false;
+    return true;
+  });
+}
+
+function decorModulesForPackage(ctx, searchQ) {
+  const q = (searchQ || '').trim().toLowerCase();
+  const pkgOnly = ctx && ctx.ownerPick;
+  const allowIds = typeof DECORATION_PACKAGE_MODULE_IDS !== 'undefined' ? DECORATION_PACKAGE_MODULE_IDS : null;
+  return DECORATION_MODULES.map(function (m) {
+    if (pkgOnly && allowIds && allowIds.indexOf(m.id) < 0) return null;
+    if (pkgOnly && !decorModuleVisibleForPackage(m, ctx)) return null;
+    const nameHit = q && m.name.toLowerCase().indexOf(q) >= 0;
+    const visible = decorFilteredModuleItems(m, ctx, nameHit ? '' : q);
+    return { mod: m, visibleCount: visible.length, items: visible };
+  }).filter(function (row) {
+    return row && row.visibleCount > 0;
+  });
+}
+
+function decorModulesGroupedForPackage(ctx, searchQ) {
+  const rows = decorModulesForPackage(ctx, searchQ);
+  const community = [];
+  const common = [];
+  const fn = [];
+  rows.forEach(function (row) {
+    const scope = row.mod.moduleScope || 'common';
+    if (scope === 'community') community.push(row);
+    else if (scope === 'function') fn.push(row);
+    else common.push(row);
+  });
+  return { community: community, common: common, function: fn, all: rows };
+}
+
+function decorPackageCatalogSummary(ctx) {
+  const cat = DECORATION_EVENT_CATEGORIES.filter(function (c) {
+    return c.id === (ctx.packageCategory || 'wedding');
+  })[0];
+  const comm = (ctx.traditionTags || []).join(', ');
+  const rows = decorModulesForPackage(ctx, '');
+  let itemCount = 0;
+  rows.forEach(function (r) {
+    itemCount += r.visibleCount;
+  });
+  return {
+    categories: rows.length,
+    items: itemCount,
+    label: (cat ? cat.label : 'Package') + (comm ? ' · ' + comm : ''),
+  };
+}
+
+function buildDecorationModules() {
+  return DECORATION_CATALOG_DEFS.map(function (m, idx) {
+    const items = (m.items || []).map(function (name) {
+      const scopes = inferDecorationItemScopes(name);
+      return {
+        id: m.id + '::' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48),
+        name: name,
+        pkgScopes: scopes.pkgScopes,
+        traditionScopes: scopes.traditionScopes,
+      };
+    });
+    return {
+      id: m.id,
+      num: idx + 1,
+      name: m.name,
+      emoji: m.emoji,
+      moduleScope: m.scope || 'common',
+      moduleTraditions: m.traditions || [],
+      functionTypes: m.functionTypes || [],
+      items: items,
+    };
+  });
+}
+const DECORATION_MODULES = buildDecorationModules();
+
+function findDecorationModule(moduleId) {
+  return DECORATION_MODULES.find(function (m) { return m.id === moduleId; });
+}
+
+/** Standalone individual services — not the full package catalogue. */
+const DECORATION_INDIVIDUAL_MODULE_IDS = ['w06', 'o01', 'w01', 'w03', 'o03', 'w04', 'w11', 'w08'];
+
+const DECORATION_INDIVIDUAL_SUBTITLES = {
+  w06: 'Car floral, ribbon & bonnet',
+  o01: 'Stage & backdrop for any function',
+  w01: 'Welcome arch & boards',
+  w03: 'Backdrops, walls & event florals',
+  o03: 'Balloon arch & theme décor',
+  w04: 'Decorative & stage lighting',
+  w11: 'Booth, displays & signage',
+  w08: 'Confetti, flower shower & effects',
+};
+
+function decorIndividualServiceModules(searchQ) {
+  const q = (searchQ || '').trim().toLowerCase();
+  return DECORATION_INDIVIDUAL_MODULE_IDS.map(function (id) {
+    return findDecorationModule(id);
+  }).filter(function (m) {
+    if (!m) return false;
+    if (q && m.name.toLowerCase().indexOf(q) < 0) return false;
+    return true;
+  });
+}
+
+function decorIndividualServiceSubtitle(mod) {
+  if (!mod) return '';
+  return DECORATION_INDIVIDUAL_SUBTITLES[mod.id] || '';
+}
+
+function decorNormalizeIndividualCategoryId(id) {
+  if (id && DECORATION_INDIVIDUAL_MODULE_IDS.indexOf(id) >= 0) return id;
+  return DECORATION_INDIVIDUAL_MODULE_IDS[0];
+}
+
+function defaultDecorationStore() {
+  return {
+    hubTab: 'packages',
+    pkgFilter: 'all',
+    pkgCategoryFilter: 'wedding',
+    pkgSort: 'name',
+    pkgSearch: '',
+    catPackages: [],
+    individualServices: [],
+  };
+}
+
+/** Decoration customer — shared helpers (aligned with owner packages & individual services). */
+
+const DC_LEVEL_FILTERS = [
+  { id: 'all', label: 'All levels' },
+  { id: 'Basic', label: 'Basic' },
+  { id: 'Standard', label: 'Standard' },
+  { id: 'Premium', label: 'Premium' },
+];
+
+function dcGstCustomerLine(gstTreatment) {
+  const t = gstTreatment || 'Included';
+  if (t === 'Additional') return 'GST additional (as applicable)';
+  if (t === 'Not Applicable') return '';
+  return 'GST included in price';
+}
+
+function dcGstHtml(gstTreatment) {
+  const line = dcGstCustomerLine(gstTreatment);
+  if (!line) return '';
+  return '<p class="dc-gst-line">' + esc(line) + '</p>';
+}
+
+function dcPackageCategoryLabel(cat) {
+  if (cat === 'wedding') return 'Wedding & Related';
+  if (cat === 'other') return 'Other Functions';
+  return 'Package';
+}
+
+function dcPkgListPrice(pkg) {
+  if (!pkg) return { base: 0, offer: 0, pct: 0 };
+  let base = Math.round(+(pkg.listPrice || pkg.price || 0));
+  const pct = pkg.offerEnabled ? Math.min(90, Math.max(0, Math.round(+pkg.discountPercent || 0))) : 0;
+  const offer = pct ? Math.max(0, Math.round((base * (100 - pct)) / 100)) : base;
+  return { base: base, offer: offer, pct: pct };
+}
+
+function dcSvcPrice(svc) {
+  if (!svc) return { base: 0, offer: 0, pct: 0, unit: 'Per Event' };
+  let base = Math.round(+(svc.price || 0));
+  const pct = svc.offerEnabled ? Math.min(90, Math.max(0, Math.round(+svc.discountPercent || 0))) : 0;
+  const offer = pct ? Math.max(0, Math.round((base * (100 - pct)) / 100)) : base;
+  return { base: base, offer: offer, pct: pct, unit: svc.priceUnit || 'Per Event' };
+}
+
+function dcPriceHtml(q) {
+  if (!q || !q.base) return '<span class="price-muted">Price on enquiry</span>';
+  if (q.pct) {
+    return (
+      '<span class="was">' +
+      inr(q.base) +
+      '</span> ' +
+      inr(q.offer) +
+      ' <span class="off-pill">-' +
+      q.pct +
+      '%</span>'
+    );
+  }
+  return inr(q.base);
+}
+
+function dcGroupPackageItems(items) {
+  const list = items || [];
+  const map = {};
+  const order = [];
+  list.forEach(function (it) {
+    const mid = it.moduleId || 'other';
+    if (!map[mid]) {
+      const mod = typeof findDecorationModule === 'function' ? findDecorationModule(mid) : null;
+      map[mid] = {
+        moduleId: mid,
+        title: mod ? mod.name : 'Items',
+        emoji: mod ? mod.emoji : '✨',
+        included: [],
+        extra: [],
+      };
+      order.push(mid);
+    }
+    const label =
+      it.customName ||
+      (typeof decorCatalogueItemLabel === 'function' ? decorCatalogueItemLabel(it) : it.catalogueId || 'Item');
+    if (it.inclusionType === 'extra') map[mid].extra.push({ label: label, price: it.extraPrice, unit: it.unit });
+    else map[mid].included.push(label);
+  });
+  return order.map(function (id) {
+    return map[id];
+  });
+}
+
+function dcPackageTraditionLabel(pkg) {
+  if (!pkg || !pkg.traditionTags || !pkg.traditionTags.length) return '';
+  const t = pkg.traditionTags[0];
+  if (t === 'Others' && pkg.traditionOtherText) return pkg.traditionOtherText;
+  return t;
+}
+
+function dcOtherFunctionOptions() {
+  if (typeof DECORATION_OTHER_FUNCTION_TYPES !== 'undefined' && DECORATION_OTHER_FUNCTION_TYPES.length) {
+    return DECORATION_OTHER_FUNCTION_TYPES.slice();
+  }
+  return [
+    { id: 'birthday', label: 'Birthday' },
+    { id: 'baptism', label: 'Baptism / Christening' },
+    { id: 'housewarming', label: 'Housewarming' },
+    { id: 'corporate', label: 'Corporate / Inauguration' },
+    { id: 'other', label: 'Other function' },
+  ];
+}
+
+function dcOtherFunctionLabel(id) {
+  const opts = dcOtherFunctionOptions();
+  for (let i = 0; i < opts.length; i++) {
+    if (opts[i].id === id) return opts[i].label;
+  }
+  return id || 'Function';
+}
+
+function dcPackageMatchesOtherFunctionType(pkg, typeId) {
+  if (!typeId) return true;
+  const id = String((pkg && pkg.otherFunctionType) || '').toLowerCase();
+  return id === String(typeId).toLowerCase();
+}
+
+function dcFunctionMatchesPackage(pkg, fn, community, otherFunctionType) {
+  const cat = pkg.packageCategory || 'wedding';
+  if (fn === 'other') {
+    if (cat !== 'other') return false;
+    return dcPackageMatchesOtherFunctionType(pkg, otherFunctionType);
+  }
+  if (fn === 'wedding') {
+    if (cat !== 'wedding') return false;
+    if (!community) return true;
+    return dcPackageMatchesWeddingCommunity(pkg, community);
+  }
+  return true;
+}
+
+function dcPackageMatchesWeddingCommunity(pkg, community) {
+  if (!community) return true;
+  const tag = (pkg.traditionTags && pkg.traditionTags[0]) || '';
+  if (community === 'Others') return tag === 'Others' || tag === '';
+  return tag === community;
+}
+
+function dcWeddingCommunityOptions() {
+  if (typeof DECORATION_TRADITIONS !== 'undefined' && DECORATION_TRADITIONS.length) {
+    return DECORATION_TRADITIONS.slice();
+  }
+  return ['Hindu', 'Muslim', 'Christian', 'Others'];
+}
+
+function dcBudgetMatchesPackage(pkg, minB, maxB) {
+  if (!maxB && !minB) return true;
+  const pr = dcPkgListPrice(pkg);
+  const p = pr.offer || pr.base;
+  if (!p) return true;
+  if (minB && p < minB) return false;
+  if (maxB && p > maxB) return false;
+  return true;
+}
+/** Gixbee decoration customer flow — search → decorator → packages / individual services → interest. */
+
+const DC_BUILD = 'decoration-customer-prod-1';
+const DC_BUDGET_CAP = 500000;
+const DC_MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+const DECORATORS = [
+  {
+    id: 'decor-mart',
+    name: 'Decor Mart',
+    area: 'Thrissur',
+    serves: ['Thrissur', 'Pathanamthitta', 'Pandalam', 'Kozhencherry', 'Adoor'],
+    rating: 4.8,
+    reviews: 92,
+    available: true,
+    emoji: '✨',
+    color: 'linear-gradient(145deg,#9D174D,#BE185D)',
+    about:
+      'Kerala wedding and function decoration with the same package and individual listings owners build on Gixbee — community wedding packages or standalone services like car flowers and entrance arches.',
+    specialities: ['Community setups', 'Car & entrance décor'],
+    photos: ['💐', '🎀', '🌸', '✨'],
+    reviewList: [
+      { name: 'Anju', stars: 5, text: 'Standard Hindu package listing matched owner preview — clear inclusions and GST line.' },
+      { name: 'Tom', stars: 5, text: 'Booked car decoration as individual service; price and photos were exactly as listed.' },
+    ],
+    packages: [
+      {
+        id: 'dm-hindu-std',
+        name: 'Hindu Wedding — Standard',
+        level: 'Standard',
+        packageCategory: 'wedding',
+        traditionTags: ['Hindu'],
+        blurb: 'Community seating, stage, entrance and common wedding categories for a full-day Hindu wedding.',
+        listPrice: 85000,
+        offerEnabled: true,
+        discountPercent: 10,
+        gstTreatment: 'Included',
+        popular: true,
+        images: ['🎀'],
+        items: [
+          { moduleId: 'h01', customName: 'Bridal stage backdrop & drapes', inclusionType: 'included' },
+          { moduleId: 'h02', customName: 'Mandap floral frame', inclusionType: 'included' },
+          { moduleId: 'w01', customName: 'Entrance arch with marigold', inclusionType: 'included' },
+          { moduleId: 'w04', customName: 'Stage carpet & skirting', inclusionType: 'included' },
+          { moduleId: 'w11', customName: 'General seating bows', inclusionType: 'included' },
+          { moduleId: 'w06', customName: 'Car floral set (1 car)', inclusionType: 'extra', extraPrice: 4500, unit: 'Per Event' },
+        ],
+      },
+      {
+        id: 'dm-muslim-std',
+        name: 'Muslim Wedding — Standard',
+        level: 'Standard',
+        packageCategory: 'wedding',
+        traditionTags: ['Muslim'],
+        blurb: 'Nikah and reception florals with community seating.',
+        listPrice: 72000,
+        gstTreatment: 'Included',
+        items: [
+          { moduleId: 'm01', customName: 'Nikah stage décor', inclusionType: 'included' },
+          { moduleId: 'm02', customName: 'Bride entry pathway', inclusionType: 'included' },
+        ],
+      },
+      {
+        id: 'dm-christian-basic',
+        name: 'Christian Wedding — Basic',
+        level: 'Basic',
+        packageCategory: 'wedding',
+        traditionTags: ['Christian'],
+        blurb: 'Church-focused florals and reception basics.',
+        listPrice: 52000,
+        offerEnabled: false,
+        gstTreatment: 'Included',
+        images: ['⛪'],
+        items: [
+          { moduleId: 'c01', customName: 'Church altar floral', inclusionType: 'included' },
+          { moduleId: 'c02', customName: 'Aisle petals', inclusionType: 'included' },
+          { moduleId: 'w03', customName: 'Reception entrance décor', inclusionType: 'included' },
+        ],
+      },
+      {
+        id: 'dm-birthday',
+        name: 'Birthday Celebration',
+        level: 'Standard',
+        packageCategory: 'other',
+        otherFunctionType: 'birthday',
+        blurb: 'Balloons, backdrop and cake table for home or hall birthdays.',
+        listPrice: 18000,
+        offerEnabled: true,
+        discountPercent: 5,
+        gstTreatment: 'Additional',
+        images: ['🎈'],
+        items: [
+          { moduleId: 'o01', customName: 'Theme balloon arch', inclusionType: 'included' },
+          { moduleId: 'o03', customName: 'Cake table setup', inclusionType: 'included' },
+        ],
+      },
+      {
+        id: 'dm-baptism',
+        name: 'Baptism Celebration',
+        level: 'Basic',
+        packageCategory: 'other',
+        otherFunctionType: 'baptism',
+        blurb: 'Church or hall setup for baptism with floral accents.',
+        listPrice: 14000,
+        gstTreatment: 'Included',
+        images: ['🕊️'],
+        items: [{ moduleId: 'o02', customName: 'Altar & backdrop florals', inclusionType: 'included' }],
+      },
+    ],
+    services: [
+      {
+        id: 'dm-car',
+        categoryId: 'w06',
+        name: 'Car Decoration',
+        description: 'Fresh flowers for wedding car — ribbon, bonnet and door handles.',
+        price: 6500,
+        priceUnit: 'Per Event',
+        offerEnabled: true,
+        discountPercent: 8,
+        gstTreatment: 'Included',
+        images: ['🚗', '🌸', '💐'],
+        imageUploaded: [true, true, true],
+      },
+      {
+        id: 'dm-arch',
+        categoryId: 'w01',
+        name: 'Entrance Arch & Path',
+        description: 'Standalone entrance arch booking without full package.',
+        price: 12000,
+        priceUnit: 'Per Event',
+        gstTreatment: 'Included',
+        images: ['🌺', '✨', '🎀'],
+        imageUploaded: [true, true, true],
+      },
+    ],
+  },
+  {
+    id: 'bloom-studio',
+    name: 'Bloom Studio',
+    area: 'Kochi',
+    serves: ['Ernakulam', 'Thrissur'],
+    rating: 4.6,
+    reviews: 41,
+    available: true,
+    emoji: '🌸',
+    color: 'linear-gradient(145deg,#7C3AED,#DB2777)',
+    about: 'Boutique reception styling and premium backdrops.',
+    specialities: ['Premium backdrops', 'Photo booth styling'],
+    photos: ['🌸', '💐'],
+    reviewList: [],
+    packages: [
+      {
+        id: 'bl-premium',
+        name: 'Premium Reception',
+        level: 'Premium',
+        packageCategory: 'wedding',
+        traditionTags: ['Others'],
+        traditionOtherText: 'Mixed faith',
+        listPrice: 145000,
+        gstTreatment: 'Not Applicable',
+        items: [{ moduleId: 'w08', customName: 'Luxury stage & LED backdrop', inclusionType: 'included' }],
+      },
+    ],
+    services: [
+      {
+        id: 'bl-booth',
+        categoryId: 'w08',
+        name: 'Photo Booth & Displays',
+        price: 15000,
+        priceUnit: 'Per Event',
+        gstTreatment: 'Included',
+        images: ['📷', '🖼️', '✨'],
+        imageUploaded: [true, true, true],
+      },
+    ],
+  },
+];
+
+const state = {
+  location: 'Pathanamthitta',
+  date: '2026-12-15',
+  functionType: '',
+  weddingCommunity: '',
+  otherFunctionType: '',
+  budgetMin: 0,
+  budgetMax: 150000,
+  decoratorId: '',
+  menuTab: 'packages',
+  levelFilter: 'all',
+  menuCommunity: 'Hindu',
+  menuOtherFunction: 'birthday',
+  saved: {},
+  selection: null,
+  selectedServiceIds: [],
+  sent: false,
+  detailTab: 'included',
+  openGroup: '',
+  profileTab: 'overview',
+  cal: null,
+};
+
+function el(id) {
+  return document.getElementById(id);
+}
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+function show(id) {
+  document.querySelectorAll('.scr').forEach(function (s) {
+    s.classList.toggle('on', s.id === id);
+  });
+  const scr = el(id);
+  if (scr) scr.scrollTop = 0;
+}
+function toast(m) {
+  const t = el('dcToast');
+  if (!t) return;
+  t.textContent = m;
+  t.style.display = 'block';
+  setTimeout(function () {
+    t.style.display = 'none';
+  }, 2600);
+}
+function inr(n) {
+  return '₹' + Math.max(0, Math.round(+n || 0)).toLocaleString('en-IN');
+}
+function formatWhen(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso + 'T12:00:00');
+  return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+function decoratorById(id) {
+  return DECORATORS.filter(function (d) {
+    return d.id === id;
+  })[0];
+}
+function servesArea(d, location) {
+  const loc = (location || '').trim().toLowerCase();
+  if (!loc) return true;
+  return (d.serves || []).some(function (a) {
+    return loc.indexOf(a.toLowerCase()) >= 0 || a.toLowerCase().indexOf(loc) >= 0;
+  });
+}
+function packagesFor(d, opts) {
+  opts = opts || {};
+  let list = (d.packages || []).slice();
+  const fn = opts.fn != null ? opts.fn : state.functionType;
+  const lvl = opts.level != null ? opts.level : state.levelFilter;
+  const forMenu = !!opts.forMenu;
+  const comm =
+    opts.community != null ? opts.community : forMenu ? state.menuCommunity : state.weddingCommunity;
+  const otherFn =
+    opts.otherFunctionType != null
+      ? opts.otherFunctionType
+      : forMenu
+        ? state.menuOtherFunction
+        : state.functionType === 'other'
+          ? state.otherFunctionType
+          : '';
+  list = list.filter(function (p) {
+    if (fn === 'wedding') {
+      return dcFunctionMatchesPackage(p, 'wedding', comm, '');
+    }
+    if (fn === 'other') {
+      return dcFunctionMatchesPackage(p, 'other', '', otherFn);
+    }
+    return dcFunctionMatchesPackage(p, fn || state.functionType, '', '');
+  });
+  if (lvl && lvl !== 'all') {
+    list = list.filter(function (p) {
+      return (p.level || 'Standard') === lvl;
+    });
+  }
+  const minB = opts.budgetMin != null ? opts.budgetMin : state.budgetMin;
+  const maxB = opts.budgetMax != null ? opts.budgetMax : state.budgetMax;
+  if (!forMenu && (minB || maxB)) {
+    list = list.filter(function (p) {
+      return dcBudgetMatchesPackage(p, minB, maxB);
+    });
+  }
+  return list;
+}
+function servicesFor(d) {
+  return d.services || [];
+}
+function decoratorProfileSpecialities(d) {
+  const chips = [];
+  const packs = packagesFor(d, {});
+  const svcs = servicesFor(d);
+  if (packs.length) {
+    chips.push(state.functionType === 'other' ? 'Function packages' : 'Wedding packages');
+  }
+  if (svcs.length) chips.push('Individual services');
+  (d.specialities || []).forEach(function (s) {
+    if (chips.indexOf(s) < 0) chips.push(s);
+  });
+  return chips;
+}
+function profileLocationLabel() {
+  const loc = (state.location || '').trim();
+  return loc || 'your area';
+}
+function menuPackageCountLine(n) {
+  const word = n === 1 ? 'package' : 'packages';
+  let line = 'Showing ' + n + ' ';
+  if (state.functionType === 'wedding' && state.menuCommunity) {
+    line += state.menuCommunity + ' ';
+  } else if (state.functionType === 'other' && state.menuOtherFunction) {
+    line += dcOtherFunctionLabel(state.menuOtherFunction) + ' ';
+  }
+  if (state.levelFilter && state.levelFilter !== 'all') {
+    line += state.levelFilter + ' ';
+  }
+  return line + word;
+}
+function renderMenuSubFilterChips() {
+  const label = el('dcMenuSubFilterLabel');
+  const chips = el('dcMenuSubFilterChips');
+  if (!label || !chips) return;
+  const wedding = state.menuTab === 'packages' && state.functionType === 'wedding';
+  const other = state.menuTab === 'packages' && state.functionType === 'other';
+  const show = wedding || other;
+  label.hidden = !show;
+  chips.hidden = !show;
+  if (!show) return;
+  if (wedding) {
+    label.textContent = 'Community';
+    chips.innerHTML = dcWeddingCommunityOptions()
+      .map(function (c) {
+        const on = state.menuCommunity === c;
+        return (
+          '<button type="button" class="chip' +
+          (on ? ' on' : '') +
+          '" data-sub="w-' +
+          esc(c) +
+          '">' +
+          esc(c) +
+          '</button>'
+        );
+      })
+      .join('');
+  } else {
+    label.textContent = 'Occasion';
+    chips.innerHTML = dcOtherFunctionOptions()
+      .map(function (t) {
+        const on = state.menuOtherFunction === t.id;
+        return (
+          '<button type="button" class="chip' +
+          (on ? ' on' : '') +
+          '" data-sub="o-' +
+          esc(t.id) +
+          '">' +
+          esc(t.label) +
+          '</button>'
+        );
+      })
+      .join('');
+  }
+  chips.querySelectorAll('[data-sub]').forEach(function (btn) {
+    btn.onclick = function () {
+      const raw = btn.getAttribute('data-sub') || '';
+      if (raw.indexOf('w-') === 0) {
+        state.menuCommunity = raw.slice(2) || 'Hindu';
+      } else if (raw.indexOf('o-') === 0) {
+        state.menuOtherFunction = raw.slice(2) || 'birthday';
+      }
+      renderMenu();
+    };
+  });
+}
+function svcDisplayName(s) {
+  if (!s) return 'Service';
+  const mod = typeof findDecorationModule === 'function' ? findDecorationModule(s.categoryId) : null;
+  return mod && mod.name ? mod.name : s.name || 'Service';
+}
+function matchingDecorators() {
+  return DECORATORS.filter(function (d) {
+    if (!servesArea(d, state.location)) return false;
+    const packs = packagesFor(d, {});
+    const svcs = servicesFor(d);
+    if (!packs.length && !svcs.length) return false;
+    if (state.budgetMax || state.budgetMin) {
+      if (packs.length) return true;
+      return false;
+    }
+    return true;
+  });
+}
+function readSearch() {
+  state.location = (el('dcLocation').value || '').trim();
+  state.date = el('dcDate').value || state.date;
+  syncBudgetFromInputs(true);
+}
+function syncBudgetFromInputs(fromUi) {
+  const minEl = el('dcBudgetMin');
+  const maxEl = el('dcBudgetMax');
+  if (!minEl || !maxEl) return;
+  let lo = Math.round(+minEl.value || 0);
+  let hi = Math.round(+maxEl.value || 0);
+  if (hi < lo) {
+    if (fromUi === true && document.activeElement === minEl) hi = lo;
+    else lo = hi;
+  }
+  minEl.value = lo;
+  maxEl.value = hi;
+  state.budgetMin = lo;
+  state.budgetMax = hi;
+  paintBudgetTrack();
+  paintBudgetRange();
+}
+function budgetHiLabel(n) {
+  return n >= DC_BUDGET_CAP ? inr(DC_BUDGET_CAP) + '+' : inr(n);
+}
+function paintBudgetTrack() {
+  const minEl = el('dcBudgetMin');
+  const maxEl = el('dcBudgetMax');
+  const fill = el('dcBudgetFill');
+  if (!minEl || !maxEl || !fill) return;
+  const cap = DC_BUDGET_CAP;
+  const lo = (+minEl.value / cap) * 100;
+  const hi = (+maxEl.value / cap) * 100;
+  fill.style.left = lo + '%';
+  fill.style.width = Math.max(0, hi - lo) + '%';
+}
+function paintBudgetRange() {
+  const host = el('dcBudgetRangeVal');
+  if (!host) return;
+  const lo = state.budgetMin || 0;
+  const hi = state.budgetMax || 0;
+  if (!lo && !hi) host.textContent = 'Any package budget';
+  else if (lo && hi) host.textContent = inr(lo) + ' to ' + budgetHiLabel(hi) + ' for packages';
+  else host.textContent = 'Up to ' + budgetHiLabel(hi || lo);
+}
+function todayIso() {
+  const t = new Date();
+  return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+}
+function isoFromParts(y, m, d) {
+  return y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+function syncDateEverywhere() {
+  if (el('dcDate')) el('dcDate').value = state.date;
+  if (el('dcDateLabel')) el('dcDateLabel').textContent = formatWhen(state.date);
+  if (el('dcWhenLabel')) el('dcWhenLabel').textContent = formatWhen(state.date);
+}
+function openCustomerCalendar() {
+  if (!state.cal) {
+    const p = (state.date || todayIso()).split('-');
+    state.cal = { y: +p[0], m: +p[1] - 1, day: +p[2] };
+  }
+  renderCustomerCalendar();
+  const o = el('dcCalOverlay');
+  if (o) {
+    o.hidden = false;
+    o.classList.add('on');
+  }
+}
+function closeCustomerCalendar() {
+  const o = el('dcCalOverlay');
+  if (o) {
+    o.classList.remove('on');
+    o.hidden = true;
+  }
+}
+function renderCustomerCalendar() {
+  const c = state.cal;
+  if (!c) return;
+  el('dcCalMonth').textContent = DC_MONTH_NAMES[c.m] + ' ' + c.y;
+  const grid = el('dcCalGrid');
+  const first = new Date(c.y, c.m, 1);
+  const startDay = first.getDay();
+  const days = new Date(c.y, c.m + 1, 0).getDate();
+  const today = todayIso();
+  let html = '<span class="h">S</span><span class="h">M</span><span class="h">T</span><span class="h">W</span><span class="h">T</span><span class="h">F</span><span class="h">S</span>';
+  let i;
+  for (i = 0; i < startDay; i++) html += '<span class="d off"></span>';
+  for (i = 1; i <= days; i++) {
+    const iso = isoFromParts(c.y, c.m, i);
+    const past = iso < today;
+    const on = state.date === iso;
+    html +=
+      '<button type="button" class="d' +
+      (past ? ' past' : '') +
+      (on ? ' on' : '') +
+      '" data-iso="' +
+      iso +
+      '">' +
+      i +
+      '</button>';
+  }
+  grid.innerHTML = html;
+  grid.querySelectorAll('[data-iso]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.date = btn.getAttribute('data-iso');
+      renderCustomerCalendar();
+    };
+  });
+}
+function shiftCalMonth(delta) {
+  const c = state.cal;
+  if (!c) return;
+  c.m += delta;
+  if (c.m > 11) {
+    c.m = 0;
+    c.y++;
+  }
+  if (c.m < 0) {
+    c.m = 11;
+    c.y--;
+  }
+  renderCustomerCalendar();
+}
+function applyCustomerCalendar() {
+  syncDateEverywhere();
+  closeCustomerCalendar();
+}
+function initSearchDate() {
+  if (!state.date) state.date = todayIso();
+  syncDateEverywhere();
+}
+function renderFunctions() {
+  const host = el('dcFunctions');
+  const opts = [
+    { id: 'wedding', title: 'Wedding & Related', sub: 'Community wedding packages' },
+    { id: 'other', title: 'Other Functions', sub: 'Birthdays, baptism, corporate & more' },
+  ];
+  host.innerHTML = opts
+    .map(function (o) {
+      const on = state.functionType === o.id;
+      return (
+        '<button type="button" class="fn-card' +
+        (on ? ' on' : '') +
+        '" data-fn="' +
+        esc(o.id) +
+        '"><span class="fn-ico">' +
+        (o.id === 'wedding' ? '💒' : '🎉') +
+        '</span><span><b>' +
+        esc(o.title) +
+        '</b><small>' +
+        esc(o.sub) +
+        '</small></span><span class="fn-tick">✓</span></button>'
+      );
+    })
+    .join('');
+  host.querySelectorAll('[data-fn]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.functionType = btn.getAttribute('data-fn') || '';
+      if (state.functionType === 'wedding') {
+        state.otherFunctionType = '';
+      } else if (state.functionType === 'other') {
+        state.weddingCommunity = '';
+      } else {
+        state.weddingCommunity = '';
+        state.otherFunctionType = '';
+      }
+      renderFunctions();
+      renderSearchSubFilters();
+    };
+  });
+  renderSearchSubFilters();
+}
+
+function renderSearchSubFilters() {
+  renderWeddingCommunitySearch();
+  renderOtherFunctionSearch();
+}
+function renderWeddingCommunitySearch() {
+  const block = el('dcWeddingCommunityBlock');
+  const chips = el('dcCommunityChips');
+  if (!block || !chips) return;
+  const isWedding = state.functionType === 'wedding';
+  block.hidden = !isWedding;
+  if (!isWedding) return;
+  chips.innerHTML = dcWeddingCommunityOptions()
+    .map(function (c) {
+      const on = state.weddingCommunity === c;
+      return (
+        '<button type="button" class="chip' +
+        (on ? ' on' : '') +
+        '" data-comm="' +
+        esc(c) +
+        '">' +
+        esc(c) +
+        '</button>'
+      );
+    })
+    .join('');
+  chips.querySelectorAll('[data-comm]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.weddingCommunity = btn.getAttribute('data-comm') || '';
+      renderWeddingCommunitySearch();
+    };
+  });
+}
+function renderOtherFunctionSearch() {
+  const block = el('dcOtherFunctionBlock');
+  const chips = el('dcOtherFunctionChips');
+  if (!block || !chips) return;
+  const isOther = state.functionType === 'other';
+  block.hidden = !isOther;
+  if (!isOther) return;
+  chips.innerHTML = dcOtherFunctionOptions()
+    .map(function (t) {
+      const on = state.otherFunctionType === t.id;
+      return (
+        '<button type="button" class="chip' +
+        (on ? ' on' : '') +
+        '" data-ofn="' +
+        esc(t.id) +
+        '">' +
+        esc(t.label) +
+        '</button>'
+      );
+    })
+    .join('');
+  chips.querySelectorAll('[data-ofn]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.otherFunctionType = btn.getAttribute('data-ofn') || '';
+      renderOtherFunctionSearch();
+    };
+  });
+}
+function renderResults() {
+  const list = matchingDecorators();
+  const fn =
+    state.functionType === 'other'
+      ? 'Other Functions' +
+        (state.otherFunctionType ? ' · ' + dcOtherFunctionLabel(state.otherFunctionType) : '')
+      : 'Wedding & Related' + (state.weddingCommunity ? ' · ' + state.weddingCommunity : '');
+  el('dcResultsCtx').textContent =
+    list.length +
+    ' decorator' +
+    (list.length === 1 ? '' : 's') +
+    ' · ' +
+    state.location +
+    ' · ' +
+    formatWhen(state.date) +
+    ' · ' +
+    fn;
+  el('dcResultList').innerHTML = list.length
+    ? list
+        .map(function (d) {
+          const packs = packagesFor(d, {});
+          const minPack = packs.reduce(function (best, p) {
+            const pr = dcPkgListPrice(p);
+            const v = pr.offer || pr.base;
+            if (!v) return best;
+            return best == null || v < best ? v : best;
+          }, null);
+          return (
+            '<button type="button" class="decorator' +
+            (d.available ? '' : ' unavail') +
+            '" data-dec="' +
+            esc(d.id) +
+            '"><span class="thumb" style="background:' +
+            d.color +
+            '">' +
+            d.emoji +
+            '</span><span><b>' +
+            esc(d.name) +
+            '</b><p class="meta">' +
+            esc(d.area) +
+            ' · <span class="stars">★ ' +
+            d.rating +
+            '</span> (' +
+            d.reviews +
+            ')</p><p class="price">' +
+            (minPack != null ? 'Packages from ' + inr(minPack) : 'Individual services available') +
+            '</p><span class="badge ' +
+            (d.available ? 'ok' : 'no') +
+            '">' +
+            (d.available ? 'Available' : 'Busy') +
+            '</span></span></button>'
+          );
+        })
+        .join('')
+    : '<div class="empty">No decorators match this area or budget. Widen budget or try Thrissur.</div>';
+  el('dcResultList').querySelectorAll('[data-dec]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.decoratorId = btn.getAttribute('data-dec');
+      openProfile();
+    };
+  });
+}
+function openProfile() {
+  state.profileTab = 'overview';
+  renderProfile();
+  show('dcProfile');
+}
+function renderProfile() {
+  const d = decoratorById(state.decoratorId);
+  if (!d) return;
+  el('dcProfileTitle').textContent = d.name;
+  const save = el('dcSave');
+  if (save) {
+    save.textContent = state.saved[d.id] ? '♥' : '♡';
+    save.classList.toggle('on', !!state.saved[d.id]);
+  }
+  let html = '<div class="hero" style="background:' + d.color + '">' + d.emoji + '</div>';
+  html +=
+    '<div class="rate-line"><span class="stars">★ ' +
+    d.rating +
+    '</span> (' +
+    d.reviews +
+    ' reviews) <span class="serves">Serves in your area</span></div>';
+  html += '<p class="ctx" style="margin-top:0">' + esc(profileLocationLabel()) + '</p>';
+  html +=
+    '<div class="tabs"><button type="button" data-pt="overview"' +
+    (state.profileTab === 'overview' ? ' class="on"' : '') +
+    '>Overview</button><button type="button" data-pt="photos"' +
+    (state.profileTab === 'photos' ? ' class="on"' : '') +
+    '>Photos</button><button type="button" data-pt="reviews"' +
+    (state.profileTab === 'reviews' ? ' class="on"' : '') +
+    '>Reviews</button></div>';
+  if (state.profileTab === 'photos') {
+    html +=
+      '<div class="photo-grid">' +
+      (d.photos || [])
+        .map(function (p) {
+          return '<div style="background:' + d.color + '">' + p + '</div>';
+        })
+        .join('') +
+      '</div>';
+  } else if (state.profileTab === 'reviews') {
+  if (!(d.reviewList || []).length) {
+      html += '<div class="empty" style="margin:16px">No reviews yet.</div>';
+    } else {
+      html += (d.reviewList || [])
+        .map(function (r) {
+          return '<div class="review"><b>' + esc(r.name) + ' · ★ ' + r.stars + '</b><p>' + esc(r.text) + '</p></div>';
+        })
+        .join('');
+    }
+  } else {
+    html += '<div class="about"><h3>About Us</h3>' + esc(d.about) + '</div>';
+    html +=
+      '<div class="about" style="padding-top:0"><h3>Our Specialities</h3></div><div class="spec">' +
+      decoratorProfileSpecialities(d)
+        .map(function (s) {
+          return '<span>' + esc(s) + '</span>';
+        })
+        .join('') +
+      '</div>';
+    if (!d.available) {
+      html +=
+        '<div class="sent" style="margin:0 16px 12px;padding:12px;border-radius:14px;background:#FFF1F2;border:1px solid #FBCFE8;font-size:12px;font-weight:700;color:#9D174D">This decorator may be busy on ' +
+        esc(formatWhen(state.date)) +
+        '. You can still view packages and services.</div>';
+    }
+  }
+  el('dcProfileBody').innerHTML = html;
+  el('dcProfileBody').querySelectorAll('[data-pt]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.profileTab = btn.getAttribute('data-pt') || 'overview';
+      renderProfile();
+    };
+  });
+}
+function renderLevelChips() {
+  el('dcMenuLevelChips').innerHTML = DC_LEVEL_FILTERS.map(function (f) {
+    return (
+      '<button type="button" class="chip' +
+      (state.levelFilter === f.id ? ' on' : '') +
+      '" data-lvl="' +
+      esc(f.id) +
+      '">' +
+      esc(f.label) +
+      '</button>'
+    );
+  }).join('');
+  el('dcMenuLevelChips').querySelectorAll('[data-lvl]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.levelFilter = btn.getAttribute('data-lvl') || 'all';
+      renderMenu();
+    };
+  });
+}
+function clearServiceSelection() {
+  state.selectedServiceIds = [];
+}
+function isServiceSelected(id) {
+  return state.selectedServiceIds.indexOf(id) >= 0;
+}
+function toggleServiceSelection(id) {
+  const i = state.selectedServiceIds.indexOf(id);
+  if (i >= 0) state.selectedServiceIds.splice(i, 1);
+  else state.selectedServiceIds.push(id);
+}
+function selectedServicesForDecorator(d) {
+  return (d.services || []).filter(function (s) {
+    return isServiceSelected(s.id);
+  });
+}
+function serviceSelectionTotal(d) {
+  let sum = 0;
+  selectedServicesForDecorator(d).forEach(function (s) {
+    const q = dcSvcPrice(s);
+    sum += q.offer || q.base;
+  });
+  return sum;
+}
+function renderServiceSelectBar() {
+  const bar = el('dcSvcSelectBar');
+  const menu = el('dcMenu');
+  const d = decoratorById(state.decoratorId);
+  if (!bar || !d) return;
+  const n = state.selectedServiceIds.length;
+  const on = state.menuTab === 'services' && n > 0;
+  bar.hidden = !on;
+  if (menu) menu.classList.toggle('has-svc-bar', on);
+  if (on) {
+    el('dcSvcSelectSummary').textContent = n + ' service' + (n === 1 ? '' : 's') + ' selected';
+    el('dcSvcSelectTotal').textContent = inr(serviceSelectionTotal(d));
+  }
+}
+function openMenu() {
+  state.menuTab = state.menuTab || 'packages';
+  state.levelFilter = 'all';
+  if (state.functionType === 'wedding') {
+    state.menuCommunity = state.weddingCommunity;
+  } else if (state.functionType === 'other') {
+    state.menuOtherFunction = state.otherFunctionType;
+  }
+  renderMenu();
+  show('dcMenu');
+}
+function renderMenu() {
+  const d = decoratorById(state.decoratorId);
+  if (!d) return;
+  el('dcMenuTitle').textContent = d.name;
+  el('dcTabPackages').classList.toggle('on', state.menuTab === 'packages');
+  el('dcTabServices').classList.toggle('on', state.menuTab === 'services');
+  const svcN = (d.services || []).length;
+  const selN = state.selectedServiceIds.length;
+  el('dcTabServices').textContent =
+    selN > 0 ? 'Individual Services · ' + selN + ' selected' : 'Individual Services (' + svcN + ')';
+  const pkgHint = el('dcMenuPackageHint');
+  const svcHint = el('dcMenuServiceHint');
+  if (pkgHint) pkgHint.hidden = state.menuTab !== 'packages';
+  if (svcHint) svcHint.hidden = state.menuTab !== 'services';
+  if (pkgHint && state.menuTab === 'packages') {
+    pkgHint.innerHTML =
+      'Pick <b>one package</b> for the event. Extras inside the package are listed on detail. For single services use <b>Individual Services</b>.';
+  }
+  if (svcHint && state.menuTab === 'services') {
+    svcHint.innerHTML = 'Book standalone décor (car, arch, stage, etc.). Tap <b>+</b> to combine multiple services in one interest.';
+  }
+  el('dcWhenLabel').textContent = formatWhen(state.date);
+  const filterLabel = el('dcMenuFilterLabel');
+  if (filterLabel) filterLabel.hidden = state.menuTab !== 'packages';
+  const levelChips = el('dcMenuLevelChips');
+  if (levelChips) levelChips.hidden = state.menuTab !== 'packages';
+  if (state.menuTab === 'packages') {
+    renderLevelChips();
+    renderMenuSubFilterChips();
+  } else {
+    const subLabel = el('dcMenuSubFilterLabel');
+    const subChips = el('dcMenuSubFilterChips');
+    if (subLabel) subLabel.hidden = true;
+    if (subChips) subChips.hidden = true;
+  }
+  if (state.menuTab === 'services') {
+    el('dcMenuCount').textContent = svcN + ' services';
+    el('dcMenuList').innerHTML = (d.services || []).length
+      ? (d.services || [])
+          .map(function (s) {
+            const q = dcSvcPrice(s);
+            const mod = typeof findDecorationModule === 'function' ? findDecorationModule(s.categoryId) : null;
+            const picked = isServiceSelected(s.id);
+            return (
+              '<div class="pkg food-row' +
+              (picked ? ' on' : '') +
+              '"><button type="button" class="food-check' +
+              (picked ? ' on' : '') +
+              '" data-toggle-svc="' +
+              esc(s.id) +
+              '">' +
+              (picked ? '✓' : '+') +
+              '</button><button type="button" class="food-body" data-svc="' +
+              esc(s.id) +
+              '"><span class="thumb" style="background:' +
+              d.color +
+              '">' +
+              (mod ? mod.emoji : '✨') +
+              '</span><span><b>' +
+              esc(svcDisplayName(s)) +
+              '</b><p class="meta" style="margin-top:4px">' +
+              esc(s.description || '') +
+              '</p><div class="price">' +
+              dcPriceHtml(q) +
+              ' <span class="meta">/ ' +
+              esc(q.unit) +
+              '</span></div></span></button></div>'
+            );
+          })
+          .join('')
+      : '<div class="empty">No individual services listed yet.</div>';
+  } else {
+    const packs = packagesFor(d, { forMenu: true });
+    el('dcMenuCount').textContent = menuPackageCountLine(packs.length);
+    el('dcMenuList').innerHTML = packs.length
+      ? packs
+          .map(function (p) {
+            const q = dcPkgListPrice(p);
+            const trad = dcPackageTraditionLabel(p);
+            return (
+              '<button type="button" class="pkg" data-pkg="' +
+              esc(p.id) +
+              '"><span class="thumb" style="background:' +
+              d.color +
+              '">' +
+              (p.images && p.images[0] ? p.images[0] : '🎀') +
+              '</span><span><span class="pkg-top"><span class="lv ' +
+              esc(String(p.level || 'standard').toLowerCase()) +
+              '">' +
+              esc(p.level || 'Standard') +
+              '</span><span class="cat-chip">' +
+              esc(dcPackageCategoryLabel(p.packageCategory)) +
+              '</span>' +
+              (trad ? '<span class="cat-chip">' + esc(trad) + '</span>' : '') +
+              (p.popular ? '<span class="pop">Popular</span>' : '') +
+              '</span><b>' +
+              esc(p.name) +
+              '</b><p class="meta">' +
+              esc(p.blurb || '') +
+              '</p><div class="price">' +
+              dcPriceHtml(q) +
+              '</div></span></button>'
+            );
+          })
+          .join('')
+      : state.functionType === 'wedding'
+        ? '<div class="empty">No ' +
+          esc(state.menuCommunity || 'wedding') +
+          ' packages from this decorator. Try another community tab or change level.</div>'
+        : state.functionType === 'other'
+          ? '<div class="empty">No ' +
+            esc(dcOtherFunctionLabel(state.menuOtherFunction)) +
+            ' packages from this decorator. Try another occasion or level.</div>'
+          : '<div class="empty">No packages match filters.</div>';
+  }
+  renderServiceSelectBar();
+  el('dcMenuList').querySelectorAll('[data-pkg]').forEach(function (btn) {
+    btn.onclick = function () {
+      openDetail('package', btn.getAttribute('data-pkg'));
+    };
+  });
+  el('dcMenuList').querySelectorAll('[data-toggle-svc]').forEach(function (btn) {
+    btn.onclick = function (e) {
+      e.stopPropagation();
+      toggleServiceSelection(btn.getAttribute('data-toggle-svc'));
+      renderMenu();
+    };
+  });
+  el('dcMenuList').querySelectorAll('[data-svc]').forEach(function (btn) {
+    btn.onclick = function () {
+      openDetail('service', btn.getAttribute('data-svc'));
+    };
+  });
+}
+function findSelection(kind, id) {
+  const d = decoratorById(state.decoratorId);
+  if (!d) return null;
+  const list = kind === 'service' ? d.services : d.packages;
+  const item = (list || []).filter(function (x) {
+    return x.id === id;
+  })[0];
+  return item ? { decorator: d, kind: kind, item: item } : null;
+}
+function openDetail(kind, id) {
+  state.selection = findSelection(kind, id);
+  state.openGroup = '';
+  state.detailTab = 'included';
+  if (!state.selection) return;
+  renderDetail();
+  show('dcDetail');
+}
+function renderDetail() {
+  const sel = state.selection;
+  if (!sel) return;
+  const item = sel.item;
+  el('dcDetailTitle').textContent = sel.kind === 'package' ? item.name : svcDisplayName(item);
+  const isPkg = sel.kind === 'package';
+  const q = isPkg ? dcPkgListPrice(item) : dcSvcPrice(item);
+  let html = '<div class="hero" style="background:' + sel.decorator.color + '">';
+  if (isPkg) html += item.images && item.images[0] ? item.images[0] : '🎀';
+  else {
+    const photos = (item.images || []).slice(0, 3);
+    html += photos.length ? photos.join(' ') : '✨';
+  }
+  html += '</div><div class="pad">';
+  if (isPkg) {
+    html += '<span class="pkg-top"><span class="lv ' + esc(String(item.level || 'standard').toLowerCase()) + '">' + esc(item.level) + '</span>';
+    html += '<span class="cat-chip">' + esc(dcPackageCategoryLabel(item.packageCategory)) + '</span></span>';
+  }
+  html += '<h2 style="margin:8px 0 0;font-size:20px;color:#831843">' + esc(isPkg ? item.name : svcDisplayName(item)) + '</h2>';
+  html += '<p class="meta">' + esc(item.blurb || item.description || '') + '</p></div>';
+  html +=
+    '<div class="detail-price"><div><span>Price</span><b>' +
+    dcPriceHtml(q) +
+    '</b>' +
+    (isPkg ? '' : '<small> / ' + esc(q.unit) + '</small>') +
+    dcGstHtml(item.gstTreatment) +
+    '</div></div>';
+  if (isPkg) {
+    const groups = dcGroupPackageItems(item.items);
+    const hasExtra = groups.some(function (g) {
+      return g.extra.length;
+    });
+    html +=
+      '<div class="tabs detail-tabs"><button type="button" data-dtab="included"' +
+      (state.detailTab === 'included' ? ' class="on"' : '') +
+      '>Included</button>';
+    if (hasExtra) {
+      html +=
+        '<button type="button" data-dtab="extra"' +
+        (state.detailTab === 'extra' ? ' class="on"' : '') +
+        '>Add-ons</button>';
+    }
+    html += '</div><div class="detail-tab-body">';
+    if (state.detailTab === 'extra' && hasExtra) {
+      groups.forEach(function (g) {
+        if (!g.extra.length) return;
+        html += '<p class="menu-inc-h">' + esc(g.emoji + ' ' + g.title) + '</p><ul class="inc">';
+        g.extra.forEach(function (ex) {
+          html += '<li>' + esc(ex.label) + ' — ' + inr(ex.price) + ' / ' + esc(ex.unit || 'Per Event') + '</li>';
+        });
+        html += '</ul>';
+      });
+    } else {
+      html += '<p class="menu-inc-h">Included in package <span class="inc-tag">Package price</span></p>';
+      groups.forEach(function (g) {
+        if (!g.included.length) return;
+        const open = state.openGroup === g.moduleId;
+        html +=
+          '<button type="button" class="inc" data-g="' +
+          esc(g.moduleId) +
+          '"><b>' +
+          esc(g.emoji + ' ' + g.title) +
+          '</b><small> (' +
+          g.included.length +
+          ')</small>' +
+          (open ? '<ul>' + g.included.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '') +
+          '</button>';
+      });
+    }
+    html += '</div>';
+  }
+  el('dcDetailBody').innerHTML = html;
+  el('dcDetailBody').querySelectorAll('[data-dtab]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.detailTab = btn.getAttribute('data-dtab');
+      renderDetail();
+    };
+  });
+  el('dcDetailBody').querySelectorAll('[data-g]').forEach(function (btn) {
+    btn.onclick = function () {
+      const id = btn.getAttribute('data-g');
+      state.openGroup = state.openGroup === id ? '' : id;
+      renderDetail();
+    };
+  });
+  updateDetailActions();
+}
+function updateDetailActions() {
+  const sel = state.selection;
+  const init = el('dcInitiate');
+  const cust = el('dcCustomise');
+  if (!init || !cust || !sel) return;
+  if (sel.kind === 'service') {
+    const on = isServiceSelected(sel.item.id);
+    const n = state.selectedServiceIds.length;
+    init.textContent = on ? 'Added · Tap to remove' : 'Add to selection';
+    init.classList.toggle('on', on);
+    cust.textContent = n ? 'Continue with ' + n + ' service' + (n === 1 ? '' : 's') : '';
+    cust.style.display = n ? '' : 'none';
+  } else {
+    init.textContent = 'Initiate Interest';
+    init.classList.remove('on');
+    cust.textContent = 'Customise Requirement';
+    cust.style.display = '';
+  }
+}
+function openInterest(fromCustomise) {
+  state.sent = false;
+  renderInterest(fromCustomise);
+  show('dcInterest');
+}
+function renderInterest(fromCustomise) {
+  const d = decoratorById(state.decoratorId);
+  let html = '<div class="kv"><div><span>Decorator</span><b>' + esc(d ? d.name : '') + '</b></div>';
+  html += '<div><span>Event date</span><b>' + esc(formatWhen(state.date)) + '</b></div></div>';
+  if (state.selection && state.selection.kind === 'package' && !fromCustomise) {
+    const p = state.selection.item;
+    const q = dcPkgListPrice(p);
+    html += '<div class="sum-card"><span class="thumb" style="background:' + d.color + '">🎀</span><span><b>' + esc(p.name) + '</b><p class="meta">' + dcPriceHtml(q) + dcGstHtml(p.gstTreatment) + '</p></span></div>';
+  } else if (fromCustomise && state.selectedServiceIds.length) {
+    html += '<div class="interest-lines">';
+    selectedServicesForDecorator(d).forEach(function (s) {
+      const q = dcSvcPrice(s);
+      html += '<div class="interest-line"><span>' + esc(svcDisplayName(s)) + '</span><b>' + dcPriceHtml(q) + '</b></div>';
+    });
+    html += '</div><p class="estimate-note">Estimate from listed prices — decorator confirms on enquiry.</p>';
+  } else if (state.selection && state.selection.kind === 'service') {
+    const s = state.selection.item;
+    const q = dcSvcPrice(s);
+    const mod = typeof findDecorationModule === 'function' ? findDecorationModule(s.categoryId) : null;
+    html +=
+      '<div class="sum-card"><span class="thumb" style="background:' +
+      d.color +
+      '">' +
+      (mod ? mod.emoji : '✨') +
+      '</span><span><b>' +
+      esc(svcDisplayName(s)) +
+      '</b><p class="meta">' +
+      dcPriceHtml(q) +
+      ' / ' +
+      esc(q.unit) +
+      dcGstHtml(s.gstTreatment) +
+      '</p></span></div>';
+  }
+  html +=
+    '<textarea class="note" id="dcNote" maxlength="500" placeholder="Venue, theme colours, timing, add-ons you want, etc.">' +
+    esc(state.note || '') +
+    '</textarea>';
+  if (state.sent) {
+    html +=
+      '<div class="sent">Interest sent to ' +
+      esc(d ? d.name : 'decorator') +
+      '. They will contact you on your Gixbee account.</div>';
+  }
+  el('dcInterestBody').innerHTML = html;
+  const send = el('dcSend');
+  if (send) {
+    send.disabled = state.sent;
+    send.textContent = state.sent ? 'Interest sent' : 'Send Interest';
+  }
+}
+function bootDecorationCustomer() {
+  if (!el('dcSearch')) throw new Error('Open GIXBEE-DECORATION-CUSTOMER-FINALFLOW5.html');
+  initSearchDate();
+  renderFunctions();
+  syncBudgetFromInputs(false);
+  const minEl = el('dcBudgetMin');
+  const maxEl = el('dcBudgetMax');
+  if (minEl) minEl.oninput = function () { syncBudgetFromInputs(true); };
+  if (maxEl) maxEl.oninput = function () { syncBudgetFromInputs(true); };
+  if (el('dcDateOpen')) el('dcDateOpen').onclick = openCustomerCalendar;
+  if (el('dcDateBox')) el('dcDateBox').onclick = openCustomerCalendar;
+  if (el('dcCalCancel')) el('dcCalCancel').onclick = closeCustomerCalendar;
+  if (el('dcCalDone')) el('dcCalDone').onclick = applyCustomerCalendar;
+  if (el('dcCalPrev')) el('dcCalPrev').onclick = function () { shiftCalMonth(-1); };
+  if (el('dcCalNext')) el('dcCalNext').onclick = function () { shiftCalMonth(1); };
+  el('dcSearchBtn').onclick = function () {
+    readSearch();
+    if (!state.location) {
+      toast('Enter a location');
+      return;
+    }
+    if (!state.date) {
+      toast('Choose the event date');
+      return;
+    }
+    if (!state.functionType) {
+      toast('Select Wedding & Related or Other Functions');
+      return;
+    }
+    if (state.functionType === 'wedding' && !state.weddingCommunity) {
+      toast('Select your wedding community');
+      return;
+    }
+    if (state.functionType === 'other' && !state.otherFunctionType) {
+      toast('Select the occasion');
+      return;
+    }
+    clearServiceSelection();
+    renderResults();
+    show('dcResults');
+  };
+  el('dcResultsBack').onclick = function () { show('dcSearch'); };
+  el('dcProfileBack').onclick = function () { show('dcResults'); };
+  el('dcSave').onclick = function () {
+    if (!state.decoratorId) return;
+    state.saved[state.decoratorId] = !state.saved[state.decoratorId];
+    renderProfile();
+  };
+  el('dcShowMenu').onclick = openMenu;
+  el('dcMenuBack').onclick = function () { show('dcProfile'); };
+  el('dcTabPackages').onclick = function () {
+    state.menuTab = 'packages';
+    renderMenu();
+  };
+  el('dcTabServices').onclick = function () {
+    state.menuTab = 'services';
+    renderMenu();
+  };
+  el('dcDateConfirm').onclick = openCustomerCalendar;
+  el('dcDetailBack').onclick = function () { show('dcMenu'); };
+  el('dcInitiate').onclick = function () {
+    const sel = state.selection;
+    if (sel && sel.kind === 'service') {
+      toggleServiceSelection(sel.item.id);
+      updateDetailActions();
+      return;
+    }
+    openInterest(false);
+  };
+  el('dcCustomise').onclick = function () {
+    const sel = state.selection;
+    if (sel && sel.kind === 'service' && state.selectedServiceIds.length) {
+      openInterest(true);
+      return;
+    }
+    openInterest(false);
+  };
+  el('dcInterestBack').onclick = function () {
+    if (state.selection) show('dcDetail');
+    else show('dcMenu');
+  };
+  el('dcSend').onclick = function () {
+    const note = el('dcNote');
+    state.note = note ? note.value.trim() : '';
+    state.sent = true;
+    renderInterest();
+    toast('Interest sent');
+  };
+  el('dcSvcReviewBtn').onclick = function () {
+    state.selection = null;
+    openInterest(true);
+  };
+  el('dcSvcClearBtn').onclick = function () {
+    clearServiceSelection();
+    renderMenu();
+  };
+  if (typeof console !== 'undefined' && console.info) {
+    console.info('[Gixbee decoration customer]', DC_BUILD);
+  }
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootDecorationCustomer);
+else bootDecorationCustomer();
+</script>
+<!-- APP_END -->
+</body>
+</html>
