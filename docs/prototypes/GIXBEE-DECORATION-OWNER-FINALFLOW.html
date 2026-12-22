@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE DECORATION OWNER — bundled demo. Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html (not this shell). Build: decoration-owner-svc-gst-na-v42. Regenerate with _gen_decoration_prototypes.py. -->
+<!-- GIXBEE DECORATION OWNER — bundled demo. Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html (not this shell). Build: decoration-owner-pkg-gst-v43. Regenerate with _gen_decoration_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -901,6 +901,17 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
     <input type="number" id="decOfferPct" min="1" max="90" placeholder="e.g. 10" inputmode="numeric">
     <div id="decOfferLivePreview" class="dec-offer-preview" hidden aria-live="polite"></div>
   </div></div>
+  <div class="pad">
+    <div id="decPkgGstBlock" class="dec-svc-gst-block" style="margin-top:0;padding-top:0;border-top:none">
+      <label class="dec-svc-gst-check"><input type="checkbox" id="decPkgGstIncluded" checked> GST included in price</label>
+      <div id="decPkgGstExtraOpts" hidden>
+        <p class="sub" style="margin:8px 0 6px;font-weight:800">How GST shows for customers</p>
+        <label class="dec-svc-gst-radio"><input type="radio" name="decPkgGstMode" value="Additional" checked> GST additional (as applicable)</label>
+        <label class="dec-svc-gst-radio"><input type="radio" name="decPkgGstMode" value="Not Applicable"> GST not applicable</label>
+      </div>
+      <div id="decPkgGstLivePreview" class="dec-offer-preview" style="margin-top:10px" aria-live="polite"></div>
+    </div>
+  </div>
   <div class="pad" id="decTierPreview"></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="decPkgStep4Back2">← Back</button><button type="button" class="btn btn-decor" id="decPkgStep4Next">Preview →</button></div>
 </section>
@@ -3015,6 +3026,45 @@ function decorGstPreviewHtml(gstTreatment) {
   return '<p class="sub dec-gst-note" style="margin:8px 0 0;font-weight:700">' + esc(decorGstCustomerLine(gstTreatment)) + '</p>';
 }
 
+function decorGstShowsOnCustomerPreview(gstTreatment) {
+  return (gstTreatment || 'Included') !== 'Not Applicable';
+}
+
+function decorGstListingHtml(gstTreatment) {
+  if (!decorGstShowsOnCustomerPreview(gstTreatment)) return '';
+  return decorGstPreviewHtml(gstTreatment || 'Included');
+}
+
+function syncDecorPkgGstFromUi() {
+  const d = decorPkgWizard.draft;
+  const inc = el('decPkgGstIncluded');
+  if (!inc) return;
+  const extra = el('decPkgGstExtraOpts');
+  if (inc.checked) {
+    d.gstTreatment = 'Included';
+    if (extra) extra.hidden = true;
+  } else {
+    if (extra) extra.hidden = false;
+    const picked = document.querySelector('input[name="decPkgGstMode"]:checked');
+    d.gstTreatment = picked && picked.value === 'Not Applicable' ? 'Not Applicable' : 'Additional';
+  }
+}
+
+function paintDecorPkgGstPreview() {
+  syncDecorPkgGstFromUi();
+  const d = decorPkgWizard.draft;
+  const host = el('decPkgGstLivePreview');
+  if (!host) return;
+  if (!decorGstShowsOnCustomerPreview(d.gstTreatment)) {
+    host.hidden = true;
+    host.innerHTML = '';
+    return;
+  }
+  host.hidden = false;
+  host.innerHTML =
+    '<p class="lbl" style="margin:0 0 8px">Customer sees (GST)</p>' + decorGstPreviewHtml(d.gstTreatment || 'Included');
+}
+
 function decorPriceAfterOffer(base, pct) {
   const b = Math.max(0, Math.round(+base || 0));
   if (!pct) return b;
@@ -4462,6 +4512,17 @@ function renderDecorPkgStep4() {
   el('decOfferFields').hidden = !d.offerEnabled;
   el('decOfferPct').value = d.discountPercent === '' || d.discountPercent == null ? '' : d.discountPercent;
   if (!d.gstTreatment) d.gstTreatment = 'Included';
+  const gstT = d.gstTreatment || 'Included';
+  const gstInc = el('decPkgGstIncluded');
+  if (gstInc) {
+    gstInc.checked = gstT === 'Included';
+    const extra = el('decPkgGstExtraOpts');
+    if (extra) extra.hidden = gstT === 'Included';
+    const mode = gstT === 'Not Applicable' ? 'Not Applicable' : 'Additional';
+    document.querySelectorAll('input[name="decPkgGstMode"]').forEach(function (r) {
+      r.checked = r.value === mode;
+    });
+  }
   paintDecorTierPreview();
 }
 
@@ -4524,6 +4585,7 @@ function paintDecorTierPreview() {
       ? '<s>' + inr(base) + '</s> <b>' + inr(off) + '</b> <span class="dec-off">-' + pct + '%</span>'
       : '<b>' + inr(base) + '</b>') +
     '</span></div>';
+  paintDecorPkgGstPreview();
 }
 
 function syncDecorTierFromInputs() {
@@ -4540,10 +4602,12 @@ function syncDecorTierFromInputs() {
   } else {
     d.discountPercent = '';
   }
+  syncDecorPkgGstFromUi();
   paintDecorTierPreview();
 }
 
 function renderDecorPkgStep5() {
+  syncDecorPkgGstFromUi();
   setDecorWizProgress(5);
   const d = decorPkgWizard.draft;
   const pr = decorPkgListPrice(d);
@@ -4568,7 +4632,7 @@ function renderDecorPkgStep5() {
       ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="dec-off">-' + pr.pct + '%</span>'
       : '<b>' + inr(pr.base) + '</b>') +
     '</div>' +
-    decorGstPreviewHtml(d.gstTreatment);
+    decorGstListingHtml(d.gstTreatment);
   html +=
     '<p class="dec-sec-h">Package price</p><div class="dec-tier-row"><span>' +
     esc(d.level || 'Standard') +
@@ -4841,6 +4905,14 @@ function bindDecorationPackageUi() {
   bindClick('decOfferOn', function () {
     el('decOfferFields').hidden = !el('decOfferOn').checked;
     syncDecorTierFromInputs();
+  });
+  bindClick('decPkgGstIncluded', function () {
+    paintDecorPkgGstPreview();
+  });
+  document.querySelectorAll('input[name="decPkgGstMode"]').forEach(function (r) {
+    r.addEventListener('change', function () {
+      paintDecorPkgGstPreview();
+    });
   });
   bindClick('decPkgStep5Back', function () {
     renderDecorPkgStep4();
@@ -5148,15 +5220,6 @@ function renderDecorSvcStep2() {
   paintDecorSvcPricePreview();
 }
 
-function decorSvcGstShowsOnCustomerPreview(gstTreatment) {
-  return (gstTreatment || 'Included') !== 'Not Applicable';
-}
-
-function decorSvcGstListingHtml(gstTreatment) {
-  if (!decorSvcGstShowsOnCustomerPreview(gstTreatment)) return '';
-  return decorGstPreviewHtml(gstTreatment || 'Included');
-}
-
 function syncDecorSvcGstFromUi() {
   const d = decorSvcWizard.draft;
   const inc = el('decSvcGstIncluded');
@@ -5177,7 +5240,7 @@ function paintDecorSvcGstStepPreview() {
   const d = decorSvcWizard.draft;
   const host = el('decSvcGstLivePreview');
   if (!host) return;
-  if (!decorSvcGstShowsOnCustomerPreview(d.gstTreatment)) {
+  if (!decorGstShowsOnCustomerPreview(d.gstTreatment)) {
     host.hidden = true;
     host.innerHTML = '';
     return;
@@ -5216,7 +5279,7 @@ function renderDecorSvcCustomerPreview() {
     (d.description ? '<p class="sub" style="margin-top:6px">' + esc(d.description) + '</p>' : '') +
     '<p class="lbl" style="margin-top:14px">Price</p>' +
     priceHtml +
-    decorSvcGstListingHtml(d.gstTreatment)
+    decorGstListingHtml(d.gstTreatment)
   );
 }
 
@@ -6016,7 +6079,7 @@ function bindDecorationPlatform() {
 
 
 /** Decoration owner app — dashboard/platform parity with catering + decoration hub. */
-const DECORATION_OWNER_BUILD = 'decoration-owner-svc-gst-na-v42';
+const DECORATION_OWNER_BUILD = 'decoration-owner-pkg-gst-v43';
 const STORAGE_KEY = 'GIXBEE_DECORATION_OWNER_V1';
 
 function defaultStore() {
