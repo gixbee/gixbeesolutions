@@ -147,8 +147,10 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-pill{font-size:10px;font-weight:800;padding:3px 8px;border-radius:99px;display:inline-block;margin-top:6px}
 .mu-pill.live{background:#DCFCE7;color:#166534}.mu-pill.draft{background:#F3F4F6;color:#475569}
 .mu-card-actions{display:flex;gap:6px;margin-top:10px}.mu-card-actions button{flex:1;border:1px solid var(--line);border-radius:99px;padding:7px 4px;font-size:11px;font-weight:800;background:#fff;cursor:pointer;color:var(--mu-navy)}
-.mu-progress{display:flex;gap:6px;justify-content:center;padding:8px 16px 4px}.mu-progress i{width:32px;height:4px;border-radius:99px;background:#E5E7EB;display:block}
-.mu-progress i.on{background:var(--mu2)}.mu-progress i.done{background:#A78BFA}
+.mu-progress,.dec-progress{display:flex;gap:6px;justify-content:center;padding:8px 16px 4px}.mu-progress i,.dec-progress i{width:32px;height:4px;border-radius:99px;background:#E5E7EB;display:block}
+.mu-progress i.on,.dec-progress i.on{background:var(--mu2)}.mu-progress i.done,.dec-progress i.done{background:#A78BFA}
+.mu-lvl-head,.dec-lvl-head{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:13px;font-weight:900;color:var(--mu-navy)}
+.mu-lvl-head .req,.dec-lvl-head .req{color:#BE185D}
 .mu-wiz-step{text-align:center;font-size:12px;font-weight:800;color:var(--mut);margin:0 0 10px}
 .mu-cat-grid{padding:0 16px 8px}
 .mu-cat-card{display:block;width:100%;text-align:left;border:2px solid #E5E7EB;border-radius:14px;padding:14px;margin:0 0 10px;background:#fff;cursor:pointer;font:inherit;color:inherit}
