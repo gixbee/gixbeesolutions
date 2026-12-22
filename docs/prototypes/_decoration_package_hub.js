@@ -125,6 +125,45 @@ function decorGstPreviewHtml(gstTreatment) {
   return '<p class="sub dec-gst-note" style="margin:8px 0 0;font-weight:700">' + esc(decorGstCustomerLine(gstTreatment)) + '</p>';
 }
 
+function decorGstShowsOnCustomerPreview(gstTreatment) {
+  return (gstTreatment || 'Included') !== 'Not Applicable';
+}
+
+function decorGstListingHtml(gstTreatment) {
+  if (!decorGstShowsOnCustomerPreview(gstTreatment)) return '';
+  return decorGstPreviewHtml(gstTreatment || 'Included');
+}
+
+function syncDecorPkgGstFromUi() {
+  const d = decorPkgWizard.draft;
+  const inc = el('decPkgGstIncluded');
+  if (!inc) return;
+  const extra = el('decPkgGstExtraOpts');
+  if (inc.checked) {
+    d.gstTreatment = 'Included';
+    if (extra) extra.hidden = true;
+  } else {
+    if (extra) extra.hidden = false;
+    const picked = document.querySelector('input[name="decPkgGstMode"]:checked');
+    d.gstTreatment = picked && picked.value === 'Not Applicable' ? 'Not Applicable' : 'Additional';
+  }
+}
+
+function paintDecorPkgGstPreview() {
+  syncDecorPkgGstFromUi();
+  const d = decorPkgWizard.draft;
+  const host = el('decPkgGstLivePreview');
+  if (!host) return;
+  if (!decorGstShowsOnCustomerPreview(d.gstTreatment)) {
+    host.hidden = true;
+    host.innerHTML = '';
+    return;
+  }
+  host.hidden = false;
+  host.innerHTML =
+    '<p class="lbl" style="margin:0 0 8px">Customer sees (GST)</p>' + decorGstPreviewHtml(d.gstTreatment || 'Included');
+}
+
 function decorPriceAfterOffer(base, pct) {
   const b = Math.max(0, Math.round(+base || 0));
   if (!pct) return b;
@@ -1572,6 +1611,17 @@ function renderDecorPkgStep4() {
   el('decOfferFields').hidden = !d.offerEnabled;
   el('decOfferPct').value = d.discountPercent === '' || d.discountPercent == null ? '' : d.discountPercent;
   if (!d.gstTreatment) d.gstTreatment = 'Included';
+  const gstT = d.gstTreatment || 'Included';
+  const gstInc = el('decPkgGstIncluded');
+  if (gstInc) {
+    gstInc.checked = gstT === 'Included';
+    const extra = el('decPkgGstExtraOpts');
+    if (extra) extra.hidden = gstT === 'Included';
+    const mode = gstT === 'Not Applicable' ? 'Not Applicable' : 'Additional';
+    document.querySelectorAll('input[name="decPkgGstMode"]').forEach(function (r) {
+      r.checked = r.value === mode;
+    });
+  }
   paintDecorTierPreview();
 }
 
@@ -1634,6 +1684,7 @@ function paintDecorTierPreview() {
       ? '<s>' + inr(base) + '</s> <b>' + inr(off) + '</b> <span class="dec-off">-' + pct + '%</span>'
       : '<b>' + inr(base) + '</b>') +
     '</span></div>';
+  paintDecorPkgGstPreview();
 }
 
 function syncDecorTierFromInputs() {
@@ -1650,10 +1701,12 @@ function syncDecorTierFromInputs() {
   } else {
     d.discountPercent = '';
   }
+  syncDecorPkgGstFromUi();
   paintDecorTierPreview();
 }
 
 function renderDecorPkgStep5() {
+  syncDecorPkgGstFromUi();
   setDecorWizProgress(5);
   const d = decorPkgWizard.draft;
   const pr = decorPkgListPrice(d);
@@ -1678,7 +1731,7 @@ function renderDecorPkgStep5() {
       ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="dec-off">-' + pr.pct + '%</span>'
       : '<b>' + inr(pr.base) + '</b>') +
     '</div>' +
-    decorGstPreviewHtml(d.gstTreatment);
+    decorGstListingHtml(d.gstTreatment);
   html +=
     '<p class="dec-sec-h">Package price</p><div class="dec-tier-row"><span>' +
     esc(d.level || 'Standard') +
@@ -1951,6 +2004,14 @@ function bindDecorationPackageUi() {
   bindClick('decOfferOn', function () {
     el('decOfferFields').hidden = !el('decOfferOn').checked;
     syncDecorTierFromInputs();
+  });
+  bindClick('decPkgGstIncluded', function () {
+    paintDecorPkgGstPreview();
+  });
+  document.querySelectorAll('input[name="decPkgGstMode"]').forEach(function (r) {
+    r.addEventListener('change', function () {
+      paintDecorPkgGstPreview();
+    });
   });
   bindClick('decPkgStep5Back', function () {
     renderDecorPkgStep4();

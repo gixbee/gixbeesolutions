@@ -901,6 +901,17 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
     <input type="number" id="decOfferPct" min="1" max="90" placeholder="e.g. 10" inputmode="numeric">
     <div id="decOfferLivePreview" class="dec-offer-preview" hidden aria-live="polite"></div>
   </div></div>
+  <div class="pad">
+    <div id="decPkgGstBlock" class="dec-svc-gst-block" style="margin-top:0;padding-top:0;border-top:none">
+      <label class="dec-svc-gst-check"><input type="checkbox" id="decPkgGstIncluded" checked> GST included in price</label>
+      <div id="decPkgGstExtraOpts" hidden>
+        <p class="sub" style="margin:8px 0 6px;font-weight:800">How GST shows for customers</p>
+        <label class="dec-svc-gst-radio"><input type="radio" name="decPkgGstMode" value="Additional" checked> GST additional (as applicable)</label>
+        <label class="dec-svc-gst-radio"><input type="radio" name="decPkgGstMode" value="Not Applicable"> GST not applicable</label>
+      </div>
+      <div id="decPkgGstLivePreview" class="dec-offer-preview" style="margin-top:10px" aria-live="polite"></div>
+    </div>
+  </div>
   <div class="pad" id="decTierPreview"></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="decPkgStep4Back2">← Back</button><button type="button" class="btn btn-decor" id="decPkgStep4Next">Preview →</button></div>
 </section>

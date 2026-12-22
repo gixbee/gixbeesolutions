@@ -286,15 +286,6 @@ function renderDecorSvcStep2() {
   paintDecorSvcPricePreview();
 }
 
-function decorSvcGstShowsOnCustomerPreview(gstTreatment) {
-  return (gstTreatment || 'Included') !== 'Not Applicable';
-}
-
-function decorSvcGstListingHtml(gstTreatment) {
-  if (!decorSvcGstShowsOnCustomerPreview(gstTreatment)) return '';
-  return decorGstPreviewHtml(gstTreatment || 'Included');
-}
-
 function syncDecorSvcGstFromUi() {
   const d = decorSvcWizard.draft;
   const inc = el('decSvcGstIncluded');
@@ -315,7 +306,7 @@ function paintDecorSvcGstStepPreview() {
   const d = decorSvcWizard.draft;
   const host = el('decSvcGstLivePreview');
   if (!host) return;
-  if (!decorSvcGstShowsOnCustomerPreview(d.gstTreatment)) {
+  if (!decorGstShowsOnCustomerPreview(d.gstTreatment)) {
     host.hidden = true;
     host.innerHTML = '';
     return;
@@ -354,7 +345,7 @@ function renderDecorSvcCustomerPreview() {
     (d.description ? '<p class="sub" style="margin-top:6px">' + esc(d.description) + '</p>' : '') +
     '<p class="lbl" style="margin-top:14px">Price</p>' +
     priceHtml +
-    decorSvcGstListingHtml(d.gstTreatment)
+    decorGstListingHtml(d.gstTreatment)
   );
 }
 
