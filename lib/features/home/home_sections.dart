@@ -337,37 +337,8 @@ class _OffersCarousel extends StatefulWidget {
 }
 
 class _OffersCarouselState extends State<_OffersCarousel> {
+  static const _padding = EdgeInsets.symmetric(horizontal: 10);
   int _current = 0;
-  final _heights = <int, double>{};
-
-  // PageView normally forces every child into the same height. Measure the
-  // actual card, including its caption, on first layout and when it changes.
-  Widget _slide(int index, Widget card, {required bool visible}) => OverflowBox(
-        alignment: Alignment.topCenter,
-        minHeight: 0,
-        maxHeight: double.infinity,
-        child: Builder(builder: (context) {
-          void measure() {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!context.mounted) return;
-              final height = context.size?.height;
-              if (height == null || _heights[index] == height) return;
-              _heights[index] = height;
-              // Preloaded slides should not interrupt an in-progress swipe.
-              if (visible) setState(() {});
-            });
-          }
-
-          measure();
-          return NotificationListener<SizeChangedLayoutNotification>(
-            onNotification: (_) {
-              measure();
-              return true;
-            },
-            child: SizeChangedLayoutNotifier(child: card),
-          );
-        }),
-      );
 
   /// Straight-line distance from the customer's picked location to the
   /// partner outlet — shown as "2.8 km away" like the mockup. Null (line
@@ -387,17 +358,28 @@ class _OffersCarouselState extends State<_OffersCarousel> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(builder: _buildCarousel);
+
+  Widget _buildCarousel(BuildContext context, BoxConstraints constraints) {
     final deals = widget.deals;
     final count = widget.posters.length + deals.length;
     final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
     final hasPosters =
         widget.posters.isNotEmpty || deals.any((d) => d.hasPoster);
     final breakpoint = hasPosters ? 640 : 370;
-    final single =
-        count == 1 || MediaQuery.sizeOf(context).width < breakpoint * scale;
-    final scrolls = count > (single ? 1 : 2);
-    final defaultHeight = 116 + 94 * scale;
+    final columns =
+        count == 1 || constraints.maxWidth < breakpoint * scale ? 1 : 2;
+    final scrolls = count > columns;
+    // Size every slide from the viewport, independently of the active image.
+    final viewportWidth = constraints.maxWidth - _padding.horizontal;
+    final cardWidth = viewportWidth / columns - 2 * OfferPoster.cardInset;
+    final imageHeight = hasPosters ? cardWidth / OfferPoster.aspectRatio : 88.0;
+    // Reserve one caption height across the feed, including optional deal badges.
+    final hasBadge =
+        deals.any((d) => d.hasPoster && d.discount?.isNotEmpty == true);
+    final captionHeight = deals.isEmpty
+        ? 18 + 56 * scale
+        : 28 + 94 * scale + (hasBadge ? 10 + 14 * scale : 0);
     final cards = [
       for (final ad in widget.posters)
         AdvertisementCard(
@@ -406,29 +388,18 @@ class _OffersCarouselState extends State<_OffersCarousel> {
           events: widget.events,
         ),
       for (final deal in deals)
-        SizedBox(
-          height: deal.hasPoster ? null : defaultHeight,
-          child: _OfferCard(deal: deal, distanceKm: _kmTo(deal)),
-        ),
+        _OfferCard(
+            deal: deal, distanceKm: _kmTo(deal), imageHeight: imageHeight),
     ];
-    final visible = {_current, if (!single) (_current + 1) % count};
-    final height = hasPosters
-        ? visible.map((i) => _heights[i] ?? defaultHeight).reduce(math.max)
-        : defaultHeight;
     return Column(
       children: [
         Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: _padding,
             child: CarouselSlider(
-              items: hasPosters
-                  ? [
-                      for (final (i, card) in cards.indexed)
-                        _slide(i, card, visible: visible.contains(i)),
-                    ]
-                  : cards,
+              items: cards,
               options: CarouselOptions(
-                height: height,
-                viewportFraction: single ? 1 : 0.5,
+                height: imageHeight + captionHeight,
+                viewportFraction: 1 / columns,
                 padEnds: false,
                 enableInfiniteScroll: count > 2,
                 autoPlay: scrolls && !MediaQuery.disableAnimationsOf(context),
@@ -470,9 +441,11 @@ class _OffersCarouselState extends State<_OffersCarousel> {
 }
 
 class _OfferCard extends StatelessWidget {
-  const _OfferCard({required this.deal, this.distanceKm});
+  const _OfferCard(
+      {required this.deal, required this.imageHeight, this.distanceKm});
 
   final DealEntry deal;
+  final double imageHeight;
   final double? distanceKm;
 
   @override
@@ -495,32 +468,31 @@ class _OfferCard extends StatelessWidget {
                     color: context.gx.onAccent)),
           );
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.symmetric(horizontal: OfferPoster.cardInset),
       child: GxPressable(
         onTap: () => showGxSheet(
           context,
           title: 'Offer details',
           child: SingleChildScrollView(child: ClaimDealSheet(deal: deal)),
         ),
-        child: Container(
-          width: double.infinity,
+        child: Material(
+          color: context.gx.card,
           clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: context.gx.card,
+          borderOnForeground: false,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(color: context.gx.border),
             borderRadius: deal.hasPoster
                 ? const BorderRadius.vertical(bottom: Radius.circular(16))
                 : BorderRadius.circular(16),
-            border: Border.all(color: context.gx.border),
           ),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (deal.hasPoster)
                 OfferPoster(url: deal.imageUrl!)
               else
                 SizedBox(
-                  height: 88,
+                  height: imageHeight,
                   width: double.infinity,
                   child: Stack(
                     fit: StackFit.expand,
@@ -538,10 +510,9 @@ class _OfferCard extends StatelessWidget {
                   ),
                 ),
               // ── Text body ──
-              Flexible(
-                fit: deal.hasPoster ? FlexFit.loose : FlexFit.tight,
+              Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -578,6 +549,8 @@ class _OfferCard extends StatelessWidget {
                             Flexible(
                                 child: Text(
                                     '${distanceKm!.toStringAsFixed(1)} km away',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,

@@ -11,28 +11,29 @@ import '../../theme.dart';
 final advertisementLauncherProvider = Provider(
     (_) => (Uri url) => launchUrl(url, mode: LaunchMode.externalApplication));
 
-/// The carousel supplies the width. Let the decoded poster determine its height.
+/// Reserve the same frame before decoding, after loading and on error.
 class OfferPoster extends StatelessWidget {
   const OfferPoster({super.key, required this.url, this.onLoaded});
+
+  static const aspectRatio = 4 / 3;
+  static const cardInset = 6.0;
 
   final String url;
   final VoidCallback? onLoaded;
 
   @override
-  Widget build(BuildContext context) => Image.network(
-        url,
-        width: double.infinity,
-        alignment: Alignment.center,
-        fit: BoxFit.contain,
-        excludeFromSemantics: true,
-        frameBuilder: (_, image, frame, __) {
-          if (frame == null) return const AspectRatio(aspectRatio: 2);
-          onLoaded?.call();
-          return image;
-        },
-        errorBuilder: (_, __, ___) => SizedBox(
-          height: 88,
-          child: Icon(Icons.campaign_outlined,
+  Widget build(BuildContext context) => AspectRatio(
+        aspectRatio: aspectRatio,
+        child: Image.network(
+          url,
+          alignment: Alignment.center,
+          fit: BoxFit.contain,
+          excludeFromSemantics: true,
+          frameBuilder: (_, image, frame, __) {
+            if (frame != null) onLoaded?.call();
+            return image;
+          },
+          errorBuilder: (_, __, ___) => Icon(Icons.campaign_outlined,
               size: 34, color: context.gxMutedInk),
         ),
       );
@@ -130,7 +131,7 @@ class _AdvertisementCardState extends ConsumerState<AdvertisementCard> {
   Widget build(BuildContext context) {
     final ad = widget.ad;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.symmetric(horizontal: OfferPoster.cardInset),
       child: Material(
         color: context.gx.card,
         clipBehavior: Clip.antiAlias,
@@ -138,12 +139,12 @@ class _AdvertisementCardState extends ConsumerState<AdvertisementCard> {
         shape: RoundedRectangleBorder(
           side: BorderSide(color: context.gx.border),
           // Only round the caption so artwork at the top corners stays visible.
-          borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
+          borderRadius:
+              const BorderRadius.vertical(bottom: Radius.circular(16)),
         ),
         child: InkWell(
           onTap: ad.redirect == null ? null : _open,
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               OfferPoster(

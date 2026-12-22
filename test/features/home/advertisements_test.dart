@@ -71,7 +71,10 @@ class _Home {
       imageCache.putIfAbsent(
           key,
           () => OneFrameImageStreamCompleter(
-              (posterReady ?? Future<void>.value())
+              (url == '$_base/advertisements/a/poster?v=1' &&
+                          posterReady != null
+                      ? posterReady
+                      : Future<void>.value())
                   .then((_) => ImageInfo(image: image!))));
     }
     final dio = Dio(BaseOptions(baseUrl: '$_base/'));
@@ -126,7 +129,7 @@ class _Home {
             children: [
               SizedBox(height: header),
               const DealsStrip(),
-              const SizedBox(height: 600),
+              const SizedBox(key: ValueKey('after-offers'), height: 600),
             ],
           ),
         ),
@@ -140,44 +143,80 @@ ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(DealsStrip)));
 
 void main() {
-  testWidgets('a sponsored poster fills the card at its uploaded aspect ratio',
+  testWidgets('loading and swiping mixed poster sizes keep the same frame',
       (tester) async {
-    final home = _Home()..items = [_ad('a'), _ad('b')];
+    final home = _Home()
+      ..items = [
+        _ad('a'),
+        {..._ad('b'), 'description': ''}
+      ];
     final ready = Completer<void>();
     await home.show(tester,
         size: const Size(320, 568),
         posterSize: const Size(4, 5),
         posterReady: ready.future);
     expect(home.events, isEmpty);
+    final after = find.byKey(const ValueKey('after-offers'));
+    final loadingBottom = tester.getTopLeft(after);
+    final loadingFrame = tester.getRect(find.byType(OfferPoster).first);
     ready.complete();
     await tester.pumpAndSettle();
+    // Dio queues the impression from a post-frame callback without scheduling
+    // another frame. Flush its zero-delay request timer as well.
+    await tester.pump(Duration.zero);
+    expect(tester.getTopLeft(after), loadingBottom);
+    expect(tester.getRect(find.byType(OfferPoster).first), loadingFrame);
 
-    void checkPoster(String id, double ratio) {
+    Rect checkPoster(String id) {
       final poster =
           find.image(NetworkImage('$_base/advertisements/$id/poster?v=1'));
       expect(tester.widget<Image>(poster).fit, BoxFit.contain);
+      expect(tester.widget<Image>(poster).alignment, Alignment.center);
       final rect = tester.getRect(poster);
       final slider = tester.getRect(find.byType(CarouselSlider));
       expect(rect.width, closeTo(slider.width - 12, 0.01));
       expect(rect.center.dx, closeTo(slider.center.dx, 0.01));
-      expect(rect.width / rect.height, closeTo(ratio, 0.001));
+      expect(rect.width / rect.height, closeTo(4 / 3, 0.001));
       expect(rect.top, closeTo(slider.top, 0.01));
       expect(
           rect.bottom, lessThan(tester.getTopLeft(find.text('Poster $id')).dy));
-      expect(tester.getBottomLeft(find.text('Limited offer').hitTestable()).dy,
-          closeTo(slider.bottom - 10, 0.01));
+      final card =
+          find.ancestor(of: poster, matching: find.byType(InkWell)).first;
+      expect(tester.getRect(card).bottom, closeTo(slider.bottom, 0.01));
+      return rect;
     }
 
-    checkPoster('a', 4 / 5);
+    final compact = checkPoster('a');
     expect(home.events.single.data['viewId'], 'view-a');
     tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
-    checkPoster('a', 4 / 5);
+    final portrait = checkPoster('a');
+    expect(portrait.width, greaterThan(compact.width));
+    final bottom = tester.getTopLeft(after);
+    final caption = tester.getTopLeft(find.text('Poster a'));
     await tester.drag(find.byType(CarouselSlider), const Offset(-340, 0));
     await tester.pumpAndSettle();
-    checkPoster('b', 2);
+    expect(checkPoster('b'), portrait);
+    expect(tester.getTopLeft(find.text('Poster b')), caption);
+    expect(tester.getTopLeft(after), bottom);
     expect(
         home.events.map((event) => event.data['viewId']), ['view-a', 'view-b']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('failed poster keeps its frame without recording an impression',
+      (tester) async {
+    final home = _Home();
+    final ready = Completer<void>();
+    await home.show(tester, posterReady: ready.future);
+    final frame = tester.getRect(find.byType(OfferPoster));
+    final card = tester.getRect(find.byType(AdvertisementCard));
+    ready.completeError(StateError('Image unavailable'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.campaign_outlined), findsOneWidget);
+    expect(tester.getRect(find.byType(OfferPoster)), frame);
+    expect(tester.getRect(find.byType(AdvertisementCard)), card);
+    expect(home.events, isEmpty);
     expect(tester.takeException(), isNull);
   });
 
@@ -194,7 +233,7 @@ void main() {
     await home.show(tester, masterDeal: deal, posterSize: const Size(5, 5));
     final poster = find.image(const NetworkImage(url));
     final rect = tester.getRect(poster);
-    expect(rect.width, closeTo(rect.height, 0.01));
+    expect(rect.width / rect.height, closeTo(4 / 3, 0.001));
     expect(rect.center.dx, closeTo(180, 0.01));
     expect(tester.widget<Image>(poster).fit, BoxFit.contain);
     expect(tester.getTopLeft(find.text('25% off')).dy,
@@ -237,13 +276,41 @@ void main() {
     final images = find.byType(OfferPoster);
     final tall = tester.getRect(images.first);
     final wide = tester.getRect(images.last);
-    expect(tall.width / tall.height, closeTo(0.8, 0.001));
-    expect(wide.width / wide.height, closeTo(2, 0.001));
+    expect(tall.width / tall.height, closeTo(4 / 3, 0.001));
+    expect(wide.size, tall.size);
     expect(tall.top, wide.top);
+    expect(tall.bottom, wide.bottom);
+    expect(wide.left - tall.right, closeTo(12, 0.01));
+    expect(tester.getTopLeft(find.text('Poster a')).dy,
+        tester.getTopLeft(find.text('Poster b')).dy);
     expect(tall.bottom,
         lessThan(tester.getBottomLeft(find.byType(CarouselSlider)).dy));
     expect(home.events.map((e) => e.data['viewId']),
         unorderedEquals(['view-a', 'view-b']));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sponsored and regular posters align even with a discount badge',
+      (tester) async {
+    const deal = DealEntry(
+      id: 'deal',
+      title: 'Member offer',
+      code: 'DEAL',
+      discount: '25% off',
+      imageUrl: 'https://example.test/master/deal.png',
+    );
+    final home = _Home();
+    await home.show(tester, size: const Size(820, 640), masterDeal: deal);
+    final posters = find.byType(OfferPoster);
+    expect(posters, findsNWidgets(2));
+    final first = tester.getRect(posters.first);
+    final second = tester.getRect(posters.last);
+    expect(first.size, second.size);
+    expect(first.top, second.top);
+    expect(second.left - first.right, closeTo(12, 0.01));
+    final caption = tester.getTopLeft(find.text('Sponsored')).dy;
+    expect(caption, first.bottom + 8);
+    expect(tester.getTopLeft(find.text('25% off')).dy, caption + 3);
     expect(tester.takeException(), isNull);
   });
 
