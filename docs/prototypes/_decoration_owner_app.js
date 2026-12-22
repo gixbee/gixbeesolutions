@@ -1,5 +1,5 @@
 /** Decoration owner app — dashboard/platform parity with catering + decoration hub. */
-const DECORATION_OWNER_BUILD = 'decoration-owner-svc-onepage-v37';
+const DECORATION_OWNER_BUILD = 'decoration-owner-svc-catname-v39';
 const STORAGE_KEY = 'GIXBEE_DECORATION_OWNER_V1';
 
 function defaultStore() {
@@ -161,7 +161,9 @@ function bootDecoration() {
   try {
     if (!el('quickGrid')) throw new Error('Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html (bundled file), not decoration-owner-flow-shell.html');
     if (!el('decSvcPhotoGrid')) {
-      throw new Error('This HTML is outdated. Re-download GIXBEE-DECORATION-OWNER-FINALFLOW5.html from branch cursor/decoration-owner-lmb-b579');
+      throw new Error(
+        'This HTML is outdated. Re-download docs/prototypes/GIXBEE-DECORATION-OWNER-FINALFLOW5.html from branch cursor/catering-customer-flow-b579 (or decoration-owner-lmb-b579)'
+      );
     }
     loadStore();
     ensureDecorationStore();

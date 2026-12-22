@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE DECORATION OWNER — bundled demo. Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html (not this shell). Build: decoration-owner-svc-onepage-v37. Regenerate with _gen_decoration_prototypes.py. -->
+<!-- GIXBEE DECORATION OWNER — bundled demo. Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html (not this shell). Build: decoration-owner-svc-catname-v39. Regenerate with _gen_decoration_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -931,12 +931,12 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="decSvcStep2TopBack">←</button><h1><em>Gixbee</em><span>|</span>Service details</h1><span class="hub-more">⋮</span></div>
   <div class="dec-svc-progress"><i class="done"></i><i class="on"></i><i></i><i></i></div>
   <p class="dec-svc-step">Step 2 of 4</p>
-  <p class="sub pad" style="margin-top:0">One page: description (optional), photos, then price and discount for this category.</p>
+  <p class="sub pad" style="margin-top:0">Service title is the category below. Add description (optional), photos, then price.</p>
   <div class="dec-ban"><span>✨</span><b id="decSvcCatBanner">—</b><button type="button" id="decSvcChangeCat">Change</button></div>
+  <p class="sub pad" style="margin-top:4px;font-weight:800;color:var(--decor-navy)">Customers see this as the service name</p>
   <div class="pad">
-  <div class="dec-svc-wiz-block"><p class="dec-sec-h">1 · About this service</p>
-  <div class="fld"><label>Service name *</label><input id="decSvcName" placeholder="Wedding car floral decoration"></div>
-  <div class="fld"><label>Short description <span class="sub" style="font-weight:600">(optional)</span></label><textarea id="decSvcDesc" rows="2" placeholder="What is included — only if you want to explain more"></textarea></div></div>
+  <div class="dec-svc-wiz-block"><p class="dec-sec-h">1 · Short description <span class="sub" style="font-weight:700;text-transform:none;letter-spacing:0">(optional)</span></p>
+  <textarea id="decSvcDesc" rows="2" placeholder="What is included — only if you want to explain more" style="width:100%;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit;resize:vertical;min-height:72px"></textarea></div>
   <div class="dec-svc-wiz-block"><p class="dec-sec-h">2 · Photos</p>
   <p class="sub" style="margin:0 0 10px">Add 3 sample photos for this category (tap each slot).</p>
   <div class="dec-svc-photo-grid" id="decSvcPhotoGrid"></div></div>
@@ -4861,6 +4861,18 @@ function decorSvcDefaultSlotEmoji(categoryId) {
   return mod ? mod.emoji : '🖼️';
 }
 
+function decorSvcDisplayName(s) {
+  if (!s) return 'Service';
+  const mod = findDecorationModule(s.categoryId);
+  if (mod && mod.name) return mod.name;
+  return (s.name || '').trim() || 'Service';
+}
+
+function decorSvcSyncNameFromCategory(d) {
+  if (!d) return;
+  d.name = decorSvcDisplayName(d);
+}
+
 function ensureDecorSvcImages(d) {
   if (!d) return;
   const em = decorSvcDefaultSlotEmoji(d.categoryId);
@@ -4959,6 +4971,7 @@ function startDecorServiceWizard(editId) {
   ensureDecorSvcImages(decorSvcWizard.draft);
   if (!decorSvcWizard.draft.gstTreatment) decorSvcWizard.draft.gstTreatment = 'Included';
   delete decorSvcWizard.draft.designs;
+  decorSvcSyncNameFromCategory(decorSvcWizard.draft);
   renderDecorSvcStep1();
   show('decorSvcStep1');
 }
@@ -4985,10 +4998,8 @@ function renderDecorIndividualList() {
         '<article class="dec-pkg-card"><div class="dec-pkg-thumb">' +
         thumb +
         '</div><div><b>' +
-        esc(s.name) +
+        esc(decorSvcDisplayName(s)) +
         '</b><p class="sub">' +
-        esc(mod ? mod.name : '') +
-        ' · ' +
         esc(pr.unit) +
         '</p>' +
         priceLine +
@@ -5044,6 +5055,7 @@ function renderDecorSvcStep1() {
           d.imageUploaded = [false, false, false];
         }
       }
+      decorSvcSyncNameFromCategory(d);
       renderDecorSvcStep1();
     };
   });
@@ -5100,8 +5112,8 @@ function renderDecorSvcStep2() {
   if (priceSec) priceSec.textContent = '3 · Price — ' + (mod ? mod.name : 'this service');
   const banIco = document.querySelector('#decorSvcStep2 .dec-ban span');
   if (banIco) banIco.textContent = mod ? mod.emoji : '✨';
-  el('decSvcName').value = d.name || '';
-  el('decSvcDesc').value = d.description || '';
+  decorSvcSyncNameFromCategory(d);
+  if (el('decSvcDesc')) el('decSvcDesc').value = d.description || '';
   renderDecorSvcPhotoGrid();
   el('decSvcPrice').value = d.price === '' || d.price == null ? '' : d.price;
   el('decSvcPriceUnit').innerHTML = DECORATION_UNITS.map(function (u) {
@@ -5135,12 +5147,9 @@ function renderDecorSvcCustomerPreview() {
       '</span></div>'
     : '<p style="margin:8px 0 0"><b>' + inr(pr.base) + '</b> <span class="sub">/ ' + esc(d.priceUnit) + '</span></p>';
   return (
-    '<p class="lbl">' +
-    esc(mod ? mod.name : 'Service') +
-    '</p>' +
     (photos.length ? '<div class="dec-svc-preview-photos">' + photos.join('') + '</div>' : '<p class="sub">No photos yet</p>') +
     '<b style="font-size:16px">' +
-    esc(d.name || 'Service name') +
+    esc(decorSvcDisplayName(d)) +
     '</b>' +
     (d.description ? '<p class="sub" style="margin-top:6px">' + esc(d.description) + '</p>' : '') +
     '<p class="lbl" style="margin-top:14px">Price</p>' +
@@ -5254,12 +5263,8 @@ function syncDecorSvcPricingFromUi() {
 
 function validateDecorSvcStep2() {
   const d = decorSvcWizard.draft;
-  d.name = (el('decSvcName').value || '').trim();
-  d.description = (el('decSvcDesc').value || '').trim();
-  if (!d.name) {
-    toast('Give this service a clear name');
-    return false;
-  }
+  decorSvcSyncNameFromCategory(d);
+  d.description = el('decSvcDesc') ? (el('decSvcDesc').value || '').trim() : (d.description || '');
   if (decorSvcUploadedCount(d) < DEC_SVC_MAX_PHOTOS) {
     toast('Add all 3 service photos (tap each slot)');
     return false;
@@ -5299,11 +5304,8 @@ function validateDecorSvcPricing() {
 function saveDecorService(status) {
   if (el('decSvcPrice')) syncDecorSvcPricingFromUi();
   const d = decorSvcWizard.draft;
-  d.name = (d.name || el('decSvcName') && el('decSvcName').value || '').trim();
-  if (!d.name) {
-    toast('Service name is required');
-    return;
-  }
+  decorSvcSyncNameFromCategory(d);
+  if (el('decSvcDesc')) d.description = (el('decSvcDesc').value || '').trim();
   if (status !== 'draft' && !validateDecorSvcPricing()) return;
   d.status = status || 'live';
   if (!d.id) d.id = uid('dsvc');
@@ -5344,6 +5346,7 @@ function bindDecorationIndividualUi() {
       toast('Select one of the individual service categories');
       return;
     }
+    decorSvcSyncNameFromCategory(decorSvcWizard.draft);
     renderDecorSvcStep2();
     show('decorSvcStep2');
   });
@@ -5400,7 +5403,6 @@ function bindDecorationIndividualUi() {
     saveDecorService('live');
   });
   bindClick('decSvcSaveDraft', function () {
-    decorSvcWizard.draft.name = (el('decSvcName').value || decorSvcWizard.draft.name || '').trim();
     saveDecorService('draft');
   });
   bindClick('decSvcSuccessDone', function () {
@@ -5941,7 +5943,7 @@ function bindDecorationPlatform() {
 
 
 /** Decoration owner app — dashboard/platform parity with catering + decoration hub. */
-const DECORATION_OWNER_BUILD = 'decoration-owner-svc-onepage-v37';
+const DECORATION_OWNER_BUILD = 'decoration-owner-svc-catname-v39';
 const STORAGE_KEY = 'GIXBEE_DECORATION_OWNER_V1';
 
 function defaultStore() {
@@ -6094,9 +6096,19 @@ function openDecorHub(tab) {
   decorationMenuOpenHub();
 }
 
+function paintDecBuildStamp() {
+  const n = el('decBuildStamp');
+  if (n) n.textContent = 'Prototype build: ' + DECORATION_OWNER_BUILD;
+}
+
 function bootDecoration() {
   try {
-    if (!el('quickGrid')) throw new Error('Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html');
+    if (!el('quickGrid')) throw new Error('Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html (bundled file), not decoration-owner-flow-shell.html');
+    if (!el('decSvcPhotoGrid')) {
+      throw new Error(
+        'This HTML is outdated. Re-download docs/prototypes/GIXBEE-DECORATION-OWNER-FINALFLOW5.html from branch cursor/catering-customer-flow-b579 (or decoration-owner-lmb-b579)'
+      );
+    }
     loadStore();
     ensureDecorationStore();
     if (typeof ensureRegisteredDistrict === 'function') ensureRegisteredDistrict();
@@ -6106,6 +6118,7 @@ function bootDecoration() {
     bindDecorationPlatform();
     bindDecorationPackageUi();
     bindDecorationIndividualUi();
+    paintDecBuildStamp();
     if (typeof bindPhotoCalendarUi === 'function') bindPhotoCalendarUi();
     if (typeof ensurePhotoCalendar === 'function') ensurePhotoCalendar();
     bindClick('decHubBack', function () {
