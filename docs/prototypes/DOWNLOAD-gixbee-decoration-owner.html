@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE DECORATION OWNER — single self-contained demo (offline). Save as .html and open in Chrome/Safari/Edge. Build: decoration-owner-individual-8-v33. Do NOT open decoration-owner-flow-shell.html (shell only). -->
+<!-- GIXBEE DECORATION OWNER — bundled demo. Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html (not this shell). Build: decoration-owner-svc-onepage-v37. Regenerate with _gen_decoration_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -753,6 +753,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 <section class="scr" id="decorHub">
   <div class="top gx-top"><button type="button" class="back" id="decHubBack" data-to="photoDash">←</button><h1 id="decHubHead"><em>Gixbee</em><span>|</span>Packages &amp; Services</h1><button type="button" class="hub-more" aria-label="More">⋮</button></div>
   <div class="hub-seg"><button type="button" id="decTabPackages" class="on">Packages</button><button type="button" id="decTabServices">Individual Services</button></div>
+  <p class="sub" id="decBuildStamp" style="text-align:center;margin:6px 16px 0;font-size:10px;font-weight:800;color:#94A3B8"></p>
   <div id="decHubPkgPanel">
     <div class="search"><span>🔍</span><input type="search" id="decPkgSearch" placeholder="Search packages" autocomplete="off"></div>
     <div class="dec-filters" id="decPkgFilters"></div>
@@ -5940,7 +5941,7 @@ function bindDecorationPlatform() {
 
 
 /** Decoration owner app — dashboard/platform parity with catering + decoration hub. */
-const DECORATION_OWNER_BUILD = 'decoration-owner-svc-onepage-v36';
+const DECORATION_OWNER_BUILD = 'decoration-owner-svc-onepage-v37';
 const STORAGE_KEY = 'GIXBEE_DECORATION_OWNER_V1';
 
 function defaultStore() {

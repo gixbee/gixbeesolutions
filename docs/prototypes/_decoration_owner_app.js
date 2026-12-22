@@ -1,5 +1,5 @@
 /** Decoration owner app — dashboard/platform parity with catering + decoration hub. */
-const DECORATION_OWNER_BUILD = 'decoration-owner-svc-onepage-v36';
+const DECORATION_OWNER_BUILD = 'decoration-owner-svc-onepage-v37';
 const STORAGE_KEY = 'GIXBEE_DECORATION_OWNER_V1';
 
 function defaultStore() {
@@ -152,9 +152,17 @@ function openDecorHub(tab) {
   decorationMenuOpenHub();
 }
 
+function paintDecBuildStamp() {
+  const n = el('decBuildStamp');
+  if (n) n.textContent = 'Prototype build: ' + DECORATION_OWNER_BUILD;
+}
+
 function bootDecoration() {
   try {
-    if (!el('quickGrid')) throw new Error('Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html');
+    if (!el('quickGrid')) throw new Error('Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html (bundled file), not decoration-owner-flow-shell.html');
+    if (!el('decSvcPhotoGrid')) {
+      throw new Error('This HTML is outdated. Re-download GIXBEE-DECORATION-OWNER-FINALFLOW5.html from branch cursor/decoration-owner-lmb-b579');
+    }
     loadStore();
     ensureDecorationStore();
     if (typeof ensureRegisteredDistrict === 'function') ensureRegisteredDistrict();
@@ -164,6 +172,7 @@ function bootDecoration() {
     bindDecorationPlatform();
     bindDecorationPackageUi();
     bindDecorationIndividualUi();
+    paintDecBuildStamp();
     if (typeof bindPhotoCalendarUi === 'function') bindPhotoCalendarUi();
     if (typeof ensurePhotoCalendar === 'function') ensurePhotoCalendar();
     bindClick('decHubBack', function () {

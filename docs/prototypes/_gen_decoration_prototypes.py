@@ -24,7 +24,18 @@ PLACEHOLDER = """<!-- APP_START -->
 <!-- APP_END -->"""
 
 
+def read_build_tag() -> str:
+    app = (DIR / "_decoration_owner_app.js").read_text(encoding="utf-8")
+    import re
+
+    m = re.search(r"DECORATION_OWNER_BUILD\s*=\s*'([^']+)'", app)
+    if not m:
+        raise SystemExit("missing DECORATION_OWNER_BUILD in _decoration_owner_app.js")
+    return m.group(1)
+
+
 def build() -> str:
+    build_tag = read_build_tag()
     shell = SHELL.read_text(encoding="utf-8")
     scripts = "\n".join(DIR.joinpath(p).read_text(encoding="utf-8") for p in PARTS)
     block = "<!-- APP_START -->\n<script>\n" + scripts + "\n</script>\n<!-- APP_END -->"
@@ -38,6 +49,15 @@ def build() -> str:
         raise SystemExit("missing platform/calendar bundle")
     if "decPkgListPrice" not in out or "Church Decoration" not in out or "Car Decoration" not in out:
         raise SystemExit("missing catalogue or pricing UI")
+    if build_tag not in out:
+        raise SystemExit("build tag missing from bundle")
+    if "dec-svc-wiz-block" not in out or "decSvcPhotoGrid" not in out:
+        raise SystemExit("missing individual service one-page UI")
+    out = out.replace(
+        "Build tag is in DECORATION_OWNER_BUILD inside the script.",
+        f"Build: {build_tag}. Regenerate with _gen_decoration_prototypes.py.",
+        1,
+    )
     return out
 
 

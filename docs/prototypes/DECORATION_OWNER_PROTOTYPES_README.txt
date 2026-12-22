@@ -12,8 +12,10 @@ Flow:
   Service areas, calendar/bookings, gallery, booking requests, operators, deleted business, profile
   Packages & Individual Services (hub)
   5-step package wizard (category → details → items → Basic/Standard/Premium amounts → preview)
-  Individual service wizard (4 steps): category → details → optional designs →
-  single service price + unit (NOT Basic/Standard/Premium)
+  Individual service wizard (4 steps): category → one-page details (description,
+  3 photos, price + discount) → preview → publish
+  Regenerate before sharing: python3 docs/prototypes/_gen_decoration_prototypes.py
+  Verify build on hub screen: "Prototype build: decoration-owner-…"
   Enquiries, Calendar, Gallery, Profile (stubs)
 
 Catalogue:
