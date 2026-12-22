@@ -1,5 +1,10 @@
 /** Makeup & beauty package catalogue — bridal, grooming & events. */
-const MAKEUP_PACKAGE_MODULE_IDS = ["c01", "c02", "c03", "h01", "h02", "h03", "h04", "m01", "m02", "o01", "o02", "o03", "o04", "o05", "w01", "w02", "w03", "w04"];
+const MAKEUP_PACKAGE_MODULE_IDS = [
+  "c01", "c02", "c03", "h01", "h02", "h03", "h04", "m01", "m02",
+  "g01", "g02", "g03", "g04", "g05",
+  "o01", "o02", "o03", "o04", "o05",
+  "w01", "w02", "w03", "w04",
+];
 const MAKEUP_PKG_LEVELS = ['Basic', 'Standard', 'Premium'];
 const MAKEUP_PKG_LEVEL_HINTS = {
   Basic: 'Essential bridal or event look',
@@ -7,18 +12,32 @@ const MAKEUP_PKG_LEVEL_HINTS = {
   Premium: 'Artist-led HD / airbrush with trial',
 };
 const MAKEUP_EVENT_CATEGORIES = [
-  { id: 'wedding', label: 'Wedding & Related Functions', hint: 'Bridal and wedding-party packages you offer' },
-  { id: 'other', label: 'Other Functions', hint: 'Birthdays, baptism, housewarming, corporate, and more' },
+  { id: 'wedding', label: 'Wedding & Related', hint: 'Bride / groom — wedding, engagement, reception' },
+  { id: 'beauty', label: 'Beauty & Grooming', hint: 'Salon, facial, haircut, party makeup, men\'s grooming' },
 ];
-const MAKEUP_EVENT_TYPES = { wedding: ['Wedding & related functions'], other: ['Other functions'] };
-const MAKEUP_TRADITIONS = ['Hindu','Muslim','Christian','Others'];
-const MAKEUP_OTHER_FUNCTION_TYPES = [
-  { id: 'birthday', label: 'Birthday' },
-  { id: 'baptism', label: 'Baptism / Christening' },
-  { id: 'housewarming', label: 'Housewarming' },
-  { id: 'corporate', label: 'Corporate / Inauguration' },
-  { id: 'other', label: 'Other function' },
+const MAKEUP_PACKAGE_KINDS = [
+  { id: 'single', label: 'Single event', hint: 'One function — e.g. Bride Wedding only' },
+  { id: 'combination', label: 'Combination', hint: 'Bundle — e.g. Engagement + Wedding' },
 ];
+const MAKEUP_WEDDING_EVENT_CHIPS = [
+  { id: 'bride_wedding', label: 'Bride — Wedding', short: 'Bride Wedding', role: 'bride' },
+  { id: 'groom_wedding', label: 'Groom — Wedding', short: 'Groom Wedding', role: 'groom' },
+  { id: 'bride_engagement', label: 'Bride — Engagement', short: 'Bride Engagement', role: 'bride' },
+  { id: 'groom_engagement', label: 'Groom — Engagement', short: 'Groom Engagement', role: 'groom' },
+  { id: 'bride_reception', label: 'Bride — Reception', short: 'Bride Reception', role: 'bride' },
+  { id: 'groom_reception', label: 'Groom — Reception', short: 'Groom Reception', role: 'groom' },
+];
+const MAKEUP_EVENT_TYPES = { wedding: ['Wedding & related'], beauty: ['Beauty & grooming'] };
+const MAKEUP_TRADITIONS = ['Hindu', 'Muslim', 'Christian', 'Others'];
+const MAKEUP_BEAUTY_SERVICE_TYPES = [
+  { id: 'facial', label: 'Facial & Skin Care' },
+  { id: 'haircut', label: 'Haircut & Styling' },
+  { id: 'mens_grooming', label: "Men's Grooming" },
+  { id: 'party', label: 'Party / Event Makeup' },
+  { id: 'other', label: 'Other grooming' },
+];
+/** @deprecated use MAKEUP_BEAUTY_SERVICE_TYPES — kept for older stored drafts */
+const MAKEUP_OTHER_FUNCTION_TYPES = MAKEUP_BEAUTY_SERVICE_TYPES;
 const MAKEUP_STYLES = ['Traditional','HD / Airbrush','Natural','Glam','Minimal','Theme Based','Custom'];
 const MAKEUP_CEREMONY_SETUP = ['Home Bridal','Salon Session','On-location Wedding','Church / Venue','Engagement','Reception','Custom'];
 const MAKEUP_UNITS = ['Per Bride','Per Event','Per Person','Per Session','Per Hour','Custom Quotation'];
@@ -143,12 +162,57 @@ const MAKEUP_CATALOG_DEFS = [
     "items": ["Mother / sister makeup", "Bridesmaid look", "Per-person pricing"]
   },
   {
+    "id": "g01",
+    "name": "Facial & Skin Care",
+    "emoji": "\u2728",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["facial"],
+    "items": ["Classic facial", "De-tan / clean-up", "Pre-bridal skin prep", "Glow treatment"]
+  },
+  {
+    "id": "g02",
+    "name": "Haircut & Styling",
+    "emoji": "\ud83d\udc87\u200d\u2640\ufe0f",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["haircut"],
+    "items": ["Haircut & blow dry", "Colour / highlights", "Spa hair treatment", "Event updo"]
+  },
+  {
+    "id": "g03",
+    "name": "Men's Salon Grooming",
+    "emoji": "\ud83e\udd35",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["mens_grooming"],
+    "items": ["Haircut & beard", "Cleanup / facial for men", "Hair colour", "Head massage"]
+  },
+  {
+    "id": "g04",
+    "name": "Party & Event Glam",
+    "emoji": "\ud83c\udf89",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["party"],
+    "items": ["Party HD makeup", "Hair styling", "Saree drape assist", "Kids light makeup"]
+  },
+  {
+    "id": "g05",
+    "name": "Salon & Other Grooming",
+    "emoji": "\ud83d\udc85",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["other", "all"],
+    "items": ["Threading / waxing bundle", "Manicure & pedicure", "Custom salon package"]
+  },
+  {
     "id": "o01",
     "name": "Birthday / Party Makeup",
     "emoji": "\ud83c\udf82",
     "scope": "function",
     "traditions": [],
-    "functionTypes": ["birthday"],
+    "functionTypes": ["party", "birthday"],
     "items": ["Party glam", "Hair styling", "Kids party light makeup"]
   },
   {
@@ -221,10 +285,64 @@ function muPrimaryCommunityKey(ctx) {
 }
 
 function inferMakeupItemScopes(name) {
-  const n = String(name || '').toLowerCase();
-  const pkgScopes = ['wedding', 'other'];
+  const pkgScopes = ['wedding', 'beauty'];
   const traditionScopes = ['hindu', 'muslim', 'christian', 'others'];
   return { pkgScopes: pkgScopes, traditionScopes: traditionScopes };
+}
+
+function muNormalizePackageCategory(cat) {
+  const c = String(cat || 'wedding').toLowerCase();
+  if (c === 'other') return 'beauty';
+  return c;
+}
+
+function muWeddingEventChipMeta(id) {
+  return MAKEUP_WEDDING_EVENT_CHIPS.filter(function (x) {
+    return x.id === id;
+  })[0];
+}
+
+function muWeddingEventChipLabel(id, useShort) {
+  const hit = muWeddingEventChipMeta(id);
+  if (!hit) return id || '';
+  return useShort ? hit.short || hit.label : hit.label;
+}
+
+function muNormalizeWeddingEventChips(d) {
+  const raw = (d && d.weddingEventChips) || [];
+  const out = [];
+  raw.forEach(function (id) {
+    if (muWeddingEventChipMeta(id) && out.indexOf(id) < 0) out.push(id);
+  });
+  return out;
+}
+
+function muPkgNeedsWeddingCommunity(d) {
+  return muNormalizeWeddingEventChips(d).some(function (id) {
+    const hit = muWeddingEventChipMeta(id);
+    return hit && hit.role === 'bride';
+  });
+}
+
+function muBeautyServiceMeta(id) {
+  const key = String(id || '').toLowerCase();
+  return MAKEUP_BEAUTY_SERVICE_TYPES.filter(function (t) {
+    return t.id === key;
+  })[0];
+}
+
+function muBeautyServiceKey(d) {
+  if (!d) return '';
+  return String(d.beautyServiceType || d.otherFunctionType || '').toLowerCase();
+}
+
+function muBeautyServiceSummary(d) {
+  if (!d || muNormalizePackageCategory(d.packageCategory) !== 'beauty') return '';
+  if (muBeautyServiceKey(d) === 'other' && (d.beautyServiceOtherText || d.otherFunctionOtherText || '').trim()) {
+    return (d.beautyServiceOtherText || d.otherFunctionOtherText || '').trim();
+  }
+  const hit = muBeautyServiceMeta(muBeautyServiceKey(d));
+  return hit ? hit.label : '';
 }
 
 function muOtherFunctionKey(ctx) {
@@ -234,10 +352,12 @@ function muOtherFunctionKey(ctx) {
 function muCatalogContextFromDraft(draft) {
   const d = draft || {};
   const tags = (d.traditionTags || []).slice(0, 1);
+  const cat = muNormalizePackageCategory(d.packageCategory);
   return {
-    packageCategory: d.packageCategory || 'wedding',
+    packageCategory: cat,
     traditionTags: tags,
-    otherFunctionType: d.otherFunctionType || '',
+    otherFunctionType: cat === 'beauty' ? muBeautyServiceKey(d) : d.otherFunctionType || '',
+    weddingEventChips: muNormalizeWeddingEventChips(d),
   };
 }
 
@@ -265,12 +385,12 @@ function muModuleVisibleForPackage(mod, ctx) {
   const pkgCat = ctx.packageCategory || 'wedding';
   const scope = mod.moduleScope || 'common';
   if (scope === 'common') {
-    if (pkgCat !== 'wedding' && pkgCat !== 'other') return false;
+    if (pkgCat !== 'wedding' && pkgCat !== 'beauty') return false;
     if (muShouldSuppressCommonModule(mod, ctx)) return false;
     return true;
   }
   if (scope === 'function') {
-    if (pkgCat !== 'other') return false;
+    if (pkgCat !== 'beauty') return false;
     if (muShouldSuppressFunctionModule(mod, ctx)) return false;
     const ft = muOtherFunctionKey(ctx);
     if (!ft) return false;
@@ -301,7 +421,9 @@ function muItemVisibleForPackage(item, ctx) {
   const pkgOk =
     scopes.pkgScopes.indexOf('all') >= 0 ||
     scopes.pkgScopes.indexOf(cat) >= 0 ||
-    (scopes.pkgScopes.indexOf('wedding') >= 0 && scopes.pkgScopes.indexOf('other') >= 0);
+    (cat === 'beauty' && scopes.pkgScopes.indexOf('other') >= 0) ||
+    (scopes.pkgScopes.indexOf('wedding') >= 0 &&
+      (scopes.pkgScopes.indexOf('beauty') >= 0 || scopes.pkgScopes.indexOf('other') >= 0));
   if (!pkgOk) return false;
   if (ctx && ctx.ownerPick) return true;
   const comm = ctx.traditionTags || [];

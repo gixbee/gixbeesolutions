@@ -96,6 +96,9 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-pkg-level.basic{background:#E0E7FF;color:#3730A3}
 .mu-pkg-level.standard{background:#FFEDD5;color:#C2410C}
 .mu-pkg-level.premium{background:#FEF3C7;color:#92400E}
+.mu-pkg-ev-chip{font-size:9px;font-weight:800;padding:4px 8px;border-radius:8px;background:#FDF2F8;color:#9D174D;border:1px solid #FBCFE8;letter-spacing:.01em}
+.mu-pkg-combo-tag{font-size:9px;font-weight:900;padding:4px 8px;border-radius:8px;background:#EDE9FE;color:#5B21B6;border:1px solid #DDD6FE;text-transform:uppercase;letter-spacing:.04em}
+.mu-wev-chips{max-height:none}
 .mu-lvl-head{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:13px;font-weight:900;color:var(--mu-navy)}
 .mu-lvl-head .req{color:#BE185D}
 .mu-pkg-type-seg{display:flex;gap:8px;margin:0 0 14px}
@@ -800,27 +803,36 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <p class="mu-wiz-step">Step 2 of 5</p>
   <div class="dec-ban"><span>📦</span><b id="muPkgCatBanner">—</b><button type="button" id="muPkgChangeCategory">Change</button></div>
   <div class="pad">
-  <p class="sub" id="muPkgCategoryHint" style="margin:0 0 12px">Event category is from step 1 — list makeup and grooming inclusions for this package only.</p>
-  <p class="dec-lvl-head"><span aria-hidden="true">📋</span> Package level<span class="req">*</span></p>
-  <div class="mu-pkg-type-seg" id="muPkgTypeSeg"></div>
-  <div id="muCommunityBlock">
+  <p class="sub" id="muPkgCategoryHint" style="margin:0 0 12px">Event category is from step 1 — set events, level, and name before inclusions.</p>
+  <div id="muPackageKindBlock" hidden>
+  <p class="dec-lvl-head"><span aria-hidden="true">📦</span> Package type<span class="req">*</span></p>
+  <div class="mu-pkg-type-seg" id="muPkgKindSeg"></div>
+  </div>
+  <div id="muWeddingEventsBlock" hidden>
+  <p class="dec-lvl-head" style="margin-top:4px"><span aria-hidden="true">💒</span> Events covered<span class="req">*</span></p>
+  <p class="sub" id="muWeddingEventsHint" style="margin:0 0 10px">Select one event for a single package, or multiple for a combination bundle.</p>
+  <div class="dec-chip-wrap mu-wev-chips" id="muWeddingEventChips"></div>
+  </div>
+  <div id="muCommunityBlock" hidden>
   <p class="dec-lvl-head" style="margin-top:4px"><span aria-hidden="true">🕌</span> Community (select one)<span class="req">*</span></p>
-  <p class="sub" style="margin:0 0 10px">One community per wedding package. Categories in step 3 depend on this.</p>
+  <p class="sub" style="margin:0 0 10px">For bride packages — bridal catalogue in step 3 depends on community.</p>
   <div class="dec-chip-wrap dec-comm-single" id="muTraditionChips"></div>
   <div class="fld" id="muTraditionOtherWrap" hidden>
     <label>Specify other community *</label>
     <input type="text" id="muTraditionOther" placeholder="e.g. Jain, Sikh, interfaith, Indo-western" autocomplete="off" maxlength="80">
   </div>
   </div>
-  <div id="muOtherFunctionBlock" hidden>
-    <p class="dec-lvl-head" style="margin-top:4px"><span aria-hidden="true">🎉</span> Function type (select one)<span class="req">*</span></p>
-    <p class="sub" style="margin:0 0 10px">Picks the right categories — e.g. Baptism gets stage + christening items, not wedding mandap.</p>
-    <div class="dec-chip-wrap dec-comm-single" id="muOtherFunctionChips"></div>
-    <div class="fld" id="muOtherFunctionOtherWrap" hidden>
-      <label>Specify function type *</label>
-      <input type="text" id="muOtherFunctionOther" placeholder="e.g. Noolukettu, Naming ceremony" autocomplete="off" maxlength="80">
+  <div id="muBeautyServiceBlock" hidden>
+    <p class="dec-lvl-head" style="margin-top:4px"><span aria-hidden="true">💇</span> Service type (select one)<span class="req">*</span></p>
+    <p class="sub" style="margin:0 0 10px">Salon and grooming catalogues in step 3 depend on this.</p>
+    <div class="dec-chip-wrap dec-comm-single" id="muBeautyServiceChips"></div>
+    <div class="fld" id="muBeautyServiceOtherWrap" hidden>
+      <label>Specify service type *</label>
+      <input type="text" id="muBeautyServiceOther" placeholder="e.g. Threading combo, Spa day" autocomplete="off" maxlength="80">
     </div>
   </div>
+  <p class="dec-lvl-head"><span aria-hidden="true">📋</span> Package level<span class="req">*</span></p>
+  <div class="mu-pkg-type-seg" id="muPkgTypeSeg"></div>
   <div class="fld"><label>Package name *</label><input id="muPkgName" placeholder="Bridal Makeup Package"></div>
   <p class="sub" id="muPkgTitlePreview">Your package name</p>
   <div class="fld"><label>Description (optional)</label><textarea id="muPkgDesc" rows="2" placeholder="Short note for customers"></textarea></div>
@@ -842,7 +854,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="mu-pkg-step3-banner" id="muPkgStep3Banner"></div>
   <div class="dec-items-tabseg" id="muItemsTabSeg"></div>
   <p class="sub pad" id="muItemsTabHint" style="margin-top:0">These items are part of your package price.</p>
-  <p class="sub pad" id="muPkgCatalogHint" style="margin:0;padding-top:0">Wedding: community + common. Other functions: stage for every function + items for your function type + shared categories.</p>
+  <p class="sub pad" id="muPkgCatalogHint" style="margin:0;padding-top:0">Wedding: community bridal modules + common grooming. Beauty: service-specific modules + shared items.</p>
   <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muModSearch" placeholder="Search categories" autocomplete="off"></form>
   <div class="dec-mod-list" id="muModList"></div>
   <button type="button" class="dec-add-custom-btn" id="muOpenCustomItem">+ Add Custom Item</button>

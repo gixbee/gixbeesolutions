@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v2. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -96,6 +96,9 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-pkg-level.basic{background:#E0E7FF;color:#3730A3}
 .mu-pkg-level.standard{background:#FFEDD5;color:#C2410C}
 .mu-pkg-level.premium{background:#FEF3C7;color:#92400E}
+.mu-pkg-ev-chip{font-size:9px;font-weight:800;padding:4px 8px;border-radius:8px;background:#FDF2F8;color:#9D174D;border:1px solid #FBCFE8;letter-spacing:.01em}
+.mu-pkg-combo-tag{font-size:9px;font-weight:900;padding:4px 8px;border-radius:8px;background:#EDE9FE;color:#5B21B6;border:1px solid #DDD6FE;text-transform:uppercase;letter-spacing:.04em}
+.mu-wev-chips{max-height:none}
 .mu-lvl-head{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:13px;font-weight:900;color:var(--mu-navy)}
 .mu-lvl-head .req{color:#BE185D}
 .mu-pkg-type-seg{display:flex;gap:8px;margin:0 0 14px}
@@ -800,27 +803,36 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <p class="mu-wiz-step">Step 2 of 5</p>
   <div class="dec-ban"><span>📦</span><b id="muPkgCatBanner">—</b><button type="button" id="muPkgChangeCategory">Change</button></div>
   <div class="pad">
-  <p class="sub" id="muPkgCategoryHint" style="margin:0 0 12px">Event category is from step 1 — list makeup and grooming inclusions for this package only.</p>
-  <p class="dec-lvl-head"><span aria-hidden="true">📋</span> Package level<span class="req">*</span></p>
-  <div class="mu-pkg-type-seg" id="muPkgTypeSeg"></div>
-  <div id="muCommunityBlock">
+  <p class="sub" id="muPkgCategoryHint" style="margin:0 0 12px">Event category is from step 1 — set events, level, and name before inclusions.</p>
+  <div id="muPackageKindBlock" hidden>
+  <p class="dec-lvl-head"><span aria-hidden="true">📦</span> Package type<span class="req">*</span></p>
+  <div class="mu-pkg-type-seg" id="muPkgKindSeg"></div>
+  </div>
+  <div id="muWeddingEventsBlock" hidden>
+  <p class="dec-lvl-head" style="margin-top:4px"><span aria-hidden="true">💒</span> Events covered<span class="req">*</span></p>
+  <p class="sub" id="muWeddingEventsHint" style="margin:0 0 10px">Select one event for a single package, or multiple for a combination bundle.</p>
+  <div class="dec-chip-wrap mu-wev-chips" id="muWeddingEventChips"></div>
+  </div>
+  <div id="muCommunityBlock" hidden>
   <p class="dec-lvl-head" style="margin-top:4px"><span aria-hidden="true">🕌</span> Community (select one)<span class="req">*</span></p>
-  <p class="sub" style="margin:0 0 10px">One community per wedding package. Categories in step 3 depend on this.</p>
+  <p class="sub" style="margin:0 0 10px">For bride packages — bridal catalogue in step 3 depends on community.</p>
   <div class="dec-chip-wrap dec-comm-single" id="muTraditionChips"></div>
   <div class="fld" id="muTraditionOtherWrap" hidden>
     <label>Specify other community *</label>
     <input type="text" id="muTraditionOther" placeholder="e.g. Jain, Sikh, interfaith, Indo-western" autocomplete="off" maxlength="80">
   </div>
   </div>
-  <div id="muOtherFunctionBlock" hidden>
-    <p class="dec-lvl-head" style="margin-top:4px"><span aria-hidden="true">🎉</span> Function type (select one)<span class="req">*</span></p>
-    <p class="sub" style="margin:0 0 10px">Picks the right categories — e.g. Baptism gets stage + christening items, not wedding mandap.</p>
-    <div class="dec-chip-wrap dec-comm-single" id="muOtherFunctionChips"></div>
-    <div class="fld" id="muOtherFunctionOtherWrap" hidden>
-      <label>Specify function type *</label>
-      <input type="text" id="muOtherFunctionOther" placeholder="e.g. Noolukettu, Naming ceremony" autocomplete="off" maxlength="80">
+  <div id="muBeautyServiceBlock" hidden>
+    <p class="dec-lvl-head" style="margin-top:4px"><span aria-hidden="true">💇</span> Service type (select one)<span class="req">*</span></p>
+    <p class="sub" style="margin:0 0 10px">Salon and grooming catalogues in step 3 depend on this.</p>
+    <div class="dec-chip-wrap dec-comm-single" id="muBeautyServiceChips"></div>
+    <div class="fld" id="muBeautyServiceOtherWrap" hidden>
+      <label>Specify service type *</label>
+      <input type="text" id="muBeautyServiceOther" placeholder="e.g. Threading combo, Spa day" autocomplete="off" maxlength="80">
     </div>
   </div>
+  <p class="dec-lvl-head"><span aria-hidden="true">📋</span> Package level<span class="req">*</span></p>
+  <div class="mu-pkg-type-seg" id="muPkgTypeSeg"></div>
   <div class="fld"><label>Package name *</label><input id="muPkgName" placeholder="Bridal Makeup Package"></div>
   <p class="sub" id="muPkgTitlePreview">Your package name</p>
   <div class="fld"><label>Description (optional)</label><textarea id="muPkgDesc" rows="2" placeholder="Short note for customers"></textarea></div>
@@ -842,7 +854,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="mu-pkg-step3-banner" id="muPkgStep3Banner"></div>
   <div class="dec-items-tabseg" id="muItemsTabSeg"></div>
   <p class="sub pad" id="muItemsTabHint" style="margin-top:0">These items are part of your package price.</p>
-  <p class="sub pad" id="muPkgCatalogHint" style="margin:0;padding-top:0">Wedding: community + common. Other functions: stage for every function + items for your function type + shared categories.</p>
+  <p class="sub pad" id="muPkgCatalogHint" style="margin:0;padding-top:0">Wedding: community bridal modules + common grooming. Beauty: service-specific modules + shared items.</p>
   <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muModSearch" placeholder="Search categories" autocomplete="off"></form>
   <div class="dec-mod-list" id="muModList"></div>
   <button type="button" class="dec-add-custom-btn" id="muOpenCustomItem">+ Add Custom Item</button>
@@ -2216,7 +2228,12 @@ function bindPhotoCalendarUi() {
 }
 
 /** Makeup & beauty package catalogue — bridal, grooming & events. */
-const MAKEUP_PACKAGE_MODULE_IDS = ["c01", "c02", "c03", "h01", "h02", "h03", "h04", "m01", "m02", "o01", "o02", "o03", "o04", "o05", "w01", "w02", "w03", "w04"];
+const MAKEUP_PACKAGE_MODULE_IDS = [
+  "c01", "c02", "c03", "h01", "h02", "h03", "h04", "m01", "m02",
+  "g01", "g02", "g03", "g04", "g05",
+  "o01", "o02", "o03", "o04", "o05",
+  "w01", "w02", "w03", "w04",
+];
 const MAKEUP_PKG_LEVELS = ['Basic', 'Standard', 'Premium'];
 const MAKEUP_PKG_LEVEL_HINTS = {
   Basic: 'Essential bridal or event look',
@@ -2224,18 +2241,32 @@ const MAKEUP_PKG_LEVEL_HINTS = {
   Premium: 'Artist-led HD / airbrush with trial',
 };
 const MAKEUP_EVENT_CATEGORIES = [
-  { id: 'wedding', label: 'Wedding & Related Functions', hint: 'Bridal and wedding-party packages you offer' },
-  { id: 'other', label: 'Other Functions', hint: 'Birthdays, baptism, housewarming, corporate, and more' },
+  { id: 'wedding', label: 'Wedding & Related', hint: 'Bride / groom — wedding, engagement, reception' },
+  { id: 'beauty', label: 'Beauty & Grooming', hint: 'Salon, facial, haircut, party makeup, men\'s grooming' },
 ];
-const MAKEUP_EVENT_TYPES = { wedding: ['Wedding & related functions'], other: ['Other functions'] };
-const MAKEUP_TRADITIONS = ['Hindu','Muslim','Christian','Others'];
-const MAKEUP_OTHER_FUNCTION_TYPES = [
-  { id: 'birthday', label: 'Birthday' },
-  { id: 'baptism', label: 'Baptism / Christening' },
-  { id: 'housewarming', label: 'Housewarming' },
-  { id: 'corporate', label: 'Corporate / Inauguration' },
-  { id: 'other', label: 'Other function' },
+const MAKEUP_PACKAGE_KINDS = [
+  { id: 'single', label: 'Single event', hint: 'One function — e.g. Bride Wedding only' },
+  { id: 'combination', label: 'Combination', hint: 'Bundle — e.g. Engagement + Wedding' },
 ];
+const MAKEUP_WEDDING_EVENT_CHIPS = [
+  { id: 'bride_wedding', label: 'Bride — Wedding', short: 'Bride Wedding', role: 'bride' },
+  { id: 'groom_wedding', label: 'Groom — Wedding', short: 'Groom Wedding', role: 'groom' },
+  { id: 'bride_engagement', label: 'Bride — Engagement', short: 'Bride Engagement', role: 'bride' },
+  { id: 'groom_engagement', label: 'Groom — Engagement', short: 'Groom Engagement', role: 'groom' },
+  { id: 'bride_reception', label: 'Bride — Reception', short: 'Bride Reception', role: 'bride' },
+  { id: 'groom_reception', label: 'Groom — Reception', short: 'Groom Reception', role: 'groom' },
+];
+const MAKEUP_EVENT_TYPES = { wedding: ['Wedding & related'], beauty: ['Beauty & grooming'] };
+const MAKEUP_TRADITIONS = ['Hindu', 'Muslim', 'Christian', 'Others'];
+const MAKEUP_BEAUTY_SERVICE_TYPES = [
+  { id: 'facial', label: 'Facial & Skin Care' },
+  { id: 'haircut', label: 'Haircut & Styling' },
+  { id: 'mens_grooming', label: "Men's Grooming" },
+  { id: 'party', label: 'Party / Event Makeup' },
+  { id: 'other', label: 'Other grooming' },
+];
+/** @deprecated use MAKEUP_BEAUTY_SERVICE_TYPES — kept for older stored drafts */
+const MAKEUP_OTHER_FUNCTION_TYPES = MAKEUP_BEAUTY_SERVICE_TYPES;
 const MAKEUP_STYLES = ['Traditional','HD / Airbrush','Natural','Glam','Minimal','Theme Based','Custom'];
 const MAKEUP_CEREMONY_SETUP = ['Home Bridal','Salon Session','On-location Wedding','Church / Venue','Engagement','Reception','Custom'];
 const MAKEUP_UNITS = ['Per Bride','Per Event','Per Person','Per Session','Per Hour','Custom Quotation'];
@@ -2360,12 +2391,57 @@ const MAKEUP_CATALOG_DEFS = [
     "items": ["Mother / sister makeup", "Bridesmaid look", "Per-person pricing"]
   },
   {
+    "id": "g01",
+    "name": "Facial & Skin Care",
+    "emoji": "\u2728",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["facial"],
+    "items": ["Classic facial", "De-tan / clean-up", "Pre-bridal skin prep", "Glow treatment"]
+  },
+  {
+    "id": "g02",
+    "name": "Haircut & Styling",
+    "emoji": "\ud83d\udc87\u200d\u2640\ufe0f",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["haircut"],
+    "items": ["Haircut & blow dry", "Colour / highlights", "Spa hair treatment", "Event updo"]
+  },
+  {
+    "id": "g03",
+    "name": "Men's Salon Grooming",
+    "emoji": "\ud83e\udd35",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["mens_grooming"],
+    "items": ["Haircut & beard", "Cleanup / facial for men", "Hair colour", "Head massage"]
+  },
+  {
+    "id": "g04",
+    "name": "Party & Event Glam",
+    "emoji": "\ud83c\udf89",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["party"],
+    "items": ["Party HD makeup", "Hair styling", "Saree drape assist", "Kids light makeup"]
+  },
+  {
+    "id": "g05",
+    "name": "Salon & Other Grooming",
+    "emoji": "\ud83d\udc85",
+    "scope": "function",
+    "traditions": [],
+    "functionTypes": ["other", "all"],
+    "items": ["Threading / waxing bundle", "Manicure & pedicure", "Custom salon package"]
+  },
+  {
     "id": "o01",
     "name": "Birthday / Party Makeup",
     "emoji": "\ud83c\udf82",
     "scope": "function",
     "traditions": [],
-    "functionTypes": ["birthday"],
+    "functionTypes": ["party", "birthday"],
     "items": ["Party glam", "Hair styling", "Kids party light makeup"]
   },
   {
@@ -2438,10 +2514,64 @@ function muPrimaryCommunityKey(ctx) {
 }
 
 function inferMakeupItemScopes(name) {
-  const n = String(name || '').toLowerCase();
-  const pkgScopes = ['wedding', 'other'];
+  const pkgScopes = ['wedding', 'beauty'];
   const traditionScopes = ['hindu', 'muslim', 'christian', 'others'];
   return { pkgScopes: pkgScopes, traditionScopes: traditionScopes };
+}
+
+function muNormalizePackageCategory(cat) {
+  const c = String(cat || 'wedding').toLowerCase();
+  if (c === 'other') return 'beauty';
+  return c;
+}
+
+function muWeddingEventChipMeta(id) {
+  return MAKEUP_WEDDING_EVENT_CHIPS.filter(function (x) {
+    return x.id === id;
+  })[0];
+}
+
+function muWeddingEventChipLabel(id, useShort) {
+  const hit = muWeddingEventChipMeta(id);
+  if (!hit) return id || '';
+  return useShort ? hit.short || hit.label : hit.label;
+}
+
+function muNormalizeWeddingEventChips(d) {
+  const raw = (d && d.weddingEventChips) || [];
+  const out = [];
+  raw.forEach(function (id) {
+    if (muWeddingEventChipMeta(id) && out.indexOf(id) < 0) out.push(id);
+  });
+  return out;
+}
+
+function muPkgNeedsWeddingCommunity(d) {
+  return muNormalizeWeddingEventChips(d).some(function (id) {
+    const hit = muWeddingEventChipMeta(id);
+    return hit && hit.role === 'bride';
+  });
+}
+
+function muBeautyServiceMeta(id) {
+  const key = String(id || '').toLowerCase();
+  return MAKEUP_BEAUTY_SERVICE_TYPES.filter(function (t) {
+    return t.id === key;
+  })[0];
+}
+
+function muBeautyServiceKey(d) {
+  if (!d) return '';
+  return String(d.beautyServiceType || d.otherFunctionType || '').toLowerCase();
+}
+
+function muBeautyServiceSummary(d) {
+  if (!d || muNormalizePackageCategory(d.packageCategory) !== 'beauty') return '';
+  if (muBeautyServiceKey(d) === 'other' && (d.beautyServiceOtherText || d.otherFunctionOtherText || '').trim()) {
+    return (d.beautyServiceOtherText || d.otherFunctionOtherText || '').trim();
+  }
+  const hit = muBeautyServiceMeta(muBeautyServiceKey(d));
+  return hit ? hit.label : '';
 }
 
 function muOtherFunctionKey(ctx) {
@@ -2451,10 +2581,12 @@ function muOtherFunctionKey(ctx) {
 function muCatalogContextFromDraft(draft) {
   const d = draft || {};
   const tags = (d.traditionTags || []).slice(0, 1);
+  const cat = muNormalizePackageCategory(d.packageCategory);
   return {
-    packageCategory: d.packageCategory || 'wedding',
+    packageCategory: cat,
     traditionTags: tags,
-    otherFunctionType: d.otherFunctionType || '',
+    otherFunctionType: cat === 'beauty' ? muBeautyServiceKey(d) : d.otherFunctionType || '',
+    weddingEventChips: muNormalizeWeddingEventChips(d),
   };
 }
 
@@ -2482,12 +2614,12 @@ function muModuleVisibleForPackage(mod, ctx) {
   const pkgCat = ctx.packageCategory || 'wedding';
   const scope = mod.moduleScope || 'common';
   if (scope === 'common') {
-    if (pkgCat !== 'wedding' && pkgCat !== 'other') return false;
+    if (pkgCat !== 'wedding' && pkgCat !== 'beauty') return false;
     if (muShouldSuppressCommonModule(mod, ctx)) return false;
     return true;
   }
   if (scope === 'function') {
-    if (pkgCat !== 'other') return false;
+    if (pkgCat !== 'beauty') return false;
     if (muShouldSuppressFunctionModule(mod, ctx)) return false;
     const ft = muOtherFunctionKey(ctx);
     if (!ft) return false;
@@ -2518,7 +2650,9 @@ function muItemVisibleForPackage(item, ctx) {
   const pkgOk =
     scopes.pkgScopes.indexOf('all') >= 0 ||
     scopes.pkgScopes.indexOf(cat) >= 0 ||
-    (scopes.pkgScopes.indexOf('wedding') >= 0 && scopes.pkgScopes.indexOf('other') >= 0);
+    (cat === 'beauty' && scopes.pkgScopes.indexOf('other') >= 0) ||
+    (scopes.pkgScopes.indexOf('wedding') >= 0 &&
+      (scopes.pkgScopes.indexOf('beauty') >= 0 || scopes.pkgScopes.indexOf('other') >= 0));
   if (!pkgOk) return false;
   if (ctx && ctx.ownerPick) return true;
   const comm = ctx.traditionTags || [];
@@ -2668,7 +2802,7 @@ function ensureMakeupStore() {
   if (!store.makeupMenu) store.makeupMenu = defaultMakeupStore();
   if (!store.makeupMenu.catPackages) store.makeupMenu.catPackages = [];
   if (!store.makeupMenu.individualServices) store.makeupMenu.individualServices = [];
-  if (!store.makeupMenu.pkgCategoryFilter) store.makeupMenu.pkgCategoryFilter = 'wedding';
+  if (!store.makeupMenu.pkgCategoryFilter) store.makeupMenu.pkgCategoryFilter = 'all';
 }
 
 function muLevelClass(level) {
@@ -2703,6 +2837,23 @@ function muPkgHeroClass(d) {
 
 function normalizeDecorPackage(d) {
   if (!d) return;
+  d.packageCategory = muNormalizePackageCategory(d.packageCategory);
+  if (!d.packageKind) {
+    const chips = muNormalizeWeddingEventChips(d);
+    d.packageKind = chips.length > 1 ? 'combination' : 'single';
+  }
+  if (!d.weddingEventChips) d.weddingEventChips = [];
+  d.weddingEventChips = muNormalizeWeddingEventChips(d);
+  if (d.packageCategory === 'beauty') {
+    const bKey = muBeautyServiceKey(d);
+    if (bKey) {
+      d.beautyServiceType = bKey;
+      d.otherFunctionType = bKey;
+    }
+    if (!d.beautyServiceOtherText && d.otherFunctionOtherText) {
+      d.beautyServiceOtherText = d.otherFunctionOtherText;
+    }
+  }
   if (d.traditionTags && d.traditionTags.length > 1) d.traditionTags = [d.traditionTags[0]];
   ensureDecorPkgImageSlots(d);
   if (!d.level) {
@@ -2727,10 +2878,14 @@ function normalizeDecorPackage(d) {
 function newDecorPkgDraft() {
   return {
     packageCategory: 'wedding',
+    packageKind: 'single',
+    weddingEventChips: [],
     level: 'Standard',
     eventTypes: [],
     traditionTags: ['Hindu'],
     traditionOtherText: '',
+    beautyServiceType: '',
+    beautyServiceOtherText: '',
     otherFunctionType: '',
     otherFunctionOtherText: '',
     ceremonySetup: [],
@@ -2878,7 +3033,7 @@ function renderDecorPkgCategoryFilters() {
   const row = el('muPkgCategoryFilters');
   if (!row) return;
   const sel = store.makeupMenu.pkgCategoryFilter || 'wedding';
-  const ids = ['wedding', 'other'];
+  const ids = ['wedding', 'beauty'];
   row.innerHTML =
     '<div class="mu-pkg-ev-grid mu-hub-cat-row" role="group" aria-label="Package category">' +
     ids
@@ -2964,7 +3119,7 @@ function renderDecorPackageList() {
   }
   if (ev !== 'all') {
     list = list.filter(function (p) {
-      return (p.packageCategory || 'wedding') === ev;
+      return muNormalizePackageCategory(p.packageCategory) === ev;
     });
   }
   if (q) {
@@ -3029,6 +3184,7 @@ function renderDecorPackageList() {
         : '<b>' + inr(pr.base) + '</b>';
       const lv = muLevelClass(p.level);
       const levelLabel = p.level || 'Standard';
+      const evChips = muPkgCardEventChipsHtml(p);
       return (
         '<article class="mu-pkg-card" data-dec-pkg="' +
         esc(p.id) +
@@ -3040,7 +3196,9 @@ function renderDecorPackageList() {
         lv +
         '">' +
         esc(levelLabel) +
-        '</span></div><b>' +
+        '</span>' +
+        evChips +
+        '</div><b>' +
         esc(p.name || 'Package') +
         '</b><p class="sub">' +
         esc(muPkgSummaryLine(p)) +
@@ -3126,20 +3284,39 @@ const MAKEUP_EVENT_CAT_UI = {
   wedding: {
     icon: '💍',
     title: 'Wedding & Related',
-    sub: 'Wedding, Engagement, Reception',
+    sub: 'Bride / groom · wedding, engagement, reception',
   },
-  other: {
-    icon: '🎉',
-    title: 'Other Functions',
-    sub: 'Birthday, baptism, housewarming, corporate',
+  beauty: {
+    icon: '💇',
+    title: 'Beauty & Grooming',
+    sub: 'Facial, haircut, salon, party makeup',
   },
 };
 
+function muPkgCardEventChipsHtml(p) {
+  const cat = muNormalizePackageCategory(p.packageCategory);
+  let html = '';
+  if (cat === 'beauty') {
+    const lbl = muBeautyServiceSummary(p);
+    if (lbl) html += '<span class="mu-pkg-ev-chip">' + esc(lbl) + '</span>';
+    return html;
+  }
+  const chips = muNormalizeWeddingEventChips(p);
+  if (p.packageKind === 'combination' && chips.length > 1) {
+    html += '<span class="mu-pkg-combo-tag">Combo</span>';
+  }
+  chips.forEach(function (id) {
+    html += '<span class="mu-pkg-ev-chip">' + esc(muWeddingEventChipLabel(id, true)) + '</span>';
+  });
+  return html;
+}
+
 function muEventCatUi(id) {
+  const norm = muNormalizePackageCategory(id);
   const c = MAKEUP_EVENT_CATEGORIES.filter(function (x) {
-    return x.id === id;
+    return x.id === norm;
   })[0];
-  const ui = MAKEUP_EVENT_CAT_UI[id] || {};
+  const ui = MAKEUP_EVENT_CAT_UI[norm] || {};
   return {
     icon: ui.icon || '🎀',
     title: ui.title || (c ? c.label : id),
@@ -3175,16 +3352,27 @@ function renderDecorPkgStep1() {
     btn.onclick = function () {
       const id = btn.getAttribute('data-dec-cat');
       muPkgWizard.draft.packageCategory = id;
-      if (id === 'other') {
+      if (id === 'beauty') {
         muPkgWizard.draft.traditionTags = [];
         muPkgWizard.draft.traditionOtherText = '';
-        if (!muPkgWizard.draft.otherFunctionType) muPkgWizard.draft.otherFunctionType = 'baptism';
+        muPkgWizard.draft.weddingEventChips = [];
+        muPkgWizard.draft.packageKind = 'single';
+        if (!muBeautyServiceKey(muPkgWizard.draft)) {
+          muPkgWizard.draft.beautyServiceType = 'facial';
+          muPkgWizard.draft.otherFunctionType = 'facial';
+        }
       } else {
+        muPkgWizard.draft.beautyServiceType = '';
+        muPkgWizard.draft.beautyServiceOtherText = '';
         muPkgWizard.draft.otherFunctionType = '';
         muPkgWizard.draft.otherFunctionOtherText = '';
         if (!(muPkgWizard.draft.traditionTags || []).length) {
           muPkgWizard.draft.traditionTags = ['Hindu'];
         }
+        if (!muPkgWizard.draft.weddingEventChips || !muPkgWizard.draft.weddingEventChips.length) {
+          muPkgWizard.draft.weddingEventChips = ['bride_wedding'];
+        }
+        if (!muPkgWizard.draft.packageKind) muPkgWizard.draft.packageKind = 'single';
       }
       renderDecorPkgStep1();
     };
@@ -3192,11 +3380,12 @@ function renderDecorPkgStep1() {
 }
 
 function muPkgCategoryMeta(id) {
+  const norm = muNormalizePackageCategory(id);
   const c = MAKEUP_EVENT_CATEGORIES.filter(function (x) {
-    return x.id === id;
+    return x.id === norm;
   })[0];
   if (!c) return null;
-  const ui = muEventCatUi(id);
+  const ui = muEventCatUi(norm);
   return {
     id: c.id,
     label: ui.title,
@@ -3204,45 +3393,135 @@ function muPkgCategoryMeta(id) {
   };
 }
 
-function muOtherFunctionMeta(id) {
-  const types = typeof MAKEUP_OTHER_FUNCTION_TYPES !== 'undefined' ? MAKEUP_OTHER_FUNCTION_TYPES : [];
-  return types.filter(function (t) {
-    return t.id === id;
-  })[0];
-}
-
 function muOtherFunctionSummary(d) {
-  if (!d || d.packageCategory !== 'other') return '';
-  if (d.otherFunctionType === 'other' && (d.otherFunctionOtherText || '').trim()) {
-    return d.otherFunctionOtherText.trim();
-  }
-  const hit = muOtherFunctionMeta(d.otherFunctionType);
-  return hit ? hit.label : '';
+  return muBeautyServiceSummary(d);
 }
 
 function syncDecorPkgEventTypesFromCategory(d) {
   if (!d || !d.packageCategory) return;
-  if (d.packageCategory === 'other') {
-    const lbl = muOtherFunctionSummary(d);
-    d.eventTypes = lbl ? [lbl] : (MAKEUP_EVENT_TYPES.other || []).slice();
+  d.packageCategory = muNormalizePackageCategory(d.packageCategory);
+  if (d.packageCategory === 'beauty') {
+    const lbl = muBeautyServiceSummary(d);
+    d.eventTypes = lbl ? [lbl] : (MAKEUP_EVENT_TYPES.beauty || []).slice();
     return;
   }
-  d.eventTypes = (MAKEUP_EVENT_TYPES[d.packageCategory] || []).slice();
+  const chips = muNormalizeWeddingEventChips(d);
+  if (chips.length) {
+    d.eventTypes = chips.map(function (id) {
+      return muWeddingEventChipLabel(id, false);
+    });
+  } else {
+    d.eventTypes = (MAKEUP_EVENT_TYPES.wedding || []).slice();
+  }
 }
 
 function muPkgSummaryLine(d) {
-  const cat = muPkgCategoryMeta(d.packageCategory);
+  const cat = muPkgCategoryMeta(muNormalizePackageCategory(d.packageCategory));
   const parts = [];
   if (d.level) parts.push(d.level);
   if (cat) parts.push(cat.label);
-  if (d.packageCategory === 'other') {
-    const fn = muOtherFunctionSummary(d);
+  const pkgCat = muNormalizePackageCategory(d.packageCategory);
+  if (pkgCat === 'beauty') {
+    const fn = muBeautyServiceSummary(d);
     if (fn) parts.push(fn);
   } else {
-    const comm = muFormatTraditionTags(d.traditionTags, d.traditionOtherText);
-    if (comm) parts.push(comm);
+    const chips = muNormalizeWeddingEventChips(d);
+    if (chips.length) {
+      if (d.packageKind === 'combination' && chips.length > 1) {
+        parts.push('Combo: ' + chips.map(function (id) { return muWeddingEventChipLabel(id, true); }).join(' + '));
+      } else {
+        parts.push(muWeddingEventChipLabel(chips[0], false));
+      }
+    }
+    if (muPkgNeedsWeddingCommunity(d)) {
+      const comm = muFormatTraditionTags(d.traditionTags, d.traditionOtherText);
+      if (comm) parts.push(comm);
+    }
   }
   return parts.join(' · ') || '—';
+}
+
+function renderDecorPkgKindSeg(kind) {
+  const host = el('muPkgKindSeg');
+  if (!host) return;
+  const kinds = typeof MAKEUP_PACKAGE_KINDS !== 'undefined' ? MAKEUP_PACKAGE_KINDS : [];
+  host.innerHTML = kinds
+    .map(function (k) {
+      return (
+        '<button type="button" class="mu-pkg-type-btn' +
+        (k.id === kind ? ' on' : '') +
+        '" data-mu-pkg-kind="' +
+        esc(k.id) +
+        '">' +
+        esc(k.label) +
+        (k.hint ? '<small>' + esc(k.hint) + '</small>' : '') +
+        '</button>'
+      );
+    })
+    .join('');
+  host.querySelectorAll('[data-mu-pkg-kind]').forEach(function (btn) {
+    btn.onclick = function () {
+      const next = btn.getAttribute('data-mu-pkg-kind');
+      const d = muPkgWizard.draft;
+      if (d.packageKind === next) return;
+      d.packageKind = next;
+      if (next === 'single') {
+        const chips = muNormalizeWeddingEventChips(d);
+        d.weddingEventChips = chips.length ? [chips[0]] : [];
+      }
+      renderDecorPkgStep2();
+    };
+  });
+}
+
+function renderDecorWeddingEventChips(d) {
+  const host = el('muWeddingEventChips');
+  const hint = el('muWeddingEventsHint');
+  if (!host) return;
+  const kind = d.packageKind || 'single';
+  const selected = muNormalizeWeddingEventChips(d);
+  if (hint) {
+    hint.textContent =
+      kind === 'combination'
+        ? 'Select every event this bundle covers (minimum 2).'
+        : 'Select one event for this package.';
+  }
+  host.innerHTML = MAKEUP_WEDDING_EVENT_CHIPS.map(function (chip) {
+    const on = selected.indexOf(chip.id) >= 0;
+    return (
+      '<button type="button" class="mu-chip sm' +
+      (on ? ' on' : '') +
+      '" data-mu-wev="' +
+      esc(chip.id) +
+      '">' +
+      esc(chip.label) +
+      '</button>'
+    );
+  }).join('');
+  host.querySelectorAll('[data-mu-wev]').forEach(function (btn) {
+    btn.onclick = function () {
+      const id = btn.getAttribute('data-mu-wev');
+      const draft = muPkgWizard.draft;
+      let chips = muNormalizeWeddingEventChips(draft);
+      if (kind === 'single') {
+        draft.weddingEventChips = [id];
+      } else {
+        if (chips.indexOf(id) >= 0) {
+          chips = chips.filter(function (x) { return x !== id; });
+        } else {
+          chips = chips.concat([id]);
+        }
+        draft.weddingEventChips = chips;
+      }
+      if (!muPkgNeedsWeddingCommunity(draft)) {
+        draft.traditionTags = [];
+        draft.traditionOtherText = '';
+      } else if (!(draft.traditionTags || []).length) {
+        draft.traditionTags = ['Hindu'];
+      }
+      renderDecorPkgStep2();
+    };
+  });
 }
 
 function updateDecorPkgNamePreview() {
@@ -3282,101 +3561,121 @@ function renderDecorPkgTypeSeg(level) {
 function renderDecorPkgStep2() {
   setDecorWizProgress(2);
   const d = muPkgWizard.draft;
+  d.packageCategory = muNormalizePackageCategory(d.packageCategory);
   syncDecorPkgEventTypesFromCategory(d);
   const cat = muPkgCategoryMeta(d.packageCategory);
   el('muPkgCatBanner').textContent = cat ? cat.label : '';
   const hint = el('muPkgCategoryHint');
   if (hint) {
     hint.textContent = cat
-      ? cat.hint || 'Function type is set from step 1 — you do not pick individual events here.'
+      ? cat.hint
       : 'Pick a category in step 1 first.';
   }
+  const kindBlock = el('muPackageKindBlock');
+  const evBlock = el('muWeddingEventsBlock');
   const commBlock = el('muCommunityBlock');
-  const fnBlock = el('muOtherFunctionBlock');
+  const fnBlock = el('muBeautyServiceBlock');
   const isWedding = d.packageCategory === 'wedding';
-  const isOther = d.packageCategory === 'other';
-  if (commBlock) commBlock.hidden = !isWedding;
-  if (fnBlock) fnBlock.hidden = !isOther;
-  if (!isWedding) {
+  const isBeauty = d.packageCategory === 'beauty';
+  if (kindBlock) kindBlock.hidden = !isWedding;
+  if (evBlock) evBlock.hidden = !isWedding;
+  if (commBlock) commBlock.hidden = !isWedding || !muPkgNeedsWeddingCommunity(d);
+  if (fnBlock) fnBlock.hidden = !isBeauty;
+  if (isBeauty) {
     d.traditionTags = [];
     d.traditionOtherText = '';
-  } else {
-    d.otherFunctionType = '';
-    d.otherFunctionOtherText = '';
-  }
-  if (isOther && !d.otherFunctionType) d.otherFunctionType = 'baptism';
-  if (isOther && typeof MAKEUP_OTHER_FUNCTION_TYPES !== 'undefined') {
-    const fnSel = d.otherFunctionType || '';
-    el('muOtherFunctionChips').innerHTML = MAKEUP_OTHER_FUNCTION_TYPES.map(function (t) {
-      const on = fnSel === t.id;
+    d.weddingEventChips = [];
+    d.packageKind = 'single';
+    const bKey = muBeautyServiceKey(d) || 'facial';
+    d.beautyServiceType = bKey;
+    d.otherFunctionType = bKey;
+    const types = typeof MAKEUP_BEAUTY_SERVICE_TYPES !== 'undefined' ? MAKEUP_BEAUTY_SERVICE_TYPES : [];
+    el('muBeautyServiceChips').innerHTML = types.map(function (t) {
+      const on = bKey === t.id;
       return (
         '<button type="button" class="mu-chip sm' +
         (on ? ' on' : '') +
-        '" data-dec-fn="' +
+        '" data-mu-beauty="' +
         esc(t.id) +
         '">' +
         esc(t.label) +
         '</button>'
       );
     }).join('');
-    const fnOtherWrap = el('muOtherFunctionOtherWrap');
-    const fnOtherInp = el('muOtherFunctionOther');
-    const fnIsOther = fnSel === 'other';
+    const fnOtherWrap = el('muBeautyServiceOtherWrap');
+    const fnOtherInp = el('muBeautyServiceOther');
+    const fnIsOther = bKey === 'other';
     if (fnOtherWrap) fnOtherWrap.hidden = !fnIsOther;
     if (fnOtherInp) {
-      fnOtherInp.value = d.otherFunctionOtherText || '';
+      fnOtherInp.value = d.beautyServiceOtherText || d.otherFunctionOtherText || '';
       fnOtherInp.oninput = function () {
+        muPkgWizard.draft.beautyServiceOtherText = fnOtherInp.value;
         muPkgWizard.draft.otherFunctionOtherText = fnOtherInp.value;
       };
     }
-    el('muOtherFunctionChips').querySelectorAll('[data-dec-fn]').forEach(function (btn) {
+    el('muBeautyServiceChips').querySelectorAll('[data-mu-beauty]').forEach(function (btn) {
       btn.onclick = function () {
-        const val = btn.getAttribute('data-dec-fn');
-        if (muPkgWizard.draft.otherFunctionType === val) return;
+        const val = btn.getAttribute('data-mu-beauty');
+        if (muBeautyServiceKey(muPkgWizard.draft) === val) return;
+        muPkgWizard.draft.beautyServiceType = val;
         muPkgWizard.draft.otherFunctionType = val;
-        if (val !== 'other') muPkgWizard.draft.otherFunctionOtherText = '';
+        if (val !== 'other') {
+          muPkgWizard.draft.beautyServiceOtherText = '';
+          muPkgWizard.draft.otherFunctionOtherText = '';
+        }
         renderDecorPkgStep2();
       };
     });
-  }
-  if (isWedding) {
-    if (!(d.traditionTags || []).length) {
-      d.traditionTags = ['Hindu'];
-    } else if (d.traditionTags.length > 1) {
-      d.traditionTags = [d.traditionTags[0]];
+  } else {
+    d.beautyServiceType = '';
+    d.beautyServiceOtherText = '';
+    d.otherFunctionType = '';
+    d.otherFunctionOtherText = '';
+    if (!d.packageKind) d.packageKind = 'single';
+    renderDecorPkgKindSeg(d.packageKind || 'single');
+    if (!muNormalizeWeddingEventChips(d).length) {
+      d.weddingEventChips = ['bride_wedding'];
     }
-    const sel = (d.traditionTags || [])[0] || '';
-    el('muTraditionChips').innerHTML = MAKEUP_TRADITIONS.map(function (t) {
-      const on = sel === t;
-      return (
-        '<button type="button" class="mu-chip sm' +
-        (on ? ' on' : '') +
-        '" data-trad="' +
-        esc(t) +
-        '">' +
-        esc(t) +
-        '</button>'
-      );
-    }).join('');
-    const otherWrap = el('muTraditionOtherWrap');
-    const otherInp = el('muTraditionOther');
-    const hasOthers = muHasOthersTradition(d.traditionTags);
-    if (otherWrap) otherWrap.hidden = !hasOthers;
-    if (otherInp) {
-      otherInp.value = d.traditionOtherText || '';
-      otherInp.oninput = function () {
-        muPkgWizard.draft.traditionOtherText = otherInp.value;
-      };
+    renderDecorWeddingEventChips(d);
+    if (!muPkgNeedsWeddingCommunity(d)) {
+      d.traditionTags = [];
+      d.traditionOtherText = '';
+    } else {
+      if (!(d.traditionTags || []).length) d.traditionTags = ['Hindu'];
+      else if (d.traditionTags.length > 1) d.traditionTags = [d.traditionTags[0]];
+      const sel = (d.traditionTags || [])[0] || '';
+      el('muTraditionChips').innerHTML = MAKEUP_TRADITIONS.map(function (t) {
+        const on = sel === t;
+        return (
+          '<button type="button" class="mu-chip sm' +
+          (on ? ' on' : '') +
+          '" data-trad="' +
+          esc(t) +
+          '">' +
+          esc(t) +
+          '</button>'
+        );
+      }).join('');
+      const otherWrap = el('muTraditionOtherWrap');
+      const otherInp = el('muTraditionOther');
+      const hasOthers = muHasOthersTradition(d.traditionTags);
+      if (otherWrap) otherWrap.hidden = !hasOthers;
+      if (otherInp) {
+        otherInp.value = d.traditionOtherText || '';
+        otherInp.oninput = function () {
+          muPkgWizard.draft.traditionOtherText = otherInp.value;
+        };
+      }
+      el('muTraditionChips').querySelectorAll('[data-trad]').forEach(function (btn) {
+        btn.onclick = function () {
+          const val = btn.getAttribute('data-trad');
+          if (muPkgWizard.draft.traditionTags[0] === val) return;
+          muPkgWizard.draft.traditionTags = [val];
+          if (muTraditionKey(val) !== 'others') muPkgWizard.draft.traditionOtherText = '';
+          renderDecorPkgStep2();
+        };
+      });
     }
-    el('muTraditionChips').querySelectorAll('[data-trad]').forEach(function (btn) {
-      btn.onclick = function () {
-        const val = btn.getAttribute('data-trad');
-        if (muPkgWizard.draft.traditionTags[0] === val) return;
-        muPkgWizard.draft.traditionTags = [val];
-        if (muTraditionKey(val) !== 'others') muPkgWizard.draft.traditionOtherText = '';
-        renderDecorPkgStep2();
-      };
-    });
   }
   renderDecorPkgTypeSeg(d.level || 'Standard');
   el('muPkgName').value = d.name || '';
@@ -3660,12 +3959,12 @@ function renderDecorCategoryList(ctx, q) {
       ')</p>' +
       muRenderCategoryModRows(grouped.community);
   }
-  if (d.packageCategory === 'other' && grouped.function && grouped.function.length) {
-    const fnLbl = muOtherFunctionSummary(d) || 'this function';
+  if (d.packageCategory === 'beauty' && grouped.function && grouped.function.length) {
+    const fnLbl = muBeautyServiceSummary(d) || 'this service';
     html +=
       '<p class="mu-cat-sec-h">For ' +
       esc(fnLbl) +
-      ' — stage & themed categories (' +
+      ' (' +
       grouped.function.length +
       ')</p>' +
       muRenderCategoryModRows(grouped.function);
@@ -4480,35 +4779,58 @@ function validateDecorPkgStep(step) {
       return false;
     }
     if (d.packageCategory === 'wedding') {
-      if (!(d.traditionTags || []).length) {
-        toast('Select one community for this wedding package');
+      const chips = muNormalizeWeddingEventChips(d);
+      if (!chips.length) {
+        toast('Select at least one wedding event (Bride Wedding, etc.)');
         return false;
       }
-      if (d.traditionTags.length > 1) d.traditionTags = [d.traditionTags[0]];
-      if (muHasOthersTradition(d.traditionTags) && !(d.traditionOtherText || '').trim()) {
-        toast('Specify other community');
+      if ((d.packageKind || 'single') === 'single' && chips.length !== 1) {
+        d.weddingEventChips = [chips[0]];
+      }
+      if (d.packageKind === 'combination' && chips.length < 2) {
+        toast('Combination packages need at least 2 events selected');
         return false;
       }
-      if (muHasOthersTradition(d.traditionTags)) {
-        d.traditionOtherText = (d.traditionOtherText || '').trim();
+      if (muPkgNeedsWeddingCommunity(d)) {
+        if (!(d.traditionTags || []).length) {
+          toast('Select one community for bride packages');
+          return false;
+        }
+        if (d.traditionTags.length > 1) d.traditionTags = [d.traditionTags[0]];
+        if (muHasOthersTradition(d.traditionTags) && !(d.traditionOtherText || '').trim()) {
+          toast('Specify other community');
+          return false;
+        }
+        if (muHasOthersTradition(d.traditionTags)) {
+          d.traditionOtherText = (d.traditionOtherText || '').trim();
+        } else {
+          d.traditionOtherText = '';
+        }
       } else {
+        d.traditionTags = [];
         d.traditionOtherText = '';
       }
-    } else {
+    } else if (d.packageCategory === 'beauty') {
       d.traditionTags = [];
       d.traditionOtherText = '';
-      if (el('muOtherFunctionOther')) d.otherFunctionOtherText = el('muOtherFunctionOther').value;
-      if (!d.otherFunctionType) {
-        toast('Select function type (birthday, baptism, etc.)');
+      d.weddingEventChips = [];
+      if (el('muBeautyServiceOther')) {
+        d.beautyServiceOtherText = el('muBeautyServiceOther').value;
+        d.otherFunctionOtherText = d.beautyServiceOtherText;
+      }
+      const bKey = muBeautyServiceKey(d);
+      if (!bKey) {
+        toast('Select beauty service type');
         return false;
       }
-      if (d.otherFunctionType === 'other' && !(d.otherFunctionOtherText || '').trim()) {
-        toast('Specify function type');
+      d.beautyServiceType = bKey;
+      d.otherFunctionType = bKey;
+      if (bKey === 'other' && !(d.beautyServiceOtherText || '').trim()) {
+        toast('Specify grooming service type');
         return false;
       }
-      if (d.otherFunctionType === 'other') {
-        d.otherFunctionOtherText = (d.otherFunctionOtherText || '').trim();
-      } else {
+      if (bKey !== 'other') {
+        d.beautyServiceOtherText = '';
         d.otherFunctionOtherText = '';
       }
     }
@@ -4599,7 +4921,10 @@ function bindMakeupPackageUi() {
     muPkgWizard.draft.name = (el('muPkgName').value || '').trim();
     muPkgWizard.draft.description = (el('muPkgDesc').value || '').trim();
     if (el('muTraditionOther')) muPkgWizard.draft.traditionOtherText = el('muTraditionOther').value;
-    if (el('muOtherFunctionOther')) muPkgWizard.draft.otherFunctionOtherText = el('muOtherFunctionOther').value;
+    if (el('muBeautyServiceOther')) {
+      muPkgWizard.draft.beautyServiceOtherText = el('muBeautyServiceOther').value;
+      muPkgWizard.draft.otherFunctionOtherText = muPkgWizard.draft.beautyServiceOtherText;
+    }
     if (!validateDecorPkgStep(2)) return;
     renderDecorPkgStep3();
     show('muPkgStep3');
@@ -5861,7 +6186,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v2';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {
