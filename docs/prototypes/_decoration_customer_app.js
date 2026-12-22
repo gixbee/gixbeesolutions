@@ -1,6 +1,6 @@
 /** Gixbee decoration customer flow — search → decorator → packages / individual services → interest. */
 
-const DC_BUILD = 'decoration-customer-v5';
+const DC_BUILD = 'decoration-customer-v6';
 const DC_BUDGET_CAP = 500000;
 const DC_MONTH_NAMES = [
   'January',
@@ -187,6 +187,7 @@ const state = {
   decoratorId: '',
   menuTab: 'packages',
   levelFilter: 'all',
+  menuCommunity: 'Hindu',
   saved: {},
   selection: null,
   selectedServiceIds: [],
@@ -248,12 +249,9 @@ function packagesFor(d, opts) {
   let list = (d.packages || []).slice();
   const fn = opts.fn != null ? opts.fn : state.functionType;
   const lvl = opts.level != null ? opts.level : state.levelFilter;
-  const menuCatalog = !!opts.menuCatalog;
-  const comm = menuCatalog
-    ? ''
-    : opts.community != null
-      ? opts.community
-      : state.weddingCommunity;
+  const forMenu = !!opts.forMenu;
+  const comm =
+    opts.community != null ? opts.community : forMenu ? state.menuCommunity : state.weddingCommunity;
   list = list.filter(function (p) {
     return dcFunctionMatchesPackage(p, fn || state.functionType, fn === 'wedding' ? comm : '');
   });
@@ -264,34 +262,12 @@ function packagesFor(d, opts) {
   }
   const minB = opts.budgetMin != null ? opts.budgetMin : state.budgetMin;
   const maxB = opts.budgetMax != null ? opts.budgetMax : state.budgetMax;
-  if (!menuCatalog && (minB || maxB)) {
+  if (!forMenu && (minB || maxB)) {
     list = list.filter(function (p) {
       return dcBudgetMatchesPackage(p, minB, maxB);
     });
   }
-  if (menuCatalog && fn === 'wedding' && state.weddingCommunity) {
-    const pref = state.weddingCommunity;
-    list = list.slice().sort(function (a, b) {
-      const at = (a.traditionTags && a.traditionTags[0]) || '';
-      const bt = (b.traditionTags && b.traditionTags[0]) || '';
-      if (at === pref && bt !== pref) return -1;
-      if (bt === pref && at !== pref) return 1;
-      return String(a.name).localeCompare(String(b.name));
-    });
-  }
   return list;
-}
-function weddingCommunityLabelsOnMenu(d) {
-  const seen = {};
-  const out = [];
-  packagesFor(d, { menuCatalog: true, fn: 'wedding' }).forEach(function (p) {
-    const lbl = dcPackageTraditionLabel(p) || 'Wedding';
-    if (!seen[lbl]) {
-      seen[lbl] = true;
-      out.push(lbl);
-    }
-  });
-  return out;
 }
 function servicesFor(d) {
   return d.services || [];
@@ -315,41 +291,43 @@ function profileLocationLabel() {
 }
 function menuPackageCountLine(n) {
   const word = n === 1 ? 'package' : 'packages';
+  let line = 'Showing ' + n + ' ';
+  if (state.functionType === 'wedding' && state.menuCommunity) {
+    line += state.menuCommunity + ' ';
+  }
   if (state.levelFilter && state.levelFilter !== 'all') {
-    return 'Showing ' + n + ' ' + state.levelFilter + ' ' + word;
+    line += state.levelFilter + ' ';
   }
-  return 'Showing ' + n + ' ' + word;
+  return line + word;
 }
-function renderMenuSearchLock() {
-  const row = el('dcMenuSearchLock');
-  if (!row) return;
-  if (state.menuTab !== 'packages') {
-    row.hidden = true;
-    return;
-  }
-  if (state.functionType === 'wedding') {
-    row.hidden = false;
-    const labels = weddingCommunityLabelsOnMenu(decoratorById(state.decoratorId) || { packages: [] });
-    if (labels.length > 1) {
-      row.textContent =
-        'Showing all wedding packages for this decorator (' +
-        labels.join(', ') +
-        '). Your search: ' +
-        (state.weddingCommunity || 'Wedding') +
-        ' — matching packages are listed first.';
-    } else if (labels.length === 1) {
-      row.textContent = labels[0] + ' wedding packages from this decorator.';
-    } else {
-      row.textContent = 'Wedding packages from this decorator.';
-    }
-    return;
-  }
-  if (state.functionType === 'other') {
-    row.hidden = false;
-    row.textContent = 'Other function packages — from your search';
-    return;
-  }
-  row.hidden = true;
+function renderMenuCommunityChips() {
+  const label = el('dcMenuCommunityLabel');
+  const chips = el('dcMenuCommunityChips');
+  if (!label || !chips) return;
+  const show = state.menuTab === 'packages' && state.functionType === 'wedding';
+  label.hidden = !show;
+  chips.hidden = !show;
+  if (!show) return;
+  chips.innerHTML = dcWeddingCommunityOptions()
+    .map(function (c) {
+      const on = state.menuCommunity === c;
+      return (
+        '<button type="button" class="chip' +
+        (on ? ' on' : '') +
+        '" data-mcomm="' +
+        esc(c) +
+        '">' +
+        esc(c) +
+        '</button>'
+      );
+    })
+    .join('');
+  chips.querySelectorAll('[data-mcomm]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.menuCommunity = btn.getAttribute('data-mcomm') || 'Hindu';
+      renderMenu();
+    };
+  });
 }
 function svcDisplayName(s) {
   if (!s) return 'Service';
@@ -760,6 +738,9 @@ function renderServiceSelectBar() {
 function openMenu() {
   state.menuTab = state.menuTab || 'packages';
   state.levelFilter = 'all';
+  if (state.functionType === 'wedding') {
+    state.menuCommunity = state.weddingCommunity || 'Hindu';
+  }
   renderMenu();
   show('dcMenu');
 }
@@ -789,8 +770,15 @@ function renderMenu() {
   if (filterLabel) filterLabel.hidden = state.menuTab !== 'packages';
   const levelChips = el('dcMenuLevelChips');
   if (levelChips) levelChips.hidden = state.menuTab !== 'packages';
-  renderMenuSearchLock();
-  if (state.menuTab === 'packages') renderLevelChips();
+  if (state.menuTab === 'packages') {
+    renderLevelChips();
+    renderMenuCommunityChips();
+  } else {
+    const commLabel = el('dcMenuCommunityLabel');
+    const commChips = el('dcMenuCommunityChips');
+    if (commLabel) commLabel.hidden = true;
+    if (commChips) commChips.hidden = true;
+  }
   if (state.menuTab === 'services') {
     el('dcMenuCount').textContent = svcN + ' services';
     el('dcMenuList').innerHTML = (d.services || []).length
@@ -828,7 +816,7 @@ function renderMenu() {
           .join('')
       : '<div class="empty">No individual services listed yet.</div>';
   } else {
-    const packs = packagesFor(d, { menuCatalog: true });
+    const packs = packagesFor(d, { forMenu: true });
     el('dcMenuCount').textContent = menuPackageCountLine(packs.length);
     el('dcMenuList').innerHTML = packs.length
       ? packs
@@ -861,7 +849,11 @@ function renderMenu() {
             );
           })
           .join('')
-      : '<div class="empty">No packages match filters.</div>';
+      : state.functionType === 'wedding'
+        ? '<div class="empty">No ' +
+          esc(state.menuCommunity || 'wedding') +
+          ' packages from this decorator. Try another community tab or change level.</div>'
+        : '<div class="empty">No packages match filters.</div>';
   }
   renderServiceSelectBar();
   el('dcMenuList').querySelectorAll('[data-pkg]').forEach(function (btn) {
