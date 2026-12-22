@@ -15,10 +15,6 @@ const MAKEUP_EVENT_CATEGORIES = [
   { id: 'wedding', label: 'Wedding & Related', hint: 'Bride / groom — wedding, engagement, reception' },
   { id: 'beauty', label: 'Beauty & Grooming', hint: 'Salon, facial, haircut, party makeup, men\'s grooming' },
 ];
-const MAKEUP_PACKAGE_KINDS = [
-  { id: 'single', label: 'Single event', hint: 'One function — e.g. Bride Wedding only' },
-  { id: 'combination', label: 'Combination', hint: 'Bundle — e.g. Engagement + Wedding' },
-];
 const MAKEUP_WEDDING_EVENT_CHIPS = [
   { id: 'bride_wedding', label: 'Bride — Wedding', short: 'Bride Wedding', role: 'bride' },
   { id: 'groom_wedding', label: 'Groom — Wedding', short: 'Groom Wedding', role: 'groom' },
