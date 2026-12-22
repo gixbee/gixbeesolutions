@@ -172,6 +172,17 @@ fn optional_bool(body: &Value, key: &str) -> AppResult<Option<bool>> {
         .transpose()
 }
 
+fn work_mode_applicable(body: &Value) -> AppResult<Option<bool>> {
+    let camel = optional_bool(body, "isWorkModeApplicable")?;
+    let snake = optional_bool(body, "is_work_mode_applicable")?;
+    if matches!((camel, snake), (Some(a), Some(b)) if a != b) {
+        return Err(AppError::BadRequest(
+            "Conflicting work mode settings".into(),
+        ));
+    }
+    Ok(camel.or(snake))
+}
+
 fn patch_label(body: &Value) -> AppResult<Option<String>> {
     body.get("label").map(|_| label(body)).transpose()
 }
@@ -317,11 +328,12 @@ pub(super) async fn create_position(
     let name = label(&body)?;
     let sectors = sector_ids(&mut tx, &body).await?;
     check_name(&mut tx, "position", &id, &name, &sectors).await?;
-    sqlx::query(r#"INSERT INTO hiring_positions (id,label,subtitle,"fieldPattern","typeLabel",shared,"drivingPreferencesEnabled")
-        VALUES ($1,$2,$3,$4,$5,$6,$7)"#)
+    sqlx::query(r#"INSERT INTO hiring_positions (id,label,subtitle,"fieldPattern","typeLabel",shared,"drivingPreferencesEnabled",is_work_mode_applicable)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"#)
         .bind(&id).bind(name).bind(subtitle(&body)?.unwrap_or_default()).bind(body["fieldPattern"].as_str().unwrap_or("typeChips"))
         .bind(body["typeLabel"].as_str().unwrap_or("Type")).bind(sectors.len()>1 || body["shared"]==true)
         .bind(optional_bool(&body, "drivingPreferencesEnabled")?.unwrap_or(false))
+        .bind(work_mode_applicable(&body)?.unwrap_or(true))
         .execute(&mut *tx).await?;
     assign_sectors(&mut tx, &id, &sectors).await?;
     save(tx, &user, "position", id, "create", body).await
@@ -369,9 +381,11 @@ pub(super) async fn patch_position(
     }
     let changed = sqlx::query(r#"UPDATE hiring_positions SET label=COALESCE($2,label),subtitle=COALESCE($3,subtitle),
         "isActive"=COALESCE($4,"isActive"),shared=COALESCE($5,shared),
-        "drivingPreferencesEnabled"=COALESCE($6,"drivingPreferencesEnabled"),"updatedAt"=NOW() WHERE id=$1"#)
+        "drivingPreferencesEnabled"=COALESCE($6,"drivingPreferencesEnabled"),
+        is_work_mode_applicable=COALESCE($7,is_work_mode_applicable),"updatedAt"=NOW() WHERE id=$1"#)
         .bind(&id).bind(name).bind(subtitle(&body)?).bind(active(&body)?)
         .bind(shared).bind(optional_bool(&body, "drivingPreferencesEnabled")?)
+        .bind(work_mode_applicable(&body)?)
         .execute(&mut *tx).await?;
     found(changed.rows_affected())?;
     save(tx, &user, "position", id, "update", body).await
@@ -475,6 +489,26 @@ pub(super) async fn link_skill(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_mode_accepts_only_unambiguous_boolean_settings() {
+        assert_eq!(work_mode_applicable(&json!({})).unwrap(), None);
+        for key in ["isWorkModeApplicable", "is_work_mode_applicable"] {
+            for value in [false, true] {
+                assert_eq!(
+                    work_mode_applicable(&json!({(key): value})).unwrap(),
+                    Some(value)
+                );
+            }
+            for value in [json!(null), json!(1), json!("false")] {
+                assert!(work_mode_applicable(&json!({(key): value})).is_err());
+            }
+        }
+        assert!(work_mode_applicable(&json!({
+            "isWorkModeApplicable": true, "is_work_mode_applicable": false
+        }))
+        .is_err());
+    }
 
     #[test]
     fn driving_preferences_distinguishes_omitted_from_explicit_false() {

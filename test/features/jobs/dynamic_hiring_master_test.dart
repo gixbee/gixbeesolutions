@@ -33,6 +33,7 @@ class _Catalogue extends MatchingRepository {
   bool moved = false;
   bool failSave = false;
   bool drivingEnabled = false;
+  bool applicable = true;
   String? typeLabel;
   String? requestedSector;
   Map<String, dynamic>? saved;
@@ -109,10 +110,18 @@ class _Catalogue extends MatchingRepository {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> searchHiringLocations(String query,
+          {int offset = 0, CancelToken? cancelToken}) async =>
+      [
+        {'id': 'place-1', 'name': 'Kochi', 'stateName': 'Kerala'},
+      ];
+
+  @override
   Future<Map<String, dynamic>> hiringPosition(String id) async => {
         'id': id,
         'label': id == 'p-20' ? 'Driver' : 'Dive planner',
         'drivingPreferencesEnabled': id == 'p-19' && drivingEnabled,
+        'isWorkModeApplicable': id != 'p-19' || applicable,
         'sectors': [
           {'id': moved ? 's-99' : 's-47'}
         ],
@@ -260,7 +269,9 @@ void main() {
   testWidgets(
       'changing position clears driving preferences regardless of label',
       (tester) async {
-    final repo = _Catalogue()..drivingEnabled = true;
+    final repo = _Catalogue()
+      ..drivingEnabled = true
+      ..applicable = false;
     await _open(
         tester,
         repo,
@@ -276,12 +287,18 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     await _tap(tester, 'Local');
+    await _tap(tester, 'Continue');
+    expect(find.byType(HiringWorkModeCards), findsNothing);
+    expect(find.byType(HiringLocationSearch), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     await _tap(tester, 'Driver');
     await _tap(tester, 'Continue');
     expect(find.byType(DrivingPreferences), findsNothing);
     await _tap(tester, 'Continue');
+    expect(find.byType(HiringWorkModeCards), findsOneWidget);
     await _tap(tester, 'Continue');
     await _tap(tester, 'Save profile');
     expect(repo.saved?['positionId'], 'p-20');
@@ -331,6 +348,81 @@ void main() {
     expect(repo.saved?['workModes'], ['REMOTE']);
     expect(repo.saved?['location'], 'Remote');
     expect(repo.saved, isNot(contains('locationId')));
+  });
+
+  testWidgets('master changes override Remote on both forms',
+      (tester) async {
+    for (final employer in [false, true]) {
+      AppDataCache.instance.clearAll();
+      Map<String, dynamic>? query;
+      final repo = _Catalogue(onEstimate: (params) => query = params);
+      await _open(
+        tester,
+        repo,
+        employer
+            ? const HireEmployeeScreen()
+            : SeekerProfileWizard(existing: {
+                ..._profile,
+                'skillIds': ['k-79'],
+              }),
+      );
+      if (employer) {
+        await _tap(tester, 'Full time');
+        await _tap(tester, 'Ocean services');
+      }
+      await _tap(tester, 'Continue');
+      if (employer) await _tap(tester, 'Dive planner');
+      await _tap(tester, 'Continue');
+      if (employer) {
+        await _selectGraduate(tester);
+        await tester.enterText(find.byType(TextField).first, '65');
+        await tester.pumpAndSettle();
+      }
+      await _tap(tester, 'Continue');
+      if (employer) {
+        await _tap(tester, 'Remote');
+        await _tap(tester, 'Onsite');
+      }
+      final cards = find.byType(HiringWorkModeCards);
+      final picker = find.byType(HiringLocationSearch);
+      expect(tester.widget<HiringWorkModeCards>(cards).selected, {'REMOTE'});
+      expect(picker, findsNothing);
+      for (final enabled in [false, true, false]) {
+        repo.applicable = enabled;
+        repo.version++;
+        await _resume(tester);
+        expect(cards, enabled ? findsOneWidget : findsNothing);
+        expect(picker, enabled ? findsNothing : findsOneWidget);
+      }
+      query = null;
+      await tester.enterText(
+          find.descendant(of: picker, matching: find.byType(TextField)), 'Koc');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      await _tap(tester, 'Kochi');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      await _tap(tester, 'Continue');
+      expect(find.text('Remote'), findsNothing);
+      expect(find.text('Work arrangement'), findsNothing);
+      expect(find.text('Work Preferences'), findsNothing);
+      if (employer) {
+        expect(query, containsPair('locationId', 'place-1'));
+        expect(query, isNot(contains('workModes')));
+        expect(query, isNot(contains('workMode')));
+        await _tap(tester, 'Choose package');
+        await tester.tap(find.byType(CheckboxListTile));
+        await tester.pumpAndSettle();
+        await _tap(tester, 'Start matching (use coins)');
+      } else {
+        await _tap(tester, 'Save profile');
+      }
+      expect(repo.saved!['locationId'], 'place-1');
+      final fields = employer ? repo.saved : repo.saved!['seekerDetails'];
+      expect(fields, isNot(contains('workModes')));
+      expect(fields, isNot(contains('workMode')));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
   });
 
   testWidgets('Hire Employee estimates, reviews and publishes mixed arrangements and schedules',

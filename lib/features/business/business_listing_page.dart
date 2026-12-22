@@ -13,6 +13,7 @@ class BusinessListingPage extends StatelessWidget {
     this.onContinue,
     this.busy = false,
     this.useSurfaceBackground = false,
+    this.physics,
   });
 
   final String title;
@@ -22,6 +23,7 @@ class BusinessListingPage extends StatelessWidget {
   final VoidCallback? onContinue;
   final bool busy;
   final bool useSurfaceBackground;
+  final ScrollPhysics? physics;
 
   @override
   Widget build(BuildContext context) => BusinessWorkspace(
@@ -81,6 +83,7 @@ class BusinessListingPage extends StatelessWidget {
               bottom: actionLabel == null,
               child: LayoutBuilder(
                 builder: (context, constraints) => CustomScrollView(
+                  physics: physics,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   slivers: [

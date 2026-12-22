@@ -86,6 +86,47 @@ impl Catalogue {
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL hiring catalogue"]
+async fn work_mode_visibility_tracks_admin_changes_on_cached_public_reads() {
+    let c = Catalogue::new().await;
+    let sector = c.sector().await;
+    let position = c.position(&sector).await;
+    let flag = "isWorkModeApplicable";
+    let detail = format!("/positions/{position}");
+    let search = format!("/positions?sectorId={sector}");
+    assert_eq!(c.get(&detail).await[flag], true);
+    assert_eq!(c.get(&search).await["items"][0][flag], true);
+
+    c.patch(
+        "positions",
+        &position,
+        json!({"is_work_mode_applicable":false}),
+    )
+    .await;
+    c.patch(
+        "positions",
+        &position,
+        json!({"drivingPreferencesEnabled":true}),
+    )
+    .await;
+    assert_eq!(c.get(&detail).await[flag], false);
+    assert_eq!(c.get(&search).await["items"][0][flag], false);
+    assert_eq!(c.get(&format!("/admin{detail}")).await[flag], false);
+    c.patch("positions", &position, json!({(flag):true})).await;
+    let updated = c.get(&detail).await;
+    assert_eq!(updated[flag], true);
+    assert_eq!(updated["drivingPreferencesEnabled"], true);
+
+    let hidden = c
+        .create(
+            "positions",
+            json!({"label":format!("Custom {}", Uuid::new_v4()), "sectorId":sector, (flag):false}),
+        )
+        .await;
+    assert_eq!(c.get(&format!("/positions/{hidden}")).await[flag], false);
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL hiring catalogue"]
 async fn driving_preferences_follow_the_admin_setting_on_cached_public_reads() {
     let c = Catalogue::new().await;
     let sector = c.sector().await;

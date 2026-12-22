@@ -164,7 +164,10 @@ const APPLICATION: &str = r#"
         'openings',j.openings, 'createdAt',j."createdAt", 'description',j.description,
         'requiredSkills',string_to_array(j."requiredSkills",','),
         'salaryMin',j."salaryMin", 'salaryMax',j."salaryMax", 'salaryPeriod',j."salaryPeriod",
-        'workMode',j."workMode", 'workModes',hiring_post_modes(j."workModes", j."workMode"),
+        'isWorkModeApplicable',coalesce(pos.is_work_mode_applicable, true),
+        'workMode',CASE WHEN pos.is_work_mode_applicable IS NOT FALSE THEN j."workMode" END,
+        'workModes',CASE WHEN pos.is_work_mode_applicable IS FALSE THEN ARRAY[]::text[]
+                         ELSE hiring_post_modes(j."workModes", j."workMode") END,
         'workSchedule',j."workSchedule",
         'workSchedules',hiring_post_schedules(j."workSchedules", j."workSchedule"),
         'matchedProfileId',a."sharedProfile"->>'id', 'matchedProfileName',a."sharedProfile"->>'name',
@@ -188,6 +191,7 @@ pub(super) async fn my_applications(
     let rows = sqlx::query(&format!(
         r#"SELECT {APPLICATION},a."coverLetter",a."resumeUrl"
            FROM job_applications a JOIN job_posts j ON j.id=a."jobPostId"
+           LEFT JOIN hiring_positions pos ON pos.id=j."positionId"
            LEFT JOIN businesses b ON b.id=j."businessId"
            WHERE a."applicantId"=$1 AND job_application_expiry(a."createdAt") > NOW()
              AND a.status <> 'WITHDRAWN'
@@ -234,6 +238,7 @@ pub(super) async fn job_applications(
                                      AND a.status<>'WITHDRAWN' THEN u."phoneNumber" END
               )) AS applicant
            FROM job_applications a JOIN job_posts j ON j.id=a."jobPostId"
+           LEFT JOIN hiring_positions pos ON pos.id=j."positionId"
            JOIN users u ON u.id=a."applicantId"
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=j."businessId" AND b."ownerId"=j."employerId"
            WHERE a."jobPostId"=$1 AND j."employerId"=$4

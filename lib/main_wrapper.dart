@@ -15,7 +15,7 @@ import 'features/messages/messages_list_screen.dart';
 import 'features/notifications/notifications_screen.dart';
 import 'features/business/business_transfer_screen.dart';
 import 'features/business/business_unit_dashboard.dart';
-import 'repositories/business_repository.dart' show myOperatorAccessProvider;
+import 'repositories/business_repository.dart' show invalidateBusinessAccess;
 import 'features/profile/profile_screen.dart';
 import 'features/jobs/booking_detail_screen.dart';
 import 'features/activity/activity_screen.dart';
@@ -76,6 +76,7 @@ class MainWrapper extends ConsumerStatefulWidget {
 class _MainWrapperState extends ConsumerState<MainWrapper>
     with WidgetsBindingObserver {
   StreamSubscription? _notifSub; // AUDIT FIX: was leaked (never cancelled)
+  StreamSubscription<bool>? _businessConnectionSub;
   StreamSubscription? _voiceSub;
   StreamSubscription<String>? _tokenSub;
   StreamSubscription<RemoteMessage>? _foregroundSub;
@@ -185,6 +186,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _notifSub?.cancel();
+    _businessConnectionSub?.cancel();
     _voiceSub?.cancel();
     _tokenSub?.cancel();
     _foregroundSub?.cancel();
@@ -202,8 +204,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       unawaited(_reconcilePendingBookings());
       unawaited(refreshWorkerAvailabilityFromServerWidget(ref));
       ref.invalidate(myBookingsProvider);
-      ref.invalidate(myBusinessesProvider);
-      ref.invalidate(myOperatorAccessProvider);
+      invalidateBusinessAccess(ref);
       ref.invalidate(notificationsProvider);
     }
   }
@@ -298,6 +299,16 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     if (!_hasSession) return;
     if (user != null) socketService.joinUserRoom(user.id);
 
+    // A revocation or invitation may have arrived while disconnected.
+    // Socket.IO can report both reconnect and connect for the same recovery.
+    _businessConnectionSub?.cancel();
+    _businessConnectionSub = socketService.connectionChanges
+        .distinct()
+        .skipWhile((connected) => connected)
+        .listen((connected) {
+      if (connected && _hasSession) invalidateBusinessAccess(ref);
+    });
+
     _notifSub?.cancel();
     _notifSub = socketService.notifications.listen((data) {
       if (!_hasSession) return;
@@ -305,7 +316,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       final id = data['id'] as String?;
 
       if (event == 'business_status') {
-        ref.invalidate(myBusinessesProvider);
+        invalidateBusinessAccess(ref);
         ref.invalidate(notificationsProvider);
       } else if (event == 'new_booking_request') {
         if (id != null &&
@@ -429,7 +440,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     }
 
     if (type == 'business_status') {
-      ref.invalidate(myBusinessesProvider);
+      invalidateBusinessAccess(ref);
       if (fromUserGesture) {
         await Navigator.push(context, ModuleRoute.business(
           builder: (_) => const BusinessUnitDashboard(),

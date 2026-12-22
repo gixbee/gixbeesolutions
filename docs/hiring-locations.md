@@ -30,6 +30,18 @@ The import uses GeoNames populated-place records for India. It skips
 historical, abandoned, and destroyed settlements. It upserts existing IDs,
 preserves their active status, and deduplicates aliases on reruns.
 
+## Preferred work location search
+
+Apply `scripts/azure_hiring_migrations.sql` before deploying the Rust search update.
+The `gx_location_display_trgm` index covers the combined place, district and
+state text for active places. The existing name and alias indexes cover fuzzy
+matches. No location reimport or changes to saved preferences are needed.
+
+The picker waits 300 ms after typing and cancels a superseded request. A brief
+disconnect or gateway error can retry once within the 15-second search deadline.
+Retry repeats the same query and page. Only choosing a suggestion changes the
+preferred locations. District and state searches still return individual places.
+
 ## Addresses and service coverage
 
 Apply `scripts/address_locations.sql` after the base business, address, city and hiring tables exist and before starting the updated Rust API. The MilesWeb script includes this step. Deploy the API before the app. The migration adds nullable fields and indexes. It leaves existing addresses and previously activated cities unchanged.

@@ -77,7 +77,10 @@ class _MatchedJobDetailScreenState extends State<MatchedJobDetailScreen> {
                         color: context.gxSuccessInk,
                         fontWeight: FontWeight.w800)),
                 const SizedBox(height: 6),
-                Text('${workModeListLabel(job.workModes)} · ${job.jobType}'),
+                Text([
+                  if (job.workModes.isNotEmpty) workModeListLabel(job.workModes),
+                  job.jobType,
+                ].join(' · ')),
                 Text(job.openings == 1
                     ? '1 vacancy'
                     : '${job.openings} vacancies'),

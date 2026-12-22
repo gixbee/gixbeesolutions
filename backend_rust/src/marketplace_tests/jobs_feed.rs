@@ -273,6 +273,19 @@ async fn board_work_modes_edit_rechecks_location_overlap_and_legacy_preferences(
             reject_interest(&app, &token, job, preference).await;
         }
     }
+    let set_applicable = |enabled| {
+        sqlx::query("UPDATE hiring_positions SET is_work_mode_applicable=$1 WHERE id=$2")
+            .bind(enabled)
+            .bind(&position)
+            .execute(&state.db)
+    };
+    set_modes(json!(["REMOTE"])).await.unwrap();
+    set_applicable(false).await.unwrap();
+    // Stale remote selections cannot override physical distance.
+    assert_eq!(get(&app, &token, &feed).await["total"], 0);
+    assert_eq!(get(&app, &employer, &search).await["items"], json!([]));
+    reject_interest(&app, &token, job, preference).await;
+    set_applicable(true).await.unwrap();
     let remote = json!({"workModes":["REMOTE"]});
     assert_eq!(
         api(&app, &token, "PATCH", &edit, remote.clone()).await.0,
@@ -311,6 +324,24 @@ async fn board_work_modes_edit_rechecks_location_overlap_and_legacy_preferences(
         .execute(&state.db)
         .await
         .unwrap();
+    assert_eq!(get(&app, &token, &feed).await["total"], 0);
+    set_applicable(false).await.unwrap();
+    for modes in [json!(["HYBRID", "REMOTE"]), Value::Null] {
+        set_modes(modes).await.unwrap();
+        let result = get(&app, &token, &feed).await;
+        assert_eq!(result["total"], 1);
+        assert_eq!(result["items"][0]["isWorkModeApplicable"], false);
+        assert_eq!(result["items"][0]["workModes"], json!([]));
+        assert!(result["items"][0]["workMode"].is_null());
+        assert_eq!(
+            get(&app, &employer, &search).await["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    set_applicable(true).await.unwrap();
     assert_eq!(get(&app, &token, &feed).await["total"], 0);
     set_modes(json!(["ONSITE"])).await.unwrap();
     let legacy = get(&app, &token, &feed).await;

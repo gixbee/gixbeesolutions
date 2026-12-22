@@ -14,7 +14,8 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_empty.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
-import '../business/hiring_location_pay.dart' show workModesLabel, workSchedulesLabel;
+import '../business/hiring_location_pay.dart'
+    show workModesLabel, workSchedulesLabel, workLocationLabel, workModeApplicable;
 import '../messages/chat_thread_screen.dart';
 
 /// Smart Hiring alerts — Interested / Not Interested + employer decisions.
@@ -311,7 +312,8 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                               final requestId = o['requestId'] as String?;
                               final salaryLine = formatOfferSalary(o);
                               final arrangements = workModesLabel(o);
-                              final location = o['location']?.toString().trim() ?? '';
+                              final location = workLocationLabel(o['location'],
+                                  applicable: workModeApplicable(o));
                               final terms = o['hiringTerms'] as Map?;
                               final empLabel = catalog
                                   .labelForCode(o['employmentType']?.toString());

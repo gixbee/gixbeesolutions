@@ -58,9 +58,19 @@ See [Business verification](BUSINESS_VERIFICATION.md) for the admin queue, locat
 
 ---
 
+## List My Business
+
+Home and Profile open the same dashboard. It reads `GET /businesses/my` and `GET /businesses/my-operator-access` together. When both calls succeed with no owned businesses, pending invitations or active assignments, the dashboard opens **Add Business** directly. A failed lookup shows a refresh prompt. It does not count as an empty result.
+
+**All** opens first and lists **Operator Requests**, **My Businesses** and **Operator Businesses** in that order. Empty sections are hidden. **My Business** is available to owners. **Operator** is available when the user has a pending invitation or active assignment. Its badge counts pending invitations only. **Add Business** stays at the bottom of every tab and opens the same registration flow.
+
+Each business gets one operator card, even when it has several assigned halls. **Calendar** and **Bookings** use the user's current grants. When more than one schedule is available the user chooses the relevant hall or business. The **Operator access** icon in the top bar remains the entry point for the other role-specific tools.
+
+Opening the dashboard, pulling to refresh, resuming the app, reconnecting and receiving a business status update reconcile access with the API. Accepting or declining an invitation reloads the operator list. Removing the final invitation or grant hides **Operator** and returns the user to **All**, or to **Add Business** if no listings remain.
+
 ## Operator access
 
-Owners open **Operators** on a business, choose a role, and invite a registered mobile number. Staff open **List My Business → Operator access** to accept or decline. Sharing an invitation over WhatsApp is optional. The owner can edit a pending or active role, cancel an invitation, or remove access. Staff actions require an active assignment on a verified business.
+Owners open **Operators** on a business, choose a role, and invite a registered mobile number. Staff can accept or decline under **Operator Requests** on **All** or **Operator**. Sharing an invitation over WhatsApp is optional. The owner can edit a pending or active role, cancel an invitation, or remove access. Staff actions require an active assignment on a verified business.
 
 | Business | Roles | Staff actions |
 |---|---|---|
@@ -82,7 +92,7 @@ The database already stores business and hall assignments in `business_operators
 ## Ownership transfers
 
 1. On a verified Service, Shop, Rental or Hiring business, the owner opens **More actions → Transfer ownership** and enters the recipient's registered Indian mobile number. The owner checks the displayed recipient and verifies their own phone by OTP. The recipient cannot see unverified requests.
-2. The recipient taps the transfer notification or opens **List My Business → Ownership transfers**, even if they have no listings yet. They have 24 hours to accept or decline. Acceptance starts a 24-hour hold measured by the database. Ownership stays with the sender.
+2. The recipient taps the transfer notification. Owners can also open **Ownership transfers** beside **My Businesses**, and first-time users can open it from **Add Business**. They have 24 hours to accept or decline. Acceptance starts a 24-hour hold measured by the database. Ownership stays with the sender.
 3. The recipient returns after the hold, refreshes and chooses **Complete transfer** within seven days of accepting. The sender can cancel before completion. The recipient can also cancel after accepting. Expired, declined and cancelled transfers require a new request.
 
 Each business can have one open request. An owner can start three requests per hour. Verification must finish in 30 minutes. Each six-digit code lasts up to five minutes, with five attempts and at most three sends one minute apart. Codes are specific to the transfer and cannot be used to sign in.

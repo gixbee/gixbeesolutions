@@ -72,7 +72,7 @@ class HiringRepository {
   Future<JobPost> updateJobWorkModes(String jobId, List<String> modes,
       {String? locationId, String? location}) async {
     final res = await _dio.patch('/hiring/jobs/$jobId/work-modes', data: {
-      'workModes': modes,
+      if (modes.isNotEmpty) 'workModes': modes,
       if (locationId != null) 'locationId': locationId,
       if (location != null) 'location': location,
     });

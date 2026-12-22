@@ -72,6 +72,7 @@ def main():
         roles.append({
             "id": position_id,
             "label": role["label"],
+            **({"isWorkModeApplicable": False} if exact and exact.get("isWorkModeApplicable") is False else {}),
             "subtitle": role.get("subtitle") or "",
             "fieldPattern": role["fieldPattern"],
             "typeLabel": role.get("typeLabel") or "Type",

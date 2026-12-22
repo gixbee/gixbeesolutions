@@ -33,8 +33,9 @@ class JobPost {
   final String? matchedPosition;
   final DateTime? expiresAt;
   final int openings;
+  final bool isWorkModeApplicable;
   final List<String> workModes;
-  String get workMode => workModes.firstOrNull ?? 'ONSITE';
+  String? get workMode => workModes.firstOrNull;
   final List<String> workSchedules;
   String? get workSchedule => workSchedules.firstOrNull;
   final String salaryPeriod;
@@ -82,6 +83,7 @@ class JobPost {
     this.matchedPosition,
     this.expiresAt,
     this.openings = 1,
+    this.isWorkModeApplicable = true,
     String workMode = 'ONSITE',
     List<String>? workModes,
     String? workSchedule,
@@ -98,7 +100,9 @@ class JobPost {
     this.skillIds = const [],
     this.locationId,
     this.addressText,
-  }) : workModes = readWorkModes({'workModes': workModes, 'workMode': workMode}),
+  }) : workModes = isWorkModeApplicable
+           ? readWorkModes({'workModes': workModes, 'workMode': workMode})
+           : const [],
        workSchedules = readWorkSchedules({
           'workSchedules': workSchedules,
           'workSchedule': workSchedule,
@@ -115,6 +119,9 @@ class JobPost {
     final openings = _num(field('openings'))?.toInt() ?? 1;
     final schedules = field('workSchedules');
     final modes = field('workModes');
+    final applicable =
+        (field('isWorkModeApplicable') ?? field('is_work_mode_applicable')) !=
+            false;
     return JobPost(
       id: json['id']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
@@ -132,7 +139,7 @@ class JobPost {
       jobType: json['jobType'] ?? 'Full Time',
       experience: json['experience'] ?? 'Fresher',
       experienceMin: _num(json['experienceMin']),
-      location: json['location'] ?? '',
+      location: workLocationLabel(json['location'], applicable: applicable),
       isActive: json['isActive'] ?? true,
       isSaved: field('isSaved') == true,
       employerId: json['employer']?['id'] ?? json['employerId'] ?? '',
@@ -157,6 +164,7 @@ class JobPost {
       businessCategory: json['businessCategory'] as String?,
       businessDescription: json['businessDescription'] as String?,
       businessLocation: json['businessLocation'] as String?,
+      isWorkModeApplicable: applicable,
       workMode: field('workMode')?.toString() ?? 'ONSITE',
       workModes: modes is List ? modes.whereType<String>().toList() : null,
       locationId: json['locationId']?.toString(),
@@ -214,8 +222,10 @@ class JobPost {
       'jobType': jobType,
       'experience': experience,
       'location': location,
-      'workMode': workMode,
-      'workModes': workModes,
+      if (isWorkModeApplicable) ...{
+        'workMode': workMode,
+        'workModes': workModes,
+      },
       if (workSchedules.isNotEmpty) ...{
         'workSchedules': workSchedules,
         'workSchedule': workSchedule,

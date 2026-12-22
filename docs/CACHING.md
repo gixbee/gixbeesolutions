@@ -117,7 +117,7 @@ Observability: `tracing` target `cache` at **debug** (hit/miss/fallback/stale_ve
 | Hiring snapshot | Find a Job and Hiring share a snapshot in memory for up to 24 hours. The app checks `hiring_master` on entry, resume and every 15 minutes while a form is open. A version change reloads the catalogue and checks the selected position and skills. |
 | Pro trades and skills | Instant Help and Earn Hourly share active trades and category-specific skill IDs. Successful reads stay warm for 10 minutes for trades and one minute for skills after loading. Refresh services clears the local lookups and nearby counts. Both forms check the catalogue again before submitting. |
 | Cities | `citiesProvider` keeps results for 6 hours. API Redis serves `GET /cities`. |
-| Location search pages | `AppDataCache` LRU (max 32 keys); stale UI guard remains in `HiringLocationSearch` |
+| Location search pages | `AppDataCache` retains up to 32 nonempty pages for 24 hours. Each search sends one GET with the page's ETag when available. Only a 304 response reuses that page. The tag covers the master version, search term, limit and offset. |
 | Logout / forced logout | `AppDataCache.clearAll()` |
 
 Form drafts remain in widget state / existing flows — not stored in shared master cache.

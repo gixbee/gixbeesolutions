@@ -35,6 +35,7 @@ mod operator_hiring;
 mod operator_rentals;
 mod ownership_transfer;
 mod transfer_records;
+mod work_modes;
 mod worker_integrity;
 
 async fn fixture() -> (AppState, Router) {

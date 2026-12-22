@@ -11,6 +11,7 @@ class EditJobPreferences extends StatelessWidget {
     super.key,
     required this.schedules,
     required this.modes,
+    required this.isWorkModeApplicable,
     required this.hasLocation,
     required this.saveSchedules,
     required this.saveModes,
@@ -19,12 +20,15 @@ class EditJobPreferences extends StatelessWidget {
 
   final List<String> schedules;
   final List<String> modes;
+  final bool isWorkModeApplicable;
   final bool hasLocation;
   final Future<void> Function(List<String>) saveSchedules;
   final Future<void> Function(List<String>, HiringLocationPick?) saveModes;
   final bool allInvitationsSent;
 
   Future<void> _edit(BuildContext context, {required bool arrangements}) async {
+    // A legacy Remote-only posting may now require a physical workplace.
+    final locationOnly = arrangements && !isWorkModeApplicable;
     // A posting created without a schedule previously accepted any shift.
     var selected = arrangements
         ? modes.toSet()
@@ -35,8 +39,9 @@ class EditJobPreferences extends StatelessWidget {
     await showGxSheet<void>(
       context,
       child: StatefulBuilder(builder: (context, setState) {
-        final choosePlace =
-            arrangements && needsWorkLocation(selected) && !hasLocation;
+        final choosePlace = arrangements &&
+            !hasLocation &&
+            (locationOnly || needsWorkLocation(selected));
         void toggle(String code) => setState(() {
               selected = arrangements
                   ? toggleWorkMode(selected, code)
@@ -47,17 +52,20 @@ class EditJobPreferences extends StatelessWidget {
           canPop: !saving,
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              AbsorbPointer(
-                absorbing: saving,
-                child: arrangements
-                    ? HiringWorkModeCards.multiple(
-                        employer: true, selected: selected, onSelect: toggle)
-                    : WorkScheduleChoices(
-                        employer: true, selected: selected, onSelect: toggle),
-              ),
+              if (!locationOnly)
+                AbsorbPointer(
+                  absorbing: saving,
+                  child: arrangements
+                      ? HiringWorkModeCards.multiple(
+                          employer: true, selected: selected, onSelect: toggle)
+                      : WorkScheduleChoices(
+                          employer: true, selected: selected, onSelect: toggle),
+                ),
               if (choosePlace) ...[
-                const SizedBox(height: 16),
-                const Text('Choose a job location for onsite or hybrid work.'),
+                if (!locationOnly) const SizedBox(height: 16),
+                Text(locationOnly
+                    ? 'Choose a job location for this position.'
+                    : 'Choose a job location for onsite or hybrid work.'),
                 const SizedBox(height: 8),
                 AbsorbPointer(
                   absorbing: saving,
@@ -94,14 +102,14 @@ class EditJobPreferences extends StatelessWidget {
                   style: FilledButton.styleFrom(
                       backgroundColor: GixbeeTheme.greenAction),
                   onPressed: saving ||
-                          selected.isEmpty ||
+                          (!locationOnly && selected.isEmpty) ||
                           (choosePlace && place == null)
                       ? null
                       : () async {
                           setState(() => saving = true);
                           try {
                             if (arrangements) {
-                              await saveModes(selected.toList(),
+                              await saveModes(locationOnly ? const [] : selected.toList(),
                                   choosePlace ? place : null);
                             } else {
                               await saveSchedules(selected.toList());
@@ -130,7 +138,7 @@ class EditJobPreferences extends StatelessWidget {
   Widget build(BuildContext context) => Wrap(
         spacing: 4,
         children: [
-          for (final arrangements in [true, false])
+          for (final arrangements in [if (isWorkModeApplicable || !hasLocation) true, false])
             TextButton.icon(
               onPressed: () => _edit(context, arrangements: arrangements),
               icon: Icon(
@@ -138,9 +146,11 @@ class EditJobPreferences extends StatelessWidget {
                       ? Icons.edit_location_alt_outlined
                       : Icons.edit_calendar_outlined,
                   size: 18),
-              label: Text(arrangements
-                  ? 'Edit work arrangement'
-                  : 'Edit work schedule'),
+              label: Text(!arrangements
+                  ? 'Edit work schedule'
+                  : isWorkModeApplicable
+                      ? 'Edit work arrangement'
+                      : 'Add job location'),
               style:
                   TextButton.styleFrom(foregroundColor: context.gxSuccessInk),
             ),

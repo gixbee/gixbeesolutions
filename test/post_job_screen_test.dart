@@ -66,7 +66,7 @@ class _FakeMatchingRepo extends MatchingRepository {
 
   @override
   Future<List<Map<String, dynamic>>> searchHiringLocations(String query,
-          {int offset = 0}) async =>
+          {int offset = 0, CancelToken? cancelToken}) async =>
       [
         {
           'id': 'place-1',
@@ -84,6 +84,7 @@ class _FakeMatchingRepo extends MatchingRepository {
     if (id == 'pos-new') {
       return {
         'id': id,
+        'isWorkModeApplicable': false,
         'isActive': active,
         'sectors': [
           {'id': 'sec-old', 'label': 'Retired sector', 'isActive': false},
@@ -300,6 +301,7 @@ void main() {
         matchingRepositoryProvider.overrideWithValue(_FakeMatchingRepo()..active = false),
       ]));
       await _pickPosition(tester, query: 'Dispatch', label: 'Dispatcher');
+      expect(find.text('Work Arrangement'), findsNothing);
       expect(find.textContaining('no longer available'), findsOneWidget);
       expect(find.text('Fleet tracking'), findsNothing);
       final submit = find.widgetWithText(GxButton, 'Post Job');
@@ -342,6 +344,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(hiring.posted!.sectorId, 'sec-new');
       expect(hiring.posted!.positionId, 'pos-new');
+      expect(hiring.posted!.isWorkModeApplicable, isFalse);
+      expect(hiring.posted!.toJson(), isNot(contains('workModes')));
+      expect(hiring.posted!.toJson(), isNot(contains('workMode')));
       expect(hiring.posted!.drivingPreferences, isEmpty);
       expect(hiring.posted!.skillIds, ['sk-new']);
       expect(hiring.posted!.requiredSkills, ['Fleet tracking']);

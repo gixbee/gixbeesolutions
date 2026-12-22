@@ -320,6 +320,7 @@ class _HiringRequestDetailScreenState
                     if (status == 'COLLECTING' && d['filled'] != true &&
                         DateTime.tryParse('${d['deadlineAt']}')?.isAfter(DateTime.now()) == true)
                       EditJobPreferences(
+                        isWorkModeApplicable: workModeApplicable(d),
                         modes: readWorkModes(d),
                         hasLocation: d['locationId']?.toString().isNotEmpty == true,
                         schedules: readWorkSchedules(d['hiringTerms'] as Map?),

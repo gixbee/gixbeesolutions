@@ -25,6 +25,28 @@ CREATE TABLE IF NOT EXISTS hiring_positions (
   "updatedAt" timestamptz NOT NULL DEFAULT NOW()
 );
 
+-- Backfill once for existing catalogues. Later imports seed only new rows,
+-- so rerunning this script or syncing the catalogue preserves admin choices.
+DO $work_mode$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = 'hiring_positions'::regclass
+      AND attname = 'is_work_mode_applicable' AND NOT attisdropped
+  ) THEN
+    ALTER TABLE hiring_positions ADD COLUMN is_work_mode_applicable boolean NOT NULL DEFAULT true;
+    UPDATE hiring_positions SET is_work_mode_applicable = false
+    WHERE lower(btrim(label)) IN ('driver', 'delivery executive') OR id IN (
+      'car-driver', 'personal-driver', 'taxi---cab-driver', 'bus-driver', 'truck-driver',
+      'lorry-driver', 'heavy-vehicle-driver', 'driving--ambulance-driver', 'school-bus-driver',
+      'delivery-driver', 'valet-driver', 'delivery-executive', 'food-delivery-executive',
+      'e-commerce-delivery-executive', 'grocery-delivery-executive', 'pharmacy-delivery-executive',
+      'healthcare--ambulance-driver', 'personal---company-driver', 'light-commercial-driver'
+    );
+  END IF;
+END
+$work_mode$;
+
 CREATE TABLE IF NOT EXISTS hiring_sector_positions (
   "sectorId" varchar NOT NULL,
   "positionId" varchar NOT NULL,
@@ -114,6 +136,9 @@ CREATE TABLE IF NOT EXISTS hiring_location_aliases (
 );
 
 CREATE INDEX IF NOT EXISTS hiring_locations_name_trgm ON hiring_locations USING gin (name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS gx_location_display_trgm ON hiring_locations
+  USING gin ((name || ' ' || "districtName" || ' ' || "stateName") gin_trgm_ops)
+  WHERE "isActive" AND kind = 'PLACE';
 CREATE INDEX IF NOT EXISTS hiring_location_aliases_trgm ON hiring_location_aliases USING gin (alias gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS hiring_locations_kind_state ON hiring_locations (kind, "stateId");
 

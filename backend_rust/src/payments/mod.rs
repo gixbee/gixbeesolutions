@@ -192,8 +192,9 @@ struct HiringMatchBody {
     salaryPeriod: Option<String>,
     locationId: Option<String>,
     addressText: Option<String>,
-    workMode: Option<String>,
-    workModes: Option<Vec<String>>,
+    // Validate the shape only after looking up the position's applicability.
+    workMode: Option<Value>,
+    workModes: Option<Value>,
     description: Option<String>,
     languageIds: Option<Vec<String>>,
 }
@@ -348,8 +349,7 @@ async fn create_hiring_match_order(
     if let Some(modes) = body.workModes {
         meta["workModes"] = json!(modes);
     }
-    crate::matching::validate_new_request(&meta)?;
-    meta["drivingPreferences"] = json!(crate::matching::validate_catalogue(&state, &meta).await?);
+    crate::matching::validate_new_request(&state, &mut meta).await?;
     meta["businessId"] =
         json!(crate::matching::resolve_business(&state, &user.user_id, &meta).await?);
     let Json(mut response) = create_razorpay_order(
@@ -431,14 +431,16 @@ async fn create_extra_job_type_order(
         "expectedSalaryPeriod": body.expectedSalaryPeriod,
         "languageIds": body.languageIds.unwrap_or_default(),
     });
-    crate::matching::validate_preference(&meta)?;
-    if let Some(profile_id) = body.renewPreferenceId {
-        crate::matching::validate_renewal_profile_catalogue(&state, &meta, profile_id, uid).await?;
+    // Freeze the server-side rule with this order so a master change cannot
+    // invalidate a previously accepted checkout during payment capture.
+    let applicable = if let Some(profile_id) = body.renewPreferenceId {
+        crate::matching::validate_renewal_profile_catalogue(&state, &meta, profile_id, uid).await?
     } else {
-        crate::matching::validate_seeker_checkout(&state, &meta, uid).await?;
-        meta["drivingPreferences"] =
-            json!(crate::matching::validate_profile_catalogue(&state, &meta).await?);
-    }
+        let settings = crate::matching::validate_seeker_checkout(&state, &meta, uid).await?;
+        meta["drivingPreferences"] = json!(settings.driving_preferences);
+        settings.is_work_mode_applicable
+    };
+    meta["isWorkModeApplicable"] = json!(applicable);
     create_razorpay_order(
         &state,
         &user.user_id,

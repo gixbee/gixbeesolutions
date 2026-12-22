@@ -160,7 +160,7 @@ async fn all_seven_work_preferences_survive_save_partial_edit_and_reload() {
         json!(["ONSITE", "HYBRID", "REMOTE"]),
     ];
     for (i, modes) in choices.iter().enumerate() {
-        let (_, token) = user(&state).await;
+        let (seeker, token) = user(&state).await;
         let locations = |modes: &Value| {
             if modes == &json!(["REMOTE"]) {
                 json!([])
@@ -193,11 +193,113 @@ async fn all_seven_work_preferences_survive_save_partial_edit_and_reload() {
             }
             let mut renewal = list[0].clone();
             renewal["expectedSalary"] = json!(18000);
-            crate::matching::validate_preference(&renewal).unwrap();
+            crate::matching::validate_renewal_profile_catalogue(
+                &state,
+                &renewal,
+                Uuid::parse_str(saved["id"].as_str().unwrap()).unwrap(),
+                seeker,
+            )
+            .await
+            .unwrap();
         }
         let invalid = json!({"seekerDetails":{"workModes":[],"workMode":"ONSITE"}});
         assert_eq!(api(&app, &token, "PATCH", &path, invalid).await.0, 400);
     }
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn master_controls_profile_validation_on_create_edit_and_renewal() {
+    use super::admin_dispatch::ok;
+    let (state, app) = fixture().await;
+    let (seeker, token) = user(&state).await;
+    let mut draft = profile_draft(&state, "Technician").await;
+    let role = draft["positionId"].as_str().unwrap().to_owned();
+    draft["seekerDetails"]
+        .as_object_mut()
+        .unwrap()
+        .remove("workModes");
+    draft["seekerDetails"]["workSchedules"] = json!(["NIGHT"]);
+    draft["isWorkModeApplicable"] = json!(false);
+    assert_eq!(
+        api(&app, &token, "POST", PROFILES, draft.clone()).await.0,
+        400
+    );
+    sqlx::query("UPDATE hiring_positions SET is_work_mode_applicable=false WHERE id=$1")
+        .bind(&role)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    draft["isWorkModeApplicable"] = json!(true);
+    let saved = ok(&app, &token, "POST", PROFILES, draft.clone()).await;
+    let id = Uuid::parse_str(saved["id"].as_str().unwrap()).unwrap();
+    let path = format!("{PROFILES}/{id}");
+    let edited = ok(
+        &app,
+        &token,
+        "PATCH",
+        &path,
+        json!({"seekerDetails":{
+        "workMode":"REMOTE", "workModes":["HYBRID","REMOTE"],"bio":"Updated"}}),
+    )
+    .await;
+    let list = ok(&app, &token, "GET", PROFILES, Value::Null).await;
+    for row in [&saved, &edited, &list[0]] {
+        assert_eq!(row["isWorkModeApplicable"], false);
+        assert_eq!(row["seekerDetails"]["workModes"], json!([]));
+        assert!(row["seekerDetails"]["workMode"].is_null());
+        assert_eq!(row["seekerDetails"]["workSchedules"], json!(["NIGHT"]));
+    }
+    assert!(
+        !crate::matching::validate_renewal_profile_catalogue(&state, &draft, id, seeker)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !crate::matching::validate_seeker_checkout(&state, &draft, seeker)
+            .await
+            .unwrap()
+            .is_work_mode_applicable
+    );
+
+    let mut next = profile_draft(&state, "Engineer").await;
+    next["seekerDetails"]["workModes"] = json!([]);
+    assert_eq!(api(&app, &token, "PATCH", &path, next.clone()).await.0, 400);
+    next["seekerDetails"]["workModes"] = json!(["HYBRID", "ONSITE"]);
+    let changed = ok(&app, &token, "PATCH", &path, next).await;
+    assert_eq!(changed["isWorkModeApplicable"], true);
+    assert_eq!(
+        changed["seekerDetails"]["workModes"],
+        json!(["HYBRID", "ONSITE"])
+    );
+    let back = ok(&app, &token, "PATCH", &path, draft).await;
+    assert_eq!(back["isWorkModeApplicable"], false);
+    assert_eq!(back["seekerDetails"]["workModes"], json!([]));
+
+    // A new requirement on a saved profile must not prevent deletion of
+    // another profile when the saved one becomes the primary projection.
+    let primary = create_profile(&state, &app, &token, "Painter").await;
+    sqlx::query(r#"UPDATE job_preferences SET "createdAt"=NOW()-INTERVAL '8 days' WHERE id=$1"#)
+        .bind(primary)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE hiring_positions SET is_work_mode_applicable=true WHERE id=$1")
+        .bind(&role)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    ok(
+        &app,
+        &token,
+        "DELETE",
+        &format!("{PROFILES}/{primary}"),
+        Value::Null,
+    )
+    .await;
+    let list = ok(&app, &token, "GET", PROFILES, Value::Null).await;
+    assert_eq!(list[0]["isWorkModeApplicable"], true);
+    assert_eq!(list[0]["seekerDetails"]["workModes"], json!([]));
 }
 
 #[tokio::test]
@@ -346,12 +448,15 @@ async fn work_modes_and_schedules_survive_edits_and_match_any_choice() {
         renewal["seekerDetails"]["workSchedules"],
         json!(["DAY", "SHIFT", "NIGHT"])
     );
-    crate::matching::validate_preference(&renewal).unwrap();
     crate::matching::validate_renewal_profile_catalogue(&state, &renewal, pid, seeker)
         .await
         .unwrap();
     renewal["seekerDetails"]["workSchedules"] = json!([]);
-    assert!(crate::matching::validate_preference(&renewal).is_err());
+    assert!(
+        crate::matching::validate_renewal_profile_catalogue(&state, &renewal, pid, seeker)
+            .await
+            .is_err()
+    );
     assert!(
         crate::matching::validate_seeker_checkout(&state, &renewal, seeker)
             .await
@@ -437,6 +542,29 @@ async fn hiring_modes_require_overlap_and_only_shared_remote_bypasses_distance()
         .await
         .unwrap());
 
+    // A master change applies to already-saved matching choices. Hidden
+    // remote values must no longer bypass a five-kilometre radius.
+    let set_applicable = |enabled| {
+        sqlx::query("UPDATE hiring_positions SET is_work_mode_applicable=$1 WHERE id=$2")
+            .bind(enabled)
+            .bind(&key)
+            .execute(&state.db)
+    };
+    set_applicable(false).await.unwrap();
+    assert!(!saved_offers::offer_is_current(&state, &event)
+        .await
+        .unwrap());
+    for (location, expected) in [(&far, 0), (&key, 1)] {
+        let query =
+            format!("/hiring/match/estimate?positionId={key}&salary=22000&locationId={location}");
+        let result = ok(&app, &employer, "GET", &query, Value::Null).await;
+        assert_eq!(result["estimated"], expected);
+    }
+    set_applicable(true).await.unwrap();
+    assert!(saved_offers::offer_is_current(&state, &event)
+        .await
+        .unwrap());
+
     // Physical-only overlap cannot use the employer's remote option.
     let local = ok(
         &app,
@@ -505,6 +633,19 @@ async fn hiring_modes_require_overlap_and_only_shared_remote_bypasses_distance()
     assert!(!saved_offers::offer_is_current(&state, &event)
         .await
         .unwrap());
+    set_applicable(false).await.unwrap();
+    assert!(saved_offers::offer_is_current(&state, &event)
+        .await
+        .unwrap());
+    let list = ok(&app, &candidate, "GET", offers, Value::Null).await;
+    assert_eq!(list[0]["isWorkModeApplicable"], false);
+    assert_eq!(list[0]["workModes"], json!([]));
+    assert!(list[0]["workMode"].is_null());
+    // Fresh batches use the same rule as live offers and estimates.
+    let pid = Uuid::parse_str(saved["id"].as_str().unwrap()).unwrap();
+    opening(&state, company, seeker, pid, true).await;
+    set_applicable(true).await.unwrap();
+    opening(&state, company, seeker, pid, false).await;
 }
 
 #[tokio::test]

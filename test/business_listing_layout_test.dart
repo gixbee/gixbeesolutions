@@ -22,9 +22,18 @@ class _RegistrationRepository extends BusinessRepository {
   final submissions = <Business>[];
 
   @override
+  Future<List<Business>> getBusinessDashboard() async => [...submissions];
+
+  @override
   Future<Business> registerBusiness(Business business) async {
-    submissions.add(business);
-    return business;
+    final saved = Business.fromJson({
+      ...business.toJson(),
+      'id': 'first-business',
+      'ownerId': 'owner',
+      'status': 'PENDING',
+    });
+    submissions.add(saved);
+    return saved;
   }
 }
 
@@ -44,6 +53,7 @@ Future<RecordingJourneyTracker> _open(WidgetTester tester, Widget screen,
       journeyTrackerProvider.overrideWithValue(journey),
       currentUserProvider.overrideWith((ref) async => null),
       hasUnreadNotificationsProvider.overrideWith((ref) async => false),
+      myOperatorAccessProvider.overrideWith((ref) async => []),
       if (repository != null)
         businessRepositoryProvider.overrideWithValue(repository),
       if (business != null)
@@ -98,19 +108,27 @@ Future<void> _tapShopRow(WidgetTester tester, String id,
 }
 
 void main() {
-  testWidgets('business viewing, editing and validation are distinct',
+  testWidgets('first registration tracks validation and returns to the list',
       (tester) async {
     final repository = _RegistrationRepository();
-    final journey = await _open(tester, const BusinessUnitDashboard(),
-        scale: 1,
-        repository: repository,
-        business: Business(
-            id: 'shop',
-            name: 'Shop',
-            ownerId: 'owner',
-            type: 'SHOP',
-            status: 'PENDING'));
-    await _tap(tester, 'Add Business');
+    final journey = await _open(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => const BusinessUnitDashboard())),
+            child: const Text('Gixbee for Business'),
+          ),
+        ),
+      ),
+      scale: 1,
+      repository: repository,
+    );
+    await _tap(tester, 'Gixbee for Business');
+    expect(find.byType(ListBusinessTypeScreen), findsOneWidget);
     await _tap(tester, 'Service Business');
     await _tap(tester, 'Continue');
     await _tap(tester, 'Photography');
@@ -169,6 +187,10 @@ void main() {
     await tester.tap(find.text('View my businesses'));
     await tester.pumpAndSettle();
     expect(find.byType(BusinessUnitDashboard), findsOneWidget);
+    expect(find.text('Private name'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Gixbee for Business'), findsOneWidget);
   });
 
   test('business upload and submission report errors without exposing content',

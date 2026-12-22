@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import '../../repositories/business_repository.dart' show myBusinessesProvider;
+import '../../repositories/business_repository.dart' show invalidateBusinessAccess;
 import '../../repositories/business_transfer_repository.dart';
 import '../../shared/models/business.dart';
 import '../../shared/utils/api_error_message.dart';
@@ -30,7 +30,7 @@ Future<void> handleBusinessTransferNotification(
   required bool fromUserGesture,
   String? businessId,
 }) async {
-  ref.invalidate(myBusinessesProvider);
+  invalidateBusinessAccess(ref);
   ref.invalidate(_pages);
   if (!fromUserGesture) return;
   await Navigator.push<void>(
@@ -117,7 +117,7 @@ class _BusinessTransferScreenState
     try {
       await request(ref.read(businessTransferRepositoryProvider));
       if (!mounted) return;
-      ref.invalidate(myBusinessesProvider);
+      invalidateBusinessAccess(ref);
       widget.onChanged?.call();
       _go(0);
     } catch (e) {

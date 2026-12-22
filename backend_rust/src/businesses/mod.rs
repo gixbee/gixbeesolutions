@@ -27,6 +27,43 @@ mod service_schedule;
 mod shop_claims;
 pub(crate) use service_schedule::require_schedule_access;
 
+// Dashboard thumbnails are listing photos only. Verification documents are private.
+const LISTING_COVER: &str = r#"(SELECT h."coverImageUrl" FROM business_halls h
+    WHERE h."businessId"=businesses.id AND h."archivedAt" IS NULL
+      AND h."listingActive" AND NULLIF(btrim(h."coverImageUrl"), '') IS NOT NULL
+    ORDER BY h."hallNumber", h.id LIMIT 1)"#;
+
+/// An invalidation hint, never an access grant. Only send after committing the
+/// change. A slow or disconnected device must not block the HTTP response.
+pub(crate) fn business_changed(
+    state: &AppState,
+    business: Uuid,
+    users: impl IntoIterator<Item = Uuid>,
+) {
+    use futures::StreamExt;
+    let recipients: std::collections::HashSet<_> = users.into_iter().collect();
+    if recipients.is_empty() {
+        return;
+    }
+    let realtime = state.realtime.clone();
+    tokio::spawn(
+        futures::stream::iter(recipients).for_each_concurrent(8, move |uid| {
+            let realtime = realtime.clone();
+            async move {
+                let _ = tokio::time::timeout(
+                    crate::redis::OPTIONAL_REDIS_TIMEOUT,
+                    realtime.emit_to_user(
+                        &uid.to_string(),
+                        "business_status",
+                        &json!({"businessId":business}),
+                    ),
+                )
+                .await;
+            }
+        }),
+    );
+}
+
 // Keep the agency model available for a later rollout. Unknown kinds always fail closed.
 pub(crate) const STAFFING_ENABLED: bool = false;
 
@@ -132,7 +169,7 @@ async fn list(
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
-        r#"SELECT {BUSINESS_COLS},
+        r#"SELECT {BUSINESS_COLS}, {LISTING_COVER} AS "coverImageUrl",
            CASE
              WHEN NOT $2::bool THEN 0
              WHEN type::text = 'HIRING' THEN (
@@ -181,6 +218,7 @@ async fn list(
         .iter()
         .map(|row| {
             let mut business = business_json(row);
+            business["coverImageUrl"] = json!(row.get::<Option<&str>, _>("coverImageUrl"));
             business["pendingActionCount"] = json!(row.get::<i64, _>("pendingActionCount"));
             business
         })
@@ -290,6 +328,7 @@ async fn create(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    business_changed(&state, id, [uid]);
     get_one(State(state), user, Path(id.to_string())).await
 }
 
@@ -537,16 +576,26 @@ async fn remove(
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let bid = Uuid::parse_str(&id)?;
-    let result = sqlx::query(
-        r#"DELETE FROM businesses WHERE id = $1 AND "ownerId" = $2 AND status::text != 'VERIFIED'"#,
+    let owner = Uuid::parse_str(&user.user_id)?;
+    let mut tx = state.db.begin().await?;
+    let draft = sqlx::query(
+        r#"SELECT id FROM businesses WHERE id = $1 AND "ownerId" = $2 AND status::text != 'VERIFIED' FOR UPDATE"#,
     )
     .bind(bid)
-    .bind(Uuid::parse_str(&user.user_id)?)
-    .execute(&state.db)
+    .bind(owner)
+    .fetch_optional(&mut *tx)
     .await?;
-    if result.rows_affected() == 0 {
+    if draft.is_none() {
         return Err(AppError::BadRequest("Only your unverified draft can be deleted; contact support to close a verified business".into()));
     }
+    let mut refresh = operators::recipients(&mut tx, bid).await?;
+    refresh.push(owner);
+    sqlx::query("DELETE FROM businesses WHERE id=$1")
+        .bind(bid)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    business_changed(&state, bid, refresh);
     Ok(Json(json!({ "message": "Deleted" })))
 }
 
@@ -692,11 +741,15 @@ async fn admin_status(
         .execute(&mut *tx)
         .await?;
     }
-    if status_changed {
+    let refresh = if status_changed {
         crate::cache::versions::bump_in_tx(&mut tx, crate::cache::versions::Domain::PublicListings)
             .await?;
-    }
+        operators::recipients(&mut tx, bid).await?
+    } else {
+        Vec::new()
+    };
     tx.commit().await?;
+    business_changed(&state, bid, refresh);
     if reviewer.is_some() {
         return Ok(Json(json!({"id": bid, "status": status})));
     }

@@ -262,18 +262,17 @@ class _ListBusinessDetailsScreenState
     );
     if (!mounted) return;
     if (shop != null) {
+      ref.invalidate(myBusinessesProvider);
       Navigator.pushReplacement(
         context,
         ModuleRoute.business(builder: (_) => ShopOffersScreen(business: shop)),
       );
       return;
     }
-    // Return to List My Business, including the service picker when present.
+    // Signal success to the type picker. It may itself be the entry route.
     final navigator = Navigator.of(context);
-    final registrationPages = widget.serviceCategory == null ? 2 : 3;
-    for (var i = 0; i < registrationPages && navigator.canPop(); i++) {
-      navigator.pop();
-    }
+    if (widget.serviceCategory != null && navigator.canPop()) navigator.pop();
+    if (navigator.canPop()) navigator.pop(true);
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/utils/location_label.dart';
 import '../../../repositories/cities_repository.dart';
 import '../../../repositories/worker_repository.dart';
 import '../../booking/location_pin_screen.dart';
@@ -68,12 +69,17 @@ class _AddressPlacePickerState extends ConsumerState<AddressPlacePicker> {
     if (!mounted || version != _revision) return;
     setState(() => _looking = false);
     if (row != null && row['id'] is String && row['name'] is String) {
+      // The resolver verifies the pin's name or alias, state and distance.
+      // Its catalogue spelling can differ from the English address.
+      final city = englishPlaceName([locality, row['name'] as String]);
+      if (city.isEmpty) return;
       _choose((
         id: row['id'] as String,
-        label: [row['name'], row['districtName'], row['stateName']]
-            .whereType<String>()
-            .where((s) => s.isNotEmpty)
-            .join(', ')
+        label: locationLabel([
+          city,
+          englishPlaceName([row['districtName'] as String?]),
+          englishPlaceName([row['stateName'] as String?, pin.region]),
+        ]),
       ));
     }
   }
@@ -94,6 +100,7 @@ class _AddressPlacePickerState extends ConsumerState<AddressPlacePicker> {
     final result = await Navigator.of(context).push<PinnedLocation>(
       MaterialPageRoute(
           builder: (_) => LocationPinScreen(
+                geocodingLocale: const Locale('en', 'IN'),
                 initialLat: pin?.lat ??
                     _suggested?.lat ??
                     current?.lat ??

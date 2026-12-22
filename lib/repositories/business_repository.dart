@@ -25,6 +25,22 @@ final myOperatorAccessProvider =
   return ref.watch(businessRepositoryProvider).listOperators();
 });
 
+/// Owner-side roster, distinct from the current user's own invitations.
+final businessOperatorsProvider = FutureProvider.autoDispose
+    .family<List<Map<String, dynamic>>, String>((ref, businessId) {
+  return ref
+      .watch(businessRepositoryProvider)
+      .listOperators(businessId: businessId);
+});
+
+/// Reconcile both sides of an invitation or ownership transfer. Only watched
+/// lists reload, and the API remains the source of role and access information.
+void invalidateBusinessAccess(WidgetRef ref) {
+  ref.invalidate(myBusinessesProvider);
+  ref.invalidate(myOperatorAccessProvider);
+  ref.invalidate(businessOperatorsProvider);
+}
+
 class BusinessRepository {
   final Dio _dio;
 

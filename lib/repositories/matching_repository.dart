@@ -209,7 +209,7 @@ class MatchingRepository {
   Future<Map<String, dynamic>> updateRequestWorkModes(
       String id, List<String> modes, {String? locationId, String? location}) {
     return _updateRequest(id, {
-      'workModes': modes,
+      if (modes.isNotEmpty) 'workModes': modes,
       if (locationId != null) 'locationId': locationId,
       if (location != null) 'location': location,
     });
@@ -336,37 +336,60 @@ class MatchingRepository {
     return Map<String, dynamic>.from(res.data as Map);
   }
 
-  Future<List<Map<String, dynamic>>> searchHiringLocations(String query, {int offset = 0}) async {
-    final normalized = query.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-    if (normalized.length > 80) {
-      throw StateError('Location search query is too long');
+  Future<List<Map<String, dynamic>>> searchHiringLocations(
+    String query, {
+    int offset = 0,
+    CancelToken? cancelToken,
+  }) async {
+    final term = query.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final length = term.runes.length;
+    if (length < 2) return [];
+    if (length > 80) {
+      throw ArgumentError('Location search query is too long');
     }
-    var mayUseAppCache = false;
-    try {
-      final versions = await fetchCacheVersions();
-      final locV = versions['location_master'];
-      if (locV != null) {
-        AppDataCache.instance.setServerVersions(locationMaster: locV);
-        mayUseAppCache = true;
-      }
-    } catch (_) {
-      // Version unknown — do not reuse app cache; still hit network.
-    }
-    final cacheKey = '$normalized:$offset';
-    if (mayUseAppCache) {
-      final hit = AppDataCache.instance.locationPage(cacheKey);
-      if (hit != null) return hit;
-    }
+    // The ETag covers the normalized query, page and location master version.
+    // Revalidate in the search itself instead of awaiting /cache/versions first.
+    final cache = AppDataCache.instance;
+    final key = '${term.toLowerCase()}:$offset';
+    final cached = cache.locationPage(key);
+    Future<Response<dynamic>> request() => _dio.get(
+          '/hiring/locations/search',
+          queryParameters: {'q': term, 'limit': 20, 'offset': offset},
+          cancelToken: cancelToken,
+          options: Options(
+            headers: {if (cached != null) 'If-None-Match': cached.etag},
+            validateStatus: (code) =>
+                code == 200 || (cached != null && code == 304),
+          ),
+        );
 
-    final res = await _dio.get('/hiring/locations/search', queryParameters: {
-      'q': query,
-      'limit': 20,
-      'offset': offset,
-    });
-    final items = ((res.data['items'] as List?) ?? [])
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-    AppDataCache.instance.putLocationPage(cacheKey, items);
+    late final Response<dynamic> response;
+    try {
+      response = await request();
+    } on DioException catch (error) {
+      // Retry a short-lived disconnect or gateway failure once. Never replay
+      // a cancelled, rate limited, unauthorized or already timed-out search.
+      final transient = error.type == DioExceptionType.connectionError ||
+          const {502, 503, 504}.contains(error.response?.statusCode);
+      if (!transient || cancelToken?.isCancelled == true ||
+          error.response?.headers['retry-after'] != null) {
+        rethrow;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (cancelToken?.cancelError case final cancelled?) throw cancelled;
+      response = await request();
+    }
+    if (cancelToken?.cancelError case final cancelled?) throw cancelled;
+    if (response.statusCode == 304 && cached != null) return cached.items;
+    final body = response.data;
+    final rows = body is Map ? body['items'] : null;
+    // A malformed page must not be cached as an empty or partial result.
+    // Pagination is based on the server row count, before UI filtering.
+    if (rows is! List || rows.any((row) => row is! Map<String, dynamic>)) {
+      throw const FormatException('Invalid location search response');
+    }
+    final items = rows.cast<Map<String, dynamic>>();
+    cache.putLocationPage(key, items, response.headers.value('etag'));
     return items;
   }
 

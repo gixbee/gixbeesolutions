@@ -2,6 +2,126 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn operator_dashboard_separates_owned_pending_active_and_revoked_businesses() {
+    let (state, app) = fixture().await;
+    let (owner_id, owner) = user(&state).await;
+    let (staff_id, staff) = user(&state).await;
+    let (_, stranger) = user(&state).await;
+    let access = "/businesses/my-operator-access";
+    let owned = "/businesses/my?includePendingActions=true";
+    let hall = Uuid::new_v4();
+    let caterer = Uuid::new_v4();
+    let shop = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO businesses (id,"ownerId",name,location,type,"serviceType",status)
+           VALUES ($1,$2,'Hall QA','Kottayam','SERVICE','HALL','VERIFIED'),
+                  ($3,$2,'Catering QA','Kochi','SERVICE','CATERING','VERIFIED')"#,
+    )
+    .bind(hall)
+    .bind(owner_id)
+    .bind(caterer)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO business_halls ("businessId","hallNumber",name,"coverImageUrl")
+           VALUES ($1,1,'Main Hall','/images/hall.jpg')"#,
+    )
+    .bind(hall)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    for id in [hall, caterer] {
+        let path = format!("/businesses/{id}/operators");
+        assert_eq!(
+            api(&app, &owner, "POST", &path, json!({"userId":staff_id}))
+                .await
+                .0,
+            200
+        );
+    }
+    // Invitations alone are enough for entry, even when the owner list is empty.
+    assert_eq!(
+        api(&app, &staff, "GET", owned, Value::Null).await.1,
+        json!([])
+    );
+    let (_, pending) = api(&app, &staff, "GET", access, Value::Null).await;
+    assert_eq!(pending.as_array().unwrap().len(), 2);
+    for item in pending.as_array().unwrap() {
+        assert_eq!(item["status"], "INVITED");
+        assert_eq!(item["canViewSchedule"], false);
+        assert!(item["location"].is_null() && item["coverImageUrl"].is_null());
+    }
+    let accept = format!("/businesses/{hall}/operator-invitation");
+    assert_eq!(
+        api(&app, &stranger, "PATCH", &accept, json!({"accept":true}))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        api(&app, &staff, "PATCH", &accept, json!({"accept":true}))
+            .await
+            .0,
+        200
+    );
+    sqlx::query(
+        r#"INSERT INTO businesses (id,"ownerId",name,location,type,status)
+           VALUES ($1,$2,'My shop','Kollam','SHOP','PENDING')"#,
+    )
+    .bind(shop)
+    .bind(staff_id)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let (_, mine) = api(&app, &staff, "GET", owned, Value::Null).await;
+    assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(mine[0]["id"], json!(shop));
+    let (_, mixed) = api(&app, &staff, "GET", access, Value::Null).await;
+    let grants = mixed.as_array().unwrap();
+    assert_eq!(grants.len(), 2);
+    let active = grants
+        .iter()
+        .find(|item| item["businessId"] == json!(hall))
+        .unwrap();
+    assert_eq!(active["status"], "ACTIVE");
+    assert_eq!(active["location"], "Kottayam");
+    assert_eq!(active["coverImageUrl"], "/images/hall.jpg");
+    assert!(active.get("documentUrl").is_none());
+    assert!(grants
+        .iter()
+        .any(|item| item["businessId"] == json!(caterer) && item["status"] == "INVITED"));
+    let (_, manager) = api(&app, &owner, "GET", owned, Value::Null).await;
+    assert!(manager
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == json!(hall) && item["coverImageUrl"] == "/images/hall.jpg"));
+    let decline = format!("/businesses/{caterer}/operator-invitation");
+    assert_eq!(
+        api(&app, &staff, "PATCH", &decline, json!({"accept":false}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        api(&app, &staff, "GET", access, Value::Null).await.1,
+        json!([active])
+    );
+    let revoke = format!("/businesses/{hall}/operators/{staff_id}");
+    assert_eq!(
+        api(&app, &owner, "DELETE", &revoke, Value::Null).await.0,
+        200
+    );
+    assert_eq!(
+        api(&app, &staff, "GET", access, Value::Null).await.1,
+        json!([])
+    );
+    assert_eq!(api(&app, &staff, "GET", owned, Value::Null).await.1, mine);
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
 async fn operator_shop_redemption_requires_verified_active_access_and_a_valid_role() {
     let (state, app) = fixture().await;
     let (owner_id, owner) = user(&state).await;

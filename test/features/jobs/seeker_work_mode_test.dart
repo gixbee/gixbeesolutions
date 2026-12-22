@@ -10,6 +10,8 @@ import 'package:gixbee/repositories/matching_repository.dart';
 class _WorkModeRepository extends MatchingRepository {
   _WorkModeRepository() : super(Dio());
   Map<String, dynamic>? saved;
+  bool applicable = true;
+  bool locationSearchOffline = false;
 
   @override
   Future<Map<String, dynamic>> hiringCatalogue() async => {
@@ -48,14 +50,27 @@ class _WorkModeRepository extends MatchingRepository {
 
   @override
   Future<Map<String, dynamic>> hiringPosition(String id) async =>
-      {'id': id, 'label': 'Electrician'};
+      {'id': id, 'label': 'Electrician', 'isWorkModeApplicable': applicable};
 
   @override
-  Future<List<Map<String, dynamic>>> searchHiringLocations(String query,
-          {int offset = 0}) async =>
-      [
+  Future<List<Map<String, dynamic>>> searchHiringLocations(
+    String query, {
+    int offset = 0,
+    CancelToken? cancelToken,
+  }) async {
+    if (locationSearchOffline) {
+      throw DioException(
+        requestOptions: RequestOptions(path: '/hiring/locations/search'),
+        type: DioExceptionType.connectionError,
+      );
+    }
+    return [
+      if (query == 'thiru')
+        {'id': 'place-2', 'name': 'Thiruvalla', 'stateName': 'Kerala'}
+      else
         {'id': 'place-1', 'name': 'Kochi', 'stateName': 'Kerala'},
-      ];
+    ];
+  }
 
   @override
   Future<Map<String, dynamic>> createPreference(
@@ -75,12 +90,13 @@ class _WorkModeRepository extends MatchingRepository {
 Future<_WorkModeRepository> _openSchedule(
   WidgetTester tester, {
   bool editing = false,
+  bool applicable = true,
   String? schedule,
   Map<String, dynamic>? saved,
 }) async {
   await tester.binding.setSurfaceSize(const Size(440, 1100));
   addTearDown(() => tester.binding.setSurfaceSize(null));
-  final repository = _WorkModeRepository();
+  final repository = _WorkModeRepository()..applicable = applicable;
   final profile = <String, dynamic>{
     'id': 'profile-1',
     'matchingPaused': true,
@@ -171,6 +187,9 @@ void main() {
     expect(jobProfileNeedsWizard(account), isTrue);
     account['workModes'] = ['REMOTE'];
     expect(jobProfileNeedsWizard(account), isFalse);
+    account['isWorkModeApplicable'] = false;
+    expect(candidateWorkModes(account), isEmpty);
+    expect(jobProfileNeedsWizard(account), isTrue);
   });
 
   testWidgets('work preferences adapt to large text without clipping',
@@ -318,6 +337,92 @@ void main() {
             .selected,
         {'ONSITE', 'HYBRID', 'REMOTE'});
     expect(find.text('1. Kochi, Kerala'), findsOneWidget);
+  });
+
+  testWidgets('retry keeps preferred locations in order through create and edit',
+      (tester) async {
+    final repo = await _openSchedule(tester);
+    Future<void> tap(String label) async {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> search(String query) async {
+      await tester.enterText(find.byType(TextField).first, query);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+    }
+
+    await search('Koc');
+    await tap('Kochi');
+    repo.locationSearchOffline = true;
+    await search('thiru');
+    expect(find.text('1. Kochi, Kerala'), findsOneWidget);
+    expect(find.text('thiru'), findsOneWidget);
+    expect(find.text('No locations match'), findsNothing);
+    repo.locationSearchOffline = false;
+    await tap('Retry');
+    expect(find.text('Retry'), findsNothing);
+    await tap('Thiruvalla');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Expected pay (₹)'), '25000');
+    await tap('Continue');
+    await tap('Save profile');
+    const locations = [
+      {'id': 'place-1', 'label': 'Kochi, Kerala'},
+      {'id': 'place-2', 'label': 'Thiruvalla, Kerala'},
+    ];
+    final saved = repo.saved!;
+    expect(saved['locationId'], 'place-1');
+    expect(saved['seekerDetails']['locations'], locations);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final edit = await _openSchedule(tester, editing: true, saved: saved);
+    expect(find.text('1. Kochi, Kerala'), findsOneWidget);
+    expect(find.text('2. Thiruvalla, Kerala'), findsOneWidget);
+    await tap('Continue');
+    await tap('Save profile');
+    expect(edit.saved!['locationId'], 'place-1');
+    expect(edit.saved!['seekerDetails']['locations'], locations);
+  });
+
+  testWidgets('a location-based position saves and reopens without work modes',
+      (tester) async {
+    final repo = await _openSchedule(tester, applicable: false);
+    Future<void> tap(String label) async {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.byType(HiringWorkModeCards), findsNothing);
+    expect(find.text('Work Preferences'), findsNothing);
+    expect(find.text('Preferred work locations (0/5)'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'Koc');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    await tap('Kochi');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Expected pay (₹)'), '25000');
+    await tap('Continue');
+    expect(find.text('Work Preferences'), findsNothing);
+    await tap('Save profile');
+    final profile = repo.saved!;
+    expect(profile['locationId'], 'place-1');
+    expect(profile['seekerDetails'], isNot(contains('workModes')));
+    expect(profile['seekerDetails'], isNot(contains('workMode')));
+    await tester.pumpWidget(const SizedBox.shrink());
+    final edit = await _openSchedule(tester,
+        editing: true, applicable: false, saved: profile);
+    expect(find.byType(HiringWorkModeCards), findsNothing);
+    expect(find.text('1. Kochi, Kerala'), findsOneWidget);
+    await tap('Continue');
+    await tap('Save profile');
+    expect(edit.saved!['seekerDetails']['workSchedules'], ['DAY']);
+    expect(edit.saved!['seekerDetails'], isNot(contains('workModes')));
   });
 
   testWidgets('mixed remote and onsite modes still require a work location',

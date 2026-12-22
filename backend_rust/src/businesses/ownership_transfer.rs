@@ -333,6 +333,7 @@ async fn act(
         ));
     }
 
+    let mut refresh = Vec::new();
     let next = match (status.as_str(), outgoing, action) {
         ("PENDING_OTP", true, "resend") => {
             let echo = transfer_otp::issue(&state, &mut tx, id, from, to, &phone).await?;
@@ -359,6 +360,8 @@ async fn act(
                     "Wait for the 24-hour hold to end before completing the transfer".into(),
                 ));
             }
+            refresh = super::operators::recipients(&mut tx, business).await?;
+            refresh.extend([from, to]);
             complete(&mut tx, &parties, basic).await?;
             "COMPLETED"
         }
@@ -396,7 +399,9 @@ async fn act(
             }
         }
     }
-    respond(tx, uid, id, None).await
+    let result = respond(tx, uid, id, None).await?;
+    super::business_changed(&state, business, refresh);
+    Ok(result)
 }
 
 async fn complete(

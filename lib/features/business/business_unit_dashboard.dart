@@ -36,6 +36,8 @@ import 'recommended_candidates_screen.dart';
 import 'list_business_type_screen.dart';
 import 'shop_offers_screen.dart';
 import 'business_operators_screen.dart';
+import 'business_activity.dart';
+import 'business_thumbnail.dart';
 import 'business_transfer_screen.dart';
 import '../../repositories/matching_repository.dart';
 import '../hall_owner/hall_entry.dart';
@@ -64,12 +66,50 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
     }
   }
 
+  BusinessTab _tab = BusinessTab.all;
+  final _responding = <String>{};
+
+  Future<void> _respond(String id, bool accept) async {
+    if (_responding.contains(id)) return;
+    setState(() => _responding.add(id));
+    await respondToInvitation(context, ref, id, accept);
+    if (mounted) setState(() => _responding.remove(id));
+  }
+
+  Future<void> _refresh() async {
+    ref.invalidate(notificationsProvider);
+    // Both requests start together. The list renders errors per source so an
+    // outage cannot be mistaken for an account with no business activity.
+    try {
+      await Future.wait<Object>([
+        if (widget.hiringOnly)
+          ref.refresh(hiringBusinessesProvider.future)
+        else ...[
+          ref.refresh(myBusinessesProvider.future),
+          ref.refresh(myOperatorAccessProvider.future),
+        ],
+      ]);
+    } catch (_) {
+      // The failed provider exposes the retry state below.
+    }
+  }
+
+  Future<void> _open(Widget page) =>
+      Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
+
+  Future<void> _addBusiness() async {
+    await _open(
+        const AccessGuard(scope: 'business', child: ListBusinessTypeScreen()));
+    if (mounted) invalidateBusinessAccess(ref);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.hiringOnly) {
       ref.listen(myBusinessesProvider, (_, next) {
         if (!next.isLoading && !next.hasValue && next.hasError) {
-          ref.read(journeyTrackerProvider)
+          ref
+              .read(journeyTrackerProvider)
               .track('business', 'entered', failed: true);
         }
       });
@@ -78,41 +118,62 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
   }
 
   Widget _buildWorkspace(BuildContext context) {
-    final provider = widget.hiringOnly ? hiringBusinessesProvider : myBusinessesProvider;
-    final businesses = ref.watch(provider);
+    final hiring = widget.hiringOnly;
+    final owners =
+        ref.watch(hiring ? hiringBusinessesProvider : myBusinessesProvider);
+    final access = hiring ? null : ref.watch(myOperatorAccessProvider);
+    final waiting = (!owners.hasValue && owners.isLoading) ||
+        (access != null && !access.hasValue && access.isLoading);
+    final failed = owners.hasError || access?.hasError == true;
+    final activity = BusinessActivity(
+      owners.hasError ? const [] : owners.value ?? const [],
+      access?.hasError == true ? const [] : access?.value ?? const [],
+    );
+    // Fall back to All when the last record in the selected tab disappears.
+    if (!waiting && !activity.tabs.contains(_tab)) _tab = BusinessTab.all;
+    if (!hiring && !waiting && !failed && activity.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _refresh,
+        child: const ListBusinessTypeScreen(isEntry: true),
+      );
+    }
     final unread = ref.watch(hasUnreadNotificationsProvider).value == true;
     final green = businessAccent(context);
-    Future<void> open(Widget page) =>
-        Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
+    final displayTabs = !hiring && !waiting && !activity.isEmpty;
+    final selection = _tab;
+
     return Scaffold(
       backgroundColor: context.gx.bg,
       appBar: AppBar(
         backgroundColor: context.gx.card,
         surfaceTintColor: Colors.transparent,
         titleSpacing: Navigator.of(context).canPop() ? 0 : 16,
+        centerTitle: hiring ? null : true,
         title: FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(widget.hiringOnly ? 'Hire Service' : 'Gixbee',
-                style: const TextStyle(fontWeight: FontWeight.w900))),
+            child: Text(hiring ? 'Hire Service' : 'Gixbee',
+                style: TextStyle(
+                    color: hiring ? null : green,
+                    fontWeight: FontWeight.w900))),
         actions: [
           IconButton(
             tooltip: unread ? 'Unread notifications' : 'Notifications',
             icon: Badge(
                 isLabelVisible: unread,
                 child: const Icon(Icons.notifications_none)),
-            onPressed: () => open(const NotificationsScreen()),
+            onPressed: () => _open(const NotificationsScreen()),
           ),
-          if (!widget.hiringOnly)
+          if (!hiring)
             IconButton(
               tooltip: 'Operator access',
               icon: const Icon(Icons.badge_outlined),
-              onPressed: () => open(const AccessGuard(
+              onPressed: () => _open(const AccessGuard(
                   scope: 'business', child: OperatorAccessScreen())),
             ),
           IconButton(
             tooltip: 'Help and support',
             icon: const Icon(Icons.help_outline),
-            onPressed: () => open(const HelpSupportScreen()),
+            onPressed: () => _open(const HelpSupportScreen()),
           ),
         ],
       ),
@@ -122,8 +183,8 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              Color.alphaBlend(green.withValues(alpha: 0.13), context.gx.bg),
-              context.gx.bg,
+              Color.alphaBlend(green.withValues(alpha: 0.05), context.gx.bg),
+              context.gx.card,
             ],
           ),
         ),
@@ -131,59 +192,109 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
             child: RefreshIndicator(
-              onRefresh: () {
-                ref.invalidate(notificationsProvider);
-                return ref.refresh(provider.future);
-              },
+              onRefresh: _refresh,
               child: CustomScrollView(
+                key: ValueKey(selection),
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
-                  if (!widget.hiringOnly)
-                    SliverToBoxAdapter(
-                      child: _BusinessHero(
-                        onTransfers: () => open(const AccessGuard(
-                            scope: 'business', child: BusinessTransferScreen())),
-                      ),
-                    ),
+                  if (!hiring) const SliverToBoxAdapter(child: _BusinessHero()),
                   SliverPadding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                    sliver: businesses.when(
-                      loading: () => SliverList.builder(
-                        itemCount: 3,
-                        itemBuilder: (_, __) => const Padding(
-                          padding: EdgeInsets.only(bottom: 12),
-                          child: GxSkeleton(
-                              width: double.infinity, height: 146, radius: 22),
+                    sliver: SliverMainAxisGroup(slivers: [
+                      if (displayTabs)
+                        SliverToBoxAdapter(
+                          child: BusinessTabs(
+                            activity: activity,
+                            selected: selection,
+                            onSelect: (tab) => setState(() => _tab = tab),
+                          ),
                         ),
-                      ),
-                      error: (_, __) => const SliverToBoxAdapter(
-                        child: GxEmptyState(
-                          icon: Icons.storefront_outlined,
-                          title: 'Couldn’t load your businesses',
-                          message: 'Pull down to refresh.',
-                        ),
-                      ),
-                      data: (items) => items.isEmpty
-                          ? SliverToBoxAdapter(
-                              child: GxEmptyState(
+                      if (waiting)
+                        SliverList.builder(
+                          itemCount: 3,
+                          itemBuilder: (_, __) => const Padding(
+                            padding: EdgeInsets.only(bottom: 12),
+                            child: GxSkeleton(
+                                width: double.infinity,
+                                height: 146,
+                                radius: 22),
+                          ),
+                        )
+                      else ...[
+                        if (failed)
+                          SliverToBoxAdapter(
+                            child: GxEmptyState(
+                              icon: Icons.refresh,
+                              title: owners.hasError
+                                  ? 'Couldn’t load your businesses'
+                                  : 'Couldn’t load operator access',
+                              message: 'Pull down to refresh.',
+                            ),
+                          ),
+                        if (hiring && activity.isEmpty && !failed)
+                          const SliverToBoxAdapter(
+                            child: GxEmptyState(
+                              icon: Icons.storefront_outlined,
+                              title: 'No verified hiring businesses',
+                              message:
+                                  'Hire Service requires a verified direct employer listing.',
+                            ),
+                          ),
+                        if (selection != BusinessTab.owned &&
+                            activity.pending.isNotEmpty)
+                          OperatorRequests(
+                              invitations: activity.pending,
+                              responding: _responding,
+                              onRespond: _respond),
+                        if (selection != BusinessTab.operator &&
+                            activity.owned.isNotEmpty) ...[
+                          if (!hiring)
+                            SliverToBoxAdapter(
+                              child: ActivityHeading(
                                 icon: Icons.storefront_outlined,
-                                title: widget.hiringOnly
-                                    ? 'No verified hiring businesses'
-                                    : 'No businesses yet',
-                                message: widget.hiringOnly
-                                    ? 'Hire Service requires a verified direct employer listing.'
-                                    : 'Add a business to manage it here.',
-                              ),
-                            )
-                          : SliverList.builder(
-                              itemCount: items.length,
-                              itemBuilder: (_, index) => _BusinessCard(
-                                key: ValueKey(items[index].id),
-                                business: items[index],
-                                hiringOnly: widget.hiringOnly,
+                                title:
+                                    'My Businesses (${activity.owned.length})',
+                                trailing: IconButton(
+                                  tooltip: 'Ownership transfers',
+                                  icon: const Icon(Icons.swap_horiz_rounded),
+                                  onPressed: () => _open(const AccessGuard(
+                                      scope: 'business',
+                                      child: BusinessTransferScreen())),
+                                ),
                               ),
                             ),
-                    ),
+                          SliverList.builder(
+                            itemCount: activity.owned.length,
+                            itemBuilder: (_, index) => _BusinessCard(
+                              key: ValueKey(activity.owned[index].id),
+                              business: activity.owned[index],
+                              hiringOnly: hiring,
+                            ),
+                          ),
+                        ],
+                        if (selection != BusinessTab.owned &&
+                            activity.active.isNotEmpty) ...[
+                          SliverToBoxAdapter(
+                            child: ActivityHeading(
+                              icon: Icons.groups_outlined,
+                              title:
+                                  '${selection == BusinessTab.operator ? "Accepted Operator Businesses" : "Operator Businesses"} (${activity.active.length})',
+                            ),
+                          ),
+                          SliverList.builder(
+                            itemCount: activity.active.length,
+                            itemBuilder: (_, index) => OperatorBusinessCard(
+                              grants: activity.active[index],
+                            ),
+                          ),
+                        ],
+                        if (selection == BusinessTab.owned)
+                          const SliverFillRemaining(
+                            hasScrollBody: false,
+                            child: Center(child: AddMoreBusinesses()),
+                          ),
+                      ]
+                    ]),
                   ),
                 ],
               ),
@@ -191,27 +302,21 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
           ),
         ),
       ),
-      bottomNavigationBar: !widget.hiringOnly && businesses.hasValue
+      bottomNavigationBar: !hiring && !waiting
           ? SafeArea(
               top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-                child: Center(
-                  heightFactor: 1,
+              child: Center(
+                heightFactor: 1,
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+                  width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: () async {
-                      await open(const AccessGuard(
-                          scope: 'business', child: ListBusinessTypeScreen()));
-                      if (context.mounted) ref.invalidate(myBusinessesProvider);
-                    },
-                    icon: const Icon(Icons.add_rounded, size: 24),
+                    onPressed: _addBusiness,
+                    icon: const Icon(Icons.add_rounded, size: 26),
                     label: const Text('Add Business'),
                     style: FilledButton.styleFrom(
-                      backgroundColor: businessActionGreen,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(220, 52),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 30, vertical: 12),
+                      minimumSize: const Size(0, 52),
                       textStyle: Theme.of(context)
                           .textTheme
                           .titleMedium
@@ -227,15 +332,13 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
 }
 
 class _BusinessHero extends StatelessWidget {
-  const _BusinessHero({required this.onTransfers});
-
-  final VoidCallback onTransfers;
+  const _BusinessHero();
 
   @override
   Widget build(BuildContext context) {
     final green = businessAccent(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(19, 15, 17, 17),
+      padding: const EdgeInsets.fromLTRB(18, 8, 16, 12),
       child: Row(
         children: [
           Expanded(
@@ -252,14 +355,6 @@ class _BusinessHero extends StatelessWidget {
                   const Text(
                       'Manage your businesses, hiring, and bookings in one place.'),
                 ],
-                TextButton.icon(
-                  style: TextButton.styleFrom(
-                      alignment: Alignment.centerLeft,
-                      padding: const EdgeInsets.symmetric(vertical: 8)),
-                  icon: const Icon(Icons.swap_horiz_rounded, size: 20),
-                  label: const Text('Ownership transfers'),
-                  onPressed: onTransfers,
-                ),
               ],
             ),
           ),
@@ -272,7 +367,7 @@ class _BusinessHero extends StatelessWidget {
                   'assets/images/business_storefront.webp',
                   width: (MediaQuery.sizeOf(context).width * 0.24)
                       .clamp(74.0, 108.0),
-                  height: 90,
+                  height: 76,
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) =>
                       Icon(Icons.storefront_rounded, size: 48, color: green),
@@ -288,7 +383,8 @@ class _BusinessHero extends StatelessWidget {
 typedef _Action = ({IconData icon, String label, VoidCallback run, int count});
 
 class _BusinessCard extends ConsumerWidget {
-  const _BusinessCard({super.key, required this.business, required this.hiringOnly});
+  const _BusinessCard(
+      {super.key, required this.business, required this.hiringOnly});
 
   final Business business;
   final bool hiringOnly;
@@ -329,23 +425,21 @@ class _BusinessCard extends ConsumerWidget {
           builder: (_) => AccessGuard(
               scope: hiring ? 'hire_service' : 'business',
               child: BusinessWorkspace(
-                  builder: (_) => hiring
-                      ? page
-                      : HallAccessScreen.guard(business, page)))),
+                  builder: (_) =>
+                      hiring ? page : HallAccessScreen.guard(business, page)))),
     );
     if (context.mounted) {
-      ref.invalidate(hiringOnly ? hiringBusinessesProvider : myBusinessesProvider);
+      ref.invalidate(
+          hiringOnly ? hiringBusinessesProvider : myBusinessesProvider);
     }
   }
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final (actions, menu) = _actions(context, ref);
+  Widget _summary(BuildContext context, List<_Action> menu) {
+    final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    final largeText = scale > 1.3;
     final (icon, subtitle) = _identity;
-    final green = businessAccent(context);
     final address = business.address?.trim() ?? '';
     final specialty = business.specialty?.trim() ?? '';
-    final note = hiringReviewNote(business.hiringProfile);
     final status = _StatusChip(
       status: _isHiring && business.status == 'PENDING'
           ? 'UNDER_REVIEW'
@@ -361,13 +455,101 @@ class _BusinessCard extends ConsumerWidget {
           Expanded(
               child: Text(
             address,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+            maxLines: largeText ? null : 2,
+            overflow: largeText ? TextOverflow.visible : TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodySmall,
           )),
         ],
       ),
     );
+    final heading = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(business.name,
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w900, height: 1.16)),
+              const SizedBox(height: 3),
+              Text(subtitle,
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              if (specialty.isNotEmpty &&
+                  (business.type == 'SERVICE' || business.type == 'RENTAL'))
+                Tooltip(
+                  message: specialty,
+                  child: Text(specialty,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall),
+                ),
+            ],
+          ),
+        ),
+        if (menu.isNotEmpty)
+          PopupMenuButton<int>(
+            tooltip: 'More actions for ${business.name}',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (index) => menu[index].run(),
+            itemBuilder: (_) => [
+              for (var i = 0; i < menu.length; i++)
+                PopupMenuItem(value: i, child: Text(menu[i].label)),
+            ],
+          ),
+      ],
+    );
+    return LayoutBuilder(builder: (context, constraints) {
+      // Keep the address alongside the photo when it has enough room.
+      final inline = !hiringOnly && constraints.maxWidth >= 74 + 216 * scale;
+      final metadata = address.isEmpty
+          ? status
+          : !inline && constraints.maxWidth < 300 * scale
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 6,
+                  children: [status, location],
+                )
+              : Row(
+                  spacing: 8,
+                  children: [status, Expanded(child: location)],
+                );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: hiringOnly ? 10 : 6,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: hiringOnly ? 11 : 10,
+            children: [
+              BusinessThumbnail(
+                coverImageUrl: hiringOnly ? null : business.coverImageUrl,
+                icon: icon,
+                size: inline ? 64 : 54,
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [heading, if (inline) metadata],
+                ),
+              ),
+            ],
+          ),
+          if (!inline) metadata,
+        ],
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (actions, menu) = _actions(context, ref);
+    final green = businessAccent(context);
+    final note = hiringReviewNote(business.hiringProfile);
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       color: context.gx.card,
@@ -383,79 +565,7 @@ class _BusinessCard extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    color: green.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: Icon(icon, size: 28, color: green),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(business.name,
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(
-                                  fontWeight: FontWeight.w900, height: 1.16)),
-                      const SizedBox(height: 3),
-                      Text(subtitle,
-                          style: TextStyle(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant)),
-                      if (specialty.isNotEmpty &&
-                          (business.type == 'SERVICE' ||
-                              business.type == 'RENTAL'))
-                        Tooltip(
-                          message: specialty,
-                          child: Text(specialty,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall),
-                        ),
-                    ],
-                  ),
-                ),
-                if (menu.isNotEmpty)
-                  PopupMenuButton<int>(
-                    tooltip: 'More actions for ${business.name}',
-                    icon: const Icon(Icons.more_vert),
-                    onSelected: (index) => menu[index].run(),
-                    itemBuilder: (_) => [
-                      for (var i = 0; i < menu.length; i++)
-                        PopupMenuItem(value: i, child: Text(menu[i].label)),
-                    ],
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (address.isEmpty)
-              status
-            else
-              LayoutBuilder(builder: (context, constraints) {
-                final textScale =
-                    MediaQuery.textScalerOf(context).scale(12) / 12;
-                if (constraints.maxWidth < 300 * textScale) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 8,
-                    children: [status, location],
-                  );
-                }
-                return Row(
-                  spacing: 10,
-                  children: [status, Expanded(child: location)],
-                );
-              }),
+            _summary(context, menu),
             if (_hiringUnavailable) ...[
               const SizedBox(height: 10),
               const Text(directHiringNotice),
@@ -492,8 +602,9 @@ class _BusinessCard extends ConsumerWidget {
                 ),
               ),
             ],
-            if (!_hallLocked && (business.status == 'REJECTED' ||
-                (!_isHiring && business.status == 'NEEDS_CHANGES'))) ...[
+            if (!_hallLocked &&
+                (business.status == 'REJECTED' ||
+                    (!_isHiring && business.status == 'NEEDS_CHANGES'))) ...[
               const SizedBox(height: 10),
               Text(note.isEmpty
                   ? 'Contact support to review your business documents.'
@@ -505,7 +616,7 @@ class _BusinessCard extends ConsumerWidget {
               ),
             ],
             if (actions.isNotEmpty) ...[
-              const SizedBox(height: 14),
+              SizedBox(height: hiringOnly ? 14 : 8),
               LayoutBuilder(builder: (context, constraints) {
                 final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
                 final widthPerButton =

@@ -56,16 +56,20 @@ JOIN users u ON u.id = c.id
 -- candidate has more than five distinct choices across multiple profiles.
 CROSS JOIN LATERAL (
     WITH profiles AS (
-        SELECT p.*, p."seekerDetails" AS d
-        FROM job_preferences p WHERE p."userId" = c.id AND p."isActive"
+        SELECT p.*, p."seekerDetails" AS d, pos.label AS position_label,
+               coalesce(pos.is_work_mode_applicable, true) AS mode_applicable
+        FROM job_preferences p
+        LEFT JOIN hiring_positions pos ON pos.id = p."positionId"
+        WHERE p."userId" = c.id AND p."isActive"
     ), choices AS (
         SELECT p.id, p."createdAt", x.rank, x.location_id,
                coalesce(nullif(concat_ws(', ', l.name,
                                CASE WHEN l.kind = 'PLACE' THEN nullif(l."districtName",'') END,
                                CASE WHEN l.kind <> 'STATE' THEN nullif(l."stateName",'') END), ''),
                         nullif(p.d->'locations'->(x.rank::int - 1)->>'label',''),
-                        nullif(p."preferredLocation",''),
-                        CASE WHEN p.d->>'workMode' = 'REMOTE' THEN 'Remote' END) AS label
+                        CASE WHEN p.mode_applicable OR p."preferredLocation" <> 'Remote'
+                             THEN nullif(p."preferredLocation",'') END,
+                        CASE WHEN p.mode_applicable AND p.d->>'workMode' = 'REMOTE' THEN 'Remote' END) AS label
         FROM profiles p
         LEFT JOIN LATERAL unnest(job_preference_location_ids(p.d, p."locationId"))
              WITH ORDINALITY AS x(location_id, rank) ON true
@@ -85,7 +89,7 @@ CROSS JOIN LATERAL (
            CASE WHEN $13 IS NOT NULL THEN (
                SELECT jsonb_agg(jsonb_build_object(
                    'id', p.id, 'profileName', p.d->>'profileName', 'jobType', p."jobType",
-                   'bio', p.d->>'bio', 'sector', s.label, 'position', pos.label,
+                   'bio', p.d->>'bio', 'sector', s.label, 'position', p.position_label,
                    'skills', ARRAY(
                        SELECT skill FROM (
                            SELECT btrim(value) skill, 0 source, n FROM unnest(string_to_array(p.skills, ','))
@@ -104,7 +108,8 @@ CROSS JOIN LATERAL (
                            ELSE id = ANY(string_to_array(p."languageIds", ',')) END ORDER BY label),
                    'preferredLocations', ARRAY(SELECT label FROM choices
                        WHERE id = p.id AND label IS NOT NULL ORDER BY rank),
-                   'travelRadiusKm', p.d->'travelRadiusKm', 'workMode', p.d->>'workMode',
+                   'travelRadiusKm', p.d->'travelRadiusKm', 'isWorkModeApplicable', p.mode_applicable,
+                   'workMode', CASE WHEN p.mode_applicable THEN p.d->>'workMode' END,
                    'workSchedule', p.d->>'workSchedule', 'workSchedules', hiring_work_schedules(p.d),
                    'availableOn', p.d->>'availableOn',
                    'experienceYears', p."experienceYears", 'noticePeriod', p."noticePeriod",
@@ -118,7 +123,6 @@ CROSS JOIN LATERAL (
                ) ORDER BY p."createdAt", p.id)
                FROM profiles p
                LEFT JOIN hiring_sectors s ON s.id = p."sectorId"
-               LEFT JOIN hiring_positions pos ON pos.id = p."positionId"
                LEFT JOIN hiring_qualifications q ON q.id = p."qualificationId"
            ) END AS details
     FROM target t

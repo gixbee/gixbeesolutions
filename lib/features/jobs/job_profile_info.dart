@@ -55,7 +55,8 @@ class JobProfileInfo {
   List<String> _locations() {
     final places = _labels(details['locations']);
     if (places.isNotEmpty) return places;
-    final fallback = _text(profile['preferredLocation']);
+    final fallback = workLocationLabel(profile['preferredLocation'],
+        applicable: workModeApplicable(profile));
     if (fallback.toLowerCase() == 'remote' && modes.contains('REMOTE')) {
       return const [];
     }

@@ -52,6 +52,10 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   String _selectedJobType = 'Full Time';
   final List<String> _jobTypeOptions = ['Full Time', 'Part Time', 'Contract'];
   Set<String> _workModes = {'ONSITE'};
+  bool _workModeApplicable = true;
+  bool get _modesReady => !_workModeApplicable || _workModes.isNotEmpty;
+  bool get _needsLocation =>
+      needsWorkLocation(_workModes, applicable: _workModeApplicable);
   Set<String> _workSchedules = {defaultWorkSchedule};
   String _salaryPeriod = 'MONTHLY';
   PinnedLocation? _pin;
@@ -79,6 +83,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         _sectors = {};
         _skillChoices = {};
         _skillIds.clear();
+        _workModeApplicable = pick == null;
         _drivingPreferencesEnabled = false;
         _drivingPreferences = {};
       }
@@ -102,6 +107,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         if (sectors.length == 1) _sectorId = sectors.keys.single;
         _skillChoices = _activeOptions(detail['skills'] as List?);
         _skillIds.retainAll(_skillChoices.keys);
+        _workModeApplicable = workModeApplicable(detail);
         _drivingPreferencesEnabled = detail['drivingPreferencesEnabled'] == true;
         if (!_drivingPreferencesEnabled) _drivingPreferences = {};
       });
@@ -124,7 +130,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
   }
 
   void _submitJob() async {
-    if (_workModes.isEmpty ||
+    if (!_modesReady ||
         _workSchedules.isEmpty ||
         !_formKey.currentState!.validate()) {
       return;
@@ -133,7 +139,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
       showGxSnack(context, 'Choose at least one driving preference.');
       return;
     }
-    final needsLocation = needsWorkLocation(_workModes);
+    final needsLocation = _needsLocation;
     if (needsLocation && _locationController.text.trim().isEmpty) {
       showGxSnack(context, 'Choose a workplace or confirm a map pin');
       return;
@@ -155,7 +161,8 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
     final qualificationId = _qualificationId;
     final skillIds = _skillIds.toList();
     final drivingPreferences = _drivingPreferences.toList();
-    final workModes = _workModes.toList();
+    final applicable = _workModeApplicable;
+    final workModes = applicable ? _workModes.toList() : const <String>[];
     final locationText = needsLocation ? _locationController.text.trim() : 'Remote';
     final pin = needsLocation ? _pin : null;
     final locationId = needsLocation ? _locationId : null;
@@ -209,7 +216,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
         location: locationText,
         isActive: true,
         employerId: '',
-        workMode: workModes.first,
+        isWorkModeApplicable: applicable,
         workModes: workModes,
         workSchedule: workSchedules.first,
         workSchedules: workSchedules,
@@ -481,13 +488,15 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
                 },
               ),
               const SizedBox(height: 16),
-              HiringWorkModeCards.multiple(
-                employer: true,
-                selected: _workModes,
-                onSelect: (code) => setState(() =>
-                    _workModes = toggleWorkMode(_workModes, code)),
-              ),
-              const SizedBox(height: 16),
+              if (_workModeApplicable) ...[
+                HiringWorkModeCards.multiple(
+                  employer: true,
+                  selected: _workModes,
+                  onSelect: (code) => setState(() =>
+                      _workModes = toggleWorkMode(_workModes, code)),
+                ),
+                const SizedBox(height: 16),
+              ],
               WorkScheduleChoices(
                 employer: true,
                 selected: _workSchedules,
@@ -529,7 +538,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
               ),
               const SizedBox(height: 16),
               Visibility(
-                visible: needsWorkLocation(_workModes),
+                visible: _needsLocation,
                 maintainState: true,
                 child: AddressPlacePicker(
                   pin: _pin,
@@ -556,7 +565,7 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
               const SizedBox(height: 32),
               GxButton(
                 label: 'Post Job',
-                onTap: _isLoading || _loadingSkills || _positionError != null || _workModes.isEmpty || _workSchedules.isEmpty
+                onTap: _isLoading || _loadingSkills || _positionError != null || !_modesReady || _workSchedules.isEmpty
                     ? null
                     : _submitJob,
                 loading: _isLoading,

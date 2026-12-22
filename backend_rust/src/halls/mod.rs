@@ -114,6 +114,7 @@ pub(crate) async fn require_hall_owner<'e>(
 pub(crate) async fn operator_assignments(db: &sqlx::PgPool, uid: Uuid) -> AppResult<Vec<Value>> {
     Ok(sqlx::query_scalar(&format!(
         r#"SELECT jsonb_build_object('businessId', b.id, 'businessName', b.name,
+                                      'location', b.location, 'coverImageUrl', h."coverImageUrl",
                                       'hallId', h.id, 'hallName', h.name)
            FROM business_hall_operators o
            JOIN business_halls h ON h.id = o."hallId"
@@ -517,7 +518,14 @@ async fn archive_hall(
     )
     .await?;
     bump_hall_caches(&mut tx, business_id, Some(hall_id)).await?;
+    let assigned = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT "userId" FROM business_hall_operators WHERE "hallId"=$1"#,
+    )
+    .bind(hall_id)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
+    crate::businesses::business_changed(&state, business_id, assigned);
     Ok(Json(json!({"archived": true, "hallId": hall_id})))
 }
 
@@ -1222,6 +1230,7 @@ async fn add_operator(
     .await?;
     bump_hall_caches(&mut tx, business_id, Some(hall_id)).await?;
     tx.commit().await?;
+    crate::businesses::business_changed(&state, business_id, [body.user_id]);
     Ok(Json(json!({"ok": true})))
 }
 
@@ -1262,6 +1271,7 @@ async fn remove_operator(
     .await?;
     bump_hall_caches(&mut tx, business_id, Some(hall_id)).await?;
     tx.commit().await?;
+    crate::businesses::business_changed(&state, business_id, [user_id]);
     Ok(Json(json!({"ok": true})))
 }
 

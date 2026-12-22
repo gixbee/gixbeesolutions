@@ -136,10 +136,12 @@ class _RecommendedCandidatesScreenState
                     },
                   ),
                 if (selectedJob != null) ...[
-                  Text(
-                      'Work arrangement · ${workModeListLabel(selectedJob.workModes)}',
-                      style: Theme.of(context).textTheme.bodyMedium),
+                  if (selectedJob.workModes.isNotEmpty)
+                    Text(
+                        'Work arrangement · ${workModeListLabel(selectedJob.workModes)}',
+                        style: Theme.of(context).textTheme.bodyMedium),
                   EditJobPreferences(
+                    isWorkModeApplicable: selectedJob.isWorkModeApplicable,
                     modes: selectedJob.workModes,
                     hasLocation: selectedJob.locationId?.isNotEmpty == true ||
                         (selectedJob.location.trim().isNotEmpty &&

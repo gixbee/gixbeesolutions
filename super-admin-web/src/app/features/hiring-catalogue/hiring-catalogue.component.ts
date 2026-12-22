@@ -20,6 +20,7 @@ interface Position extends Entry {
   specializations: Entry[];
   sectors: Entry[];
   drivingPreferencesEnabled: boolean;
+  isWorkModeApplicable: boolean;
 }
 interface Snapshot {
   sectors: Entry[];
@@ -79,7 +80,7 @@ export class HiringCatalogueComponent implements OnInit {
   editing = false;
   draft = {
     id: '', label: '', subtitle: '', isActive: true, sectorIds: [] as string[],
-    drivingPreferencesEnabled: false, tier: 'suggested' as Tier,
+    drivingPreferencesEnabled: false, isWorkModeApplicable: true, tier: 'suggested' as Tier,
   };
   editorError = '';
   reuse = false;
@@ -186,6 +187,7 @@ export class HiringCatalogueComponent implements OnInit {
       isActive: kind === 'skills' && entry ? (entry as Skill).skillActive : entry?.isActive ?? true,
       sectorIds: position?.sectors.map(s => s.id) ?? selected,
       drivingPreferencesEnabled: position?.drivingPreferencesEnabled ?? false,
+      isWorkModeApplicable: position?.isWorkModeApplicable ?? true,
       tier: 'suggested',
     };
     this.editor.nativeElement.showModal();
@@ -265,6 +267,7 @@ export class HiringCatalogueComponent implements OnInit {
     if (kind === 'sectors' || kind === 'positions') body['subtitle'] = subtitle.trim();
     if (kind === 'positions') {
       body['drivingPreferencesEnabled'] = this.draft.drivingPreferencesEnabled;
+      body['isWorkModeApplicable'] = this.draft.isWorkModeApplicable;
       if (!this.editing && sectorIds.length === 1) body['sectorId'] = sectorIds[0];
       else body['sectorIds'] = sectorIds;
     }

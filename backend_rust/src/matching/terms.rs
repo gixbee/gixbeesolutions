@@ -36,13 +36,17 @@ pub(crate) fn work_schedules(value: &Value) -> AppResult<Vec<String>> {
     )
 }
 
-pub(crate) fn work_modes(value: &Value) -> AppResult<Vec<String>> {
+pub(crate) fn work_modes(value: &Value, applicable: bool) -> AppResult<Vec<String>> {
+    if !applicable {
+        return Ok(Vec::new());
+    }
     work_choices(value, "workModes", "workMode", &MODES, "arrangements")
 }
 
-pub(crate) fn request_modes(value: &Value) -> AppResult<Vec<String>> {
-    let mut modes = work_modes(value)?;
-    if modes.is_empty() {
+// Keep the legacy on-site default only for positions that use arrangements.
+pub(crate) fn request_modes(value: &Value, applicable: bool) -> AppResult<Vec<String>> {
+    let mut modes = work_modes(value, applicable)?;
+    if applicable && modes.is_empty() {
         modes.push("ONSITE".to_owned());
     }
     Ok(modes)
@@ -136,13 +140,17 @@ mod tests {
 
     #[test]
     fn arrangements_use_legacy_scalar_or_onsite_default_and_reject_invalid_lists() {
-        assert_eq!(request_modes(&json!({})).unwrap(), ["ONSITE"]);
+        assert_eq!(request_modes(&json!({}), true).unwrap(), ["ONSITE"]);
         assert_eq!(
-            work_modes(&json!({"workMode":"REMOTE"})).unwrap(),
+            work_modes(&json!({"workMode":"REMOTE"}), true).unwrap(),
             ["REMOTE"]
         );
         assert_eq!(
-            work_modes(&json!({"workMode":"ONSITE","workModes":["HYBRID","REMOTE"]})).unwrap(),
+            work_modes(
+                &json!({"workMode":"ONSITE","workModes":["HYBRID","REMOTE"]}),
+                true
+            )
+            .unwrap(),
             ["HYBRID", "REMOTE"]
         );
         for invalid in [
@@ -152,7 +160,20 @@ mod tests {
             json!(["REMOTE", "REMOTE"]),
             json!(["OFFICE"]),
         ] {
-            assert!(request_modes(&json!({"workModes":invalid})).is_err());
+            assert!(request_modes(&json!({"workModes":invalid}), true).is_err());
+        }
+    }
+
+    #[test]
+    fn inapplicable_modes_ignore_missing_and_stale_arrangements() {
+        for payload in [
+            json!({}),
+            json!({"workModes":[]}),
+            json!({"workMode":"REMOTE"}),
+            json!({"workModes":["REMOTE","ONSITE"],"workMode":"UNKNOWN"}),
+            json!({"workModes":"invalid"}),
+        ] {
+            assert!(request_modes(&payload, false).unwrap().is_empty());
         }
     }
 

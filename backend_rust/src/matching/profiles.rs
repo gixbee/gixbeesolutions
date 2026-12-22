@@ -58,8 +58,8 @@ pub(super) struct SeekerDetails {
     locations: Vec<RankedLocation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     travel_radius_km: Option<u16>,
-    #[serde(default)]
-    work_mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    work_mode: Option<String>,
     #[serde(default)]
     work_modes: Vec<String>,
     available_on: Option<chrono::NaiveDate>,
@@ -85,11 +85,17 @@ const WORK_CHOICES: [(&str, &str); 2] =
     [("workMode", "workModes"), ("workSchedule", "workSchedules")];
 
 // Older clients and stored profiles supply only the single-choice fields.
-pub(super) fn expand_work_choices(details: &mut Value) {
+pub(super) fn expand_work_choices(details: &mut Value, work_mode_applicable: bool) {
     let Some(fields) = details.as_object_mut() else {
         return;
     };
     for (single, multiple) in WORK_CHOICES {
+        if single == "workMode" && !work_mode_applicable {
+            // Ignore even stale legacy values before deserializing or returning a profile.
+            fields.remove(single);
+            fields.insert(multiple.into(), json!([]));
+            continue;
+        }
         if !fields.contains_key(multiple) {
             let mut choice = fields.get(single).filter(|v| !v.is_null()).cloned();
             if single == "workMode" {
@@ -135,9 +141,10 @@ fn valid_choices(choices: &[String], valid: fn(&str) -> bool) -> bool {
 }
 
 impl SeekerDetails {
-    fn validate(&mut self, notice: &str) -> AppResult<()> {
-        if self.work_modes.is_empty()
-            || !valid_choices(&self.work_modes, |mode| super::terms::MODES.contains(&mode))
+    fn validate(&mut self, notice: &str, work_mode_applicable: bool) -> AppResult<()> {
+        if work_mode_applicable
+            && (self.work_modes.is_empty()
+                || !valid_choices(&self.work_modes, |mode| super::terms::MODES.contains(&mode)))
         {
             return Err(AppError::BadRequest(
                 "Choose at least one work preference and select each option only once".into(),
@@ -149,7 +156,7 @@ impl SeekerDetails {
             ));
         }
         // Keep the legacy fields and the primary talent projection in sync.
-        self.work_mode = self.work_modes[0].clone();
+        self.work_mode = self.work_modes.first().cloned();
         self.work_schedule = self.work_schedules.first().cloned();
         self.profile_name = self.profile_name.trim().to_owned();
         let mut ids = std::collections::HashSet::new();
@@ -157,7 +164,8 @@ impl SeekerDetails {
             || self.profile_name.chars().count() > 100
             || self.bio.chars().count() > 1000
             || self.locations.len() > 5
-            || (self.locations.is_empty() && self.work_modes.iter().any(|mode| mode != "REMOTE"))
+            || (self.locations.is_empty()
+                && (!work_mode_applicable || self.work_modes.iter().any(|mode| mode != "REMOTE")))
             || self.locations.iter().any(|location| {
                 location.id.is_empty()
                     || location.id.len() > 120
@@ -263,7 +271,7 @@ pub(super) fn employment_type(value: Option<&str>) -> AppResult<Option<String>> 
 }
 
 impl Preference {
-    pub fn parse(body: &Value) -> AppResult<Self> {
+    pub fn parse(body: &Value, work_mode_applicable: bool) -> AppResult<Self> {
         if body["seekerDetails"]["workSchedules"]
             .as_array()
             .is_some_and(Vec::is_empty)
@@ -272,15 +280,15 @@ impl Preference {
                 "Choose at least one work schedule".into(),
             ));
         }
-        Self::parse_saved(body)
+        Self::parse_saved(body, work_mode_applicable)
     }
 
     // A previously saved unrestricted profile must remain editable when
     // the update does not submit the schedule section.
-    fn parse_saved(body: &Value) -> AppResult<Self> {
+    fn parse_saved(body: &Value, work_mode_applicable: bool) -> AppResult<Self> {
         let mut fields = body.clone();
         if let Some(details) = fields.get_mut("seekerDetails") {
-            expand_work_choices(details);
+            expand_work_choices(details, work_mode_applicable);
         }
         let mut input: Self = serde_json::from_value(fields)
             .map_err(|_| AppError::BadRequest("Invalid career profile fields".into()))?;
@@ -352,7 +360,7 @@ impl Preference {
         }
         input.expected_salary_period = Some(period);
         if let Some(details) = input.seeker_details.as_mut() {
-            details.validate(notice)?;
+            details.validate(notice, work_mode_applicable)?;
             if details.accept_unpaid_internships
                 && input.employment_type.as_deref() != Some("INTERN")
             {
@@ -477,16 +485,19 @@ pub(super) async fn create(
             "Job preferences use positionId, not positionIds".into(),
         ));
     }
-    let driving_preferences = if payment_id.is_some() {
+    let (input, driving_preferences) = if payment_id.is_some() {
         // Paid orders carry the selections validated when checkout began.
-        super::id_values(body.get("drivingPreferences"))
+        let applicable = body["isWorkModeApplicable"].as_bool().unwrap_or(true);
+        (
+            Preference::parse_saved(body, applicable)?,
+            super::id_values(body.get("drivingPreferences")),
+        )
     } else {
-        super::validate_profile_catalogue(state, body).await?
-    };
-    let input = if payment_id.is_some() {
-        Preference::parse_saved(body)?
-    } else {
-        Preference::parse(body)?
+        let settings = super::validate_profile_catalogue(state, body).await?;
+        (
+            Preference::parse(body, settings.is_work_mode_applicable)?,
+            settings.driving_preferences,
+        )
     };
     let uid = Uuid::parse_str(user_id)?;
     let fee = crate::master_admin::plan_value(&state.db, "extra_profile_fee").await?;
@@ -744,7 +755,7 @@ pub(super) async fn update(
     }
     if !preserved["seekerDetails"].is_null() && merged["seekerDetails"].is_null() {
         return Err(AppError::BadRequest(
-            "Choose at least one work preference".into(),
+            "Profile details cannot be removed".into(),
         ));
     }
     // The wizard changes roles through the shared position catalogue. A
@@ -755,25 +766,25 @@ pub(super) async fn update(
     if fields.contains_key("positionId") && !position.is_empty() {
         merged["positionId"] = json!(position);
     }
-    let driving_enabled = if position_changed
+    let (driving_enabled, work_mode_applicable) = if position_changed
         || !title.eq_ignore_ascii_case(&super::text_field(&preserved, "jobType"))
     {
         let mismatch = || AppError::BadRequest("Select a matching job position".into());
         if position.is_empty() {
             return Err(mismatch());
         }
-        let (label, enabled) = sqlx::query_as::<_, (String, bool)>(
-            r#"SELECT label, "drivingPreferencesEnabled" FROM hiring_positions WHERE id=$1 AND "isActive""#,
+        let (label, enabled, applicable) = sqlx::query_as::<_, (String, bool, bool)>(
+            r#"SELECT label, "drivingPreferencesEnabled", is_work_mode_applicable FROM hiring_positions WHERE id=$1 AND "isActive""#,
         )
         .bind(&position)
         .fetch_optional(&mut *tx)
         .await?
-        .filter(|(label, _)| label.trim().eq_ignore_ascii_case(&title))
+        .filter(|(label, ..)| label.trim().eq_ignore_ascii_case(&title))
         .ok_or_else(mismatch)?;
         merged["jobType"] = json!(label);
-        enabled
+        (enabled, applicable)
     } else {
-        row.get("drivingEnabled")
+        (row.get("drivingEnabled"), row.get("isWorkModeApplicable"))
     };
     if position_changed {
         for key in [
@@ -829,9 +840,9 @@ pub(super) async fn update(
     super::validate_merged_catalogue(state, &merged, &preserved).await?;
     let driving_preferences = super::driving_preferences(driving_enabled, &merged)?;
     let input = if fields.contains_key("seekerDetails") {
-        Preference::parse(&merged)?
+        Preference::parse(&merged, work_mode_applicable)?
     } else {
-        Preference::parse_saved(&merged)?
+        Preference::parse_saved(&merged, work_mode_applicable)?
     };
     input.validate_account(&mut tx, uid).await?;
     validate_locations(&mut tx, &input, preserved.get("seekerDetails")).await?;
@@ -915,7 +926,12 @@ pub(super) async fn delete(state: &AppState, user_id: &str, id: &str) -> AppResu
                 .to_string()
                 .parse::<f64>()
                 .unwrap_or_default());
-            sync_primary_profile(&mut tx, uid, &Preference::parse_saved(&fields)?).await?;
+            // Project an already saved profile, without enforcing today's form
+            // requirements. A policy change on this role must not block deletion
+            // of a different profile. pref_json already filtered hidden modes.
+            let input: Preference = serde_json::from_value(fields)
+                .map_err(|_| AppError::BadRequest("Invalid saved profile fields".into()))?;
+            sync_primary_profile(&mut tx, uid, &input).await?;
         } else if projected {
             // A legacy successor has no preference of its own. The deleted
             // profile's projection must not become its account fallback.
@@ -956,7 +972,7 @@ mod tests {
         }
         let mut changed = json!({"workMode":"ONSITE","workSchedule":"DAY"});
         preserve_work_choices(changed.as_object_mut().unwrap(), &saved);
-        expand_work_choices(&mut changed);
+        expand_work_choices(&mut changed, true);
         assert_eq!(changed["workModes"], json!(["ONSITE"]));
         assert_eq!(changed["workSchedules"], json!(["DAY"]));
         let mut explicit = json!({"workModes":["REMOTE"], "workSchedules":["DAY","NIGHT"]});
@@ -968,7 +984,7 @@ mod tests {
     #[test]
     fn work_choices_support_legacy_profiles_and_mirror_first_selection() {
         let mut body = profile();
-        let parse = |body: &Value| json!(Preference::parse(body).unwrap().seeker_details);
+        let parse = |body: &Value| json!(Preference::parse(body, true).unwrap().seeker_details);
         let old = parse(&body);
         assert_eq!(old["workModes"], json!(["REMOTE"]));
         assert_eq!(old["workSchedules"], json!(["NIGHT"]));
@@ -982,8 +998,8 @@ mod tests {
         assert_eq!(edited["workSchedule"], "DAY");
 
         body["seekerDetails"]["workSchedules"] = json!([]);
-        assert!(Preference::parse(&body).is_err());
-        let legacy = Preference::parse_saved(&body)
+        assert!(Preference::parse(&body, true).is_err());
+        let legacy = Preference::parse_saved(&body, true)
             .unwrap()
             .seeker_details
             .unwrap();
@@ -994,16 +1010,16 @@ mod tests {
     #[test]
     fn saved_work_preferences_override_stale_scalar_and_support_legacy_spelling() {
         let mut old = json!({"workMode":"  hybrid "});
-        expand_work_choices(&mut old);
+        expand_work_choices(&mut old, true);
         assert_eq!(old["workModes"], json!(["HYBRID"]));
         assert_eq!(old["workMode"], "HYBRID");
 
         let mut row = json!({"workMode":"ONSITE","workModes":["REMOTE","HYBRID"]});
-        expand_work_choices(&mut row);
+        expand_work_choices(&mut row, true);
         assert_eq!(row["workMode"], "REMOTE");
         assert_eq!(row["workModes"], json!(["REMOTE", "HYBRID"]));
         row["workModes"] = json!([]);
-        expand_work_choices(&mut row);
+        expand_work_choices(&mut row, true);
         assert!(row["workMode"].is_null());
         assert_eq!(row["workModes"], json!([]));
     }
@@ -1020,8 +1036,26 @@ mod tests {
         ] {
             let mut body = profile();
             body["seekerDetails"][key] = choices;
-            assert!(Preference::parse(&body).is_err(), "{body}");
+            assert!(Preference::parse(&body, true).is_err(), "{body}");
         }
+    }
+
+    #[test]
+    fn hidden_mode_ignores_stale_choices_but_requires_a_location_and_valid_schedule() {
+        let mut body = profile();
+        for value in [json!(["REMOTE"]), json!([]), Value::Null] {
+            body["seekerDetails"]["workModes"] = value;
+            let details = json!(Preference::parse(&body, false).unwrap().seeker_details);
+            assert_eq!(details["workModes"], json!([]));
+            assert!(details["workMode"].is_null());
+            assert_eq!(details["workSchedules"], json!(["NIGHT"]));
+        }
+        body["seekerDetails"]["workSchedules"] = json!([]);
+        assert!(Preference::parse(&body, false).is_err());
+        let mut remote = profile();
+        remote["seekerDetails"]["locations"] = json!([]);
+        assert!(Preference::parse(&remote, false).is_err());
+        assert!(Preference::parse(&remote, true).is_ok());
     }
 
     #[test]
@@ -1034,11 +1068,14 @@ mod tests {
             employment_type(Some("Internship")).unwrap().as_deref(),
             Some("INTERN")
         );
-        assert!(Preference::parse(&json!({"jobType":"Cook", "expectedSalary":-1})).is_err());
-        assert!(Preference::parse(&json!({"jobType":"Cook", "noticePeriod":"TOMORROW"})).is_err());
-        assert!(Preference::parse(&json!({"jobType":" ", "expectedSalary":500})).is_err());
+        assert!(Preference::parse(&json!({"jobType":"Cook", "expectedSalary":-1}), true).is_err());
+        assert!(
+            Preference::parse(&json!({"jobType":"Cook", "noticePeriod":"TOMORROW"}), true).is_err()
+        );
+        assert!(Preference::parse(&json!({"jobType":" ", "expectedSalary":500}), true).is_err());
         assert!(Preference::parse(
-            &json!({"jobType":"Cook", "skills":["Kerala cuisine"], "expectedSalary":18000})
+            &json!({"jobType":"Cook", "skills":["Kerala cuisine"], "expectedSalary":18000}),
+            true
         )
         .is_ok());
     }
@@ -1054,12 +1091,12 @@ mod location_tests {
             "profileName": "Driver", "workModes": ["REMOTE"], "locations": []
         }))
         .unwrap();
-        assert!(details.validate("IMMEDIATE").is_ok());
+        assert!(details.validate("IMMEDIATE", true).is_ok());
         for mode in ["HYBRID", "ONSITE"] {
             details.work_modes = vec![mode.to_owned()];
-            assert!(details.validate("IMMEDIATE").is_err());
+            assert!(details.validate("IMMEDIATE", true).is_err());
             details.work_modes.insert(0, "REMOTE".into());
-            assert!(details.validate("IMMEDIATE").is_err());
+            assert!(details.validate("IMMEDIATE", true).is_err());
         }
         details.locations.push(RankedLocation {
             id: "1".into(),
@@ -1068,7 +1105,7 @@ mod location_tests {
         for km in [0, 1, 100, 101] {
             details.travel_radius_km = Some(km);
             assert_eq!(
-                details.validate("IMMEDIATE").is_ok(),
+                details.validate("IMMEDIATE", true).is_ok(),
                 (1..=100).contains(&km)
             );
         }

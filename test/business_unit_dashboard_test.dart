@@ -1,48 +1,23 @@
-// Gixbee 2026 — composed-screen widget test (Pass 121).
-//
-// Continues the ProviderScope-override pattern established by
-// `notifications_screen_test.dart` (Pass 117) and extended through
-// MyBookings / WorkerList / MessagesList (Passes 118–120): drive a real
-// screen purely through its public, overridable provider — no mock package
-// (none is installed and none may be added), no Dio, no network.
-//
-// `BusinessUnitDashboard` (My Businesses, the accentBlue business hub reached
-// from Profile) is driven entirely by the public `myBusinessesProvider`
-// (a `FutureProvider.autoDispose<List<Business>>`, declared at the top of
-// `business_unit_dashboard.dart`), which we replace with a plain
-// `ProviderScope` override to exercise every async branch:
-//   loading → GxSkeletons, data → per-business bento cards,
-//   empty → GxEmptyState 'No businesses yet',
-//   error → GxEmptyState "Couldn't load your businesses".
-//
-// The data-branch card (`_BusinessCard`) renders purely from the `Business`
-// model — its `ref` is only used inside onTap callbacks (calendar / operators
-// sheets), never on build — so no secondary provider override is needed and no
-// network fires during layout. `_BizAction` / `_StatusChip` are plain
-// StatelessWidgets.
-//
-// NOTE ON PUMPING: while the provider is loading, the screen shows
-// `GxSkeleton`s, which drive a `..repeat()` controller and therefore never
-// settle. `pumpAndSettle` would time out on the loading frame, so this suite
-// pumps explicit, bounded frames instead — never `pumpAndSettle`.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/business/business_unit_dashboard.dart';
+import 'package:gixbee/features/business/list_business_type_screen.dart';
 import 'package:gixbee/features/notifications/notifications_screen.dart';
+import 'package:gixbee/repositories/business_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
 import 'package:gixbee/shared/widgets/gx_empty.dart';
 import 'package:gixbee/shared/widgets/gx_skeleton.dart';
 
-/// Hosts the screen under a `ProviderScope` whose `myBusinessesProvider` is
-/// replaced by [create]. A plain dark [ThemeData] is used (not `GixbeeTheme`)
-/// so `Theme.of(context)` resolves without pulling in google_fonts' runtime
-/// font fetch.
-Widget _host(FutureOr<List<Business>> Function() create) => ProviderScope(
+Widget _host(FutureOr<List<Business>> Function() create,
+        {Future<List<Map<String, dynamic>>> Function()? access}) =>
+    ProviderScope(
       overrides: [
         myBusinessesProvider.overrideWith((ref) => create()),
+        myOperatorAccessProvider.overrideWith((ref) async =>
+            access == null ? <Map<String, dynamic>>[] : await access()),
         hasUnreadNotificationsProvider.overrideWith((ref) async => false),
       ],
       child: MaterialApp(
@@ -51,10 +26,6 @@ Widget _host(FutureOr<List<Business>> Function() create) => ProviderScope(
       ),
     );
 
-/// A minimal [Business] shaped like the backend `/businesses/mine` payload the
-/// screen reads. Only `id`/`name`/`type`/`ownerId`/`status` are required;
-/// `type == 'HIRING'` drives the "Hiring Unit" label + Post Job / Candidates
-/// actions, anything else → "Service Unit" + Calendar / Operators.
 Business _biz(String id, String name, String type, String status) => Business(
       id: id,
       name: name,
@@ -92,6 +63,10 @@ void main() {
 
       expect(find.text('Sharma Plumbing'), findsOneWidget);
       expect(find.text('Grand Banquet Hall'), findsOneWidget);
+      expect(find.text('All'), findsOneWidget);
+      expect(find.text('My Business'), findsOneWidget);
+      expect(find.text('My Businesses (2)'), findsOneWidget);
+      expect(find.byKey(const Key('business-tab-operator')), findsNothing);
       // Type-specific sub-labels.
       expect(find.text('For Hire'), findsOneWidget);
       expect(find.text('Rental Business'), findsOneWidget);
@@ -105,7 +80,8 @@ void main() {
       expect(find.byType(GxEmptyState), findsNothing);
     });
 
-    testWidgets('verified agency business retains its record without hiring actions',
+    testWidgets(
+        'verified agency business retains its record without hiring actions',
         (tester) async {
       await tester.pumpWidget(_host(() async => [
             Business(
@@ -140,17 +116,17 @@ void main() {
       expect(find.text('PENDING'), findsOneWidget);
     });
 
-    testWidgets('empty list → shows the "No businesses yet" empty state',
+    testWidgets('no activity opens the existing Add Business categories',
         (tester) async {
       await tester.pumpWidget(_host(() async => <Business>[]));
-      await tester.pump(); // loading
-      await tester.pump(); // data branch (empty)
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
 
-      expect(find.byType(GxEmptyState), findsOneWidget);
-      expect(find.text('No businesses yet'), findsOneWidget);
-      // No business cards should be present.
-      expect(find.text('Sharma Plumbing'), findsNothing);
+      expect(find.byType(ListBusinessTypeScreen), findsOneWidget);
+      expect(find.text('List My Business'), findsNothing);
+      expect(find.text('Add Business'), findsOneWidget);
+      for (final type in BusinessType.values) {
+        expect(find.text(type.title), findsOneWidget);
+      }
     });
 
     for (final primary in ['HALL', 'CATERING']) {
@@ -242,16 +218,19 @@ void main() {
       expect(find.text('Couldn’t load your businesses'), findsOneWidget);
     });
 
-    testWidgets('empty list → single add CTA (no duplicate FAB)',
+    testWidgets('no owner listings waits for operator access before routing',
         (tester) async {
-      await tester.pumpWidget(_host(() async => <Business>[]));
-      await tester.pump();
+      final access = Completer<List<Map<String, dynamic>>>();
+      await tester
+          .pumpWidget(_host(() async => [], access: () => access.future));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byType(ListBusinessTypeScreen), findsNothing);
 
-      expect(find.text('List My Business'), findsOneWidget);
-      expect(find.text('Add Business'), findsOneWidget);
-      expect(find.byType(FloatingActionButton), findsNothing);
+      access.completeError(StateError('offline'));
+      await tester.pumpAndSettle();
+      expect(find.text('Couldn’t load operator access'), findsOneWidget);
+      expect(find.byType(ListBusinessTypeScreen), findsNothing);
     });
   });
 }

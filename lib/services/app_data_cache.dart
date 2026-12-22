@@ -1,4 +1,3 @@
-
 /// In-memory app-side cache for master data and location search pages.
 /// Does not replace on-device secure storage for tokens or private profiles.
 class AppDataCache {
@@ -14,7 +13,7 @@ class AppDataCache {
   Map<String, dynamic>? _hiringSnapshotActive;
   DateTime? _hiringSnapshotAt;
 
-  final _locationPages = <String, _LocationPageEntry>{};
+  final _locationPages = <String, LocationPage>{};
   static const int _maxLocationPages = 32;
 
   void setServerVersions({
@@ -38,7 +37,9 @@ class AppDataCache {
   Map<String, dynamic>? get hiringSnapshotActive => _hiringSnapshotActive;
 
   bool hiringSnapshotFresh(int cacheVersion) {
-    if (_hiringSnapshotActive == null || _hiringSnapshotAt == null) return false;
+    if (_hiringSnapshotActive == null || _hiringSnapshotAt == null) {
+      return false;
+    }
     if (_hiringMasterVersion != cacheVersion) return false;
     return DateTime.now().difference(_hiringSnapshotAt!) < hiringSnapshotTtl;
   }
@@ -49,26 +50,25 @@ class AppDataCache {
     _hiringSnapshotAt = DateTime.now();
   }
 
-  List<Map<String, dynamic>>? locationPage(String key) {
-    final entry = _locationPages[key];
+  // The search endpoint validates the ETag against the current master version.
+  // A cache hit alone must never authorize reuse of an old list of places.
+  LocationPage? locationPage(String key) {
+    final entry = _locationPages.remove(key);
     if (entry == null) return null;
-    if (_locationMasterVersion != null &&
-        entry.locationMasterVersion != _locationMasterVersion) {
-      _locationPages.remove(key);
-      return null;
-    }
     if (DateTime.now().difference(entry.fetchedAt) > locationPageTtl) {
-      _locationPages.remove(key);
       return null;
     }
-    return entry.items;
+    _locationPages[key] = entry;
+    return entry;
   }
 
-  void putLocationPage(String key, List<Map<String, dynamic>> items) {
+  void putLocationPage(
+      String key, List<Map<String, dynamic>> items, String? etag) {
     _locationPages.remove(key);
-    _locationPages[key] = _LocationPageEntry(
+    if (etag == null || etag.isEmpty || items.isEmpty) return;
+    _locationPages[key] = LocationPage(
       items: items,
-      locationMasterVersion: _locationMasterVersion ?? 0,
+      etag: etag,
       fetchedAt: DateTime.now(),
     );
     while (_locationPages.length > _maxLocationPages) {
@@ -93,14 +93,14 @@ class AppDataCache {
   }
 }
 
-class _LocationPageEntry {
+class LocationPage {
   final List<Map<String, dynamic>> items;
-  final int locationMasterVersion;
+  final String etag;
   final DateTime fetchedAt;
 
-  _LocationPageEntry({
+  LocationPage({
     required this.items,
-    required this.locationMasterVersion,
+    required this.etag,
     required this.fetchedAt,
   });
 }

@@ -127,7 +127,8 @@ class _Overview extends StatelessWidget {
           info.locations.isNotEmpty ||
           info.travel.isNotEmpty ||
           info.driving.isNotEmpty)
-        _section(context, Icons.work_outline_rounded, 'Work Preferences', [
+        _section(context, Icons.work_outline_rounded,
+            workModeApplicable(profile) ? 'Work Preferences' : 'Location & Travel', [
           if (info.modes.isNotEmpty)
             Wrap(spacing: 6, runSpacing: 6, children: [
               for (final code in info.modes)

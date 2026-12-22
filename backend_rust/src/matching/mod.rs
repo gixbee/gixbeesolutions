@@ -117,7 +117,10 @@ async fn list_preferences(
                 let mut profile = pref_json(row);
                 // Preserve null details on old profiles: renewal reuses this
                 // payload and a partial seekerDetails object is not valid.
-                if let Some(modes) = row.get::<Option<Vec<String>>, _>("legacyWorkModes") {
+                if let Some(modes) = row
+                    .get::<Option<Vec<String>>, _>("legacyWorkModes")
+                    .filter(|_| row.get::<bool, _>("isWorkModeApplicable"))
+                {
                     profile["workMode"] = json!(modes.first());
                     profile["workModes"] = json!(modes);
                 }
@@ -232,10 +235,14 @@ pub(crate) fn id_list(value: Option<&Value>) -> String {
 fn eligible_requests() -> String {
     format!(
         r#"(SELECT r.*, b.name AS "businessName", b.phone AS "businessPhoneRaw",
-            CASE WHEN hiring_post_modes(r."workModes",r."workMode")=ARRAY['REMOTE']
+            config.mode_applicable,
+            CASE WHEN config.mode_applicable AND hiring_post_modes(r."workModes",r."workMode")=ARRAY['REMOTE']
                  THEN 'Remote' ELSE r.location END AS "displayLocation"
             FROM hiring_requests r JOIN {ELIGIBLE_EMPLOYERS} b
-            ON b.id=r."businessId" AND b."ownerId"=r."employerId") hr"#
+            ON b.id=r."businessId" AND b."ownerId"=r."employerId"
+            CROSS JOIN LATERAL (SELECT NOT EXISTS (
+                SELECT FROM hiring_positions WHERE id=r."positionId" AND NOT is_work_mode_applicable
+            ) AS mode_applicable) config) hr"#
     )
 }
 
@@ -252,7 +259,8 @@ const PENDING_PROFILE_MATCH: &str = concat!(
     r#"(hi.response <> 'PENDING' OR EXISTS (
     SELECT FROM job_preferences p
     CROSS JOIN LATERAL (
-        SELECT hiring_post_modes(hr."workModes", hr."workMode") AS modes,
+        SELECT NOT EXISTS (SELECT FROM hiring_positions WHERE id=hr."positionId" AND NOT is_work_mode_applicable)
+               AS mode_applicable, hiring_post_modes(hr."workModes", hr."workMode") AS modes,
                hr."locationId" AS place_id, lower(btrim(coalesce(hr.location,''))) AS place_text
     ) opening
     "#,
@@ -270,7 +278,8 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
     let rows = sqlx::query(&format!(r#"SELECT hi.id, hi."requestId", hi.response::text AS response, hi.decision::text AS decision, hi."notifiedAt",
         hi.progress, hi."savedOfferUntil", hr."employerId", hr."jobType", hr.description, hr."displayLocation" AS location, hr."salaryOffered", hr."salaryMin", hr."salaryMax", hr."salaryNegotiable", hr."salaryPeriod",
         hr."employmentType"::text AS "employmentType", hr.skills, hr."businessName", hr."drivingPreferences",
-        hiring_post_modes(hr."workModes", hr."workMode") AS modes,
+        hr.mode_applicable, CASE WHEN hr.mode_applicable THEN hiring_post_modes(hr."workModes", hr."workMode")
+                               ELSE ARRAY[]::text[] END AS modes,
         hr."hiringTerms" - 'genders' - 'minimumAge' - 'maximumAge' AS "hiringTerms",
         (hr.status::text = 'COLLECTING' AND hr."deadlineAt" > NOW() AND hi.response::text = 'PENDING') AS open
         FROM hiring_interests hi JOIN {} ON hr.id = hi."requestId"
@@ -309,6 +318,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
         "salaryNegotiable": r.get::<bool, _>("salaryNegotiable"),
         "hiringTerms": r.get::<Option<Value>, _>("hiringTerms").map(terms::for_display),
         "drivingPreferences": r.get::<Vec<String>, _>("drivingPreferences"),
+        "isWorkModeApplicable": r.get::<bool, _>("mode_applicable"),
         "workMode": modes.first(), "workModes": modes,
         "salaryPeriod": r.try_get::<String, _>("salaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
         "employmentType": r.get::<Option<String>, _>("employmentType"),
@@ -325,7 +335,9 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
         r#"SELECT e."jobPostId", e."createdAt", j.title, j."jobType", j.location, j."salaryMin", j."salaryMax", j."salaryPeriod",
                   j."employerId", j."isActive", b.name AS "businessName", j."drivingPreferences",
                   hiring_post_schedules(j."workSchedules", j."workSchedule") AS schedules,
-                  hiring_post_modes(j."workModes", j."workMode") AS modes,
+                  COALESCE(pos.is_work_mode_applicable, true) AS mode_applicable,
+                  CASE WHEN pos.is_work_mode_applicable IS FALSE THEN ARRAY[]::text[]
+                       ELSE hiring_post_modes(j."workModes", j."workMode") END AS modes,
                   NOT EXISTS (
                       SELECT 1 FROM job_applications a
                       WHERE a."jobPostId" = j.id AND a."applicantId" = $1
@@ -333,6 +345,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
                   ) AS open
            FROM matching_events e
            JOIN job_posts j ON j.id = e."jobPostId"
+           LEFT JOIN hiring_positions pos ON pos.id = j."positionId"
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id = j."businessId" AND b."ownerId" = j."employerId"
            WHERE e."eventType" = 'EMPLOYER_INVITE' AND e."candidateId" = $1 AND e."userId" = j."employerId"
              AND j."isActive" AND j.status='PUBLISHED'
@@ -365,6 +378,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
             "response": Value::Null,
             "decision": Value::Null,
             "boardInvite": true,
+            "isWorkModeApplicable": row.get::<bool, _>("mode_applicable"),
             "workModes": modes,
             "workMode": modes.first(),
             "workSchedules": schedules,
@@ -496,10 +510,9 @@ async fn list_requests(
 async fn create_request(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(body): Json<Value>,
+    Json(mut body): Json<Value>,
 ) -> AppResult<Json<Value>> {
-    validate_new_request(&body)?;
-    let driving_preferences = validate_catalogue(&state, &body).await?;
+    validate_new_request(&state, &mut body).await?;
     let business = resolve_business(&state, &user.user_id, &body).await?;
     let vacancies = body.get("vacancies").and_then(Value::as_i64).unwrap_or(1) as i32;
     let (fee, credit_applied, amount_due) =
@@ -511,7 +524,6 @@ async fn create_request(
         ));
     }
     let mut meta = body;
-    meta["drivingPreferences"] = json!(driving_preferences);
     meta["businessId"] = json!(business);
     meta["fee"] = json!(fee);
     meta["creditApplied"] = json!(credit_applied);
@@ -700,9 +712,37 @@ async fn update_request_preferences(
     Json(body): Json<Value>,
 ) -> AppResult<Json<Value>> {
     let schedules = terms::work_schedules(&body)?;
-    let modes = terms::work_modes(&body)?;
-    let needs_place = modes.iter().any(|mode| mode != "REMOTE");
-    if (schedules.is_empty() && modes.is_empty())
+    let rid = Uuid::parse_str(&id)?;
+    let uid = Uuid::parse_str(&user.user_id)?;
+    let mut tx = state.db.begin().await?;
+    let (open, saved_place, applicable) =
+        sqlx::query_as::<_, (bool, Option<String>, bool)>(&format!(
+            r#"SELECT r.status='COLLECTING' AND r."deadlineAt">NOW()
+              AND (SELECT COUNT(*) FROM hiring_interests hi
+                   WHERE hi."requestId"=r.id AND hi.decision='HIRED') < r.vacancies, r."locationId",
+                   COALESCE(p.is_work_mode_applicable, TRUE)
+           FROM hiring_requests r JOIN {ELIGIBLE_EMPLOYERS} b
+             ON b.id=r."businessId" AND b."ownerId"=r."employerId"
+           LEFT JOIN hiring_positions p ON p.id=r."positionId"
+           WHERE r.id=$1 AND r."employerId"=$2 AND NOT user_access_blocked($2,'hire_service')
+           FOR UPDATE OF r FOR SHARE OF b"#
+        ))
+        .bind(rid)
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Hiring request not found".into()))?;
+    if !open {
+        return Err(AppError::Conflict(
+            "Only an open request can change work arrangements or schedules".into(),
+        ));
+    }
+    let modes = terms::work_modes(&body, applicable)?;
+    let needs_place =
+        modes.iter().any(|mode| mode != "REMOTE") || (!applicable && !body["locationId"].is_null());
+    let hidden_modes =
+        !applicable && (body.get("workMode").is_some() || body.get("workModes").is_some());
+    if (schedules.is_empty() && modes.is_empty() && !needs_place && !hidden_modes)
         || !body.as_object().is_some_and(|fields| {
             fields.iter().all(|(key, value)| match key.as_str() {
                 "workSchedules" | "workSchedule" | "workModes" | "workMode" => true,
@@ -718,27 +758,9 @@ async fn update_request_preferences(
             "Submit the work arrangements or schedules to change".into(),
         ));
     }
-    let rid = Uuid::parse_str(&id)?;
-    let uid = Uuid::parse_str(&user.user_id)?;
-    let mut tx = state.db.begin().await?;
-    let (open, saved_place) = sqlx::query_as::<_, (bool, Option<String>)>(&format!(
-        r#"SELECT r.status='COLLECTING' AND r."deadlineAt">NOW()
-              AND (SELECT COUNT(*) FROM hiring_interests hi
-                   WHERE hi."requestId"=r.id AND hi.decision='HIRED') < r.vacancies, r."locationId"
-           FROM hiring_requests r JOIN {ELIGIBLE_EMPLOYERS} b
-             ON b.id=r."businessId" AND b."ownerId"=r."employerId"
-           WHERE r.id=$1 AND r."employerId"=$2 AND NOT user_access_blocked($2,'hire_service')
-           FOR UPDATE OF r FOR SHARE OF b"#
-    ))
-    .bind(rid)
-    .bind(uid)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Hiring request not found".into()))?;
-    if !open {
-        return Err(AppError::Conflict(
-            "Only an open request can change work arrangements or schedules".into(),
-        ));
+    if hidden_modes && schedules.is_empty() && !needs_place {
+        tx.commit().await?;
+        return get_request(State(state), user, Path(id)).await;
     }
     let mut place_id = None;
     let mut place_label = None;
@@ -756,9 +778,7 @@ async fn update_request_preferences(
         .bind(chosen)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or_else(|| {
-            AppError::BadRequest("Choose an active work location for onsite or hybrid work".into())
-        })?;
+        .ok_or_else(|| AppError::BadRequest("Choose an active work location".into()))?;
         if !supplied.is_empty() {
             let label = text_field(&body, "location");
             let text = text_field(&body, "addressText");
@@ -899,15 +919,17 @@ async fn interest_decision(
 }
 
 fn pref_json(row: &sqlx::postgres::PgRow) -> Value {
+    let applicable = row.get::<bool, _>("isWorkModeApplicable");
     let mut details = row.get::<Option<Value>, _>("seekerDetails");
     if let Some(details) = &mut details {
-        profiles::expand_work_choices(details);
+        profiles::expand_work_choices(details, applicable);
     }
     json!({
         "id": row.get::<Uuid, _>("id").to_string(),
         "jobType": row.get::<String, _>("jobType"),
         "skills": crate::common::pg::string_list(row, "skills"),
-        "preferredLocation": row.get::<Option<String>, _>("preferredLocation"),
+        "preferredLocation": row.get::<Option<String>, _>("preferredLocation")
+            .filter(|place| applicable || !place.eq_ignore_ascii_case("remote")),
         "expectedSalary": row.try_get::<rust_decimal::Decimal, _>("expectedSalary").ok(),
         "salaryNegotiable": row.get::<bool, _>("salaryNegotiable"),
         "expectedSalaryPeriod": row.try_get::<String, _>("expectedSalaryPeriod").unwrap_or_else(|_| "MONTHLY".into()),
@@ -925,6 +947,7 @@ fn pref_json(row: &sqlx::postgres::PgRow) -> Value {
         "locationMatchStatus": row.try_get::<String, _>("locationMatchStatus").unwrap_or_else(|_| "UNRESOLVED".into()),
         "languageIds": crate::common::pg::string_list(row, "languageIds"),
         "seekerDetails": details,
+        "isWorkModeApplicable": applicable,
         "isActive": row.get::<bool, _>("isActive"),
         "matchingPaused": row.try_get::<bool, _>("matchingPaused").unwrap_or(false),
         "requiresCareerPlan": row.get::<bool, _>("requiresCareerPlan"),
@@ -935,6 +958,12 @@ fn pref_json(row: &sqlx::postgres::PgRow) -> Value {
 }
 
 fn request_json(row: &sqlx::postgres::PgRow) -> Value {
+    let applicable: bool = row.get("isWorkModeApplicable");
+    let modes: Vec<String> = if applicable {
+        row.get("workModes")
+    } else {
+        Vec::new()
+    };
     json!({
         "businessId":row.get::<Option<Uuid>,_>("businessId"),
         "businessName":row.get::<String,_>("businessName"),
@@ -970,8 +999,9 @@ fn request_json(row: &sqlx::postgres::PgRow) -> Value {
         "addressText": row.try_get::<Option<String>, _>("addressText").ok().flatten(),
         "locationMatchStatus": row.try_get::<String, _>("locationMatchStatus").unwrap_or_else(|_| "UNRESOLVED".into()),
         "languageIds": crate::common::pg::string_list(row, "languageIds"),
-        "workMode": row.get::<String, _>("workMode"),
-        "workModes": row.get::<Vec<String>, _>("workModes"),
+        "isWorkModeApplicable": applicable,
+        "workMode": modes.first(),
+        "workModes": modes,
         "targetInterested": row.get::<i32, _>("targetInterested"),
         "creditApplied": row.get::<rust_decimal::Decimal, _>("creditApplied").to_f64(),
         "hiringCoinsReturned": row.get::<rust_decimal::Decimal, _>("noResponseCredit").to_f64(),
@@ -1002,20 +1032,20 @@ struct RequestFilter {
     business_id: Option<Uuid>,
 }
 
-pub fn validate_preference(meta: &Value) -> AppResult<()> {
-    profiles::Preference::parse(meta)?;
-    Ok(())
-}
-
-pub async fn validate_seeker_checkout(state: &AppState, meta: &Value, uid: Uuid) -> AppResult<()> {
-    let input = profiles::Preference::parse(meta)?;
+pub async fn validate_seeker_checkout(
+    state: &AppState,
+    meta: &Value,
+    uid: Uuid,
+) -> AppResult<PositionSettings> {
+    let settings = validate_profile_catalogue(state, meta).await?;
+    let input = profiles::Preference::parse(meta, settings.is_work_mode_applicable)?;
     if input.seeker_details.is_some() {
         let mut conn = state.db.acquire().await?;
         input.validate_account(&mut conn, uid).await?;
         profiles::validate_locations(&mut conn, &input, None).await?;
         profiles::validate_resume(&mut conn, uid, &input).await?;
     }
-    Ok(())
+    Ok(settings)
 }
 
 pub async fn resolve_business(state: &AppState, owner: &str, meta: &Value) -> AppResult<Uuid> {
@@ -1222,21 +1252,34 @@ struct MarksRequirement {
     hiring_terms: Option<terms::HiringTerms>,
     #[serde(skip)]
     candidate_package: Option<i32>,
-    #[serde(skip)]
-    work_modes: Vec<String>,
 }
 
-pub fn validate_new_request(meta: &Value) -> AppResult<()> {
-    validate_request(meta, true).map(|_| ())
+/// Both immediate and paid requests use the same server-validated snapshot.
+/// Hidden inputs may still be sent by older clients or an open form.
+pub async fn validate_new_request(state: &AppState, meta: &mut Value) -> AppResult<()> {
+    validate_request(meta, true)?;
+    let settings = validate_catalogue_ids(state, meta, true).await?;
+    meta["drivingPreferences"] = json!(settings.driving_preferences);
+    meta["isWorkModeApplicable"] = json!(settings.is_work_mode_applicable);
+    if !settings.is_work_mode_applicable {
+        if let Some(fields) = meta.as_object_mut() {
+            fields.remove("workMode");
+            fields.remove("workModes");
+        }
+    }
+    Ok(())
 }
 
 fn validate_request(meta: &Value, require_marks: bool) -> AppResult<MarksRequirement> {
-    profiles::Preference::parse(&json!({
-        "jobType": meta.get("jobType"), "skills": meta.get("skills").cloned().unwrap_or(json!([])),
-        "expectedSalary": meta.get("salaryMax").or_else(||meta.get("salaryOffered")).cloned().unwrap_or(json!(0)),
-        "employmentType": meta.get("employmentType"),
-        "experienceYears": meta.get("experienceMinYears").cloned().unwrap_or(json!(0))
-    }))?;
+    profiles::Preference::parse(
+        &json!({
+            "jobType": meta.get("jobType"), "skills": meta.get("skills").cloned().unwrap_or(json!([])),
+            "expectedSalary": meta.get("salaryMax").or_else(||meta.get("salaryOffered")).cloned().unwrap_or(json!(0)),
+            "employmentType": meta.get("employmentType"),
+            "experienceYears": meta.get("experienceMinYears").cloned().unwrap_or(json!(0))
+        }),
+        true,
+    )?;
     let vacancies = meta.get("vacancies").and_then(Value::as_i64).unwrap_or(1);
     if !(1..=25).contains(&vacancies) {
         return Err(AppError::BadRequest(
@@ -1272,7 +1315,6 @@ fn validate_request(meta: &Value, require_marks: bool) -> AppResult<MarksRequire
     let mut criteria: MarksRequirement = serde_json::from_value(meta.clone())
         .map_err(|_| AppError::BadRequest("Invalid qualification marks or course status".into()))?;
     criteria.hiring_terms = hiring_terms;
-    criteria.work_modes = terms::request_modes(meta)?;
     criteria.candidate_package = candidate_package(meta)?;
     if criteria.candidate_package.is_some() && vacancies > 20 {
         return Err(AppError::BadRequest(
@@ -1289,13 +1331,32 @@ fn validate_request(meta: &Value, require_marks: bool) -> AppResult<MarksRequire
     Ok(criteria)
 }
 
-pub async fn validate_catalogue(state: &AppState, meta: &Value) -> AppResult<Vec<String>> {
-    validate_catalogue_ids(state, meta, true).await
+pub struct PositionSettings {
+    pub driving_preferences: Vec<String>,
+    pub is_work_mode_applicable: bool,
 }
 
-/// `required` is for a new Hire Employee request. Candidate profiles only
-/// check the ids they actually send, including an explicit clear.
-pub async fn validate_profile_catalogue(state: &AppState, meta: &Value) -> AppResult<Vec<String>> {
+/// Existing profiles and paid fulfillments can reference a retired position.
+/// Free-text legacy roles retain the original work-mode behavior.
+pub async fn position_work_mode_applicable(state: &AppState, meta: &Value) -> AppResult<bool> {
+    let position = text_field(meta, "positionId");
+    if position.is_empty() {
+        return Ok(true);
+    }
+    Ok(sqlx::query_scalar::<_, bool>(
+        "SELECT is_work_mode_applicable FROM hiring_positions WHERE id = $1",
+    )
+    .bind(position)
+    .fetch_optional(&state.db)
+    .await?
+    .unwrap_or(true))
+}
+
+/// Candidate profiles only check the ids they actually send, including an explicit clear.
+pub async fn validate_profile_catalogue(
+    state: &AppState,
+    meta: &Value,
+) -> AppResult<PositionSettings> {
     validate_catalogue_ids(state, meta, false).await
 }
 
@@ -1305,7 +1366,7 @@ pub async fn validate_renewal_profile_catalogue(
     meta: &Value,
     preference_id: Uuid,
     user_id: Uuid,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let row = sqlx::query(&format!(
         r#"SELECT {JOB_PREFERENCE_COLS} FROM job_preferences WHERE id = $1 AND "userId" = $2 AND "isActive" = true"#
     ))
@@ -1315,7 +1376,14 @@ pub async fn validate_renewal_profile_catalogue(
     .await?
     .ok_or_else(|| AppError::BadRequest("Profile to renew was not found".into()))?;
     let previous = pref_json(&row);
-    validate_merged_catalogue(state, meta, &previous).await
+    let applicable = if preference_position(meta) == preference_position(&previous) {
+        row.get("isWorkModeApplicable")
+    } else {
+        position_work_mode_applicable(state, meta).await?
+    };
+    profiles::Preference::parse(meta, applicable)?;
+    validate_merged_catalogue(state, meta, &previous).await?;
+    Ok(applicable)
 }
 
 /// Check the profile that will be stored. Ids already saved may stay after
@@ -1350,7 +1418,7 @@ async fn validate_position_mapping(
     previous: &Value,
     positions: &[String],
     prev_positions: &[String],
-) -> AppResult<bool> {
+) -> AppResult<(bool, bool)> {
     for key in ["sectorId", "positionId"] {
         if merged
             .get(key)
@@ -1382,14 +1450,15 @@ async fn validate_position_mapping(
         specs.retain(|id| !old_specs.contains(id));
         skills.retain(|id| !old_skills.contains(id));
         if specs.is_empty() && skills.is_empty() {
-            return Ok(false);
+            // Unchanged selections are validated separately for retained profiles.
+            return Ok((false, true));
         }
     }
     // A position-only legacy submission may refer to a role that predates
     // sector mapping, but not to a role whose sectors have all been disabled.
-    let (roles_ok, specs_ok, skills_ok, driving_enabled): (bool, bool, bool, bool) = sqlx::query_as(
+    let (roles_ok, specs_ok, skills_ok, driving_enabled, work_mode_applicable): (bool, bool, bool, bool, bool) = sqlx::query_as(
         r#"WITH active_roles AS (
-             SELECT p.id, p."drivingPreferencesEnabled" FROM hiring_positions p
+             SELECT p.id, p."drivingPreferencesEnabled", p.is_work_mode_applicable FROM hiring_positions p
              WHERE p.id = ANY($2::text[]) AND p."isActive" AND (
                EXISTS (SELECT 1 FROM hiring_sector_positions sp
                        JOIN hiring_sectors s ON s.id = sp."sectorId" AND s."isActive"
@@ -1410,7 +1479,8 @@ async fn validate_position_mapping(
               JOIN hiring_skills s ON s.id = ps."skillId"
               WHERE ps."isActive" AND s."isActive" AND ps."skillId" = ANY($5::text[]))
               = cardinality($5::text[]),
-             EXISTS(SELECT 1 FROM active_roles WHERE "drivingPreferencesEnabled")"#,
+             EXISTS(SELECT 1 FROM active_roles WHERE "drivingPreferencesEnabled"),
+             NOT EXISTS(SELECT 1 FROM active_roles WHERE NOT is_work_mode_applicable)"#,
     )
     .bind(&sector)
     .bind(positions)
@@ -1439,16 +1509,22 @@ async fn validate_position_mapping(
             "A skill is not on the selected position".into(),
         ));
     }
-    Ok(driving_enabled)
+    Ok((driving_enabled, work_mode_applicable))
 }
 
 /// The jobs board and estimates can also use legacy free-text descriptions.
 /// Only structured roles can require driving preferences.
-pub(crate) async fn validate_job_mapping(state: &AppState, meta: &Value) -> AppResult<Vec<String>> {
-    let enabled =
+pub(crate) async fn validate_job_mapping(
+    state: &AppState,
+    meta: &Value,
+) -> AppResult<PositionSettings> {
+    let (driving_enabled, is_work_mode_applicable) =
         validate_position_mapping(state, meta, &Value::Null, &preference_position(meta), &[])
             .await?;
-    driving_preferences(enabled, meta)
+    Ok(PositionSettings {
+        driving_preferences: driving_preferences(driving_enabled, meta)?,
+        is_work_mode_applicable,
+    })
 }
 
 fn driving_preferences(enabled: bool, meta: &Value) -> AppResult<Vec<String>> {
@@ -1561,14 +1637,23 @@ async fn validate_catalogue_ids(
     state: &AppState,
     meta: &Value,
     required: bool,
-) -> AppResult<Vec<String>> {
+) -> AppResult<PositionSettings> {
+    let settings = validate_job_mapping(state, meta).await?;
+    validate_catalogue_fields(state, meta, required, &settings).await?;
+    Ok(settings)
+}
+
+pub(crate) async fn validate_catalogue_fields(
+    state: &AppState,
+    meta: &Value,
+    required: bool,
+    settings: &PositionSettings,
+) -> AppResult<()> {
     let sector_id = text_field(meta, "sectorId");
     let position_id = text_field(meta, "positionId");
     let location_id = text_field(meta, "locationId");
-    let needs_place = required
-        && terms::request_modes(meta)?
-            .iter()
-            .any(|mode| mode != "REMOTE");
+    let needs_place =
+        required && terms::request_modes(meta, settings.is_work_mode_applicable)? != ["REMOTE"];
     if required
         && (position_id.is_empty()
             || sector_id.is_empty()
@@ -1578,7 +1663,6 @@ async fn validate_catalogue_ids(
             "Choose a sector, position and work location from the catalogue".into(),
         ));
     }
-    let driving_preferences = validate_job_mapping(state, meta).await?;
     let spec_ids = id_values(meta.get("specializationIds"));
     if required && spec_ids.len() > 1 {
         let allows_multiple: bool = sqlx::query_scalar(
@@ -1643,7 +1727,7 @@ async fn validate_catalogue_ids(
             ));
         }
     }
-    Ok(driving_preferences)
+    Ok(())
 }
 
 fn id_values(value: Option<&Value>) -> Vec<String> {
@@ -1897,7 +1981,9 @@ async fn start_request(
     } else {
         "UNRESOLVED"
     };
-    let work_modes = &qualification.work_modes;
+    // Legacy orders predate the flag. New orders always overwrite it at checkout.
+    let work_modes =
+        terms::request_modes(meta, meta["isWorkModeApplicable"].as_bool().unwrap_or(true))?;
     let language_ids = id_list(meta.get("languageIds"));
     let request_id = Uuid::new_v4();
     sqlx::query(
@@ -1943,14 +2029,14 @@ async fn start_request(
     .bind(location_id)
     .bind(address_text)
     .bind(location_status)
-    .bind(&work_modes[0])
+    .bind(work_modes.first().map(String::as_str).unwrap_or("ONSITE"))
     .bind(language_ids)
     .bind(qualification.minimum_marks_bps)
     .bind(qualification.qualification_course_status)
     .bind(qualification.hiring_terms.map(sqlx::types::Json))
     .bind(qualification.candidate_package)
     .bind(driving_preferences)
-    .bind(work_modes)
+    .bind((!work_modes.is_empty()).then_some(&work_modes))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

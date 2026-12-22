@@ -177,6 +177,30 @@ void main() {
       expect(writes.last.data, {
         'workModes': ['ONSITE', 'HYBRID', 'REMOTE']
       });
+      // A position can change after this posting was created. Older job
+      // records may have only a Remote placeholder when the flag is disabled.
+      data['isWorkModeApplicable'] = false;
+      data.remove('locationId');
+      data['location'] = 'Remote';
+      await tap('Edit work schedule');
+      await tap('Save changes');
+      expect(find.text('Edit work arrangement'), findsNothing);
+      expect(find.textContaining('Work arrangement ·'), findsNothing);
+      expect(find.text('Edit work schedule'), findsOneWidget);
+      await tap('Add job location');
+      expect(find.byType(HiringWorkModeCards), findsNothing);
+      expect(canSave(), isFalse);
+      await tester.enterText(find.byType(TextField), 'Koc');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      await tap('Kochi');
+      await tap('Save changes');
+      expect(writes.last.data, {
+        'locationId': 'town',
+        'location': 'Kochi, Kerala',
+      });
+      expect(find.text('Add job location'), findsNothing);
+      expect(find.text('Edit work arrangement'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

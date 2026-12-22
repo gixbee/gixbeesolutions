@@ -9007,6 +9007,7 @@
     {
       "id": "car-driver",
       "label": "Car Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Personal",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -9085,6 +9086,7 @@
     {
       "id": "personal-driver",
       "label": "Personal Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Executive",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -9159,6 +9161,7 @@
     {
       "id": "taxi---cab-driver",
       "label": "Taxi/Cab Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Taxi",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -9280,6 +9283,7 @@
     {
       "id": "bus-driver",
       "label": "Bus Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "School",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -9415,6 +9419,7 @@
     {
       "id": "truck-driver",
       "label": "Truck Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Light",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -9489,6 +9494,7 @@
     {
       "id": "lorry-driver",
       "label": "Lorry Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Commercial",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -9563,6 +9569,7 @@
     {
       "id": "heavy-vehicle-driver",
       "label": "Heavy Vehicle Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "HMV",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -9691,6 +9698,7 @@
     {
       "id": "driving--ambulance-driver",
       "label": "Ambulance Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Emergency",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -9807,6 +9815,7 @@
     {
       "id": "school-bus-driver",
       "label": "School Bus Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "School Transport",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -9877,6 +9886,7 @@
     {
       "id": "delivery-driver",
       "label": "Delivery Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Local",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -10025,6 +10035,7 @@
     {
       "id": "valet-driver",
       "label": "Valet Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Hotel",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -10103,6 +10114,7 @@
     {
       "id": "delivery-executive",
       "label": "Delivery Executive",
+      "isWorkModeApplicable": false,
       "subtitle": "Local",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -10312,6 +10324,7 @@
     {
       "id": "food-delivery-executive",
       "label": "Food Delivery Executive",
+      "isWorkModeApplicable": false,
       "subtitle": "Food Delivery",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -10382,6 +10395,7 @@
     {
       "id": "e-commerce-delivery-executive",
       "label": "E-commerce Delivery Executive",
+      "isWorkModeApplicable": false,
       "subtitle": "E-commerce",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -10452,6 +10466,7 @@
     {
       "id": "grocery-delivery-executive",
       "label": "Grocery Delivery Executive",
+      "isWorkModeApplicable": false,
       "subtitle": "Grocery",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -10522,6 +10537,7 @@
     {
       "id": "pharmacy-delivery-executive",
       "label": "Pharmacy Delivery Executive",
+      "isWorkModeApplicable": false,
       "subtitle": "Pharmacy",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -24496,6 +24512,7 @@
     {
       "id": "healthcare--ambulance-driver",
       "label": "Ambulance Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Emergency Transport",
       "fieldPattern": "typeChips",
       "typeLabel": "Type",
@@ -30099,6 +30116,7 @@
     {
       "id": "personal---company-driver",
       "label": "Personal / Company Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Private driving",
       "fieldPattern": "typeChips",
       "typeLabel": "Setting",
@@ -30177,6 +30195,7 @@
     {
       "id": "light-commercial-driver",
       "label": "Light Commercial Driver",
+      "isWorkModeApplicable": false,
       "subtitle": "Light commercial",
       "fieldPattern": "typeChips",
       "typeLabel": "Vehicle",

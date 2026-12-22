@@ -59,6 +59,10 @@ class _Api {
           if (business != null) business,
         ]));
       }
+      if (request.path == '/businesses/my-operator-access' &&
+          request.method == 'GET') {
+        return handler.resolve(Response(requestOptions: request, data: []));
+      }
       requests.add(request);
       if (request.path == '/businesses/venue' && request.method == 'PATCH') {
         business = _listing('PENDING')..['name'] = request.data['name'];

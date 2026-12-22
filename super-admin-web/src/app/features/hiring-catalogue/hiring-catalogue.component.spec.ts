@@ -63,6 +63,7 @@ describe('Hiring catalogue', () => {
     const createPosition = add('positions', position.label);
     expect(createPosition.request.body.sectorId).toBe(sector.id);
     expect(createPosition.request.body.drivingPreferencesEnabled).toBeFalse();
+    expect(createPosition.request.body.isWorkModeApplicable).toBeTrue();
     createPosition.flush({ id: position.id });
     positions(position.label).flush({ items: [position], total: 1 });
     detail();
@@ -73,41 +74,53 @@ describe('Hiring catalogue', () => {
     expect(fixture.nativeElement.textContent).toContain(skill.label);
   });
 
-  it('enables Driving Preferences on create and restores the switch for editing any position', async () => {
+  it('saves and restores independent position visibility and driving switches', async () => {
     snapshot();
     positions().flush({ items: [], total: 0 });
-    const toggle = async () => {
+    const switches = async () => {
       fixture.detectChanges();
       await fixture.whenStable();
-      return fixture.nativeElement.querySelector('input[name="drivingPreferencesEnabled"]') as HTMLInputElement;
+      const input = (name: string) => fixture.nativeElement.querySelector(`input[name="${name}"]`) as HTMLInputElement;
+      return { driving: input('drivingPreferencesEnabled'), workMode: input('isWorkModeApplicable') };
     };
 
     view.begin('positions');
     view.draft.label = position.label;
-    const on = await toggle();
-    expect(on.checked).toBeFalse();
-    on.click();
+    const initial = await switches();
+    expect(initial.driving.checked).toBeFalse();
+    expect(initial.workMode.checked).toBeTrue();
+    initial.driving.click();
+    expect(initial.workMode.checked).toBeTrue();
+    initial.workMode.click();
     view.submit();
     const create = http.expectOne({ method: 'POST', url: api + '/positions' });
     expect(create.request.body.drivingPreferencesEnabled).toBeTrue();
+    expect(create.request.body.isWorkModeApplicable).toBeFalse();
     create.flush({ id: position.id });
     positions(position.label).flush({ items: [position], total: 1 });
     http.expectOne(api + '/positions/' + position.id).flush({
-      ...position, sectors: [sector], skills: [], specializations: [], drivingPreferencesEnabled: true,
+      ...position, sectors: [sector], skills: [], specializations: [],
+      drivingPreferencesEnabled: true, isWorkModeApplicable: false,
     });
 
     view.begin('positions', view.detail!);
-    const off = await toggle();
-    expect(off.checked).toBeTrue();
-    off.click();
+    const saved = await switches();
+    expect(saved.driving.checked).toBeTrue();
+    expect(saved.workMode.checked).toBeFalse();
+    saved.workMode.click();
+    expect(saved.driving.checked).toBeTrue();
+    saved.driving.click();
     view.submit();
     const update = http.expectOne({ method: 'PATCH', url: api + '/positions/' + position.id });
     expect(update.request.body.drivingPreferencesEnabled).toBeFalse();
+    expect(update.request.body.isWorkModeApplicable).toBeTrue();
     update.flush({ id: position.id });
     positions(position.label).flush({ items: [position], total: 1 });
     detail();
     view.begin('skills');
-    expect(await toggle()).toBeNull();
+    const skills = await switches();
+    expect(skills.driving).toBeNull();
+    expect(skills.workMode).toBeNull();
   });
 
   it('links a skill from the library without creating another skill record', () => {

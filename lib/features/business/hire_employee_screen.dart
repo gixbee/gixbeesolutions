@@ -91,6 +91,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   String? _qualificationCourseStatus;
   String _salaryPeriod = 'MONTHLY';
   Set<String> _workModes = {'ONSITE'};
+  bool _workModeApplicable = true;
   String _typeLabel = 'Type';
   String _fieldPattern = 'typeChips';
   bool get _allowsMultipleTypes => _fieldPattern == 'specializationMulti';
@@ -99,9 +100,11 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   bool _skillSheetShowAll = false;
   String? _locationId;
   String? _locationLabel;
-  bool get _needsLocation => needsWorkLocation(_workModes);
+  bool get _needsLocation =>
+      needsWorkLocation(_workModes, applicable: _workModeApplicable);
+  bool get _modesReady => !_workModeApplicable || _workModes.isNotEmpty;
   bool get _workplaceReady =>
-      _workModes.isNotEmpty && (!_needsLocation || _locationId != null);
+      _modesReady && (!_needsLocation || _locationId != null);
   String get _advertisedLocation => _needsLocation
       ? [
           if (_locationLabel?.isNotEmpty == true) _locationLabel!,
@@ -113,7 +116,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   Set<String> _drivingPreferences = {};
   final List<String> _skillIds = [];
   final _minimumMarksCtrl = TextEditingController();
-  final _jobTypeCtrl = TextEditingController();
   final _locationCtrl = TextEditingController();
   final _salaryMinCtrl = TextEditingController(text: '25000');
   final _salaryCtrl = TextEditingController();
@@ -200,7 +202,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     super.initState();
     _track('entered');
     _loadCredit();
-    _jobTypeCtrl.addListener(_scheduleEstimate);
     ref.listenManual(hiringCatalogueSnapshotProvider, (previous, next) {
       final data = next.asData?.value;
       if (!_sectionViewed && (data != null || next.hasError)) {
@@ -233,7 +234,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   void dispose() {
     _debounce?.cancel();
     _razorpay?.clear();
-    _jobTypeCtrl.dispose();
     _locationCtrl.dispose();
     _salaryCtrl.dispose();
     _salaryMinCtrl.dispose();
@@ -243,7 +243,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     super.dispose();
   }
 
-  String get _resolvedJobType => _jobTypeCtrl.text.trim();
+  String get _resolvedJobType => _positionLabel?.trim() ?? '';
 
   bool get _isIntern => _employmentType == 'INTERN';
   bool get _isPursuing => _isIntern && _qualificationCourseStatus == 'PURSUING';
@@ -297,7 +297,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     final jobType = _resolvedJobType;
     final pay = _salaryRange;
     final gen = ++_estimateGen;
-    if (jobType.isEmpty ||
+    if (_positionLoading ||
+        _positionLoadFailed ||
+        jobType.isEmpty ||
         pay == null ||
         _workSchedules.isEmpty ||
         !_workplaceReady ||
@@ -336,8 +338,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         salaryPeriod: _isIntern ? 'MONTHLY' : _salaryPeriod,
         hiringTerms: _hiringTerms,
         locationId: _needsLocation ? _locationId : null,
-        workMode: _workModes.first,
-        workModes: _workModes.toList(),
+        workMode: _workModeApplicable ? _workModes.first : null,
+        workModes: _workModeApplicable ? _workModes.toList() : const [],
         languageIds: _languageIds,
       );
       if (!mounted || gen != _estimateGen) return;
@@ -386,8 +388,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       if (widget.businessId != null) 'businessId': widget.businessId,
       'skills': _skills.toList(),
       'location': _advertisedLocation,
-      'workMode': _workModes.first,
-      'workModes': _workModes.toList(),
+      if (_workModeApplicable) ...{
+        'workMode': _workModes.first,
+        'workModes': _workModes.toList(),
+      },
       'salaryOffered': pay.max,
       'salaryMin': pay.min,
       'salaryMax': pay.max,
@@ -990,6 +994,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   void _clearPosition() {
     _positionId = _positionLabel = null;
     _positionDetailGen++;
+    _debounce?.cancel();
+    _estimateGen++;
+    _estimated = null;
+    _estimating = false;
     _positionLoading = _positionLoadFailed = _skillSheetShowAll = false;
     _specializationIds.clear();
     _drivingPreferencesEnabled = false;
@@ -998,7 +1006,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     _skills.clear();
     _specializationChoices = [];
     _skillChoices = [];
-    _jobTypeCtrl.clear();
   }
 
   void _positionUnavailable() {
@@ -1030,12 +1037,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       final specializations = activeHiringRows(detail['specializations']);
       final skills = activeHiringRows(detail['skills']);
       final selected = _skillIds.length + _specializationIds.length;
-      final wasDrivingEnabled = _drivingPreferencesEnabled;
+      final wasApplicable = _workModeApplicable;
       setState(() {
         _positionLabel = detail['label'] as String? ?? _positionLabel;
-        _jobTypeCtrl.text = _positionLabel!;
         _typeLabel = '${detail['typeLabel'] ?? 'Type'}';
         _fieldPattern = '${detail['fieldPattern'] ?? 'typeChips'}';
+        _workModeApplicable = workModeApplicable(detail);
         _drivingPreferencesEnabled = detail['drivingPreferencesEnabled'] == true;
         if (!_drivingPreferencesEnabled) _drivingPreferences = {};
         _specializationChoices = specializations;
@@ -1050,10 +1057,13 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             (selected != _skillIds.length + _specializationIds.length ||
                 !_requirementsReady)) {
           _step = 2;
+        } else if (_step > 3 && wasApplicable != _workModeApplicable) {
+          _step = 3;
+          _paymentQuote = null;
         }
         _positionLoading = false;
       });
-      if (wasDrivingEnabled != _drivingPreferencesEnabled) _scheduleEstimate();
+      _scheduleEstimate();
       if (selected != _skillIds.length + _specializationIds.length) {
         showGxSnack(context,
             'Some selections are no longer available. Review the job requirements.',
@@ -1584,18 +1594,20 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               'Where do you need help?',
               'Set the work location and salary to help us find matching candidates.',
             ),
-            HiringWorkModeCards.multiple(
-              employer: true,
-              selected: _workModes,
-              onSelect: (mode) {
-                setState(() => _workModes = toggleWorkMode(_workModes, mode));
-                if (_workModes.isNotEmpty && !_needsLocation) {
-                  _track('location_entered');
-                }
-                _scheduleEstimate();
-              },
-            ),
-            const SizedBox(height: 24),
+            if (_workModeApplicable) ...[
+              HiringWorkModeCards.multiple(
+                employer: true,
+                selected: _workModes,
+                onSelect: (mode) {
+                  setState(() => _workModes = toggleWorkMode(_workModes, mode));
+                  if (_workModes.isNotEmpty && !_needsLocation) {
+                    _track('location_entered');
+                  }
+                  _scheduleEstimate();
+                },
+              ),
+              const SizedBox(height: 24),
+            ],
             if (_needsLocation) ...[
               Container(
                 width: double.infinity,
@@ -1996,7 +2008,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         .map((s) => '${s['label']}')
         .firstOrNull;
     final specText = _specializationIds.map(_specLabel).join(', ');
-    final arrangements = _workModes.map(hiringWorkModeLabel);
     final schedules = _workSchedules.map((code) => workScheduleLabels[code]!);
     final langText =
         _languageIds.map(HiringLanguageCatalog.labelFor).join(', ');
@@ -2046,7 +2057,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               _summaryRow(
                   'Employment type', empLabel.isNotEmpty ? empLabel : '—'),
               _summaryRow('Sector', sectorLabel ?? '—'),
-              _summaryRow('Position', _positionLabel ?? _resolvedJobType),
+              _summaryRow('Position', _resolvedJobType),
               if (_drivingPreferencesEnabled)
                 _summaryRow('Driving preferences',
                     drivingPreferencesLabel(_drivingPreferences)),
@@ -2066,7 +2077,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               if (langText.isNotEmpty) _summaryRow('Languages', langText),
               if (_descriptionCtrl.text.trim().isNotEmpty)
                 _summaryRow('Description', _descriptionCtrl.text.trim()),
-              _summaryRow('Work arrangement', arrangements.join(', ')),
+              if (_workModeApplicable)
+                _summaryRow('Work arrangement', workModeListLabel(_workModes)),
               if (location.isNotEmpty) _summaryRow('Location', location),
               _summaryRow(_isIntern ? 'Stipend' : 'Salary',
                   '$salaryLabel${!_unpaidInternship && _salaryNegotiable ? ' (negotiable)' : ''}'),
@@ -2194,8 +2206,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   children: [
                     if (exp.isNotEmpty && exp != '0')
                       _previewTag('$exp+ yrs exp'),
-                    for (final arrangement in arrangements)
-                      _previewTag(arrangement),
+                    if (_workModeApplicable)
+                      for (final mode in _workModes)
+                        _previewTag(hiringWorkModeLabel(mode)),
                     for (final schedule in schedules) _previewTag(schedule),
                     _previewTag(
                         '$_vacancies vacancy${_vacancies > 1 ? 'ies' : ''}'),
@@ -2643,7 +2656,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (_step == 3) ...[
-            if (!_canContinue && _workModes.isNotEmpty && _workSchedules.isNotEmpty)
+            if (!_canContinue && _modesReady && _workSchedules.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(

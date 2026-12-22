@@ -1,11 +1,13 @@
 -- Shared by ranking, invitation insertion and live-offer checks. The caller
--- supplies the opening's modes, catalogue place_id and normalized place_text.
+-- supplies the opening's mode_applicable, modes, place_id and normalized place_text.
 LEFT JOIN talent_profiles t ON t."userId" = p."userId"
 CROSS JOIN LATERAL (
   SELECT hiring_profile_modes(p, t) AS modes
 ) candidate_modes
 CROSS JOIN LATERAL (
-  SELECT 'REMOTE' = ANY(opening.modes) AND 'REMOTE' = ANY(candidate_modes.modes) AS remote
+  -- Hidden historical REMOTE choices must never bypass physical location checks.
+  SELECT opening.mode_applicable AND 'REMOTE' = ANY(opening.modes)
+         AND 'REMOTE' = ANY(candidate_modes.modes) AS remote
 ) shared_mode
 JOIN LATERAL (
   SELECT min(place.priority) AS priority
@@ -26,7 +28,7 @@ JOIN LATERAL (
              >= cos(least(pi(), COALESCE((p."seekerDetails"->>'travelRadiusKm')::integer,
                                         t."travelRadiusKm", 25) / 6371.0)))
   )
-) ranked ON opening.modes && candidate_modes.modes
+) ranked ON (NOT opening.mode_applicable OR opening.modes && candidate_modes.modes)
   AND (
     shared_mode.remote
     OR (p."seekerDetails" IS NOT NULL AND ranked.priority IS NOT NULL)

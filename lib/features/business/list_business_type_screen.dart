@@ -2,19 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../repositories/business_repository.dart';
 import '../../services/journey_tracker.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/module_route.dart';
 import '../../theme.dart';
 import '../home/offer_categories.dart';
 import 'business_listing_page.dart';
+import 'business_transfer_screen.dart';
 import 'hiring_employer_type_screen.dart';
 import 'list_business_details_screen.dart';
 import 'shop_category_icon.dart';
 
 /// Choose the business type before opening its listing form.
 class ListBusinessTypeScreen extends ConsumerStatefulWidget {
-  const ListBusinessTypeScreen({super.key});
+  const ListBusinessTypeScreen({super.key, this.isEntry = false});
+
+  /// The dashboard itself hosts the picker for first-time registrations.
+  final bool isEntry;
 
   @override
   ConsumerState<ListBusinessTypeScreen> createState() =>
@@ -25,12 +30,12 @@ class _ListBusinessTypeScreenState
     extends ConsumerState<ListBusinessTypeScreen> {
   BusinessType? _selectedType;
 
-  void _proceed() {
+  Future<void> _proceed() async {
     final type = _selectedType;
     if (type == null) return;
-    Navigator.push(
+    final created = await Navigator.push<bool>(
       context,
-      ModuleRoute.business(
+      ModuleRoute<bool>.business(
         builder: (_) => switch (type) {
           BusinessType.service => const _ServiceCategoryScreen(),
           BusinessType.hiring => const HiringEmployerTypeScreen(),
@@ -39,11 +44,18 @@ class _ListBusinessTypeScreenState
         },
       ),
     );
+    if (!mounted || created != true) return;
+    if (widget.isEntry) {
+      ref.invalidate(myBusinessesProvider);
+    } else if (Navigator.canPop(context)) {
+      Navigator.pop(context);
+    }
   }
 
   @override
   Widget build(BuildContext context) => BusinessListingPage(
         title: 'Add Business',
+        physics: widget.isEntry ? const AlwaysScrollableScrollPhysics() : null,
         actionLabel: 'Continue',
         onContinue: _selectedType == null ? null : _proceed,
         content: Column(
@@ -68,6 +80,15 @@ class _ListBusinessTypeScreenState
                       'business', 'category_selected',
                       selection: type.name.toUpperCase());
                 },
+              ),
+            if (widget.isEntry)
+              TextButton.icon(
+                icon: const Icon(Icons.swap_horiz_rounded),
+                label: const Text('Ownership transfers'),
+                onPressed: () => Navigator.push(
+                    context,
+                    ModuleRoute.business(
+                        builder: (_) => const BusinessTransferScreen())),
               ),
           ],
         ),

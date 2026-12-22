@@ -3,6 +3,22 @@ import 'package:gixbee/features/business/hiring_pipeline_screen.dart';
 import 'package:gixbee/shared/models/job_post.dart';
 
 void main() {
+  test('hidden arrangements suppress stale single and multiple job fields', () {
+    final job = JobPost.fromJson({
+      'workMode': 'REMOTE',
+      'workModes': ['HYBRID', 'REMOTE'],
+      'location': 'Remote',
+      'match': {'isWorkModeApplicable': false},
+    });
+    expect(job.isWorkModeApplicable, isFalse);
+    expect(job.workMode, isNull);
+    expect(job.location, isEmpty);
+    expect(job.workModes, isEmpty);
+    expect(job.toJson(), isNot(contains('workMode')));
+    expect(job.toJson(), isNot(contains('workModes')));
+    expect(job.toJson(), isNot(contains('isWorkModeApplicable')));
+  });
+
   test('job post accepts comma-separated skills and decimal salary strings', () {
     final job = JobPost.fromJson({
       'id': '1',

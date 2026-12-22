@@ -1,11 +1,29 @@
 use super::{
-    require_service_verification, AppError, AppResult, AppState, AuthUser, Json, Path, Row, State,
-    Uuid, OFFERS_CATERING, OFFERS_HALL,
+    business_changed, require_service_verification, AppError, AppResult, AppState, AuthUser, Json,
+    Path, Row, State, Uuid, LISTING_COVER, OFFERS_CATERING, OFFERS_HALL,
 };
 use crate::hiring::ELIGIBLE_EMPLOYERS;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Transaction};
+
+/// Capture everyone affected before a transfer, verification change or deletion.
+pub(super) async fn recipients(
+    tx: &mut Transaction<'_, Postgres>,
+    business: Uuid,
+) -> AppResult<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(
+        r#"SELECT "userId" FROM business_operators
+           WHERE "businessId"=$1 AND status IN ('INVITED','ACTIVE')
+           UNION
+           SELECT o."userId" FROM business_hall_operators o
+           JOIN business_halls h ON h.id=o."hallId"
+           WHERE h."businessId"=$1 AND h."archivedAt" IS NULL"#,
+    )
+    .bind(business)
+    .fetch_all(&mut **tx)
+    .await?)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Permission {
@@ -148,6 +166,7 @@ pub(super) async fn change_role(
     .await?
     .ok_or_else(|| AppError::NotFound("Operator or invitation no longer available".into()))?;
     tx.commit().await?;
+    business_changed(&state, business, [operator]);
     Ok(Json(json!({"role": role, "status": status})))
 }
 
@@ -266,6 +285,7 @@ pub(super) async fn invite(
         ));
     }
     tx.commit().await?;
+    business_changed(&state, business, [user_id]);
     Ok(Json(json!({"status": status})))
 }
 
@@ -314,13 +334,16 @@ pub(super) async fn my_access(
     user: AuthUser,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let rows = sqlx::query(
-        r#"SELECT o."businessId",o.role,o.status,b.name,b.type::text AS kind,
-                  b.status='VERIFIED' AS verified, b."hiringProfile"->>'employerKind' AS employer_kind
-           FROM business_operators o JOIN businesses b ON b.id=o."businessId"
-           WHERE o."userId"=$1 AND o.status IN ('ACTIVE','INVITED')
-           ORDER BY o."updatedAt" DESC"#,
-    )
+    let rows = sqlx::query(&format!(
+        r#"SELECT o."businessId",o.role,o.status,businesses.name,businesses.type::text AS kind,
+                  businesses.status='VERIFIED' AS verified,
+                  businesses."hiringProfile"->>'employerKind' AS employer_kind,
+                  CASE WHEN o.status='ACTIVE' AND businesses.status='VERIFIED' THEN businesses.location END AS location,
+                  CASE WHEN o.status='ACTIVE' AND businesses.status='VERIFIED' THEN {LISTING_COVER} END AS "coverImageUrl"
+           FROM business_operators o JOIN businesses ON businesses.id=o."businessId"
+           WHERE o."userId"=$1 AND businesses."ownerId"<>$1 AND o.status IN ('ACTIVE','INVITED')
+           ORDER BY o."updatedAt" DESC, o."businessId""#,
+    ))
     .bind(uid)
     .fetch_all(&state.db)
     .await?;
@@ -340,6 +363,8 @@ pub(super) async fn my_access(
                 "businessId": row.get::<Uuid, _>("businessId"),
                 "role": role, "status": status, "businessType": kind, "verified": verified,
                 "businessName": row.get::<String, _>("name"),
+                "location": row.get::<Option<&str>, _>("location"),
+                "coverImageUrl": row.get::<Option<&str>, _>("coverImageUrl"),
                 "canRedeem": allowed.contains(&Permission::Redeem),
                 "canViewSchedule": allowed.contains(&Permission::ViewSchedule),
                 "canManageSchedule": allowed.contains(&Permission::ManageSchedule),
@@ -367,19 +392,17 @@ pub(super) async fn respond(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    let exists = sqlx::query_scalar::<_, Uuid>(&format!(
-        r#"SELECT b.id FROM businesses b JOIN business_operators o ON o."businessId"=b.id
-           WHERE b.id=$1 AND o."userId"=$2
+    let owner = sqlx::query_scalar::<_, Uuid>(&format!(
+        r#"SELECT b."ownerId" FROM businesses b JOIN business_operators o ON o."businessId"=b.id
+           WHERE b.id=$1 AND o."userId"=$2 AND b."ownerId"<>$2
              AND (NOT $3 OR NOT {OFFERS_HALL} OR b.status='VERIFIED') FOR UPDATE OF b"#,
     ))
     .bind(business)
     .bind(uid)
     .bind(body.accept)
     .fetch_optional(&mut *tx)
-    .await?;
-    if exists.is_none() {
-        return Err(AppError::NotFound("Invitation not found".into()));
-    }
+    .await?
+    .ok_or_else(|| AppError::NotFound("Invitation not found".into()))?;
     let status = if body.accept { "ACTIVE" } else { "DECLINED" };
     let changed = sqlx::query(
         r#"UPDATE business_operators SET status=$3,"updatedAt"=NOW()
@@ -397,6 +420,7 @@ pub(super) async fn respond(
     }
     sync_legacy_ids(&mut tx, business).await?;
     tx.commit().await?;
+    business_changed(&state, business, [uid, owner]);
     Ok(Json(json!({"status": status})))
 }
 
@@ -408,7 +432,7 @@ pub(super) async fn remove(
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
     lock_owned(&mut tx, business, uid).await?;
-    sqlx::query(
+    let removed = sqlx::query(
         r#"UPDATE business_operators SET status='REMOVED',"updatedAt"=NOW()
            WHERE "businessId"=$1 AND "userId"=$2 AND status<>'REMOVED'"#,
     )
@@ -418,6 +442,9 @@ pub(super) async fn remove(
     .await?;
     sync_legacy_ids(&mut tx, business).await?;
     tx.commit().await?;
+    if removed.rows_affected() != 0 {
+        business_changed(&state, business, [operator]);
+    }
     Ok(Json(json!({"status": "REMOVED"})))
 }
 

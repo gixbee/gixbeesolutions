@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geocoding/geocoding.dart' show Placemark;
 import 'package:gixbee/features/booking/location_pin_screen.dart';
 import 'package:gixbee/features/jobs/seeker_profile_wizard.dart';
 import 'package:gixbee/features/profile/addresses/address_line.dart';
@@ -19,7 +20,7 @@ class _Places extends MatchingRepository {
 
   @override
   Future<List<Map<String, dynamic>>> searchHiringLocations(String query,
-          {int offset = 0}) async =>
+          {int offset = 0, CancelToken? cancelToken}) async =>
       [
         {
           'id': 'K',
@@ -87,6 +88,121 @@ void main() {
           onChanged: (v) => value = v,
         ))),
       );
+  testWidgets('a verified alias keeps the English town and catalogue ID',
+      (tester) async {
+    final pin = PinnedLocation.fromPlacemarks(
+      lat: 9.44,
+      lng: 76.54,
+      preferEnglish: true,
+      placemarks: const [
+        Placemark(
+          street: 'CGRW+872',
+          subLocality: 'Perunna',
+          subAdministrativeArea: 'Kottayam',
+          administrativeArea: 'Keralam',
+          postalCode: '686102',
+        ),
+        Placemark(locality: 'Changanassery, Kottayam, Kerala'),
+      ],
+    );
+    expect(pin.address,
+        'CGRW+872, Perunna, Changanassery, Kottayam, Kerala, 686102');
+    await tester.pumpWidget(build(pin));
+    repo.requests['Changanassery']!.complete({
+      'id': 'town-a',
+      'name': 'Changanācheri',
+      'districtName': 'Kottayam',
+      'stateName': 'Kerala',
+    });
+    await tester.pumpAndSettle();
+    const label = 'Changanassery, Kottayam, Kerala';
+    expect(find.text(label), findsOneWidget);
+    expect(value, (id: 'town-a', label: label));
+    expect(find.textContaining('Changanācheri'), findsNothing);
+
+    await tester.pumpWidget(build(kochi));
+    repo.requests['Kochi']!.complete({
+      'id': 'town-b',
+      'name': 'കൊച്ചി',
+      'districtName': 'Ernakulam',
+      'stateName': 'Kerala',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text(label), findsNothing);
+    expect(value, (id: 'town-b', label: 'Kochi, Ernakulam, Kerala'));
+  });
+
+  testWidgets('use the verified English name when the pin has no English alias',
+      (tester) async {
+    const pin = PinnedLocation(
+        lat: 9.93,
+        lng: 76.26,
+        address: 'Fort Kochi',
+        locality: 'കൊച്ചി',
+        region: 'Kerala');
+    await tester.pumpWidget(build(pin));
+    repo.requests['കൊച്ചി']!.complete({
+      'id': 'K',
+      'name': 'Kochi',
+      'stateName': 'Kerala',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Kochi, Kerala'), findsOneWidget);
+    expect(value?.id, 'K');
+  });
+
+  test('English pin lookup skips an untranslated result and keeps the pin', () {
+    final pin = PinnedLocation.fromPlacemarks(
+      lat: 9.93,
+      lng: 76.26,
+      preferEnglish: true,
+      placemarks: const [
+        Placemark(locality: 'കൊച്ചി', street: 'Market Road'),
+        Placemark(locality: 'Kochi', administrativeArea: 'Kerala'),
+      ],
+    );
+    expect((pin.lat, pin.lng), (9.93, 76.26));
+    expect(pin.cityLabel, 'Kochi, Kerala');
+    expect(pin.address, 'Market Road, Kochi, Kerala');
+  });
+
+  test('use an intact English alias from the same postal area for lookup', () {
+    final pin = PinnedLocation.fromPlacemarks(
+      lat: 9.93,
+      lng: 76.26,
+      preferEnglish: true,
+      placemarks: const [
+        Placemark(locality: 'Kōchi', postalCode: '682001'),
+        Placemark(locality: 'Another town', postalCode: '682002'),
+        Placemark(
+            locality: 'കൊച്ചി (Kochi)',
+            administrativeArea: 'കേരളം / Kerala',
+            postalCode: '682001'),
+      ],
+    );
+    expect(pin.locality, 'Kochi');
+    expect(pin.region, 'Kerala');
+    expect(pin.cityLabel, 'Kochi, Kerala');
+  });
+
+  testWidgets(
+      'an unlisted town has a readable fallback without inventing an ID',
+      (tester) async {
+    const pin = PinnedLocation(
+        lat: 9.33,
+        lng: 76.69,
+        address: 'Main Street',
+        locality: 'Māramo\u0304n',
+        region: 'Keralam');
+    await tester.pumpWidget(build(pin));
+    repo.requests[pin.locality]!.complete(null);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use map locality · Maramon, Kerala'));
+    await tester.pumpAndSettle();
+    expect(value?.label, 'Maramon, Kerala');
+    expect(value?.id, isNull);
+  });
+
   testWidgets(
       'new pin clears prior label and offers explicit unlisted locality',
       (tester) async {

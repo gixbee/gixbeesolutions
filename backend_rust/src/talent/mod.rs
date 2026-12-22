@@ -74,13 +74,19 @@ async fn load_profile(state: &AppState, user_id: Uuid, user: &AuthUser) -> AppRe
                   tp.lat, tp.lng, tp."travelRadiusKm", tp.availability, tp."availableOn",
                   CASE WHEN p.available THEN 'ACTIVE'
                        WHEN NOT p.available THEN 'PAUSED'
-                       ELSE 'INCOMPLETE' END AS "profileStatus", tp."preferredWorkMode",
+                       ELSE 'INCOMPLETE' END AS "profileStatus",
+                  modes.applicable AS "isWorkModeApplicable",
+                  CASE WHEN modes.applicable THEN tp."preferredWorkMode" END AS "preferredWorkMode",
                   tp."positionIds", tp."specializationIds", tp."skillIds", tp."qualificationId",
                   tp."locationId", tp."addressText", tp."locationMatchStatus", tp."languageIds",
                   tp."resumeUrl", tp."resumeFileName", tp."resumeMimeType", tp."resumeUploadedAt",
                   u.name, u."profileImageUrl", u."approvalStatus"::text AS "approvalStatus"
            FROM talent_profiles tp
            JOIN users u ON u.id = tp."userId"
+           CROSS JOIN LATERAL (
+               SELECT coalesce(bool_or(is_work_mode_applicable), true) AS applicable
+               FROM hiring_positions WHERE id = ANY(string_to_array(tp."positionIds", ','))
+           ) modes
            CROSS JOIN LATERAL (
                SELECT bool_or(NOT "matchingPaused") AS available
                FROM job_preferences WHERE "userId" = tp."userId" AND "isActive"
@@ -120,6 +126,7 @@ async fn load_profile(state: &AppState, user_id: Uuid, user: &AuthUser) -> AppRe
         "availability": row.try_get::<String, _>("availability").unwrap_or_else(|_| "IMMEDIATE".into()),
         "availableOn": row.try_get::<Option<chrono::NaiveDate>, _>("availableOn").ok().flatten().map(|d| d.to_string()),
         "profileStatus": row.try_get::<String, _>("profileStatus").unwrap_or_else(|_| "ACTIVE".into()),
+        "isWorkModeApplicable": row.get::<bool, _>("isWorkModeApplicable"),
         "preferredWorkMode": row.try_get::<Option<String>, _>("preferredWorkMode").ok().flatten(),
         "positionIds": parse_list(row.try_get::<Option<String>, _>("positionIds").ok().flatten()),
         "specializationIds": parse_list(row.try_get::<Option<String>, _>("specializationIds").ok().flatten()),

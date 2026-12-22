@@ -27,9 +27,46 @@ class PinnedLocation {
     this.postalCode,
   });
 
+  factory PinnedLocation.fromPlacemarks({
+    required double lat,
+    required double lng,
+    required List<Placemark> placemarks,
+    bool preferEnglish = false,
+  }) {
+    final first = placemarks.first;
+    final postalCode = first.postalCode?.trim();
+    var city = first.locality?.trim();
+    var state = first.administrativeArea?.trim();
+    // A street-level result can omit the town. Prefer a structured locality
+    // from the same pin over a street, plus code, neighbourhood or district.
+    if (preferEnglish) {
+      final nearby = placemarks.where((place) {
+        final code = place.postalCode?.trim() ?? '';
+        return (postalCode ?? '').isEmpty || code.isEmpty || code == postalCode;
+      });
+      city = geocodedPlaceName(nearby.map((p) => p.locality));
+      state = geocodedPlaceName(nearby.map((p) => p.administrativeArea));
+    }
+    return PinnedLocation(
+      lat: lat,
+      lng: lng,
+      locality: city,
+      region: state,
+      postalCode: postalCode,
+      address: locationLabel([
+        first.street,
+        first.subLocality,
+        city,
+        first.subAdministrativeArea,
+        state?.toLowerCase() == 'keralam' ? 'Kerala' : state,
+        postalCode,
+      ]),
+    );
+  }
+
   String get cityLabel {
-    final city = locality?.trim() ?? '';
-    final state = region?.trim() ?? '';
+    final city = englishPlaceName([locality]);
+    final state = englishPlaceName([region]);
     if (city.isEmpty || state.isEmpty) return city;
     final displayState = state.toLowerCase() == 'keralam' ? 'Kerala' : state;
     return '$city, $displayState';
@@ -64,12 +101,14 @@ class LocationPinScreen extends StatefulWidget {
   /// Typed address text to show as the starting label (until the user moves
   /// the map and reverse-geocoding replaces it).
   final String? initialAddress;
+  final Locale? geocodingLocale;
 
   const LocationPinScreen({
     super.key,
     required this.initialLat,
     required this.initialLng,
     this.initialAddress,
+    this.geocodingLocale,
   });
 
   @override
@@ -155,36 +194,22 @@ class _LocationPinScreenState extends State<LocationPinScreen>
       });
       return;
     }
-    setState(() => _geocoding = true);
+    setState(() {
+      _resolvedLocation = null;
+      _geocoding = true;
+    });
     try {
       final placemarks = await Geocoding()
-          .placemarkFromCoordinates(target.latitude, target.longitude)
+          .placemarkFromCoordinates(target.latitude, target.longitude,
+              locale: widget.geocodingLocale)
           .timeout(const Duration(seconds: 5));
-      if (!mounted || seq != _geocodeSeq) return;
-      if (placemarks.isNotEmpty) {
-        final p = placemarks.first;
-        final parts = <String?>[
-          p.street,
-          p.subLocality,
-          p.locality,
-          p.subAdministrativeArea,
-          p.administrativeArea?.trim().toLowerCase() == 'keralam'
-              ? 'Kerala'
-              : p.administrativeArea,
-          p.postalCode,
-        ];
-        final label = locationLabel(parts);
-        setState(() {
-          _resolvedLocation = PinnedLocation(
-            lat: target.latitude,
-            lng: target.longitude,
-            address: label,
-            locality: p.locality?.trim(),
-            region: p.administrativeArea?.trim(),
-            postalCode: p.postalCode?.trim(),
-          );
-        });
-      }
+      if (!mounted || seq != _geocodeSeq || placemarks.isEmpty) return;
+      _resolvedLocation = PinnedLocation.fromPlacemarks(
+        lat: target.latitude,
+        lng: target.longitude,
+        placemarks: placemarks,
+        preferEnglish: widget.geocodingLocale?.languageCode == 'en',
+      );
     } catch (_) {
       // The selected coordinates are still usable without an address lookup.
     } finally {

@@ -106,6 +106,7 @@ pub const PROFESSIONAL_SKILL_COLS: &str = r#"
 
 pub const JOB_PREFERENCE_COLS: &str = r#"
     id, "userId", "jobType", skills, "preferredLocation", "expectedSalary", "salaryNegotiable",
+    COALESCE((SELECT hp.is_work_mode_applicable FROM hiring_positions hp WHERE hp.id = "positionId"), TRUE) AS "isWorkModeApplicable",
     "expectedSalaryPeriod",
     "employmentType"::text AS "employmentType", "experienceYears", "noticePeriod"::text AS "noticePeriod",
     "isActive", "matchingPaused", "isPaid", "paidUntil", "requiresCareerPlan", "createdAt", "updatedAt",
@@ -115,11 +116,12 @@ pub const JOB_PREFERENCE_COLS: &str = r#"
 
 pub const HIRING_REQUEST_COLS: &str = r#"
     id, "employerId", "businessId", "jobType", skills, location, description, "salaryOffered", "salaryMin", "salaryMax",
+    mode_applicable AS "isWorkModeApplicable",
     "salaryNegotiable", "employmentType"::text AS "employmentType", "experienceMinYears", vacancies,
     "targetInterested", "feeAmount", "creditApplied", "noResponseCredit", status::text AS status, "deadlineAt", "createdAt", "updatedAt",
     "sectorId", "positionId", "specializationIds", "skillIds", "qualificationId", "qualificationRequired",
     "minimumMarksBps", "qualificationCourseStatus", "hiringTerms", "candidatePackage",
-    "salaryPeriod", "locationId", "addressText", "locationMatchStatus", "workMode", "languageIds", "drivingPreferences",
+    "salaryPeriod", "locationId", "addressText", "locationMatchStatus", "languageIds", "drivingPreferences",
     hiring_post_modes("workModes", "workMode") AS "workModes"
 "#;
 

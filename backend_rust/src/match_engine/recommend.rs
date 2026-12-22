@@ -54,7 +54,9 @@ fn board_jobs(conditions: &str) -> String {
         r#"
     SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
            j.location, j."salaryMin", j."salaryMax", j."isActive", j."employerId", j."businessId",
-           j."locationId", hiring_post_modes(j."workModes", j."workMode") AS "workModes",
+           j."locationId", COALESCE(pos.is_work_mode_applicable, true) AS "isWorkModeApplicable",
+           CASE WHEN pos.is_work_mode_applicable IS FALSE THEN ARRAY[]::text[]
+                ELSE hiring_post_modes(j."workModes", j."workMode") END AS "workModes",
            hiring_post_schedules(j."workSchedules", j."workSchedule") AS "workSchedules",
            j."salaryPeriod", j."experienceMin", j.openings, j.status,
            j."createdAt", j."positionId", b.name AS "businessName",
@@ -106,6 +108,9 @@ struct Seeker {
 
 impl Seeker {
     fn arrangement(&self, job: &JobView) -> Option<Arrangement> {
+        if !job.work_mode_applicable {
+            return Some(Arrangement::Physical);
+        }
         // People without a saved profile can still browse. Never substitute
         // the posting's choices for a saved profile with no preferences.
         let accepted = if self.preference_id.is_none() && self.work_modes.is_empty() {
@@ -119,6 +124,14 @@ impl Seeker {
     // For unmapped coordinates use the catalogue IDs, or exact labels for
     // legacy free-text postings. Never override a measured travel distance.
     fn same_place(&self, job: &JobView) -> bool {
+        // Legacy remote-only records use "Remote" as a display placeholder.
+        // It is never a physical location shared by two profiles.
+        if !job.work_mode_applicable
+            && job.location_id.is_none()
+            && job.location.trim().eq_ignore_ascii_case("remote")
+        {
+            return false;
+        }
         let matches = |id: Option<&str>, label: Option<&str>| {
             if let (Some(expected), Some(actual)) = (id, job.location_id.as_deref()) {
                 return !expected.is_empty() && expected == actual;
@@ -183,6 +196,7 @@ struct JobView {
     salary_min: Option<f64>,
     salary_max: Option<f64>,
     salary_period: String,
+    work_mode_applicable: bool,
     work_modes: Vec<String>,
     work_schedules: Vec<String>,
     lat: Option<f64>,
@@ -369,7 +383,8 @@ pub async fn jobs_for_seeker(
                                OR strpos(lower(j."jobType"),lower($3))>0)
           AND ($4::float8 IS NULL OR coalesce(j."salaryMax",j."salaryMin") >= $4)
           AND ($5::float8 IS NULL OR coalesce(j."salaryMin",j."salaryMax") <= $5)
-          AND (cardinality($6::float8[]) = 0 OR 'REMOTE'=ANY(hiring_post_modes(j."workModes", j."workMode"))
+          AND (cardinality($6::float8[]) = 0
+               OR (pos.is_work_mode_applicable IS NOT FALSE AND 'REMOTE'=ANY(hiring_post_modes(j."workModes", j."workMode")))
                OR j.lat IS NULL OR j.lng IS NULL OR EXISTS (
                     SELECT 1 FROM unnest($6::float8[]) AS origin(lat)
                     WHERE j.lat BETWEEN origin.lat-$7::float8 AND origin.lat+$7))
@@ -842,6 +857,7 @@ fn job_card(job: &JobView, card: &Card, seeker: &Seeker) -> Value {
         "salaryMin": job.salary_min,
         "salaryMax": job.salary_max,
         "salaryPeriod": job.salary_period,
+        "isWorkModeApplicable": job.work_mode_applicable,
         "workMode": job.work_modes.first(),
         "workModes": job.work_modes,
         "workSchedule": job.work_schedules.first(),
@@ -1024,6 +1040,7 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
         salary_period: row
             .try_get::<String, _>("salaryPeriod")
             .unwrap_or_else(|_| "MONTHLY".into()),
+        work_mode_applicable: row.get("isWorkModeApplicable"),
         work_modes: row.get("workModes"),
         location_id: row.get("locationId"),
         lat: row.try_get::<Option<f64>, _>("lat").ok().flatten(),

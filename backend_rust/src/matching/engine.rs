@@ -205,7 +205,9 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
             r#"INSERT INTO hiring_interests (id, "requestId", "candidateId", "preferenceId", response, "notifiedAt")
                SELECT $1, $2, p."userId", p.id, 'PENDING', NOW()
                FROM job_preferences p
-               CROSS JOIN (SELECT $8::text[] AS modes, $9::text AS place_id, $10::text AS place_text) opening
+               CROSS JOIN (SELECT $8::text[] AS modes, $9::text AS place_id, $10::text AS place_text,
+                   NOT EXISTS (SELECT FROM hiring_positions WHERE id=$5 AND NOT is_work_mode_applicable)
+                   AS mode_applicable) opening
                "#, include_str!("work_location.sql"), r#"
                WHERE p."userId"=$3 AND p.id=$4 AND p."isActive" AND NOT p."matchingPaused"
                  AND hiring_driving_match($5, $6, p."drivingPreferences")
@@ -451,7 +453,9 @@ const MATCHING_SQL: &str = concat!(
             LIMIT 1
         ) career ON true
         LEFT JOIN worker_profiles w ON w."userId" = p."userId"
-        CROSS JOIN (SELECT $16::text[] AS modes, $12::text AS place_id, $13::text AS place_text) opening
+        CROSS JOIN (SELECT $16::text[] AS modes, $12::text AS place_id, $13::text AS place_text,
+            NOT EXISTS (SELECT FROM hiring_positions WHERE id=$7 AND NOT is_work_mode_applicable)
+            AS mode_applicable) opening
         "#,
     include_str!("work_location.sql"),
     r#"

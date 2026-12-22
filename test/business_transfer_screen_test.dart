@@ -7,6 +7,8 @@ import 'package:gixbee/features/business/business_transfer_screen.dart';
 import 'package:gixbee/features/business/business_unit_dashboard.dart';
 import 'package:gixbee/features/notifications/notifications_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/repositories/business_repository.dart'
+    show myOperatorAccessProvider;
 import 'package:gixbee/shared/models/business.dart';
 import 'package:gixbee/shared/models/user.dart';
 
@@ -112,6 +114,7 @@ Future<void> _open(
   await tester.pumpWidget(ProviderScope(
     overrides: [
       dioProvider.overrideWithValue(dio),
+      myOperatorAccessProvider.overrideWith((ref) async => []),
       currentUserProvider.overrideWith(
           (_) => userId == null ? null : User(id: userId, phone: 'test')),
       notificationsProvider.overrideWith((_) async => inbox),
@@ -317,7 +320,7 @@ void main() {
       (tester) async {
     final api = _TransferApi(status: 'PENDING_ACCEPTANCE');
     await _open(tester, api, screen: const BusinessUnitDashboard());
-    expect(find.text('No businesses yet'), findsOneWidget);
+    expect(find.text('Choose your business type'), findsOneWidget);
     await _tap(tester, 'Ownership transfers');
     expect(api.requests.single.path, _transfers);
     expect(

@@ -19,11 +19,13 @@ class OperatorScheduleScreen extends ConsumerStatefulWidget {
     required this.businessId,
     required this.businessName,
     this.canManage = false,
+    this.bookingsOnly = false,
   });
 
   final String businessId;
   final String businessName;
   final bool canManage;
+  final bool bookingsOnly;
 
   @override
   ConsumerState<OperatorScheduleScreen> createState() =>
@@ -99,8 +101,9 @@ class _OperatorScheduleScreenState
             onRetry: _refresh,
           ),
           data: (schedule) {
-            final canManage =
-                widget.canManage && schedule['canManageSchedule'] != false;
+            final canManage = widget.canManage &&
+                !widget.bookingsOnly &&
+                schedule['canManageSchedule'] == true;
             final bookings = (schedule['bookings'] as List).cast<Map>();
             final offlineDays = (schedule['offlineDays'] as List)
                 .map((value) => DateTime.tryParse('$value'))
@@ -114,52 +117,56 @@ class _OperatorScheduleScreenState
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text('Calendar', style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 8),
-                if (!canManage)
-                  const Text('View only')
-                else
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton(
-                          onPressed: _busy ? null : _blockDay,
-                          child: const Text('Block a day')),
-                      if (schedule['outsideBookings'] == true)
-                        OutlinedButton(
-                          onPressed: _busy
-                              ? null
-                              : () async {
-                                  await Navigator.push<void>(
-                                    context,
-                                    ModuleRoute.business(
-                                        builder: (_) =>
-                                            EventVendorCalendarScreen(
-                                                businessId: widget.businessId)),
-                                  );
-                                  if (mounted) _refresh();
-                                },
-                          child: const Text('Outside bookings'),
-                        ),
-                    ],
-                  ),
-                for (final day in offlineDays)
-                  ListTile(
-                    leading: const Icon(Icons.event_busy_outlined),
-                    title: Text(dates.formatFullDate(day)),
-                    subtitle: const Text('Unavailable'),
-                    trailing: removable
-                            .contains(day.toIso8601String().substring(0, 10))
-                        ? TextButton(
+                if (!widget.bookingsOnly) ...[
+                  Text('Calendar',
+                      style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 8),
+                  if (!canManage)
+                    const Text('View only')
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton(
+                            onPressed: _busy ? null : _blockDay,
+                            child: const Text('Block a day')),
+                        if (schedule['outsideBookings'] == true)
+                          OutlinedButton(
                             onPressed: _busy
                                 ? null
-                                : () => _changeDay(day, blocked: false),
-                            child: const Text('Release'),
-                          )
-                        : null,
-                  ),
-                const Divider(),
+                                : () async {
+                                    await Navigator.push<void>(
+                                      context,
+                                      ModuleRoute.business(
+                                          builder: (_) =>
+                                              EventVendorCalendarScreen(
+                                                  businessId:
+                                                      widget.businessId)),
+                                    );
+                                    if (mounted) _refresh();
+                                  },
+                            child: const Text('Outside bookings'),
+                          ),
+                      ],
+                    ),
+                  for (final day in offlineDays)
+                    ListTile(
+                      leading: const Icon(Icons.event_busy_outlined),
+                      title: Text(dates.formatFullDate(day)),
+                      subtitle: const Text('Unavailable'),
+                      trailing: removable
+                              .contains(day.toIso8601String().substring(0, 10))
+                          ? TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _changeDay(day, blocked: false),
+                              child: const Text('Release'),
+                            )
+                          : null,
+                    ),
+                  const Divider(),
+                ],
                 Text('Gixbee bookings',
                     style: Theme.of(context).textTheme.titleLarge),
                 if (bookings.isEmpty)

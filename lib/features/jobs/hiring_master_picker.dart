@@ -1,12 +1,15 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geocoding/geocoding.dart';
 
+import '../../core/config/app_config.dart';
 import '../../repositories/matching_repository.dart';
 import '../../services/location_service.dart';
+import '../../shared/utils/api_error_message.dart';
 import '../../theme.dart';
 
 class HiringLocationPick {
@@ -76,6 +79,7 @@ class HiringLocationSearch extends ConsumerStatefulWidget {
 class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
   final _ctrl = TextEditingController();
   Timer? _debounce;
+  CancelToken? _request;
   List<HiringLocationPick> _items = [];
   int _rawLoaded = 0;
   bool _loading = false;
@@ -109,6 +113,7 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _request?.cancel();
     _ctrl.dispose();
     super.dispose();
   }
@@ -130,8 +135,8 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
           name: '${row['name'] ?? ''}',
           districtName: '${row['districtName'] ?? ''}',
           stateName: '${row['stateName'] ?? ''}',
-          lat: (row['lat'] as num?)?.toDouble(),
-          lng: (row['lng'] as num?)?.toDouble(),
+          lat: row['lat'] is num ? (row['lat'] as num).toDouble() : null,
+          lng: row['lng'] is num ? (row['lng'] as num).toDouble() : null,
           needsConfirmation: row['needsConfirmation'] == true,
         )).toList();
   }
@@ -140,10 +145,13 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
   void _invalidatePendingLoads({String? query}) {
     _debounce?.cancel();
     _debounce = null;
+    _request?.cancel();
+    _request = null;
     _loadSeq++;
     setState(() {
       if (query != null) _query = query;
       _items = [];
+      _rawLoaded = 0;
       _hasMore = false;
       _error = null;
       _loading = false;
@@ -162,7 +170,7 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
       }
     }
     _invalidatePendingLoads(query: trimmed);
-    if (trimmed.length < 2) return;
+    if (trimmed.runes.length < 2) return;
     setState(() => _loading = true);
     _debounce = Timer(
       const Duration(milliseconds: 300),
@@ -239,7 +247,7 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
       _ctrl.text = query;
       widget.onSelectionCleared?.call();
       await _load(query, reset: true);
-      if (mounted) {
+      if (mounted && _query == query && _items.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Confirm your job location from the list')),
         );
@@ -275,30 +283,35 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
   }
 
   Future<void> _load(String value, {required bool reset}) async {
-    if (value.length < 2) {
+    if (value.runes.length < 2) {
       _invalidatePendingLoads(query: value);
       return;
     }
     final seq = ++_loadSeq;
-    final requestQuery = value;
+    _request?.cancel();
+    final token = _request = CancelToken();
     final offset = reset ? 0 : _rawLoaded;
     setState(() {
       if (reset) {
         _loading = true;
         _items = [];
+        _hasMore = false;
       } else {
         _loadingMore = true;
       }
       _error = null;
+      _showNoMatches = false;
       _query = value;
     });
     try {
-      final page = await ref.read(matchingRepositoryProvider).searchHiringLocations(
-            requestQuery,
-            offset: offset,
-          );
+      final page = await ref
+          .read(matchingRepositoryProvider)
+          .searchHiringLocations(value, offset: offset, cancelToken: token)
+          .timeout(const Duration(seconds: AppConfig.httpTimeoutSeconds), onTimeout: () {
+        token.cancel();
+        throw TimeoutException('Location search timed out');
+      });
       if (!mounted || seq != _loadSeq) return;
-      if (requestQuery != _query) return;
       final parsed = _parse(page);
       setState(() {
         _items = reset ? parsed : [..._items, ...parsed];
@@ -308,15 +321,23 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
         _loadingMore = false;
         _showNoMatches = _items.isEmpty && !_hasMore;
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted || seq != _loadSeq) return;
-      if (requestQuery != _query) return;
       setState(() {
         _loading = false;
         _loadingMore = false;
-        _error = 'Unable to search locations';
-        if (reset) _items = [];
+        _error = switch (error) {
+          TimeoutException() => 'Location search timed out. Try again.',
+          DioException(type: DioExceptionType.cancel) => null,
+          DioException(response: Response(statusCode: 429)) =>
+            'Too many searches. Wait a moment and try again.',
+          ArgumentError() => 'Enter a location with up to 80 characters.',
+          _ => apiErrorMessage(error,
+              fallback: 'Could not load locations. Try again.'),
+        };
       });
+    } finally {
+      if (seq == _loadSeq) _request = null;
     }
   }
 
@@ -353,10 +374,25 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (_loading) const Padding(padding: EdgeInsets.all(8), child: LinearProgressIndicator()),
-        if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        if (_error != null)
+          Row(children: [
+            Expanded(
+              child: Semantics(
+                liveRegion: true,
+                child: Text(_error!,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+            ),
+            if (_query.runes.length <= 80)
+              TextButton.icon(
+                onPressed: () => _load(_query, reset: !_hasMore),
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('Retry'),
+              ),
+          ]),
         if (!_loading && _showNoMatches && _error == null)
           const Padding(padding: EdgeInsets.only(top: 8), child: Text('No locations match')),
-        if (_hasMore)
+        if (_hasMore && _error == null)
           TextButton(
             onPressed: _loadingMore ? null : () => _load(_query, reset: false),
             child: Text(_loadingMore ? 'Loading…' : 'Load more'),
@@ -383,15 +419,13 @@ class _HiringLocationSearchState extends ConsumerState<HiringLocationSearch> {
       ],
     );
 
-    if (widget.embedded) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [field, suggestions],
-      );
-    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [field, suggestions],
+      children: [
+        field,
+        // Embedded location searches can sit inside an opaque card.
+        Material(type: MaterialType.transparency, child: suggestions),
+      ],
     );
   }
 }

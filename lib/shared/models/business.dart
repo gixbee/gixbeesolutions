@@ -23,6 +23,7 @@ class Business {
   final String? specialty;
   final String? phone;
   final String? address;
+  final String? coverImageUrl;
   final String? documentUrl;
 
   /// SERVICE subtype: HALL / CATERING / DECORATION / PHOTOGRAPHY.
@@ -68,6 +69,7 @@ class Business {
     this.specialty,
     this.phone,
     this.address,
+    this.coverImageUrl,
     this.documentUrl,
     this.serviceType,
     this.eventServices = const [],
@@ -95,6 +97,7 @@ class Business {
       // Backend persists free-text as `location`; create payload still uses
       // `address`. Prefer address when present, else map location for reads.
       address: json['address'] ?? json['location'],
+      coverImageUrl: json['coverImageUrl'] as String?,
       documentUrl: json['documentUrl'],
       serviceType: json['serviceType'] as String?,
       eventServices: _parseStringList(json['eventServices']),

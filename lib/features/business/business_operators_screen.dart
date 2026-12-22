@@ -101,12 +101,12 @@ class _RolePicker extends StatelessWidget {
       );
 }
 
-final _operatorsProvider = FutureProvider.autoDispose
-    .family<List<Map<String, dynamic>>, String>((ref, businessId) {
-  return ref
-      .watch(businessRepositoryProvider)
-      .listOperators(businessId: businessId);
-});
+String operatorRoleLabel(String? role) => _roles[role] ?? 'Previous role';
+
+bool supportsOperatorInvitation(Map<String, dynamic> row) {
+  final type = row['businessType'];
+  return type == null || _businessRoles[type]?.contains(row['role']) == true;
+}
 
 void _showError(BuildContext context, Object error, String fallback) {
   final body = error is DioException ? error.response?.data : null;
@@ -117,6 +117,39 @@ void _showError(BuildContext context, Object error, String fallback) {
         : fallback,
     type: GxSnackType.error,
   );
+}
+
+/// Reconcile with the server after a response, including a stale invitation
+/// that the owner may have just cancelled on another device.
+Future<void> respondToInvitation(
+    BuildContext context, WidgetRef ref, String businessId, bool accept) async {
+  try {
+    await ref
+        .read(businessRepositoryProvider)
+        .respondToOperatorInvite(businessId, accept: accept);
+    if (context.mounted) {
+      // The scaffold positions feedback above the fixed Add Business button.
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(gxSnackBar(
+            accept ? 'Invitation accepted.' : 'Invitation declined.',
+            type: GxSnackType.success));
+    }
+  } catch (error) {
+    if (context.mounted) {
+      _showError(context, error, 'Could not update this invitation');
+    }
+  } finally {
+    if (context.mounted) {
+      // Keep the response buttons disabled until the updated list arrives.
+      try {
+        final refreshed = ref.refresh(myOperatorAccessProvider.future);
+        await refreshed;
+      } catch (_) {
+        // The list provides its own retry state.
+      }
+    }
+  }
 }
 
 class BusinessOperatorsScreen extends ConsumerStatefulWidget {
@@ -158,7 +191,7 @@ class _BusinessOperatorsScreenState
           .inviteOperator(widget.business.id, national, role);
       if (!mounted) return;
       _phone.clear();
-      ref.invalidate(_operatorsProvider(widget.business.id));
+      ref.invalidate(businessOperatorsProvider(widget.business.id));
       setState(() => _invitedNumber = national);
     } catch (error) {
       if (mounted) _showError(context, error, 'Could not invite this operator');
@@ -170,7 +203,7 @@ class _BusinessOperatorsScreenState
   Future<void> _shareInvitation(String number) async {
     final uri = Uri.https('wa.me', '/91$number', {
       'text': 'I invited you to join ${widget.business.name} on Gixbee. '
-          'Open List My Business, then Operator access to review the invitation.',
+          'Open List My Business to review the invitation.',
     });
     try {
       if (!await launchUrl(uri, mode: LaunchMode.externalApplication) &&
@@ -221,7 +254,9 @@ class _BusinessOperatorsScreenState
     try {
       await ref.read(businessRepositoryProvider).updateOperatorRole(
           widget.business.id, row['userId'] as String, role);
-      if (mounted) ref.invalidate(_operatorsProvider(widget.business.id));
+      if (mounted) {
+        ref.invalidate(businessOperatorsProvider(widget.business.id));
+      }
     } catch (error) {
       if (mounted) _showError(context, error, 'Could not update the role');
     } finally {
@@ -257,7 +292,7 @@ class _BusinessOperatorsScreenState
           .removeOperator(widget.business.id, operator['userId'] as String);
       if (!mounted) return;
       setState(() => _invitedNumber = null);
-      ref.invalidate(_operatorsProvider(widget.business.id));
+      ref.invalidate(businessOperatorsProvider(widget.business.id));
     } catch (error) {
       if (mounted) _showError(context, error, 'Could not update access');
     } finally {
@@ -359,7 +394,7 @@ class _BusinessOperatorsScreenState
   }
 
   Widget _buildWorkspace(BuildContext context) {
-    final provider = _operatorsProvider(widget.business.id);
+    final provider = businessOperatorsProvider(widget.business.id);
     final operators = ref.watch(provider);
     final number = _invitedNumber;
     final type = widget.business.type;
@@ -410,7 +445,7 @@ class _BusinessOperatorsScreenState
             if (number != null)
               ListTile(
                 title: const Text('Invitation pending'),
-                subtitle: const Text('They can respond under Operator access.'),
+                subtitle: const Text('They can respond in List My Business.'),
                 trailing: TextButton(
                     onPressed: () => _shareInvitation(number),
                     child: const Text('WhatsApp')),
@@ -449,19 +484,10 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
   bool _busy = false;
 
   Future<void> _respond(String id, bool accept) async {
+    if (_busy) return;
     setState(() => _busy = true);
-    try {
-      await ref
-          .read(businessRepositoryProvider)
-          .respondToOperatorInvite(id, accept: accept);
-      if (mounted) ref.invalidate(myOperatorAccessProvider);
-    } catch (error) {
-      if (mounted) {
-        _showError(context, error, 'Could not update this invitation');
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    await respondToInvitation(context, ref, id, accept);
+    if (mounted) setState(() => _busy = false);
   }
 
   Future<void> _redeem(String id, String businessName) async {
@@ -530,8 +556,7 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
     const pending = Text('Staff access starts once the business is verified.');
     const unsupported = Text('Ask the owner to update your staff role.');
     if (row['status'] == 'INVITED') {
-      final supported =
-          type == null || _businessRoles[type]?.contains(role) == true;
+      final supported = supportsOperatorInvitation(row);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

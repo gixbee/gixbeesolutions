@@ -51,7 +51,13 @@ Apply `scripts/job_profile_availability.sql` with the API release. It converts p
 
 ### Candidate work preferences and employer work arrangements
 
-In Find a Job, choose **Work Preferences** under **Location & pay expectations**. Onsite, Hybrid and Remote can be toggled independently. New profiles start with Onsite selected. A candidate must choose at least one option before continuing. Remote alone needs no workplace, and any selection that includes Onsite or Hybrid needs at least one preferred location.
+In the admin hiring catalogue, open or create a position and set **Work Mode Visibility**. The API exposes `hiring_positions.is_work_mode_applicable` as `isWorkModeApplicable`. Position creation and editing also accept the snake case key. The switch defaults to on. The initial migration and bundled catalogue turn it off for Driver and Delivery Executive roles and their listed variants. Later migrations and catalogue imports preserve admin choices.
+
+When off, Find a Job, Hire Employee and Post a Job hide the arrangement controls and omit both mode fields on submission. A physical location is still required. Matching skips the mode comparison in both directions, including estimates and invitations. An old Remote selection cannot bypass distance checks. Schedules, driving preferences and other requirements remain independent.
+
+If an existing Remote-only posting has no workplace, use **Add job location** on the open request or in Recommended Candidates. Candidates can update their preferred locations through Job Profiles → Edit. Paid orders keep the server-validated rule from checkout for payment processing. Matching always uses the current position setting.
+
+When on, choose **Work Preferences** under **Location & pay expectations** in Find a Job. Onsite, Hybrid and Remote can be toggled independently. New profiles start with Onsite selected. A candidate must choose at least one option before continuing. Remote alone needs no workplace, and any selection that includes Onsite or Hybrid needs at least one preferred location.
 
 Profile creation and editing use `seekerDetails.workModes`, for example `["ONSITE","HYBRID"]`. The review and details screens show all selected preferences. The API keeps `seekerDetails.workMode` in sync with the first selected mode for older apps. An older client editing unrelated fields can send the unchanged scalar without losing other choices.
 
@@ -64,7 +70,7 @@ Hire Employee and Post a Job both accept one to three distinct `workModes` from 
 
 Both APIs accept a body such as `{"workModes":["ONSITE","REMOTE"]}`. When adding Onsite or Hybrid without an existing workplace, the editor also supplies the selected `locationId` and `location` label. Estimates accept the same codes as a comma-separated `workModes` query parameter. Changes preserve the existing schedules, charges, deadlines and answered applications. Pending offers are checked against the updated requirements.
 
-Apply `scripts/azure_hiring_migrations.sql` before deploying the updated API, then release the clients. Legacy job postings use their stored `workMode`, with Onsite as the original default. The API mirrors the first selection for older clients. Older candidate profiles can use their own single saved mode. For records without `seekerDetails`, the API resolves the account's `preferredWorkMode` only when it applies to the role and cannot come from a different active profile. A profile with no recorded preference cannot qualify until the candidate chooses an arrangement.
+Apply `scripts/azure_hiring_migrations.sql` before deploying the updated API, then release the clients. For positions with Work Mode enabled, legacy job postings use their stored `workMode`, with Onsite as the original default. The API mirrors the first selection for older clients. Older candidate profiles can use their own single saved mode. For records without `seekerDetails`, the API resolves the account's `preferredWorkMode` only when it applies to the role and cannot come from a different active profile. A profile with no recorded preference must choose an arrangement to qualify for positions with Work Mode enabled.
 
 ### Work schedules
 

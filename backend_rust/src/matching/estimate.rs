@@ -99,10 +99,9 @@ pub(super) async fn estimate(
         Some(csv) => json!({"workModes":csv.split(',').map(str::trim).collect::<Vec<_>>()}),
         None => json!({"workMode":q.work_mode}),
     };
-    let work_modes = terms::request_modes(&modes)?;
     // Validate before consulting the estimate cache. An admin may have
     // removed a mapping since this employer last requested a count.
-    let driving_preferences = super::validate_job_mapping(
+    let settings = super::validate_job_mapping(
         &state,
         &json!({
             "sectorId":q.sector_id,
@@ -113,6 +112,8 @@ pub(super) async fn estimate(
         }),
     )
     .await?;
+    let work_modes = terms::request_modes(&modes, settings.is_work_mode_applicable)?;
+    let driving_preferences = settings.driving_preferences;
     let specialization_ids = split_csv(q.specialization_ids.as_deref());
     let skill_ids = if q.skill_ids.as_deref().unwrap_or("").is_empty() {
         split_csv(q.skills.as_deref())

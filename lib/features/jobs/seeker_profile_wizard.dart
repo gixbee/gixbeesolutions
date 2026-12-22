@@ -28,9 +28,10 @@ bool jobProfileNeedsWizard(Map<String, dynamic> profile) {
   final location = _text(profile['locationId']);
   final hasPin = lat is num && lng is num && !(lat == 0 && lng == 0);
   final modes = candidateWorkModes(profile);
-  final needsLocation = modes.isEmpty
-      ? profile['preferredWorkMode'] != 'REMOTE'
-      : needsWorkLocation(modes);
+  final needsLocation = !workModeApplicable(profile) ||
+      (modes.isEmpty
+          ? profile['preferredWorkMode'] != 'REMOTE'
+          : needsWorkLocation(modes));
   return profile['profileStatus'] == 'INCOMPLETE' ||
       _strings(profile['preferredRoles']).isEmpty ||
       _strings(profile['employmentTypes']).isEmpty ||
@@ -116,7 +117,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   Razorpay? _razorpay;
 
   bool get _editing => widget.existing != null;
-  bool get _needsLocation => needsWorkLocation(_modes);
+  bool get _workModeApplicable => workModeApplicable(_position);
+  bool get _needsLocation =>
+      needsWorkLocation(_modes, applicable: _workModeApplicable);
   bool _qualificationEntered = false;
 
   void _track(String event, {String? selection, bool failed = false}) {
@@ -359,6 +362,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       final skills = activeHiringRows(item['skills']);
       final specs = activeHiringRows(item['specializations']);
       final selected = _skillIds.length + _specializations.length;
+      final wasApplicable = _workModeApplicable;
       setState(() {
         _position = {...item, 'skills': skills, 'specializations': specs};
         if (!_drivingPreferencesEnabled) _drivingPreferences = {};
@@ -370,6 +374,8 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             (selected != _skillIds.length + _specializations.length ||
                 (_drivingPreferencesEnabled && _drivingPreferences.isEmpty))) {
           _step = 2;
+        } else if (_step > 3 && wasApplicable != _workModeApplicable) {
+          _step = 3;
         }
       });
       if (selected != _skillIds.length + _specializations.length) {
@@ -422,7 +428,9 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       if (_languages.isEmpty) return 'Choose at least one language.';
     }
     if (step == 3) {
-      if (_modes.isEmpty) return 'Select at least one work preference.';
+      if (_workModeApplicable && _modes.isEmpty) {
+        return 'Select at least one work preference.';
+      }
       if (_schedules.isEmpty) return 'Select at least one work schedule.';
       if (_needsLocation && _locations.isEmpty) {
         return 'Add at least one preferred work location.';
@@ -505,9 +513,11 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         'accountMatching': true,
         'profileName': _profileName,
         'bio': _bio.text.trim(),
-        'workModes': _modes.toList(),
+        if (_workModeApplicable) ...{
+          'workModes': _modes.toList(),
+          'workMode': _modes.first,
+        },
         'workSchedules': _schedules.toList(),
-        'workMode': _modes.first,
         'workSchedule': _schedules.firstOrNull,
         'acceptUnpaidInternships': _unpaidInternship,
         'internshipPay':
@@ -961,17 +971,19 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   }
 
   List<Widget> _locationAndPay() => [
-        const Divider(height: 24),
-        HiringWorkModeCards.multiple(
-          selected: _modes,
-          onSelect: (mode) {
-            setState(() => _modes = toggleWorkMode(_modes, mode));
-            if (_modes.isNotEmpty && !_needsLocation) {
-              _track('location_selected');
-            }
-          },
-        ),
-        const SizedBox(height: 12),
+        if (_workModeApplicable) ...[
+          const Divider(height: 24),
+          HiringWorkModeCards.multiple(
+            selected: _modes,
+            onSelect: (mode) {
+              setState(() => _modes = toggleWorkMode(_modes, mode));
+              if (_modes.isNotEmpty && !_needsLocation) {
+                _track('location_selected');
+              }
+            },
+          ),
+          const SizedBox(height: 12),
+        ],
         if (_needsLocation) ...[
           _heading('Preferred work locations (${_locations.length}/5)'),
           const Text(
@@ -1149,8 +1161,11 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
               'Skills: ${_selectedLabels('skills', _skillIds, position: true)}'),
         Text('Languages: ${_selectedLabels('languages', _languages)}'),
         if (_bio.text.trim().isNotEmpty) Text(_bio.text.trim()),
-        _heading('Work Preferences'),
-        Text(workModeListLabel(_modes)),
+        if (_workModeApplicable) ...[
+          _heading('Work Preferences'),
+          Text(workModeListLabel(_modes)),
+        ] else
+          _heading('Preferred work locations'),
         if (_needsLocation && _radius != null)
           Text('Travel distance: $_radius km'),
         for (var i = 0; _needsLocation && i < _locations.length; i++)

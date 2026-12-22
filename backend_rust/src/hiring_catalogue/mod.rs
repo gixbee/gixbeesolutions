@@ -204,7 +204,7 @@ async fn search_positions(
     let (term, limit, offset) = page(&q)?;
     let sector = q.sector_id.unwrap_or_default();
     let suffix = format!(
-        "pos:v3:{}:{limit}:{offset}",
+        "pos:v4:{}:{limit}:{offset}",
         crate::cache::cache_key_hash(&[&sector, &term])
     );
     let if_none = headers
@@ -253,7 +253,7 @@ async fn load_position_search(
     let result: Value = sqlx::query_scalar(r#"
         WITH matches AS (
           SELECT p.id,p.label,p.subtitle,p."fieldPattern",p."typeLabel",p.shared,p."isActive",
-                 p."drivingPreferencesEnabled"
+                 p."drivingPreferencesEnabled",p.is_work_mode_applicable AS "isWorkModeApplicable"
           FROM hiring_positions p
           WHERE ($5 OR p."isActive")
             AND (($5 AND $1 = '') OR EXISTS (
@@ -281,7 +281,7 @@ async fn position_detail(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> AppResult<Response> {
-    let suffix = format!("posdetail:v3:{id}");
+    let suffix = format!("posdetail:v4:{id}");
     let if_none = headers
         .get(axum::http::header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok());
@@ -323,6 +323,7 @@ async fn load_position_detail(state: &AppState, id: &str, admin: bool) -> AppRes
           'id',p.id,'label',p.label,'subtitle',p.subtitle,'fieldPattern',p."fieldPattern",
           'typeLabel',p."typeLabel",'shared',p.shared,'isActive',p."isActive",
           'drivingPreferencesEnabled',p."drivingPreferencesEnabled",
+          'isWorkModeApplicable',p.is_work_mode_applicable,
           'sectors',COALESCE((SELECT jsonb_agg(jsonb_build_object(
             'id',id,'label',label,'isActive',"isActive") ORDER BY "sortOrder",label,id)
             FROM sectors),'[]'::jsonb),
@@ -476,11 +477,11 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         if !id.is_empty() {
             bundled_position_ids.insert(id.clone());
         }
-        // Driving preferences are managed per position by admins. Imports use
-        // the database default on insert and leave the setting alone on sync.
+        // Seed visibility on insert only. Admin changes to work mode and
+        // driving preferences must survive subsequent catalogue imports.
         sqlx::query(
-            r#"INSERT INTO hiring_positions (id, label, subtitle, "fieldPattern", "typeLabel", shared, "isActive")
-               VALUES ($1,$2,$3,$4,$5,$6,$7)
+            r#"INSERT INTO hiring_positions (id, label, subtitle, "fieldPattern", "typeLabel", shared, "isActive", is_work_mode_applicable)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
                ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label, subtitle=EXCLUDED.subtitle,
                  "fieldPattern"=EXCLUDED."fieldPattern", "typeLabel"=EXCLUDED."typeLabel",
                  shared=EXCLUDED.shared, "isActive"=EXCLUDED."isActive", "updatedAt"=NOW()"#,
@@ -492,6 +493,7 @@ async fn import_bundled(State(state): State<AppState>, user: AuthUser) -> AppRes
         .bind(text(position, "typeLabel"))
         .bind(position.get("shared").and_then(|v| v.as_bool()).unwrap_or(false))
         .bind(position.get("isActive").and_then(Value::as_bool).unwrap_or(true))
+        .bind(position.get("isWorkModeApplicable").and_then(Value::as_bool).unwrap_or(true))
         .execute(&mut *tx)
         .await?;
         for sector_id in position["sectorIds"].as_array().into_iter().flatten() {
@@ -1165,12 +1167,12 @@ async fn search_locations(
         .map(|v| if v { "1" } else { "0" })
         .unwrap_or("0");
     let norm = crate::cache::normalize_search_query(&term);
-    let suffix = format!("loc:{state_filter}:{district_filter}:{norm}:{limit}:{offset}");
+    let suffix = format!("loc:v2:{state_filter}:{district_filter}:{norm}:{limit}:{offset}");
     let if_none = headers
         .get(axum::http::header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok());
     let db_state = state.clone();
-    let term_key = term.clone();
+    let term_key = term.split_whitespace().collect::<Vec<_>>().join(" ");
     let cached = crate::cache::read_through(
         &state,
         crate::cache::versions::Domain::LocationMaster,
@@ -1201,42 +1203,19 @@ async fn load_location_search(
     limit: i64,
     offset: i64,
 ) -> AppResult<Value> {
-    let rows = sqlx::query(
-        r#"SELECT l.id, l.name, l.kind, l."stateName", l."districtName", l.lat, l.lng,
-                  CASE
-                    WHEN lower(l.name) = lower($1) THEN 'EXACT'
-                    WHEN EXISTS (
-                      SELECT 1 FROM hiring_location_aliases a
-                      WHERE a."locationId" = l.id AND lower(a.alias) = lower($1)
-                    ) THEN 'ALIAS'
-                    ELSE 'SUGGESTION'
-                  END AS "matchKind",
-                  similarity(l.name, $1) AS sim
-           FROM hiring_locations l
-           WHERE l."isActive" AND l.kind = 'PLACE'
-             AND (
-               l.name ILIKE '%' || $1 || '%'
-               OR l."districtName" ILIKE '%' || $1 || '%'
-               OR l."stateName" ILIKE '%' || $1 || '%'
-               OR (l.name || ' ' || l."districtName" || ' ' || l."stateName") ILIKE '%' || $1 || '%'
-               OR similarity(l.name, $1) > 0.35
-               OR EXISTS (
-                 SELECT 1 FROM hiring_location_aliases a
-                 WHERE a."locationId" = l.id AND (a.alias ILIKE '%' || $1 || '%' OR similarity(a.alias, $1) > 0.4)
-               )
-             )
-           ORDER BY CASE
-             WHEN lower(l.name) = lower($1) THEN 0
-             WHEN EXISTS (SELECT 1 FROM hiring_location_aliases a WHERE a."locationId"=l.id AND lower(a.alias)=lower($1)) THEN 1
-             ELSE 2 END,
-             similarity(l.name, $1) DESC, l.name
-           LIMIT $2 OFFSET $3"#,
-    )
-    .bind(&term)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(&state.db)
-    .await?;
+    // The indexable % operator must admit every candidate above either
+    // similarity cutoff, even if the database uses a stricter default.
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SET LOCAL pg_trgm.similarity_threshold = 0.35")
+        .execute(&mut *tx)
+        .await?;
+    let rows = sqlx::query(include_str!("search_locations.sql"))
+        .bind(term)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(json!({
         "items": rows.iter().map(|r| json!({
             "id": r.get::<String,_>("id"),
