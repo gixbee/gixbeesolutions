@@ -272,7 +272,43 @@ function renderDecorSvcStep2() {
   el('decSvcOfferOn').checked = !!d.offerEnabled;
   el('decSvcOfferFields').hidden = !d.offerEnabled;
   el('decSvcOfferPct').value = d.discountPercent === '' || d.discountPercent == null ? '' : d.discountPercent;
+  const gstT = d.gstTreatment || 'Included';
+  const gstInc = el('decSvcGstIncluded');
+  if (gstInc) {
+    gstInc.checked = gstT === 'Included';
+    const extra = el('decSvcGstExtraOpts');
+    if (extra) extra.hidden = gstT === 'Included';
+    const mode = gstT === 'Not Applicable' ? 'Not Applicable' : 'Additional';
+    document.querySelectorAll('input[name="decSvcGstMode"]').forEach(function (r) {
+      r.checked = r.value === mode;
+    });
+  }
   paintDecorSvcPricePreview();
+}
+
+function syncDecorSvcGstFromUi() {
+  const d = decorSvcWizard.draft;
+  const inc = el('decSvcGstIncluded');
+  if (!inc) return;
+  const extra = el('decSvcGstExtraOpts');
+  if (inc.checked) {
+    d.gstTreatment = 'Included';
+    if (extra) extra.hidden = true;
+  } else {
+    if (extra) extra.hidden = false;
+    const picked = document.querySelector('input[name="decSvcGstMode"]:checked');
+    d.gstTreatment = picked && picked.value === 'Not Applicable' ? 'Not Applicable' : 'Additional';
+  }
+}
+
+function paintDecorSvcGstStepPreview() {
+  syncDecorSvcGstFromUi();
+  const host = el('decSvcGstLivePreview');
+  if (host) {
+    host.innerHTML =
+      '<p class="lbl" style="margin:0 0 8px">Customer sees (GST)</p>' +
+      decorGstPreviewHtml(decorSvcWizard.draft.gstTreatment || 'Included');
+  }
 }
 
 function renderDecorSvcCustomerPreview() {
@@ -311,6 +347,7 @@ function renderDecorSvcCustomerPreview() {
 function renderDecorSvcStep3() {
   setDecorSvcProgress(3);
   syncDecorSvcPricingFromUi();
+  syncDecorSvcGstFromUi();
   const host = el('decSvcPreviewBody');
   if (host) host.innerHTML = renderDecorSvcCustomerPreview();
 }
@@ -344,21 +381,21 @@ function paintDecorSvcPricePreview() {
     }
   }
   const host = el('decSvcPricePreview');
-  if (!host) return;
-  if (offerOn) {
-    host.innerHTML = '';
-    return;
+  if (host) {
+    if (offerOn) {
+      host.innerHTML = '';
+    } else if (!pr.base) {
+      host.innerHTML = '<p class="sub" style="margin:0">Enter your service price — customers see one clear rate.</p>';
+    } else {
+      host.innerHTML =
+        '<div class="dec-tier-row"><span>Customer sees</span><span><b>' +
+        inr(pr.base) +
+        '</b> / ' +
+        esc(d.priceUnit) +
+        '</span></div>';
+    }
   }
-  if (!pr.base) {
-    host.innerHTML = '<p class="sub" style="margin:0">Enter your service price — customers see one clear rate.</p>';
-    return;
-  }
-  host.innerHTML =
-    '<div class="dec-tier-row"><span>Customer sees</span><span><b>' +
-    inr(pr.base) +
-    '</b> / ' +
-    esc(d.priceUnit) +
-    '</span></div>';
+  paintDecorSvcGstStepPreview();
 }
 
 function renderDecorSvcStep4() {
@@ -415,6 +452,7 @@ function validateDecorSvcStep2() {
   const d = decorSvcWizard.draft;
   decorSvcSyncNameFromCategory(d);
   d.description = el('decSvcDesc') ? (el('decSvcDesc').value || '').trim() : (d.description || '');
+  syncDecorSvcGstFromUi();
   if (decorSvcUploadedCount(d) < DEC_SVC_MAX_PHOTOS) {
     toast('Add all 3 service photos (tap each slot)');
     return false;
@@ -456,6 +494,7 @@ function saveDecorService(status) {
   const d = decorSvcWizard.draft;
   decorSvcSyncNameFromCategory(d);
   if (el('decSvcDesc')) d.description = (el('decSvcDesc').value || '').trim();
+  syncDecorSvcGstFromUi();
   if (status !== 'draft' && !validateDecorSvcPricing()) return;
   d.status = status || 'live';
   if (!d.id) d.id = uid('dsvc');
@@ -548,6 +587,14 @@ function bindDecorationIndividualUi() {
     el('decSvcOfferFields').hidden = !el('decSvcOfferOn').checked;
     syncDecorSvcPricingFromUi();
     paintDecorSvcPricePreview();
+  });
+  bindClick('decSvcGstIncluded', function () {
+    paintDecorSvcGstStepPreview();
+  });
+  document.querySelectorAll('input[name="decSvcGstMode"]').forEach(function (r) {
+    r.addEventListener('change', function () {
+      paintDecorSvcGstStepPreview();
+    });
   });
   bindClick('decSvcPublish', function () {
     saveDecorService('live');
