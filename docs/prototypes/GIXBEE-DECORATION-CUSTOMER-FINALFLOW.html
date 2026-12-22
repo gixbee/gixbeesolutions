@@ -1121,7 +1121,7 @@ function dcBudgetMatchesPackage(pkg, minB, maxB) {
 }
 /** Gixbee decoration customer flow — search → decorator → packages / individual services → interest. */
 
-const DC_BUILD = 'decoration-customer-v2';
+const DC_BUILD = 'decoration-customer-v3';
 const DC_BUDGET_CAP = 500000;
 const DC_MONTH_NAMES = [
   'January',
@@ -1150,8 +1150,8 @@ const DECORATORS = [
     emoji: '✨',
     color: 'linear-gradient(145deg,#9D174D,#BE185D)',
     about:
-      'Wedding and function decoration with packages built on Gixbee — Hindu, Christian and Muslim community setups plus individual services like car flowers and entrance arches.',
-    specialities: ['Wedding packages', 'Car decoration', 'Stage & backdrop'],
+      'Kerala wedding and function decoration with the same package and individual listings owners build on Gixbee — community wedding packages or standalone services like car flowers and entrance arches.',
+    specialities: ['Community setups', 'Car & entrance décor'],
     photos: ['💐', '🎀', '🌸', '✨'],
     reviewList: [
       { name: 'Anju', stars: 5, text: 'Standard Hindu package listing matched owner preview — clear inclusions and GST line.' },
@@ -1267,7 +1267,7 @@ const DECORATORS = [
     emoji: '🌸',
     color: 'linear-gradient(145deg,#7C3AED,#DB2777)',
     about: 'Boutique reception styling and premium backdrops.',
-    specialities: ['Premium packages', 'Photo booths'],
+    specialities: ['Premium backdrops', 'Photo booth styling'],
     photos: ['🌸', '💐'],
     reviewList: [],
     packages: [
@@ -1314,6 +1314,7 @@ const state = {
   sent: false,
   detailTab: 'included',
   openGroup: '',
+  profileTab: 'overview',
   cal: null,
 };
 
@@ -1388,6 +1389,23 @@ function packagesFor(d, opts) {
 }
 function servicesFor(d) {
   return d.services || [];
+}
+function decoratorProfileSpecialities(d) {
+  const chips = [];
+  const packs = packagesFor(d, {});
+  const svcs = servicesFor(d);
+  if (packs.length) {
+    chips.push(state.functionType === 'other' ? 'Function packages' : 'Wedding packages');
+  }
+  if (svcs.length) chips.push('Individual services');
+  (d.specialities || []).forEach(function (s) {
+    if (chips.indexOf(s) < 0) chips.push(s);
+  });
+  return chips;
+}
+function profileLocationLabel() {
+  const loc = (state.location || '').trim();
+  return loc || 'your area';
 }
 function svcDisplayName(s) {
   if (!s) return 'Service';
@@ -1665,6 +1683,7 @@ function renderResults() {
   });
 }
 function openProfile() {
+  state.profileTab = 'overview';
   renderProfile();
   show('dcProfile');
 }
@@ -1672,30 +1691,70 @@ function renderProfile() {
   const d = decoratorById(state.decoratorId);
   if (!d) return;
   el('dcProfileTitle').textContent = d.name;
-  el('dcSave').classList.toggle('on', !!state.saved[d.id]);
+  const save = el('dcSave');
+  if (save) {
+    save.textContent = state.saved[d.id] ? '♥' : '♡';
+    save.classList.toggle('on', !!state.saved[d.id]);
+  }
   let html = '<div class="hero" style="background:' + d.color + '">' + d.emoji + '</div>';
   html +=
     '<div class="rate-line"><span class="stars">★ ' +
     d.rating +
-    '</span><span>(' +
+    '</span> (' +
     d.reviews +
-    ' reviews)</span><span class="serves">Serves ' +
-    esc(d.serves.slice(0, 3).join(', ')) +
-    '</span></div>';
-  html += '<div class="about"><h3>About</h3>' + esc(d.about) + '</div>';
-  html += '<div class="spec">' + (d.specialities || []).map(function (s) { return '<span>' + esc(s) + '</span>'; }).join('') + '</div>';
+    ' reviews) <span class="serves">Serves in your area</span></div>';
+  html += '<p class="ctx" style="margin-top:0">' + esc(profileLocationLabel()) + '</p>';
   html +=
-    '<div class="photo-grid">' +
-    (d.photos || [])
-      .map(function (p) {
-        return '<div style="background:' + d.color + '">' + p + '</div>';
-      })
-      .join('') +
-    '</div>';
-  (d.reviewList || []).forEach(function (r) {
-    html += '<div class="review"><b>' + esc(r.name) + ' · ★' + r.stars + '</b><p>' + esc(r.text) + '</p></div>';
-  });
+    '<div class="tabs"><button type="button" data-pt="overview"' +
+    (state.profileTab === 'overview' ? ' class="on"' : '') +
+    '>Overview</button><button type="button" data-pt="photos"' +
+    (state.profileTab === 'photos' ? ' class="on"' : '') +
+    '>Photos</button><button type="button" data-pt="reviews"' +
+    (state.profileTab === 'reviews' ? ' class="on"' : '') +
+    '>Reviews</button></div>';
+  if (state.profileTab === 'photos') {
+    html +=
+      '<div class="photo-grid">' +
+      (d.photos || [])
+        .map(function (p) {
+          return '<div style="background:' + d.color + '">' + p + '</div>';
+        })
+        .join('') +
+      '</div>';
+  } else if (state.profileTab === 'reviews') {
+  if (!(d.reviewList || []).length) {
+      html += '<div class="empty" style="margin:16px">No reviews yet.</div>';
+    } else {
+      html += (d.reviewList || [])
+        .map(function (r) {
+          return '<div class="review"><b>' + esc(r.name) + ' · ★ ' + r.stars + '</b><p>' + esc(r.text) + '</p></div>';
+        })
+        .join('');
+    }
+  } else {
+    html += '<div class="about"><h3>About Us</h3>' + esc(d.about) + '</div>';
+    html +=
+      '<div class="about" style="padding-top:0"><h3>Our Specialities</h3></div><div class="spec">' +
+      decoratorProfileSpecialities(d)
+        .map(function (s) {
+          return '<span>' + esc(s) + '</span>';
+        })
+        .join('') +
+      '</div>';
+    if (!d.available) {
+      html +=
+        '<div class="sent" style="margin:0 16px 12px;padding:12px;border-radius:14px;background:#FFF1F2;border:1px solid #FBCFE8;font-size:12px;font-weight:700;color:#9D174D">This decorator may be busy on ' +
+        esc(formatWhen(state.date)) +
+        '. You can still view packages and services.</div>';
+    }
+  }
   el('dcProfileBody').innerHTML = html;
+  el('dcProfileBody').querySelectorAll('[data-pt]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.profileTab = btn.getAttribute('data-pt') || 'overview';
+      renderProfile();
+    };
+  });
 }
 function renderLevelChips() {
   el('dcMenuLevelChips').innerHTML = DC_LEVEL_FILTERS.map(function (f) {
