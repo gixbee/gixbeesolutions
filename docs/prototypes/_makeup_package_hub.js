@@ -336,11 +336,13 @@ function renderDecorPackageList() {
     });
   }
   const host = el('muPkgList');
+  const stickyPkgCta = el('muHubPkgSticky');
   if (!host) return;
   el('muHubStat').textContent = list.length + ' package' + (list.length === 1 ? '' : 's');
   if (!list.length) {
     const total = (store.makeupMenu.catPackages || []).length;
     const filtered = total > 0 && (filter !== 'all' || ev !== 'all' || q);
+    if (stickyPkgCta) stickyPkgCta.hidden = !filtered && total === 0;
     host.innerHTML =
       '<div class="mu-empty"><div class="mu-empty-ico">' +
       (filtered ? '🔍' : '💄') +
@@ -375,6 +377,7 @@ function renderDecorPackageList() {
     }
     return;
   }
+  if (stickyPkgCta) stickyPkgCta.hidden = false;
   host.innerHTML = list
     .map(function (p) {
       const pr = muPkgListPrice(p);

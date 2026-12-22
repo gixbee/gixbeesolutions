@@ -778,7 +778,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
     <div id="muPkgCategoryFilters" aria-label="Package category filters"></div>
     <p class="mu-hub-stat" id="muHubStat">0 packages</p>
     <div id="muPkgList"></div>
-    <div class="hub-cta-sticky"><button type="button" class="btn btn-mu" id="muAddPackageBtn">+ Create Package</button></div>
+    <div class="hub-cta-sticky" id="muHubPkgSticky"><button type="button" class="btn btn-mu" id="muAddPackageBtn">+ Create Package</button></div>
   </div>
   <div id="muHubSvcPanel" hidden>
     <p class="sub pad" style="margin-bottom:8px;line-height:1.45">8 standalone services — bride HD makeup, hair, draping, groom grooming, trial, family makeup, and more.</p>
@@ -3130,11 +3130,13 @@ function renderDecorPackageList() {
     });
   }
   const host = el('muPkgList');
+  const stickyPkgCta = el('muHubPkgSticky');
   if (!host) return;
   el('muHubStat').textContent = list.length + ' package' + (list.length === 1 ? '' : 's');
   if (!list.length) {
     const total = (store.makeupMenu.catPackages || []).length;
     const filtered = total > 0 && (filter !== 'all' || ev !== 'all' || q);
+    if (stickyPkgCta) stickyPkgCta.hidden = !filtered && total === 0;
     host.innerHTML =
       '<div class="mu-empty"><div class="mu-empty-ico">' +
       (filtered ? '🔍' : '💄') +
@@ -3169,6 +3171,7 @@ function renderDecorPackageList() {
     }
     return;
   }
+  if (stickyPkgCta) stickyPkgCta.hidden = false;
   host.innerHTML = list
     .map(function (p) {
       const pr = muPkgListPrice(p);
