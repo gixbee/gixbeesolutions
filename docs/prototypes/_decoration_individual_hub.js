@@ -282,8 +282,6 @@ function renderDecorSvcStep2() {
     document.querySelectorAll('input[name="decSvcGstMode"]').forEach(function (r) {
       r.checked = r.value === mode;
     });
-    if (el('decSvcGstNaNote')) el('decSvcGstNaNote').value = d.gstNotApplicableNote || '';
-    decorSvcToggleGstNaSection();
   }
   paintDecorSvcPricePreview();
 }
@@ -295,12 +293,6 @@ function decorSvcGstShowsOnCustomerPreview(gstTreatment) {
 function decorSvcGstListingHtml(gstTreatment) {
   if (!decorSvcGstShowsOnCustomerPreview(gstTreatment)) return '';
   return decorGstPreviewHtml(gstTreatment || 'Included');
-}
-
-function decorSvcToggleGstNaSection() {
-  const d = decorSvcWizard.draft;
-  const na = el('decSvcGstNaSection');
-  if (na) na.hidden = d.gstTreatment !== 'Not Applicable';
 }
 
 function syncDecorSvcGstFromUi() {
@@ -316,8 +308,6 @@ function syncDecorSvcGstFromUi() {
     const picked = document.querySelector('input[name="decSvcGstMode"]:checked');
     d.gstTreatment = picked && picked.value === 'Not Applicable' ? 'Not Applicable' : 'Additional';
   }
-  if (el('decSvcGstNaNote')) d.gstNotApplicableNote = (el('decSvcGstNaNote').value || '').trim();
-  decorSvcToggleGstNaSection();
 }
 
 function paintDecorSvcGstStepPreview() {
@@ -326,10 +316,11 @@ function paintDecorSvcGstStepPreview() {
   const host = el('decSvcGstLivePreview');
   if (!host) return;
   if (!decorSvcGstShowsOnCustomerPreview(d.gstTreatment)) {
-    host.innerHTML =
-      '<p class="lbl" style="margin:0 0 8px">Customer preview</p><p class="sub" style="margin:0;font-weight:700">GST line hidden — nothing shown under price.</p>';
+    host.hidden = true;
+    host.innerHTML = '';
     return;
   }
+  host.hidden = false;
   host.innerHTML =
     '<p class="lbl" style="margin:0 0 8px">Customer sees (GST)</p>' + decorGstPreviewHtml(d.gstTreatment || 'Included');
 }
@@ -618,9 +609,6 @@ function bindDecorationIndividualUi() {
     r.addEventListener('change', function () {
       paintDecorSvcGstStepPreview();
     });
-  });
-  bindOnInput('decSvcGstNaNote', function () {
-    syncDecorSvcGstFromUi();
   });
   bindClick('decSvcPublish', function () {
     saveDecorService('live');
