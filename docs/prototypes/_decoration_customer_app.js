@@ -192,9 +192,9 @@ const DECORATORS = [
 const state = {
   location: 'Pathanamthitta',
   date: '2026-12-15',
-  functionType: 'wedding',
-  weddingCommunity: 'Hindu',
-  otherFunctionType: 'birthday',
+  functionType: '',
+  weddingCommunity: '',
+  otherFunctionType: '',
   budgetMin: 0,
   budgetMax: 150000,
   decoratorId: '',
@@ -561,13 +561,14 @@ function renderFunctions() {
     .join('');
   host.querySelectorAll('[data-fn]').forEach(function (btn) {
     btn.onclick = function () {
-      state.functionType = btn.getAttribute('data-fn') || 'wedding';
-      if (state.functionType !== 'wedding') {
-        state.weddingCommunity = '';
-        if (!state.otherFunctionType) state.otherFunctionType = 'birthday';
-      } else {
+      state.functionType = btn.getAttribute('data-fn') || '';
+      if (state.functionType === 'wedding') {
         state.otherFunctionType = '';
-        if (!state.weddingCommunity) state.weddingCommunity = 'Hindu';
+      } else if (state.functionType === 'other') {
+        state.weddingCommunity = '';
+      } else {
+        state.weddingCommunity = '';
+        state.otherFunctionType = '';
       }
       renderFunctions();
       renderSearchSubFilters();
@@ -603,7 +604,7 @@ function renderWeddingCommunitySearch() {
     .join('');
   chips.querySelectorAll('[data-comm]').forEach(function (btn) {
     btn.onclick = function () {
-      state.weddingCommunity = btn.getAttribute('data-comm') || 'Hindu';
+      state.weddingCommunity = btn.getAttribute('data-comm') || '';
       renderWeddingCommunitySearch();
     };
   });
@@ -631,7 +632,7 @@ function renderOtherFunctionSearch() {
     .join('');
   chips.querySelectorAll('[data-ofn]').forEach(function (btn) {
     btn.onclick = function () {
-      state.otherFunctionType = btn.getAttribute('data-ofn') || 'birthday';
+      state.otherFunctionType = btn.getAttribute('data-ofn') || '';
       renderOtherFunctionSearch();
     };
   });
@@ -833,9 +834,9 @@ function openMenu() {
   state.menuTab = state.menuTab || 'packages';
   state.levelFilter = 'all';
   if (state.functionType === 'wedding') {
-    state.menuCommunity = state.weddingCommunity || 'Hindu';
+    state.menuCommunity = state.weddingCommunity;
   } else if (state.functionType === 'other') {
-    state.menuOtherFunction = state.otherFunctionType || 'birthday';
+    state.menuOtherFunction = state.otherFunctionType;
   }
   renderMenu();
   show('dcMenu');
