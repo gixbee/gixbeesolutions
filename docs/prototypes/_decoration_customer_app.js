@@ -1,6 +1,6 @@
 /** Gixbee decoration customer flow — search → decorator → packages / individual services → interest. */
 
-const DC_BUILD = 'decoration-customer-v8';
+const DC_BUILD = 'decoration-customer-v9';
 const DC_BUDGET_CAP = 500000;
 const DC_MONTH_NAMES = [
   'January',
@@ -194,6 +194,7 @@ const state = {
   date: '2026-12-15',
   functionType: 'wedding',
   weddingCommunity: 'Hindu',
+  otherFunctionType: 'birthday',
   budgetMin: 0,
   budgetMax: 150000,
   decoratorId: '',
@@ -270,7 +271,9 @@ function packagesFor(d, opts) {
       ? opts.otherFunctionType
       : forMenu
         ? state.menuOtherFunction
-        : '';
+        : state.functionType === 'other'
+          ? state.otherFunctionType
+          : '';
   list = list.filter(function (p) {
     if (fn === 'wedding') {
       return dcFunctionMatchesPackage(p, 'wedding', comm, '');
@@ -536,7 +539,7 @@ function renderFunctions() {
   const host = el('dcFunctions');
   const opts = [
     { id: 'wedding', title: 'Wedding & Related', sub: 'Pick community — Hindu, Christian, Muslim or Others' },
-    { id: 'other', title: 'Other Functions', sub: 'Birthdays, baptism, corporate, etc.' },
+    { id: 'other', title: 'Other Functions', sub: 'Pick type — birthday, baptism, housewarming, corporate, other' },
   ];
   host.innerHTML = opts
     .map(function (o) {
@@ -559,16 +562,25 @@ function renderFunctions() {
   host.querySelectorAll('[data-fn]').forEach(function (btn) {
     btn.onclick = function () {
       state.functionType = btn.getAttribute('data-fn') || 'wedding';
-      if (state.functionType !== 'wedding') state.weddingCommunity = '';
-      else if (!state.weddingCommunity) state.weddingCommunity = 'Hindu';
+      if (state.functionType !== 'wedding') {
+        state.weddingCommunity = '';
+        if (!state.otherFunctionType) state.otherFunctionType = 'birthday';
+      } else {
+        state.otherFunctionType = '';
+        if (!state.weddingCommunity) state.weddingCommunity = 'Hindu';
+      }
       renderFunctions();
-      renderWeddingCommunity();
+      renderSearchSubFilters();
     };
   });
-  renderWeddingCommunity();
+  renderSearchSubFilters();
 }
 
-function renderWeddingCommunity() {
+function renderSearchSubFilters() {
+  renderWeddingCommunitySearch();
+  renderOtherFunctionSearch();
+}
+function renderWeddingCommunitySearch() {
   const block = el('dcWeddingCommunityBlock');
   const chips = el('dcCommunityChips');
   if (!block || !chips) return;
@@ -592,7 +604,35 @@ function renderWeddingCommunity() {
   chips.querySelectorAll('[data-comm]').forEach(function (btn) {
     btn.onclick = function () {
       state.weddingCommunity = btn.getAttribute('data-comm') || 'Hindu';
-      renderWeddingCommunity();
+      renderWeddingCommunitySearch();
+    };
+  });
+}
+function renderOtherFunctionSearch() {
+  const block = el('dcOtherFunctionBlock');
+  const chips = el('dcOtherFunctionChips');
+  if (!block || !chips) return;
+  const isOther = state.functionType === 'other';
+  block.hidden = !isOther;
+  if (!isOther) return;
+  chips.innerHTML = dcOtherFunctionOptions()
+    .map(function (t) {
+      const on = state.otherFunctionType === t.id;
+      return (
+        '<button type="button" class="chip' +
+        (on ? ' on' : '') +
+        '" data-ofn="' +
+        esc(t.id) +
+        '">' +
+        esc(t.label) +
+        '</button>'
+      );
+    })
+    .join('');
+  chips.querySelectorAll('[data-ofn]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.otherFunctionType = btn.getAttribute('data-ofn') || 'birthday';
+      renderOtherFunctionSearch();
     };
   });
 }
@@ -600,7 +640,8 @@ function renderResults() {
   const list = matchingDecorators();
   const fn =
     state.functionType === 'other'
-      ? 'Other Functions'
+      ? 'Other Functions' +
+        (state.otherFunctionType ? ' · ' + dcOtherFunctionLabel(state.otherFunctionType) : '')
       : 'Wedding & Related' + (state.weddingCommunity ? ' · ' + state.weddingCommunity : '');
   el('dcResultsCtx').textContent =
     list.length +
@@ -794,7 +835,7 @@ function openMenu() {
   if (state.functionType === 'wedding') {
     state.menuCommunity = state.weddingCommunity || 'Hindu';
   } else if (state.functionType === 'other') {
-    state.menuOtherFunction = 'birthday';
+    state.menuOtherFunction = state.otherFunctionType || 'birthday';
   }
   renderMenu();
   show('dcMenu');
@@ -1139,6 +1180,10 @@ function bootDecorationCustomer() {
     }
     if (state.functionType === 'wedding' && !state.weddingCommunity) {
       toast('Select your wedding community');
+      return;
+    }
+    if (state.functionType === 'other' && !state.otherFunctionType) {
+      toast('Select the function type');
       return;
     }
     clearServiceSelection();
