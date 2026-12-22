@@ -50,7 +50,7 @@ body{margin:0;background:#FDF2F8;font-family:Inter,system-ui,sans-serif;color:va
 .fn-tick{margin-left:auto;width:22px;height:22px;border-radius:50%;border:1.5px solid #D1D5DB;display:grid;place-items:center;color:transparent;font-size:12px;font-weight:900;flex-shrink:0}
 .fn-card.on .fn-tick{background:#DB2777;border-color:#DB2777;color:#fff}
 .fld input[type=range]{width:100%;accent-color:#DB2777}
-.btn{width:100%;border:0;border-radius:999px;background:#DB2777;color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit;box-shadow:0 8px 18px rgba(22,163,74,.28)}
+.btn{width:100%;border:0;border-radius:999px;background:#DB2777;color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit;box-shadow:0 8px 18px rgba(190,24,93,.22)}
 .btn.ghost{background:#fff;color:#BE185D;border:1.5px solid #F9A8D4;box-shadow:none}
 .btn-row{display:flex;flex-direction:column;gap:10px;padding:8px 16px 16px}
 .ctx{padding:0 16px 8px;font-size:13px;font-weight:700;color:#64748B}
@@ -218,11 +218,11 @@ body{margin:0;background:#FDF2F8;font-family:Inter,system-ui,sans-serif;color:va
       <div class="chips" id="dcCommunityChips"></div>
     </div>
     <div id="dcOtherFunctionBlock" class="pad" style="padding-left:0;padding-right:0;margin-bottom:8px" hidden>
-      <p class="fld" style="margin-bottom:8px"><label>Function type *</label></p>
+      <p class="fld" style="margin-bottom:8px"><label>Occasion *</label></p>
       <div class="chips" id="dcOtherFunctionChips"></div>
     </div>
     <div class="fld">
-      <label>Package budget range <span class="opt">(Optional, total ₹)</span></label>
+      <label>Package budget <span class="opt">(Optional · total ₹)</span></label>
       <div class="budget-sliders">
         <div class="dual-range" id="dcBudgetDual">
           <div class="dual-range-track" aria-hidden="true"><span id="dcBudgetFill"></span></div>
@@ -291,7 +291,7 @@ body{margin:0;background:#FDF2F8;font-family:Inter,system-ui,sans-serif;color:va
 <div class="cal-overlay" id="dcCalOverlay" hidden aria-hidden="true">
   <div class="cal-sheet" role="dialog" aria-labelledby="dcCalTitle">
     <div class="cal-bar"><button type="button" id="dcCalCancel">Cancel</button><b id="dcCalTitle">Event date</b><button type="button" class="done" id="dcCalDone">Done</button></div>
-    <div class="cal-nav"><button type="button" id="dcCalPrev" aria-label="Previous month">‹</button><b id="ccCalMonth"></b><button type="button" id="dcCalNext" aria-label="Next month">›</button></div>
+    <div class="cal-nav"><button type="button" id="dcCalPrev" aria-label="Previous month">‹</button><b id="dcCalMonth"></b><button type="button" id="dcCalNext" aria-label="Next month">›</button></div>
     <div class="cal-grid" id="dcCalGrid"></div>
   </div>
 </div>

@@ -1,6 +1,6 @@
 /** Gixbee decoration customer flow — search → decorator → packages / individual services → interest. */
 
-const DC_BUILD = 'decoration-customer-v10';
+const DC_BUILD = 'decoration-customer-prod-1';
 const DC_BUDGET_CAP = 500000;
 const DC_MONTH_NAMES = [
   'January',
@@ -357,7 +357,7 @@ function renderMenuSubFilterChips() {
       })
       .join('');
   } else {
-    label.textContent = 'Function type';
+    label.textContent = 'Occasion';
     chips.innerHTML = dcOtherFunctionOptions()
       .map(function (t) {
         const on = state.menuOtherFunction === t.id;
@@ -538,8 +538,8 @@ function initSearchDate() {
 function renderFunctions() {
   const host = el('dcFunctions');
   const opts = [
-    { id: 'wedding', title: 'Wedding & Related', sub: 'Pick community — Hindu, Christian, Muslim or Others' },
-    { id: 'other', title: 'Other Functions', sub: 'Pick type — birthday, baptism, housewarming, corporate, other' },
+    { id: 'wedding', title: 'Wedding & Related', sub: 'Community wedding packages' },
+    { id: 'other', title: 'Other Functions', sub: 'Birthdays, baptism, corporate & more' },
   ];
   host.innerHTML = opts
     .map(function (o) {
@@ -953,7 +953,7 @@ function renderMenu() {
         : state.functionType === 'other'
           ? '<div class="empty">No ' +
             esc(dcOtherFunctionLabel(state.menuOtherFunction)) +
-            ' packages from this decorator. Try another function tab or change level.</div>'
+            ' packages from this decorator. Try another occasion or level.</div>'
           : '<div class="empty">No packages match filters.</div>';
   }
   renderServiceSelectBar();
@@ -1141,7 +1141,10 @@ function renderInterest(fromCustomise) {
     esc(state.note || '') +
     '</textarea>';
   if (state.sent) {
-    html += '<div class="sent">Interest sent to ' + esc(d ? d.name : 'decorator') + ' (demo). They will contact you on your Gixbee account.</div>';
+    html +=
+      '<div class="sent">Interest sent to ' +
+      esc(d ? d.name : 'decorator') +
+      '. They will contact you on your Gixbee account.</div>';
   }
   el('dcInterestBody').innerHTML = html;
   const send = el('dcSend');
@@ -1184,7 +1187,7 @@ function bootDecorationCustomer() {
       return;
     }
     if (state.functionType === 'other' && !state.otherFunctionType) {
-      toast('Select the function type');
+      toast('Select the occasion');
       return;
     }
     clearServiceSelection();
@@ -1236,7 +1239,7 @@ function bootDecorationCustomer() {
     state.note = note ? note.value.trim() : '';
     state.sent = true;
     renderInterest();
-    toast('Interest sent (demo)');
+    toast('Interest sent');
   };
   el('dcSvcReviewBtn').onclick = function () {
     state.selection = null;
@@ -1246,12 +1249,9 @@ function bootDecorationCustomer() {
     clearServiceSelection();
     renderMenu();
   };
-  const stamp = document.createElement('p');
-  stamp.className = 'ctx';
-  stamp.style.textAlign = 'center';
-  stamp.textContent = 'Build: ' + DC_BUILD;
-  const search = el('dcSearch');
-  if (search && search.querySelector('.pad')) search.querySelector('.pad').appendChild(stamp);
+  if (typeof console !== 'undefined' && console.info) {
+    console.info('[Gixbee decoration customer]', DC_BUILD);
+  }
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootDecorationCustomer);
