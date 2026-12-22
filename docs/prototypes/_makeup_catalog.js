@@ -351,11 +351,10 @@ function muOtherFunctionKey(ctx) {
 
 function muCatalogContextFromDraft(draft) {
   const d = draft || {};
-  const tags = (d.traditionTags || []).slice(0, 1);
   const cat = muNormalizePackageCategory(d.packageCategory);
   return {
     packageCategory: cat,
-    traditionTags: tags,
+    traditionTags: [],
     otherFunctionType: cat === 'beauty' ? muBeautyServiceKey(d) : d.otherFunctionType || '',
     weddingEventChips: muNormalizeWeddingEventChips(d),
   };
@@ -402,7 +401,7 @@ function muModuleVisibleForPackage(mod, ctx) {
   const gates = mod.moduleTraditions || [];
   if (!gates.length) return false;
   const key = muPrimaryCommunityKey(ctx);
-  if (!key) return false;
+  if (!key) return true;
   if (key === 'others') return false;
   return gates.indexOf(key) >= 0;
 }
