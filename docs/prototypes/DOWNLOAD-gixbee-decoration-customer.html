@@ -1607,17 +1607,28 @@ function renderProfile() {
   el('dcProfileTitle').textContent = d.name;
   el('dcSave').classList.toggle('on', !!state.saved[d.id]);
   let html = '<div class="hero" style="background:' + d.color + '">' + d.emoji + '</div>';
-  html += '<motion class="rate-line"><span class="stars">★ ' + d.rating + '</span><span>(' + d.reviews + ' reviews)</span>';
-  html += '<span class="serves">Serves ' + esc(d.serves.slice(0, 3).join(', ')) + '</span></div>';
-  html += '<motion class="about"><h3>About</h3>' + esc(d.about) + '</motion>';
+  html +=
+    '<div class="rate-line"><span class="stars">★ ' +
+    d.rating +
+    '</span><span>(' +
+    d.reviews +
+    ' reviews)</span><span class="serves">Serves ' +
+    esc(d.serves.slice(0, 3).join(', ')) +
+    '</span></div>';
+  html += '<div class="about"><h3>About</h3>' + esc(d.about) + '</div>';
   html += '<div class="spec">' + (d.specialities || []).map(function (s) { return '<span>' + esc(s) + '</span>'; }).join('') + '</div>';
-  html += '<motion class="photo-grid">' + (d.photos || []).map(function (p, i) {
-    return '<div style="background:' + d.color + '">' + p + '</div>';
-  }).join('') + '</motion>';
+  html +=
+    '<div class="photo-grid">' +
+    (d.photos || [])
+      .map(function (p) {
+        return '<div style="background:' + d.color + '">' + p + '</div>';
+      })
+      .join('') +
+    '</div>';
   (d.reviewList || []).forEach(function (r) {
-    html += '<motion class="review"><b>' + esc(r.name) + ' · ★' + r.stars + '</b><p>' + esc(r.text) + '</p></motion>';
+    html += '<div class="review"><b>' + esc(r.name) + ' · ★' + r.stars + '</b><p>' + esc(r.text) + '</p></div>';
   });
-  el('dcProfileBody').innerHTML = html.replace(/<motion/g, '<div').replace(/<\/motion>/g, '</div>');
+  el('dcProfileBody').innerHTML = html;
 }
 function renderLevelChips() {
   el('dcMenuLevelChips').innerHTML = DC_LEVEL_FILTERS.map(function (f) {
