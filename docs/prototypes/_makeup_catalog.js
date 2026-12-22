@@ -3,8 +3,34 @@ const MAKEUP_PACKAGE_MODULE_IDS = [
   "c01", "c02", "c03", "h01", "h02", "h03", "h04", "m01", "m02",
   "g01", "g02", "g03", "g04", "g05",
   "o01", "o02", "o03", "o04", "o05",
-  "w01", "w02", "w03", "w04",
+  "w01", "w02", "w03", "w04", "w06", "w07",
 ];
+
+/** Which package events each catalogue module applies to (India-wide owner pick list). */
+const MU_MODULE_WEDDING_EVENTS = {
+  h01: ['bride_wedding', 'bride_reception'],
+  h02: ['bride_wedding', 'bride_reception'],
+  h03: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  h04: ['bride_engagement'],
+  c01: ['bride_wedding'],
+  c02: ['bride_wedding', 'bride_reception'],
+  c03: ['bride_reception'],
+  m01: ['bride_wedding', 'bride_reception'],
+  m02: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  w01: ['groom_wedding', 'groom_engagement', 'groom_reception'],
+  w02: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  w03: ['bride_engagement', 'groom_engagement'],
+  w04: [
+    'bride_wedding',
+    'bride_engagement',
+    'bride_reception',
+    'groom_wedding',
+    'groom_engagement',
+    'groom_reception',
+  ],
+  w06: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  w07: ['bride_wedding', 'bride_engagement'],
+};
 const MAKEUP_PKG_LEVELS = ['Basic', 'Standard', 'Premium'];
 const MAKEUP_PKG_LEVEL_HINTS = {
   Basic: 'Essential bridal or event look',
@@ -320,6 +346,117 @@ function muSyncPackageKindFromChips(d) {
   d.packageKind = n > 1 ? 'combination' : 'single';
 }
 
+function muAllWeddingEventIds() {
+  return MAKEUP_WEDDING_EVENT_CHIPS.map(function (c) {
+    return c.id;
+  });
+}
+
+function muIntersectWeddingEvents(selected, allowed) {
+  const sel = selected || [];
+  const allow = allowed || [];
+  if (!sel.length || !allow.length) return false;
+  let i;
+  for (i = 0; i < sel.length; i++) {
+    if (allow.indexOf(sel[i]) >= 0) return true;
+  }
+  return false;
+}
+
+function inferMuItemWeddingEvents(name, moduleId, moduleEvents) {
+  const n = String(name || '').toLowerCase();
+  const base = (moduleEvents && moduleEvents.length ? moduleEvents : MU_MODULE_WEDDING_EVENTS[moduleId] || []).slice();
+  if (/reception touch-up|reception look|reception updo|evening bold|smoky eye|lip change for reception|bun for reception/.test(n)) {
+    return ['bride_reception'];
+  }
+  if (/mehndi/.test(n)) return ['bride_engagement'];
+  if (/ring ceremony/.test(n)) return ['bride_engagement', 'groom_engagement'];
+  if (/engagement/.test(n) && moduleId === 'w03') return ['bride_engagement', 'groom_engagement'];
+  if (/veil|church|ceremony makeup|altar|nikah|traditional bridal|hd airbrush base|kerala saree|mundu|jasmine|braid/.test(n)) {
+    if (base.indexOf('bride_wedding') < 0) base.push('bride_wedding');
+    return base;
+  }
+  if (/trial|pre-bridal|allergy/.test(n)) return ['bride_wedding', 'bride_engagement', 'bride_reception'];
+  if (/mother|sister|bridesmaid|per-person|family/.test(n)) return muAllWeddingEventIds();
+  if (/facial|cleanup|beard|hair cut|haircut|styling/.test(n) && (moduleId === 'w01' || moduleId === 'g03')) {
+    return ['groom_wedding', 'groom_engagement', 'groom_reception'];
+  }
+  if (base.length) return base;
+  return muAllWeddingEventIds();
+}
+
+function muModuleWeddingEvents(mod) {
+  if (!mod) return [];
+  return mod.weddingEvents && mod.weddingEvents.length
+    ? mod.weddingEvents
+    : MU_MODULE_WEDDING_EVENTS[mod.id] || [];
+}
+
+function muCatalogItemWeddingEvents(item, mod) {
+  if (item && item.weddingEvents && item.weddingEvents.length) return item.weddingEvents;
+  const modEv = muModuleWeddingEvents(mod);
+  return inferMuItemWeddingEvents(item ? item.name : '', mod ? mod.id : '', modEv);
+}
+
+function muCatalogItemMatchesWeddingEvents(item, mod, ctx) {
+  const cat = (ctx && ctx.packageCategory) || 'wedding';
+  if (cat !== 'wedding') return true;
+  const chips = (ctx && ctx.weddingEventChips) || [];
+  if (!chips.length) return true;
+  return muIntersectWeddingEvents(chips, muCatalogItemWeddingEvents(item, mod));
+}
+
+function muModuleMatchesWeddingEvents(mod, ctx) {
+  const cat = (ctx && ctx.packageCategory) || 'wedding';
+  if (cat !== 'wedding') return true;
+  const chips = (ctx && ctx.weddingEventChips) || [];
+  if (!chips.length) return true;
+  return muIntersectWeddingEvents(chips, muModuleWeddingEvents(mod));
+}
+
+function muPackageHasBrideEvents(chips) {
+  return (chips || []).some(function (id) {
+    const m = muWeddingEventChipMeta(id);
+    return m && m.role === 'bride';
+  });
+}
+
+function muPackageHasGroomEvents(chips) {
+  return (chips || []).some(function (id) {
+    const m = muWeddingEventChipMeta(id);
+    return m && m.role === 'groom';
+  });
+}
+
+/** Drop catalogue picks that no longer match the events chosen on step 2. */
+function muPrunePackageItemsForWeddingEvents(draft, isCustom) {
+  const d = draft || {};
+  if (muNormalizePackageCategory(d.packageCategory) !== 'wedding') return 0;
+  const ctx = muCatalogContextFromDraft(d);
+  const chips = ctx.weddingEventChips || [];
+  if (!chips.length) return 0;
+  const items = d.items || [];
+  let removed = 0;
+  d.items = items.filter(function (it) {
+    if (typeof isCustom === 'function' && isCustom(it)) return true;
+    const mod = typeof findMakeupModule === 'function' ? findMakeupModule(it.moduleId) : null;
+    if (!mod) return true;
+    if (!muModuleMatchesWeddingEvents(mod, ctx)) {
+      removed++;
+      return false;
+    }
+    const catRow = (mod.items || []).find(function (row) {
+      return row.id === it.catalogueId;
+    });
+    if (catRow && !muCatalogItemMatchesWeddingEvents(catRow, mod, ctx)) {
+      removed++;
+      return false;
+    }
+    return true;
+  });
+  return removed;
+}
+
 function muPkgNeedsWeddingCommunity(d) {
   return muNormalizeWeddingEventChips(d).some(function (id) {
     const hit = muWeddingEventChipMeta(id);
@@ -370,9 +507,6 @@ function muShouldSuppressCommonModule(mod, ctx) {
   if (mod.id === 'w05' && pkgCat === 'wedding' && (key === 'christian' || key === 'muslim')) {
     return true;
   }
-  if (mod.id === 'w07') {
-    return true;
-  }
   return false;
 }
 
@@ -389,6 +523,7 @@ function muModuleVisibleForPackage(mod, ctx) {
   if (scope === 'common') {
     if (pkgCat !== 'wedding' && pkgCat !== 'beauty') return false;
     if (muShouldSuppressCommonModule(mod, ctx)) return false;
+    if (!muModuleMatchesWeddingEvents(mod, ctx)) return false;
     return true;
   }
   if (scope === 'function') {
@@ -406,7 +541,8 @@ function muModuleVisibleForPackage(mod, ctx) {
   const key = muPrimaryCommunityKey(ctx);
   if (!key) return true;
   if (key === 'others') return false;
-  return gates.indexOf(key) >= 0;
+  if (gates.indexOf(key) < 0) return false;
+  return muModuleMatchesWeddingEvents(mod, ctx);
 }
 
 function muCatalogContextForOwnerPick(draft) {
@@ -438,6 +574,7 @@ function muFilteredModuleItems(mod, ctx, searchQ) {
   const q = (searchQ || '').trim().toLowerCase();
   return (mod.items || []).filter(function (it) {
     if (!muItemVisibleForPackage(it, ctx)) return false;
+    if (!muCatalogItemMatchesWeddingEvents(it, mod, ctx)) return false;
     if (q && it.name.toLowerCase().indexOf(q) < 0) return false;
     return true;
   });
@@ -491,13 +628,16 @@ function muPackageCatalogSummary(ctx) {
 
 function buildMakeupModules() {
   return MAKEUP_CATALOG_DEFS.map(function (m, idx) {
+    const modEvents = m.weddingEvents || MU_MODULE_WEDDING_EVENTS[m.id] || [];
     const items = (m.items || []).map(function (name) {
       const scopes = inferMakeupItemScopes(name);
+      const weddingEvents = inferMuItemWeddingEvents(name, m.id, modEvents);
       return {
         id: m.id + '::' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48),
         name: name,
         pkgScopes: scopes.pkgScopes,
         traditionScopes: scopes.traditionScopes,
+        weddingEvents: weddingEvents,
       };
     });
     return {
@@ -508,6 +648,7 @@ function buildMakeupModules() {
       moduleScope: m.scope || 'common',
       moduleTraditions: m.traditions || [],
       functionTypes: m.functionTypes || [],
+      weddingEvents: modEvents,
       items: items,
     };
   });

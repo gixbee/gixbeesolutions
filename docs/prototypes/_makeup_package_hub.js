@@ -992,6 +992,41 @@ function renderDecorPkgStep3Banner() {
     '</div></div><button type="button" id="muPkgStep3Change">Change</button>';
 }
 
+function paintMuPkgCatalogHint() {
+  const hint = el('muPkgCatalogHint');
+  if (!hint) return;
+  const d = muPkgWizard.draft || {};
+  if (muNormalizePackageCategory(d.packageCategory) === 'beauty') {
+    const lbl = muBeautyServiceSummary(d) || 'this service';
+    hint.textContent = 'Catalogue filtered for ' + lbl + '.';
+    return;
+  }
+  if (d.packageCategory === 'wedding') {
+    const chips = muNormalizeWeddingEventChips(d);
+    if (chips.length) {
+      const ctx = muCatalogContextForOwnerPick(d);
+      const rows = muModulesForPackage(ctx, '');
+      let n = 0;
+      rows.forEach(function (r) {
+        n += r.visibleCount;
+      });
+      hint.textContent =
+        'For ' +
+        chips.map(function (id) {
+          return muWeddingEventChipLabel(id, false);
+        }).join(' + ') +
+        ' — ' +
+        rows.length +
+        ' categories, ' +
+        n +
+        ' items you can include or sell as add-ons.';
+      return;
+    }
+  }
+  hint.textContent =
+    'Pick package events in step 2 so only matching inclusions appear here.';
+}
+
 function renderDecorItemsTabSeg(opts) {
   opts = opts || {};
   const host = el(opts.host || 'muItemsTabSeg');
@@ -1058,13 +1093,14 @@ function renderDecorCategoryList(ctx, q) {
   const d = muPkgWizard.draft;
   if (!grouped.all.length) {
     host.innerHTML =
-      '<div class="dec-items-empty" style="margin:12px 16px">No categories match. Try another search or update package type / community in step 2.</div>';
+      '<div class="dec-items-empty" style="margin:12px 16px">No categories match these events. Go back to step 2 and check Events covered, or try another search.</div>';
     return;
   }
   let html = '';
-  if (d.packageCategory === 'wedding' && grouped.community.length) {
+  const wedChips = muNormalizeWeddingEventChips(d);
+  if (d.packageCategory === 'wedding' && grouped.community.length && muPackageHasBrideEvents(wedChips)) {
     html +=
-      '<p class="mu-cat-sec-h">Bridal & tradition styles (' +
+      '<p class="mu-cat-sec-h">Bridal looks (' +
       grouped.community.length +
       ')</p>' +
       muRenderCategoryModRows(grouped.community);
@@ -1080,12 +1116,22 @@ function renderDecorCategoryList(ctx, q) {
       muRenderCategoryModRows(grouped.function);
   }
   if (grouped.common.length) {
+    let commonLbl = 'Shared makeup categories';
+    if (d.packageCategory === 'wedding') {
+      if (muPackageHasGroomEvents(wedChips) && !muPackageHasBrideEvents(wedChips)) {
+        commonLbl = 'Grooming & essentials';
+      } else if (muPackageHasBrideEvents(wedChips) && muPackageHasGroomEvents(wedChips)) {
+        commonLbl = 'Bride & groom essentials';
+      } else {
+        commonLbl = 'Bridal support & extras';
+      }
+    }
     html +=
       '<p class="mu-cat-sec-h">' +
-      (d.packageCategory === 'wedding'
-        ? 'Common wedding categories (' + grouped.common.length + ')'
-        : 'Shared makeup categories (' + grouped.common.length + ')') +
-      '</p>' +
+      commonLbl +
+      ' (' +
+      grouped.common.length +
+      ')</p>' +
       muRenderCategoryModRows(grouped.common);
   }
   host.innerHTML = html;
@@ -1387,6 +1433,7 @@ function renderDecorPkgStep3() {
   const d = muPkgWizard.draft;
   muModulePickCtx.moduleId = null;
   renderDecorPkgStep3Banner();
+  paintMuPkgCatalogHint();
   renderDecorItemsTabSeg();
   const ctx = muCatalogContextForOwnerPick(d);
   const q = muCategorySearchQuery();
@@ -2019,6 +2066,10 @@ function bindMakeupPackageUi() {
       muPkgWizard.draft.otherFunctionOtherText = muPkgWizard.draft.beautyServiceOtherText;
     }
     if (!validateDecorPkgStep(2)) return;
+    const pruned = muPrunePackageItemsForWeddingEvents(muPkgWizard.draft, muIsCustomPackageItem);
+    if (pruned > 0) {
+      toast('Removed ' + pruned + ' item(s) that do not match selected events');
+    }
     renderDecorPkgStep3();
     show('muPkgStep3');
   });
