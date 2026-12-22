@@ -89,7 +89,7 @@ function findDecorService(id) {
 }
 
 function setDecorSvcProgress(step) {
-  const active = document.querySelector('.scr.on .dec-svc-progress');
+  const active = document.querySelector('.scr.on .mu-svc-progress');
   if (active) {
     let i;
     for (i = 0; i < 4; i++) {
@@ -100,7 +100,7 @@ function setDecorSvcProgress(step) {
       else if (i === step - 1) dot.classList.add('on');
     }
   }
-  const lab = document.querySelector('.scr.on .dec-svc-step');
+  const lab = document.querySelector('.scr.on .mu-svc-step');
   if (lab) lab.textContent = 'Step ' + step + ' of 4';
 }
 
@@ -132,7 +132,7 @@ function renderDecorIndividualList() {
   if (!host) return;
   if (!list.length) {
     host.innerHTML =
-      '<div class="dec-empty"><div class="dec-empty-ico">✨</div><b>No individual services yet</b><p class="sub">Sell one service at one rate — car flowers, entrance arch, stage carpet, and more.</p></div>';
+      '<div class="mu-empty"><div class="mu-empty-ico">✨</div><b>No individual services yet</b><p class="sub">Sell one service at one rate — car flowers, entrance arch, stage carpet, and more.</p></div>';
     return;
   }
   host.innerHTML = list
@@ -140,12 +140,12 @@ function renderDecorIndividualList() {
       const mod = findMakeupModule(s.categoryId);
       const pr = muSvcResolvedPrice(s);
       const priceLine = pr.pct
-        ? '<span class="dec-pkg-price"><s>' + inr(pr.base) + '</s> ' + inr(pr.offer) + ' <span class="dec-off">-' + pr.pct + '%</span></span>'
-        : '<span class="dec-pkg-price">' + inr(pr.base) + '</span>';
+        ? '<span class="mu-pkg-price"><s>' + inr(pr.base) + '</s> ' + inr(pr.offer) + ' <span class="mu-off">-' + pr.pct + '%</span></span>'
+        : '<span class="mu-pkg-price">' + inr(pr.base) + '</span>';
       const thumb =
         s.imageUploaded && s.imageUploaded[0] ? '📷' : mod ? mod.emoji : '✨';
       return (
-        '<article class="dec-pkg-card"><div class="dec-pkg-thumb">' +
+        '<article class="mu-pkg-card"><div class="mu-pkg-thumb">' +
         thumb +
         '</div><div><b>' +
         esc(muSvcDisplayName(s)) +
@@ -153,7 +153,7 @@ function renderDecorIndividualList() {
         esc(pr.unit) +
         '</p>' +
         priceLine +
-        '<div class="dec-card-actions"><button type="button" data-svc-edit="' +
+        '<div class="mu-card-actions"><button type="button" data-svc-edit="' +
         esc(s.id) +
         '">Edit</button></div></div></article>'
       );
@@ -178,11 +178,11 @@ function renderDecorSvcStep1() {
       const on = muSvcWizard.draft.categoryId === m.id;
       const sub = muIndividualServiceSubtitle(m);
       return (
-        '<button type="button" class="dec-mod-row' +
+        '<button type="button" class="mu-mod-row' +
         (on ? ' on' : '') +
         '" data-svc-cat="' +
         esc(m.id) +
-        '"><span class="dec-mod-ico">' +
+        '"><span class="mu-mod-ico">' +
         m.emoji +
         '</span><span style="flex:1;min-width:0"><b>' +
         esc(m.name) +
@@ -222,7 +222,7 @@ function renderDecorSvcPhotoGrid() {
   for (i = 0; i < DEC_SVC_MAX_PHOTOS; i++) {
     const on = !!d.imageUploaded[i];
     html +=
-      '<button type="button" class="dec-svc-photo-slot' +
+      '<button type="button" class="mu-svc-photo-slot' +
       (on ? ' on' : '') +
       '" data-svc-img="' +
       i +
@@ -327,18 +327,18 @@ function renderDecorSvcCustomerPreview() {
     if (d.imageUploaded[i]) photos.push('<span>' + esc(d.images[i] || '📷') + '</span>');
   }
   const priceHtml = pr.pct
-    ? '<div class="dec-offer-price"><s>' +
+    ? '<div class="mu-offer-price"><s>' +
       inr(pr.base) +
       '</s><b>' +
       inr(pr.offer) +
-      '</b><span class="dec-off">-' +
+      '</b><span class="mu-off">-' +
       pr.pct +
       '%</span> <span class="sub">/ ' +
       esc(d.priceUnit) +
       '</span></div>'
     : '<p style="margin:8px 0 0"><b>' + inr(pr.base) + '</b> <span class="sub">/ ' + esc(d.priceUnit) + '</span></p>';
   return (
-    (photos.length ? '<div class="dec-svc-preview-photos">' + photos.join('') + '</div>' : '<p class="sub">No photos yet</p>') +
+    (photos.length ? '<div class="mu-svc-preview-photos">' + photos.join('') + '</div>' : '<p class="sub">No photos yet</p>') +
     '<b style="font-size:16px">' +
     esc(muSvcDisplayName(d)) +
     '</b>' +
@@ -376,11 +376,11 @@ function paintDecorSvcPricePreview() {
     } else {
       live.hidden = false;
       live.innerHTML =
-        '<p class="lbl">Customer sees</p><div class="dec-offer-price"><s>' +
+        '<p class="lbl">Customer sees</p><div class="mu-offer-price"><s>' +
         inr(pr.base) +
         '</s><b>' +
         inr(pr.offer) +
-        '</b><span class="dec-off">-' +
+        '</b><span class="mu-off">-' +
         pr.pct +
         '%</span></div>';
     }
@@ -409,7 +409,7 @@ function renderDecorSvcStep4() {
   if (!d.gstTreatment) d.gstTreatment = 'Included';
   el('muSvcSetupChips').innerHTML = DEC_SVC_SETUP.map(function (g) {
     return (
-      '<button type="button" class="dec-chip sm' +
+      '<button type="button" class="mu-chip sm' +
       (d.setupIncluded === g ? ' on' : '') +
       '" data-svc-setup="' +
       esc(g) +
@@ -420,7 +420,7 @@ function renderDecorSvcStep4() {
   }).join('');
   el('muSvcTransportChips').innerHTML = DEC_SVC_TRANSPORT.map(function (g) {
     return (
-      '<button type="button" class="dec-chip sm' +
+      '<button type="button" class="mu-chip sm' +
       (d.transport === g ? ' on' : '') +
       '" data-svc-tr="' +
       esc(g) +

@@ -433,7 +433,7 @@ function defaultMakeupStore() {
   return {
     hubTab: 'packages',
     pkgFilter: 'all',
-    pkgCategoryFilter: 'wedding',
+    pkgCategoryFilter: 'all',
     pkgSort: 'name',
     pkgSearch: '',
     catPackages: [],

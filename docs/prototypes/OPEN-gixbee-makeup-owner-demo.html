@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v1. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v2. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -76,6 +76,14 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .hub-seg button.on{background:var(--mu2);color:#fff}
 .hub-cta-sticky{position:sticky;bottom:0;z-index:4;padding:8px 16px 16px;background:linear-gradient(180deg,transparent,#fff 28%)}
 .hub-cta-sticky .btn{width:100%}
+.mu-hub-sec-label{margin:4px 16px 8px;font-size:11px;font-weight:900;color:var(--mu-navy);letter-spacing:.04em;text-transform:uppercase}
+.mu-hub-stat{margin:4px 16px 10px;font-size:12px;font-weight:800;color:var(--mut)}
+.mu-hub-search{margin:8px 16px 14px;border:1.5px solid #FBCFE8;background:#FFFBFC;border-radius:14px}
+.mu-hub-search input{color:var(--mu-navy)}
+.mu-empty{max-width:320px;margin:24px auto 32px;padding:28px 20px;border-radius:20px;background:linear-gradient(180deg,#FFF1F5,#fff);border:1px solid #FBCFE8;box-shadow:0 8px 24px rgba(190,24,93,.08)}
+.mu-empty b{display:block;font-size:16px;color:var(--mu-navy);margin-bottom:8px}
+.mu-empty .sub{margin:0 0 16px;line-height:1.45}
+.mu-empty-cta{border:0;border-radius:999px;background:var(--mu2);color:#fff;font-weight:800;font-size:14px;padding:12px 20px;cursor:pointer;font:inherit;width:100%}
 .mu-empty{text-align:center;padding:32px 16px}.mu-empty-ico{font-size:40px;margin-bottom:8px}
 .mu-pkg-card{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:16px;padding:12px;margin:0 16px 12px;background:#fff}
 .mu-pkg-card>div:last-child{flex:1;min-width:0}
@@ -756,17 +764,19 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 <section class="scr" id="muHub">
   <div class="top gx-top"><button type="button" class="back" id="muHubBack" data-to="photoDash">←</button><h1 id="muHubHead"><em>Gixbee</em><span>|</span>Packages &amp; Services</h1><button type="button" class="hub-more" aria-label="More">⋮</button></div>
   <div class="hub-seg"><button type="button" id="muTabPackages" class="on">Packages</button><button type="button" id="muTabServices">Individual Services</button></div>
-  <p class="sub" id="muBuildStamp" style="text-align:center;margin:6px 16px 0;font-size:10px;font-weight:800;color:#94A3B8"></p>
+  <p class="sub" id="muBuildStamp" hidden aria-hidden="true"></p>
   <div id="muHubPkgPanel">
-    <div class="search"><span>🔍</span><input type="search" id="muPkgSearch" placeholder="Search packages" autocomplete="off"></div>
-    <div class="dec-filters" id="muPkgFilters"></div>
+    <div class="search mu-hub-search"><span>🔍</span><input type="search" id="muPkgSearch" placeholder="Search bridal &amp; event packages" autocomplete="off"></div>
+    <p class="mu-hub-sec-label">Package level</p>
+    <div class="mu-filters" id="muPkgFilters"></div>
+    <p class="mu-hub-sec-label">Package category</p>
     <div id="muPkgCategoryFilters" aria-label="Package category filters"></div>
-    <p class="sub pad" id="muHubStat">0 packages</p>
+    <p class="mu-hub-stat" id="muHubStat">0 packages</p>
     <div id="muPkgList"></div>
     <div class="hub-cta-sticky"><button type="button" class="btn btn-mu" id="muAddPackageBtn">+ Create Package</button></div>
   </div>
   <div id="muHubSvcPanel" hidden>
-    <p class="sub pad">8 standalone services: car, stage, entrance, floral, balloon, lighting, photo booth, effects.</p>
+    <p class="sub pad" style="margin-bottom:8px;line-height:1.45">8 standalone services — bride HD makeup, hair, draping, groom grooming, trial, family makeup, and more.</p>
     <div id="muSvcList"></div>
     <div class="hub-cta-sticky"><button type="button" class="btn btn-mu" id="muAddServiceBtn">+ Add Individual Service</button></div>
   </div>
@@ -2638,7 +2648,7 @@ function defaultMakeupStore() {
   return {
     hubTab: 'packages',
     pkgFilter: 'all',
-    pkgCategoryFilter: 'wedding',
+    pkgCategoryFilter: 'all',
     pkgSort: 'name',
     pkgSearch: '',
     catPackages: [],
@@ -2647,8 +2657,6 @@ function defaultMakeupStore() {
 }
 
 /** Makeup packages hub + 5-step wizard (tier amounts: Basic / Standard / Premium). */
-
-const DEC_PKG_LEVELS = ['Basic', 'Standard', 'Premium'];
 
 let muPkgWizard = { editId: null, draft: null, itemsTab: 'included', activeModuleId: null };
 let muModulePickCtx = { moduleId: null, search: '' };
@@ -2688,7 +2696,7 @@ function muPkgThumbInner(p) {
 }
 
 function muPkgHeroClass(d) {
-  return muPkgHasCoverPhoto(d) ? ' dec-preview-hero has-photo' : ' dec-preview-hero';
+  return muPkgHasCoverPhoto(d) ? ' mu-preview-hero has-photo' : ' mu-preview-hero';
 }
 
 function normalizeDecorPackage(d) {
@@ -2770,7 +2778,7 @@ function muGstCustomerLine(gstTreatment) {
 }
 
 function muGstPreviewHtml(gstTreatment) {
-  return '<p class="sub dec-gst-note" style="margin:8px 0 0;font-weight:700">' + esc(muGstCustomerLine(gstTreatment)) + '</p>';
+  return '<p class="sub mu-gst-note" style="margin:8px 0 0;font-weight:700">' + esc(muGstCustomerLine(gstTreatment)) + '</p>';
 }
 
 function muGstShowsOnCustomerPreview(gstTreatment) {
@@ -2870,19 +2878,19 @@ function renderDecorPkgCategoryFilters() {
   const sel = store.makeupMenu.pkgCategoryFilter || 'wedding';
   const ids = ['wedding', 'other'];
   row.innerHTML =
-    '<div class="dec-pkg-ev-grid dec-hub-cat-row">' +
+    '<div class="mu-pkg-ev-grid mu-hub-cat-row" role="group" aria-label="Package category">' +
     ids
       .map(function (id) {
         const ui = muEventCatUi(id);
         const on = sel === id;
         return (
-          '<button type="button" class="dec-pkg-ev-card' +
+          '<button type="button" class="mu-pkg-ev-card' +
           (on ? ' on' : '') +
           '" data-dec-ev="' +
           esc(id) +
-          '"><span class="dec-pkg-ev-chk" aria-hidden="true">' +
+          '"><span class="mu-pkg-ev-chk" aria-hidden="true">' +
           (on ? '✓' : '') +
-          '</span><span class="dec-pkg-ev-ico" aria-hidden="true">' +
+          '</span><span class="mu-pkg-ev-ico" aria-hidden="true">' +
           ui.icon +
           '</span><b>' +
           esc(ui.title) +
@@ -2909,13 +2917,13 @@ function renderDecorPkgFilters() {
   const host = el('muPkgFilters');
   if (!host) return;
   const allowed = ['all'].concat(
-    DEC_PKG_LEVELS.map(function (l) {
+    MAKEUP_PKG_LEVELS.map(function (l) {
       return l.toLowerCase();
     })
   );
   if (allowed.indexOf(store.makeupMenu.pkgFilter) < 0) store.makeupMenu.pkgFilter = 'all';
-  const filters = [{ id: 'all', label: 'All' }].concat(
-    DEC_PKG_LEVELS.map(function (l) {
+  const filters = [{ id: 'all', label: 'All levels' }].concat(
+    MAKEUP_PKG_LEVELS.map(function (l) {
       return { id: l.toLowerCase(), label: l };
     })
   );
@@ -2968,15 +2976,40 @@ function renderDecorPackageList() {
   if (!host) return;
   el('muHubStat').textContent = list.length + ' package' + (list.length === 1 ? '' : 's');
   if (!list.length) {
-    const filtered = filter !== 'all' || ev !== 'all' || q;
+    const total = (store.makeupMenu.catPackages || []).length;
+    const filtered = total > 0 && (filter !== 'all' || ev !== 'all' || q);
     host.innerHTML =
-      '<div class="dec-empty"><div class="dec-empty-ico">🎀</div><b>' +
-      (filtered ? 'No packages match these filters' : 'No packages yet') +
+      '<div class="mu-empty"><div class="mu-empty-ico">' +
+      (filtered ? '🔍' : '💄') +
+      '</div><b>' +
+      (filtered ? 'No packages match these filters' : 'Create your first package') +
       '</b><p class="sub">' +
       (filtered
-        ? 'Try another tier or category, or clear filters.'
-        : 'Create your first makeup package and start getting enquiries.') +
-      '</p></div>';
+        ? 'Try another level or category, or tap a category card again to show all.'
+        : 'Bridal, groom, and event packages — set inclusions, price, and GST like customers will see.') +
+      '</p>' +
+      (filtered
+        ? '<button type="button" class="mu-empty-cta" data-mu-clear-filters>Clear filters</button>'
+        : '<button type="button" class="mu-empty-cta" data-mu-hub-create>Create package</button>') +
+      '</div>';
+    const clear = host.querySelector('[data-mu-clear-filters]');
+    if (clear) {
+      clear.onclick = function () {
+        store.makeupMenu.pkgFilter = 'all';
+        store.makeupMenu.pkgCategoryFilter = 'all';
+        if (el('muPkgSearch')) el('muPkgSearch').value = '';
+        saveStore();
+        renderDecorPkgFilters();
+        renderDecorPkgCategoryFilters();
+        renderDecorPackageList();
+      };
+    }
+    const create = host.querySelector('[data-mu-hub-create]');
+    if (create) {
+      create.onclick = function () {
+        startDecorPackageWizard();
+      };
+    }
     return;
   }
   host.innerHTML = list
@@ -2988,20 +3021,20 @@ function renderDecorPackageList() {
           inr(pr.base) +
           '</s> <b>' +
           inr(pr.offer) +
-          '</b> <span class="dec-off">-' +
+          '</b> <span class="mu-off">-' +
           pr.pct +
           '%</span>'
         : '<b>' + inr(pr.base) + '</b>';
       const lv = muLevelClass(p.level);
       const levelLabel = p.level || 'Standard';
       return (
-        '<article class="dec-pkg-card" data-dec-pkg="' +
+        '<article class="mu-pkg-card" data-dec-pkg="' +
         esc(p.id) +
-        '"><div class="dec-pkg-thumb' +
+        '"><div class="mu-pkg-thumb' +
         (muPkgHasCoverPhoto(p) ? ' has-photo' : '') +
         '">' +
         muPkgThumbInner(p) +
-        '</div><div><div class="dec-pkg-chips"><span class="dec-pkg-level ' +
+        '</div><div><div class="mu-pkg-chips"><span class="mu-pkg-level ' +
         lv +
         '">' +
         esc(levelLabel) +
@@ -3013,13 +3046,13 @@ function renderDecorPackageList() {
         inc.included +
         ' included, ' +
         inc.extra +
-        ' extra</p><div class="dec-pkg-price">' +
+        ' extra</p><div class="mu-pkg-price">' +
         priceHtml +
-        '</div><div class="dec-pkg-meta"><span class="dec-pill ' +
+        '</div><div class="mu-pkg-meta"><span class="mu-pill ' +
         (p.status === 'live' ? 'live' : 'draft') +
         '">' +
         (p.status === 'live' ? 'Live' : 'Draft') +
-        '</span></div><div class="dec-card-actions"><button type="button" data-dec-edit="' +
+        '</span></div><div class="mu-card-actions"><button type="button" data-dec-edit="' +
         esc(p.id) +
         '">Edit</button><button type="button" data-dec-del="' +
         esc(p.id) +
@@ -3069,7 +3102,7 @@ function startDecorPackageWizard(editId) {
 }
 
 function setDecorWizProgress(step) {
-  const active = document.querySelector('.scr.on .dec-progress');
+  const active = document.querySelector('.scr.on .mu-progress');
   if (active) {
     let i;
     for (i = 0; i < 5; i++) {
@@ -3080,7 +3113,7 @@ function setDecorWizProgress(step) {
       else if (i === step - 1) dot.classList.add('on');
     }
   }
-  document.querySelectorAll('.dec-wiz-step').forEach(function (lab) {
+  document.querySelectorAll('.mu-wiz-step').forEach(function (lab) {
     if (lab.closest('.scr.on')) lab.textContent = 'Step ' + step + ' of 5';
   });
   const lab = el('muWizStepLabel');
@@ -3094,9 +3127,9 @@ const MAKEUP_EVENT_CAT_UI = {
     sub: 'Wedding, Engagement, Reception',
   },
   other: {
-    icon: '📅',
+    icon: '🎉',
     title: 'Other Functions',
-    sub: 'Birthday, Noolukettu, Baptism, etc.',
+    sub: 'Birthday, baptism, housewarming, corporate',
   },
 };
 
@@ -3121,13 +3154,13 @@ function renderDecorPkgStep1() {
     const on = d.packageCategory === c.id;
     const ui = muEventCatUi(c.id);
     return (
-      '<button type="button" class="dec-pkg-ev-card' +
+      '<button type="button" class="mu-pkg-ev-card' +
       (on ? ' on' : '') +
       '" data-dec-cat="' +
       esc(c.id) +
-      '"><span class="dec-pkg-ev-chk" aria-hidden="true">' +
+      '"><span class="mu-pkg-ev-chk" aria-hidden="true">' +
       (on ? '✓' : '') +
-      '</span><span class="dec-pkg-ev-ico" aria-hidden="true">' +
+      '</span><span class="mu-pkg-ev-ico" aria-hidden="true">' +
       ui.icon +
       '</span><b>' +
       esc(ui.title) +
@@ -3222,10 +3255,10 @@ function renderDecorPkgTypeSeg(level) {
   const host = el('muPkgTypeSeg');
   if (!host) return;
   const hints = typeof MAKEUP_PKG_LEVEL_HINTS === 'object' ? MAKEUP_PKG_LEVEL_HINTS : {};
-  host.innerHTML = DEC_PKG_LEVELS.map(function (l) {
+  host.innerHTML = MAKEUP_PKG_LEVELS.map(function (l) {
     const hint = hints[l] || '';
     return (
-      '<button type="button" class="dec-pkg-type-btn' +
+      '<button type="button" class="mu-pkg-type-btn' +
       (l === level ? ' on' : '') +
       '" data-dec-lvl="' +
       esc(l) +
@@ -3275,7 +3308,7 @@ function renderDecorPkgStep2() {
     el('muOtherFunctionChips').innerHTML = MAKEUP_OTHER_FUNCTION_TYPES.map(function (t) {
       const on = fnSel === t.id;
       return (
-        '<button type="button" class="dec-chip sm' +
+        '<button type="button" class="mu-chip sm' +
         (on ? ' on' : '') +
         '" data-dec-fn="' +
         esc(t.id) +
@@ -3314,7 +3347,7 @@ function renderDecorPkgStep2() {
     el('muTraditionChips').innerHTML = MAKEUP_TRADITIONS.map(function (t) {
       const on = sel === t;
       return (
-        '<button type="button" class="dec-chip sm' +
+        '<button type="button" class="mu-chip sm' +
         (on ? ' on' : '') +
         '" data-trad="' +
         esc(t) +
@@ -3593,9 +3626,9 @@ function muRenderCategoryModRows(rows) {
         sub = row.visibleCount + ' catalogue items';
       }
       return (
-        '<button type="button" class="dec-mod-row" data-dec-mod="' +
+        '<button type="button" class="mu-mod-row" data-dec-mod="' +
         esc(m.id) +
-        '"><span class="dec-mod-ico">' +
+        '"><span class="mu-mod-ico">' +
         m.emoji +
         '</span><span style="flex:1;min-width:0"><b>' +
         esc(m.name) +
@@ -3620,7 +3653,7 @@ function renderDecorCategoryList(ctx, q) {
   let html = '';
   if (d.packageCategory === 'wedding' && grouped.community.length) {
     html +=
-      '<p class="dec-cat-sec-h">Community-specific categories (' +
+      '<p class="mu-cat-sec-h">Community-specific categories (' +
       grouped.community.length +
       ')</p>' +
       muRenderCategoryModRows(grouped.community);
@@ -3628,7 +3661,7 @@ function renderDecorCategoryList(ctx, q) {
   if (d.packageCategory === 'other' && grouped.function && grouped.function.length) {
     const fnLbl = muOtherFunctionSummary(d) || 'this function';
     html +=
-      '<p class="dec-cat-sec-h">For ' +
+      '<p class="mu-cat-sec-h">For ' +
       esc(fnLbl) +
       ' — stage & themed categories (' +
       grouped.function.length +
@@ -3637,7 +3670,7 @@ function renderDecorCategoryList(ctx, q) {
   }
   if (grouped.common.length) {
     html +=
-      '<p class="dec-cat-sec-h">' +
+      '<p class="mu-cat-sec-h">' +
       (d.packageCategory === 'wedding'
         ? 'Common wedding categories (' + grouped.common.length + ')'
         : 'Shared makeup categories (' + grouped.common.length + ')') +
@@ -3676,13 +3709,13 @@ function renderDecorItemCard(it, mod, tab) {
       '" data-delta="1" aria-label="Increase">+</button></div>'
     : '';
   return (
-    '<div class="dec-item-card"><div class="dec-item-thumb" aria-hidden="true">' +
+    '<div class="mu-item-card"><div class="mu-item-thumb" aria-hidden="true">' +
     mod.emoji +
-    '</div><div class="dec-item-card-body"><b>' +
+    '</div><div class="mu-item-card-body"><b>' +
     esc(it.name) +
     '</b><div class="blurb">' +
     esc(muCatalogItemBlurb(it.name)) +
-    '</div><div class="dec-item-actions">' +
+    '</div><div class="mu-item-actions">' +
     qtyHtml +
     (tab === 'included'
       ? '<button type="button" class="dec-act-inc' +
@@ -3820,13 +3853,13 @@ function renderDecorCustomItemCard(row, mod, tab) {
   }
   const blurb = it.description || 'Custom requirement you added for this package.';
   return (
-    '<div class="dec-item-card dec-item-custom" data-custom-idx="' +
+    '<div class="mu-item-card mu-item-custom" data-custom-idx="' +
     idx +
-    '"><div class="dec-item-thumb" aria-hidden="true">✨</div><div class="dec-item-card-body"><b>' +
+    '"><div class="mu-item-thumb" aria-hidden="true">✨</div><div class="mu-item-card-body"><b>' +
     esc(it.customName || it.name) +
     '<span class="dec-tag-custom">Custom</span></b><div class="blurb">' +
     esc(blurb) +
-    '</div><div class="dec-item-actions"><div class="dec-qty"><button type="button" data-dec-custom-qty="' +
+    '</div><div class="mu-item-actions"><div class="dec-qty"><button type="button" data-dec-custom-qty="' +
     idx +
     '" data-delta="-1" aria-label="Decrease">−</button><span>' +
     qty +
@@ -4308,11 +4341,11 @@ function paintDecorTierPreview() {
       const off = muPriceAfterOffer(base, pct);
       live.hidden = false;
       live.innerHTML =
-        '<p class="lbl">Customer sees</p><div class="dec-offer-price"><s>' +
+        '<p class="lbl">Customer sees</p><div class="mu-offer-price"><s>' +
         inr(base) +
         '</s><b>' +
         inr(off) +
-        '</b><span class="dec-off">-' +
+        '</b><span class="mu-off">-' +
         pct +
         '%</span></div>';
     }
@@ -4327,9 +4360,9 @@ function paintDecorTierPreview() {
   host.innerHTML =
     '<p class="lbl" style="margin:0 0 8px">Summary</p><div class="dec-tier-row"><span>' +
     esc(d.level || 'Standard') +
-    ' package</span><span class="dec-offer-price">' +
+    ' package</span><span class="mu-offer-price">' +
     (pct
-      ? '<s>' + inr(base) + '</s> <b>' + inr(off) + '</b> <span class="dec-off">-' + pct + '%</span>'
+      ? '<s>' + inr(base) + '</s> <b>' + inr(off) + '</b> <span class="mu-off">-' + pct + '%</span>'
       : '<b>' + inr(base) + '</b>') +
     '</span></div>';
   paintDecorPkgGstPreview();
@@ -4374,27 +4407,27 @@ function renderDecorPkgStep5() {
     esc(d.name) +
     '</h2><p class="sub">' +
     esc(muPkgSummaryLine(d)) +
-    '</p><div class="dec-preview-price">' +
+    '</p><div class="mu-preview-price">' +
     (pr.pct
-      ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="dec-off">-' + pr.pct + '%</span>'
+      ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="mu-off">-' + pr.pct + '%</span>'
       : '<b>' + inr(pr.base) + '</b>') +
     '</div>' +
     muGstListingHtml(d.gstTreatment);
   html +=
-    '<p class="dec-sec-h">Package price</p><div class="dec-tier-row"><span>' +
+    '<p class="mu-sec-h">Package price</p><div class="dec-tier-row"><span>' +
     esc(d.level || 'Standard') +
-    '</span><span class="dec-offer-price">' +
+    '</span><span class="mu-offer-price">' +
     (pr.pct
-      ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="dec-off">-' + pr.pct + '%</span>'
+      ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="mu-off">-' + pr.pct + '%</span>'
       : '<b>' + inr(pr.base) + '</b>') +
     '</span></div>';
-  html += '<p class="dec-sec-h">Included in package (' + inc.length + ')</p>';
+  html += '<p class="mu-sec-h">Included in package (' + inc.length + ')</p>';
   if (!inc.length) {
     html += '<p class="sub" style="margin:0 0 12px">No included items yet.</p>';
   } else {
     muGroupItemsByModule(inc).forEach(function (grp) {
       html +=
-        '<div class="dec-preview-cat"><p class="dec-preview-cat-h"><span aria-hidden="true">' +
+        '<div class="mu-preview-cat"><p class="mu-preview-cat-h"><span aria-hidden="true">' +
         grp.emoji +
         '</span> ' +
         esc(grp.title) +
@@ -4405,13 +4438,13 @@ function renderDecorPkgStep5() {
       html += '</ul></div>';
     });
   }
-  html += '<p class="dec-sec-h">Optional add-ons (' + extra.length + ')</p>';
+  html += '<p class="mu-sec-h">Optional add-ons (' + extra.length + ')</p>';
   if (!extra.length) {
     html += '<p class="sub" style="margin:0">No extra add-ons.</p>';
   } else {
     muGroupItemsByModule(extra).forEach(function (grp) {
       html +=
-        '<div class="dec-preview-cat"><p class="dec-preview-cat-h"><span aria-hidden="true">' +
+        '<div class="mu-preview-cat"><p class="mu-preview-cat-h"><span aria-hidden="true">' +
         grp.emoji +
         '</span> ' +
         esc(grp.title) +
@@ -4440,7 +4473,7 @@ function validateDecorPkgStep(step) {
   }
   if (step === 2) {
     syncDecorPkgEventTypesFromCategory(d);
-    if (!d.level || DEC_PKG_LEVELS.indexOf(d.level) < 0) {
+    if (!d.level || MAKEUP_PKG_LEVELS.indexOf(d.level) < 0) {
       toast('Select package level (Basic, Standard or Premium)');
       return false;
     }
@@ -4770,7 +4803,7 @@ function findDecorService(id) {
 }
 
 function setDecorSvcProgress(step) {
-  const active = document.querySelector('.scr.on .dec-svc-progress');
+  const active = document.querySelector('.scr.on .mu-svc-progress');
   if (active) {
     let i;
     for (i = 0; i < 4; i++) {
@@ -4781,7 +4814,7 @@ function setDecorSvcProgress(step) {
       else if (i === step - 1) dot.classList.add('on');
     }
   }
-  const lab = document.querySelector('.scr.on .dec-svc-step');
+  const lab = document.querySelector('.scr.on .mu-svc-step');
   if (lab) lab.textContent = 'Step ' + step + ' of 4';
 }
 
@@ -4813,7 +4846,7 @@ function renderDecorIndividualList() {
   if (!host) return;
   if (!list.length) {
     host.innerHTML =
-      '<div class="dec-empty"><div class="dec-empty-ico">✨</div><b>No individual services yet</b><p class="sub">Sell one service at one rate — car flowers, entrance arch, stage carpet, and more.</p></div>';
+      '<div class="mu-empty"><div class="mu-empty-ico">✨</div><b>No individual services yet</b><p class="sub">Sell one service at one rate — car flowers, entrance arch, stage carpet, and more.</p></div>';
     return;
   }
   host.innerHTML = list
@@ -4821,12 +4854,12 @@ function renderDecorIndividualList() {
       const mod = findMakeupModule(s.categoryId);
       const pr = muSvcResolvedPrice(s);
       const priceLine = pr.pct
-        ? '<span class="dec-pkg-price"><s>' + inr(pr.base) + '</s> ' + inr(pr.offer) + ' <span class="dec-off">-' + pr.pct + '%</span></span>'
-        : '<span class="dec-pkg-price">' + inr(pr.base) + '</span>';
+        ? '<span class="mu-pkg-price"><s>' + inr(pr.base) + '</s> ' + inr(pr.offer) + ' <span class="mu-off">-' + pr.pct + '%</span></span>'
+        : '<span class="mu-pkg-price">' + inr(pr.base) + '</span>';
       const thumb =
         s.imageUploaded && s.imageUploaded[0] ? '📷' : mod ? mod.emoji : '✨';
       return (
-        '<article class="dec-pkg-card"><div class="dec-pkg-thumb">' +
+        '<article class="mu-pkg-card"><div class="mu-pkg-thumb">' +
         thumb +
         '</div><div><b>' +
         esc(muSvcDisplayName(s)) +
@@ -4834,7 +4867,7 @@ function renderDecorIndividualList() {
         esc(pr.unit) +
         '</p>' +
         priceLine +
-        '<div class="dec-card-actions"><button type="button" data-svc-edit="' +
+        '<div class="mu-card-actions"><button type="button" data-svc-edit="' +
         esc(s.id) +
         '">Edit</button></div></div></article>'
       );
@@ -4859,11 +4892,11 @@ function renderDecorSvcStep1() {
       const on = muSvcWizard.draft.categoryId === m.id;
       const sub = muIndividualServiceSubtitle(m);
       return (
-        '<button type="button" class="dec-mod-row' +
+        '<button type="button" class="mu-mod-row' +
         (on ? ' on' : '') +
         '" data-svc-cat="' +
         esc(m.id) +
-        '"><span class="dec-mod-ico">' +
+        '"><span class="mu-mod-ico">' +
         m.emoji +
         '</span><span style="flex:1;min-width:0"><b>' +
         esc(m.name) +
@@ -4903,7 +4936,7 @@ function renderDecorSvcPhotoGrid() {
   for (i = 0; i < DEC_SVC_MAX_PHOTOS; i++) {
     const on = !!d.imageUploaded[i];
     html +=
-      '<button type="button" class="dec-svc-photo-slot' +
+      '<button type="button" class="mu-svc-photo-slot' +
       (on ? ' on' : '') +
       '" data-svc-img="' +
       i +
@@ -5008,18 +5041,18 @@ function renderDecorSvcCustomerPreview() {
     if (d.imageUploaded[i]) photos.push('<span>' + esc(d.images[i] || '📷') + '</span>');
   }
   const priceHtml = pr.pct
-    ? '<div class="dec-offer-price"><s>' +
+    ? '<div class="mu-offer-price"><s>' +
       inr(pr.base) +
       '</s><b>' +
       inr(pr.offer) +
-      '</b><span class="dec-off">-' +
+      '</b><span class="mu-off">-' +
       pr.pct +
       '%</span> <span class="sub">/ ' +
       esc(d.priceUnit) +
       '</span></div>'
     : '<p style="margin:8px 0 0"><b>' + inr(pr.base) + '</b> <span class="sub">/ ' + esc(d.priceUnit) + '</span></p>';
   return (
-    (photos.length ? '<div class="dec-svc-preview-photos">' + photos.join('') + '</div>' : '<p class="sub">No photos yet</p>') +
+    (photos.length ? '<div class="mu-svc-preview-photos">' + photos.join('') + '</div>' : '<p class="sub">No photos yet</p>') +
     '<b style="font-size:16px">' +
     esc(muSvcDisplayName(d)) +
     '</b>' +
@@ -5057,11 +5090,11 @@ function paintDecorSvcPricePreview() {
     } else {
       live.hidden = false;
       live.innerHTML =
-        '<p class="lbl">Customer sees</p><div class="dec-offer-price"><s>' +
+        '<p class="lbl">Customer sees</p><div class="mu-offer-price"><s>' +
         inr(pr.base) +
         '</s><b>' +
         inr(pr.offer) +
-        '</b><span class="dec-off">-' +
+        '</b><span class="mu-off">-' +
         pr.pct +
         '%</span></div>';
     }
@@ -5090,7 +5123,7 @@ function renderDecorSvcStep4() {
   if (!d.gstTreatment) d.gstTreatment = 'Included';
   el('muSvcSetupChips').innerHTML = DEC_SVC_SETUP.map(function (g) {
     return (
-      '<button type="button" class="dec-chip sm' +
+      '<button type="button" class="mu-chip sm' +
       (d.setupIncluded === g ? ' on' : '') +
       '" data-svc-setup="' +
       esc(g) +
@@ -5101,7 +5134,7 @@ function renderDecorSvcStep4() {
   }).join('');
   el('muSvcTransportChips').innerHTML = DEC_SVC_TRANSPORT.map(function (g) {
     return (
-      '<button type="button" class="dec-chip sm' +
+      '<button type="button" class="mu-chip sm' +
       (d.transport === g ? ' on' : '') +
       '" data-svc-tr="' +
       esc(g) +
@@ -5826,7 +5859,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v1';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v2';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {
@@ -5982,6 +6015,9 @@ function openMakeupHub(tab) {
 function paintMuBuildStamp() {
   const n = el('muBuildStamp');
   if (n) n.textContent = 'Build: ' + MAKEUP_OWNER_BUILD;
+  if (typeof console !== 'undefined' && console.info) {
+    console.info('[Gixbee makeup owner]', MAKEUP_OWNER_BUILD);
+  }
 }
 
 function bootMakeup() {

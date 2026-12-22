@@ -1,7 +1,5 @@
 /** Makeup packages hub + 5-step wizard (tier amounts: Basic / Standard / Premium). */
 
-const DEC_PKG_LEVELS = ['Basic', 'Standard', 'Premium'];
-
 let muPkgWizard = { editId: null, draft: null, itemsTab: 'included', activeModuleId: null };
 let muModulePickCtx = { moduleId: null, search: '' };
 let muItemPickCtx = { moduleId: null, configuringId: null, customName: '' };
@@ -40,7 +38,7 @@ function muPkgThumbInner(p) {
 }
 
 function muPkgHeroClass(d) {
-  return muPkgHasCoverPhoto(d) ? ' dec-preview-hero has-photo' : ' dec-preview-hero';
+  return muPkgHasCoverPhoto(d) ? ' mu-preview-hero has-photo' : ' mu-preview-hero';
 }
 
 function normalizeDecorPackage(d) {
@@ -122,7 +120,7 @@ function muGstCustomerLine(gstTreatment) {
 }
 
 function muGstPreviewHtml(gstTreatment) {
-  return '<p class="sub dec-gst-note" style="margin:8px 0 0;font-weight:700">' + esc(muGstCustomerLine(gstTreatment)) + '</p>';
+  return '<p class="sub mu-gst-note" style="margin:8px 0 0;font-weight:700">' + esc(muGstCustomerLine(gstTreatment)) + '</p>';
 }
 
 function muGstShowsOnCustomerPreview(gstTreatment) {
@@ -222,19 +220,19 @@ function renderDecorPkgCategoryFilters() {
   const sel = store.makeupMenu.pkgCategoryFilter || 'wedding';
   const ids = ['wedding', 'other'];
   row.innerHTML =
-    '<div class="dec-pkg-ev-grid dec-hub-cat-row">' +
+    '<div class="mu-pkg-ev-grid mu-hub-cat-row" role="group" aria-label="Package category">' +
     ids
       .map(function (id) {
         const ui = muEventCatUi(id);
         const on = sel === id;
         return (
-          '<button type="button" class="dec-pkg-ev-card' +
+          '<button type="button" class="mu-pkg-ev-card' +
           (on ? ' on' : '') +
           '" data-dec-ev="' +
           esc(id) +
-          '"><span class="dec-pkg-ev-chk" aria-hidden="true">' +
+          '"><span class="mu-pkg-ev-chk" aria-hidden="true">' +
           (on ? '✓' : '') +
-          '</span><span class="dec-pkg-ev-ico" aria-hidden="true">' +
+          '</span><span class="mu-pkg-ev-ico" aria-hidden="true">' +
           ui.icon +
           '</span><b>' +
           esc(ui.title) +
@@ -261,13 +259,13 @@ function renderDecorPkgFilters() {
   const host = el('muPkgFilters');
   if (!host) return;
   const allowed = ['all'].concat(
-    DEC_PKG_LEVELS.map(function (l) {
+    MAKEUP_PKG_LEVELS.map(function (l) {
       return l.toLowerCase();
     })
   );
   if (allowed.indexOf(store.makeupMenu.pkgFilter) < 0) store.makeupMenu.pkgFilter = 'all';
-  const filters = [{ id: 'all', label: 'All' }].concat(
-    DEC_PKG_LEVELS.map(function (l) {
+  const filters = [{ id: 'all', label: 'All levels' }].concat(
+    MAKEUP_PKG_LEVELS.map(function (l) {
       return { id: l.toLowerCase(), label: l };
     })
   );
@@ -320,15 +318,40 @@ function renderDecorPackageList() {
   if (!host) return;
   el('muHubStat').textContent = list.length + ' package' + (list.length === 1 ? '' : 's');
   if (!list.length) {
-    const filtered = filter !== 'all' || ev !== 'all' || q;
+    const total = (store.makeupMenu.catPackages || []).length;
+    const filtered = total > 0 && (filter !== 'all' || ev !== 'all' || q);
     host.innerHTML =
-      '<div class="dec-empty"><div class="dec-empty-ico">🎀</div><b>' +
-      (filtered ? 'No packages match these filters' : 'No packages yet') +
+      '<div class="mu-empty"><div class="mu-empty-ico">' +
+      (filtered ? '🔍' : '💄') +
+      '</div><b>' +
+      (filtered ? 'No packages match these filters' : 'Create your first package') +
       '</b><p class="sub">' +
       (filtered
-        ? 'Try another tier or category, or clear filters.'
-        : 'Create your first makeup package and start getting enquiries.') +
-      '</p></div>';
+        ? 'Try another level or category, or tap a category card again to show all.'
+        : 'Bridal, groom, and event packages — set inclusions, price, and GST like customers will see.') +
+      '</p>' +
+      (filtered
+        ? '<button type="button" class="mu-empty-cta" data-mu-clear-filters>Clear filters</button>'
+        : '<button type="button" class="mu-empty-cta" data-mu-hub-create>Create package</button>') +
+      '</div>';
+    const clear = host.querySelector('[data-mu-clear-filters]');
+    if (clear) {
+      clear.onclick = function () {
+        store.makeupMenu.pkgFilter = 'all';
+        store.makeupMenu.pkgCategoryFilter = 'all';
+        if (el('muPkgSearch')) el('muPkgSearch').value = '';
+        saveStore();
+        renderDecorPkgFilters();
+        renderDecorPkgCategoryFilters();
+        renderDecorPackageList();
+      };
+    }
+    const create = host.querySelector('[data-mu-hub-create]');
+    if (create) {
+      create.onclick = function () {
+        startDecorPackageWizard();
+      };
+    }
     return;
   }
   host.innerHTML = list
@@ -340,20 +363,20 @@ function renderDecorPackageList() {
           inr(pr.base) +
           '</s> <b>' +
           inr(pr.offer) +
-          '</b> <span class="dec-off">-' +
+          '</b> <span class="mu-off">-' +
           pr.pct +
           '%</span>'
         : '<b>' + inr(pr.base) + '</b>';
       const lv = muLevelClass(p.level);
       const levelLabel = p.level || 'Standard';
       return (
-        '<article class="dec-pkg-card" data-dec-pkg="' +
+        '<article class="mu-pkg-card" data-dec-pkg="' +
         esc(p.id) +
-        '"><div class="dec-pkg-thumb' +
+        '"><div class="mu-pkg-thumb' +
         (muPkgHasCoverPhoto(p) ? ' has-photo' : '') +
         '">' +
         muPkgThumbInner(p) +
-        '</div><div><div class="dec-pkg-chips"><span class="dec-pkg-level ' +
+        '</div><div><div class="mu-pkg-chips"><span class="mu-pkg-level ' +
         lv +
         '">' +
         esc(levelLabel) +
@@ -365,13 +388,13 @@ function renderDecorPackageList() {
         inc.included +
         ' included, ' +
         inc.extra +
-        ' extra</p><div class="dec-pkg-price">' +
+        ' extra</p><div class="mu-pkg-price">' +
         priceHtml +
-        '</div><div class="dec-pkg-meta"><span class="dec-pill ' +
+        '</div><div class="mu-pkg-meta"><span class="mu-pill ' +
         (p.status === 'live' ? 'live' : 'draft') +
         '">' +
         (p.status === 'live' ? 'Live' : 'Draft') +
-        '</span></div><div class="dec-card-actions"><button type="button" data-dec-edit="' +
+        '</span></div><div class="mu-card-actions"><button type="button" data-dec-edit="' +
         esc(p.id) +
         '">Edit</button><button type="button" data-dec-del="' +
         esc(p.id) +
@@ -421,7 +444,7 @@ function startDecorPackageWizard(editId) {
 }
 
 function setDecorWizProgress(step) {
-  const active = document.querySelector('.scr.on .dec-progress');
+  const active = document.querySelector('.scr.on .mu-progress');
   if (active) {
     let i;
     for (i = 0; i < 5; i++) {
@@ -432,7 +455,7 @@ function setDecorWizProgress(step) {
       else if (i === step - 1) dot.classList.add('on');
     }
   }
-  document.querySelectorAll('.dec-wiz-step').forEach(function (lab) {
+  document.querySelectorAll('.mu-wiz-step').forEach(function (lab) {
     if (lab.closest('.scr.on')) lab.textContent = 'Step ' + step + ' of 5';
   });
   const lab = el('muWizStepLabel');
@@ -446,9 +469,9 @@ const MAKEUP_EVENT_CAT_UI = {
     sub: 'Wedding, Engagement, Reception',
   },
   other: {
-    icon: '📅',
+    icon: '🎉',
     title: 'Other Functions',
-    sub: 'Birthday, Noolukettu, Baptism, etc.',
+    sub: 'Birthday, baptism, housewarming, corporate',
   },
 };
 
@@ -473,13 +496,13 @@ function renderDecorPkgStep1() {
     const on = d.packageCategory === c.id;
     const ui = muEventCatUi(c.id);
     return (
-      '<button type="button" class="dec-pkg-ev-card' +
+      '<button type="button" class="mu-pkg-ev-card' +
       (on ? ' on' : '') +
       '" data-dec-cat="' +
       esc(c.id) +
-      '"><span class="dec-pkg-ev-chk" aria-hidden="true">' +
+      '"><span class="mu-pkg-ev-chk" aria-hidden="true">' +
       (on ? '✓' : '') +
-      '</span><span class="dec-pkg-ev-ico" aria-hidden="true">' +
+      '</span><span class="mu-pkg-ev-ico" aria-hidden="true">' +
       ui.icon +
       '</span><b>' +
       esc(ui.title) +
@@ -574,10 +597,10 @@ function renderDecorPkgTypeSeg(level) {
   const host = el('muPkgTypeSeg');
   if (!host) return;
   const hints = typeof MAKEUP_PKG_LEVEL_HINTS === 'object' ? MAKEUP_PKG_LEVEL_HINTS : {};
-  host.innerHTML = DEC_PKG_LEVELS.map(function (l) {
+  host.innerHTML = MAKEUP_PKG_LEVELS.map(function (l) {
     const hint = hints[l] || '';
     return (
-      '<button type="button" class="dec-pkg-type-btn' +
+      '<button type="button" class="mu-pkg-type-btn' +
       (l === level ? ' on' : '') +
       '" data-dec-lvl="' +
       esc(l) +
@@ -627,7 +650,7 @@ function renderDecorPkgStep2() {
     el('muOtherFunctionChips').innerHTML = MAKEUP_OTHER_FUNCTION_TYPES.map(function (t) {
       const on = fnSel === t.id;
       return (
-        '<button type="button" class="dec-chip sm' +
+        '<button type="button" class="mu-chip sm' +
         (on ? ' on' : '') +
         '" data-dec-fn="' +
         esc(t.id) +
@@ -666,7 +689,7 @@ function renderDecorPkgStep2() {
     el('muTraditionChips').innerHTML = MAKEUP_TRADITIONS.map(function (t) {
       const on = sel === t;
       return (
-        '<button type="button" class="dec-chip sm' +
+        '<button type="button" class="mu-chip sm' +
         (on ? ' on' : '') +
         '" data-trad="' +
         esc(t) +
@@ -945,9 +968,9 @@ function muRenderCategoryModRows(rows) {
         sub = row.visibleCount + ' catalogue items';
       }
       return (
-        '<button type="button" class="dec-mod-row" data-dec-mod="' +
+        '<button type="button" class="mu-mod-row" data-dec-mod="' +
         esc(m.id) +
-        '"><span class="dec-mod-ico">' +
+        '"><span class="mu-mod-ico">' +
         m.emoji +
         '</span><span style="flex:1;min-width:0"><b>' +
         esc(m.name) +
@@ -972,7 +995,7 @@ function renderDecorCategoryList(ctx, q) {
   let html = '';
   if (d.packageCategory === 'wedding' && grouped.community.length) {
     html +=
-      '<p class="dec-cat-sec-h">Community-specific categories (' +
+      '<p class="mu-cat-sec-h">Community-specific categories (' +
       grouped.community.length +
       ')</p>' +
       muRenderCategoryModRows(grouped.community);
@@ -980,7 +1003,7 @@ function renderDecorCategoryList(ctx, q) {
   if (d.packageCategory === 'other' && grouped.function && grouped.function.length) {
     const fnLbl = muOtherFunctionSummary(d) || 'this function';
     html +=
-      '<p class="dec-cat-sec-h">For ' +
+      '<p class="mu-cat-sec-h">For ' +
       esc(fnLbl) +
       ' — stage & themed categories (' +
       grouped.function.length +
@@ -989,7 +1012,7 @@ function renderDecorCategoryList(ctx, q) {
   }
   if (grouped.common.length) {
     html +=
-      '<p class="dec-cat-sec-h">' +
+      '<p class="mu-cat-sec-h">' +
       (d.packageCategory === 'wedding'
         ? 'Common wedding categories (' + grouped.common.length + ')'
         : 'Shared makeup categories (' + grouped.common.length + ')') +
@@ -1028,13 +1051,13 @@ function renderDecorItemCard(it, mod, tab) {
       '" data-delta="1" aria-label="Increase">+</button></div>'
     : '';
   return (
-    '<div class="dec-item-card"><div class="dec-item-thumb" aria-hidden="true">' +
+    '<div class="mu-item-card"><div class="mu-item-thumb" aria-hidden="true">' +
     mod.emoji +
-    '</div><div class="dec-item-card-body"><b>' +
+    '</div><div class="mu-item-card-body"><b>' +
     esc(it.name) +
     '</b><div class="blurb">' +
     esc(muCatalogItemBlurb(it.name)) +
-    '</div><div class="dec-item-actions">' +
+    '</div><div class="mu-item-actions">' +
     qtyHtml +
     (tab === 'included'
       ? '<button type="button" class="dec-act-inc' +
@@ -1172,13 +1195,13 @@ function renderDecorCustomItemCard(row, mod, tab) {
   }
   const blurb = it.description || 'Custom requirement you added for this package.';
   return (
-    '<div class="dec-item-card dec-item-custom" data-custom-idx="' +
+    '<div class="mu-item-card mu-item-custom" data-custom-idx="' +
     idx +
-    '"><div class="dec-item-thumb" aria-hidden="true">✨</div><div class="dec-item-card-body"><b>' +
+    '"><div class="mu-item-thumb" aria-hidden="true">✨</div><div class="mu-item-card-body"><b>' +
     esc(it.customName || it.name) +
     '<span class="dec-tag-custom">Custom</span></b><div class="blurb">' +
     esc(blurb) +
-    '</div><div class="dec-item-actions"><div class="dec-qty"><button type="button" data-dec-custom-qty="' +
+    '</div><div class="mu-item-actions"><div class="dec-qty"><button type="button" data-dec-custom-qty="' +
     idx +
     '" data-delta="-1" aria-label="Decrease">−</button><span>' +
     qty +
@@ -1660,11 +1683,11 @@ function paintDecorTierPreview() {
       const off = muPriceAfterOffer(base, pct);
       live.hidden = false;
       live.innerHTML =
-        '<p class="lbl">Customer sees</p><div class="dec-offer-price"><s>' +
+        '<p class="lbl">Customer sees</p><div class="mu-offer-price"><s>' +
         inr(base) +
         '</s><b>' +
         inr(off) +
-        '</b><span class="dec-off">-' +
+        '</b><span class="mu-off">-' +
         pct +
         '%</span></div>';
     }
@@ -1679,9 +1702,9 @@ function paintDecorTierPreview() {
   host.innerHTML =
     '<p class="lbl" style="margin:0 0 8px">Summary</p><div class="dec-tier-row"><span>' +
     esc(d.level || 'Standard') +
-    ' package</span><span class="dec-offer-price">' +
+    ' package</span><span class="mu-offer-price">' +
     (pct
-      ? '<s>' + inr(base) + '</s> <b>' + inr(off) + '</b> <span class="dec-off">-' + pct + '%</span>'
+      ? '<s>' + inr(base) + '</s> <b>' + inr(off) + '</b> <span class="mu-off">-' + pct + '%</span>'
       : '<b>' + inr(base) + '</b>') +
     '</span></div>';
   paintDecorPkgGstPreview();
@@ -1726,27 +1749,27 @@ function renderDecorPkgStep5() {
     esc(d.name) +
     '</h2><p class="sub">' +
     esc(muPkgSummaryLine(d)) +
-    '</p><div class="dec-preview-price">' +
+    '</p><div class="mu-preview-price">' +
     (pr.pct
-      ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="dec-off">-' + pr.pct + '%</span>'
+      ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="mu-off">-' + pr.pct + '%</span>'
       : '<b>' + inr(pr.base) + '</b>') +
     '</div>' +
     muGstListingHtml(d.gstTreatment);
   html +=
-    '<p class="dec-sec-h">Package price</p><div class="dec-tier-row"><span>' +
+    '<p class="mu-sec-h">Package price</p><div class="dec-tier-row"><span>' +
     esc(d.level || 'Standard') +
-    '</span><span class="dec-offer-price">' +
+    '</span><span class="mu-offer-price">' +
     (pr.pct
-      ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="dec-off">-' + pr.pct + '%</span>'
+      ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="mu-off">-' + pr.pct + '%</span>'
       : '<b>' + inr(pr.base) + '</b>') +
     '</span></div>';
-  html += '<p class="dec-sec-h">Included in package (' + inc.length + ')</p>';
+  html += '<p class="mu-sec-h">Included in package (' + inc.length + ')</p>';
   if (!inc.length) {
     html += '<p class="sub" style="margin:0 0 12px">No included items yet.</p>';
   } else {
     muGroupItemsByModule(inc).forEach(function (grp) {
       html +=
-        '<div class="dec-preview-cat"><p class="dec-preview-cat-h"><span aria-hidden="true">' +
+        '<div class="mu-preview-cat"><p class="mu-preview-cat-h"><span aria-hidden="true">' +
         grp.emoji +
         '</span> ' +
         esc(grp.title) +
@@ -1757,13 +1780,13 @@ function renderDecorPkgStep5() {
       html += '</ul></div>';
     });
   }
-  html += '<p class="dec-sec-h">Optional add-ons (' + extra.length + ')</p>';
+  html += '<p class="mu-sec-h">Optional add-ons (' + extra.length + ')</p>';
   if (!extra.length) {
     html += '<p class="sub" style="margin:0">No extra add-ons.</p>';
   } else {
     muGroupItemsByModule(extra).forEach(function (grp) {
       html +=
-        '<div class="dec-preview-cat"><p class="dec-preview-cat-h"><span aria-hidden="true">' +
+        '<div class="mu-preview-cat"><p class="mu-preview-cat-h"><span aria-hidden="true">' +
         grp.emoji +
         '</span> ' +
         esc(grp.title) +
@@ -1792,7 +1815,7 @@ function validateDecorPkgStep(step) {
   }
   if (step === 2) {
     syncDecorPkgEventTypesFromCategory(d);
-    if (!d.level || DEC_PKG_LEVELS.indexOf(d.level) < 0) {
+    if (!d.level || MAKEUP_PKG_LEVELS.indexOf(d.level) < 0) {
       toast('Select package level (Basic, Standard or Premium)');
       return false;
     }

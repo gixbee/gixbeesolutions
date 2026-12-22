@@ -76,6 +76,14 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .hub-seg button.on{background:var(--mu2);color:#fff}
 .hub-cta-sticky{position:sticky;bottom:0;z-index:4;padding:8px 16px 16px;background:linear-gradient(180deg,transparent,#fff 28%)}
 .hub-cta-sticky .btn{width:100%}
+.mu-hub-sec-label{margin:4px 16px 8px;font-size:11px;font-weight:900;color:var(--mu-navy);letter-spacing:.04em;text-transform:uppercase}
+.mu-hub-stat{margin:4px 16px 10px;font-size:12px;font-weight:800;color:var(--mut)}
+.mu-hub-search{margin:8px 16px 14px;border:1.5px solid #FBCFE8;background:#FFFBFC;border-radius:14px}
+.mu-hub-search input{color:var(--mu-navy)}
+.mu-empty{max-width:320px;margin:24px auto 32px;padding:28px 20px;border-radius:20px;background:linear-gradient(180deg,#FFF1F5,#fff);border:1px solid #FBCFE8;box-shadow:0 8px 24px rgba(190,24,93,.08)}
+.mu-empty b{display:block;font-size:16px;color:var(--mu-navy);margin-bottom:8px}
+.mu-empty .sub{margin:0 0 16px;line-height:1.45}
+.mu-empty-cta{border:0;border-radius:999px;background:var(--mu2);color:#fff;font-weight:800;font-size:14px;padding:12px 20px;cursor:pointer;font:inherit;width:100%}
 .mu-empty{text-align:center;padding:32px 16px}.mu-empty-ico{font-size:40px;margin-bottom:8px}
 .mu-pkg-card{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:16px;padding:12px;margin:0 16px 12px;background:#fff}
 .mu-pkg-card>div:last-child{flex:1;min-width:0}
@@ -756,17 +764,19 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 <section class="scr" id="muHub">
   <div class="top gx-top"><button type="button" class="back" id="muHubBack" data-to="photoDash">←</button><h1 id="muHubHead"><em>Gixbee</em><span>|</span>Packages &amp; Services</h1><button type="button" class="hub-more" aria-label="More">⋮</button></div>
   <div class="hub-seg"><button type="button" id="muTabPackages" class="on">Packages</button><button type="button" id="muTabServices">Individual Services</button></div>
-  <p class="sub" id="muBuildStamp" style="text-align:center;margin:6px 16px 0;font-size:10px;font-weight:800;color:#94A3B8"></p>
+  <p class="sub" id="muBuildStamp" hidden aria-hidden="true"></p>
   <div id="muHubPkgPanel">
-    <div class="search"><span>🔍</span><input type="search" id="muPkgSearch" placeholder="Search packages" autocomplete="off"></div>
-    <div class="dec-filters" id="muPkgFilters"></div>
+    <div class="search mu-hub-search"><span>🔍</span><input type="search" id="muPkgSearch" placeholder="Search bridal &amp; event packages" autocomplete="off"></div>
+    <p class="mu-hub-sec-label">Package level</p>
+    <div class="mu-filters" id="muPkgFilters"></div>
+    <p class="mu-hub-sec-label">Package category</p>
     <div id="muPkgCategoryFilters" aria-label="Package category filters"></div>
-    <p class="sub pad" id="muHubStat">0 packages</p>
+    <p class="mu-hub-stat" id="muHubStat">0 packages</p>
     <div id="muPkgList"></div>
     <div class="hub-cta-sticky"><button type="button" class="btn btn-mu" id="muAddPackageBtn">+ Create Package</button></div>
   </div>
   <div id="muHubSvcPanel" hidden>
-    <p class="sub pad">8 standalone services: car, stage, entrance, floral, balloon, lighting, photo booth, effects.</p>
+    <p class="sub pad" style="margin-bottom:8px;line-height:1.45">8 standalone services — bride HD makeup, hair, draping, groom grooming, trial, family makeup, and more.</p>
     <div id="muSvcList"></div>
     <div class="hub-cta-sticky"><button type="button" class="btn btn-mu" id="muAddServiceBtn">+ Add Individual Service</button></div>
   </div>
