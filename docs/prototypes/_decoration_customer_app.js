@@ -1,6 +1,6 @@
 /** Gixbee decoration customer flow — search → decorator → packages / individual services → interest. */
 
-const DC_BUILD = 'decoration-customer-v3';
+const DC_BUILD = 'decoration-customer-v4';
 const DC_BUDGET_CAP = 500000;
 const DC_MONTH_NAMES = [
   'January',
@@ -285,6 +285,33 @@ function decoratorProfileSpecialities(d) {
 function profileLocationLabel() {
   const loc = (state.location || '').trim();
   return loc || 'your area';
+}
+function menuPackageCountLine(n) {
+  const word = n === 1 ? 'package' : 'packages';
+  if (state.levelFilter && state.levelFilter !== 'all') {
+    return 'Showing ' + n + ' ' + state.levelFilter + ' ' + word;
+  }
+  return 'Showing ' + n + ' ' + word;
+}
+function renderMenuSearchLock() {
+  const row = el('dcMenuSearchLock');
+  if (!row) return;
+  if (state.menuTab !== 'packages') {
+    row.hidden = true;
+    return;
+  }
+  if (state.functionType === 'wedding' && state.weddingCommunity) {
+    row.hidden = false;
+    row.textContent =
+      state.weddingCommunity + ' wedding — same as search (change community from search screen)';
+    return;
+  }
+  if (state.functionType === 'other') {
+    row.hidden = false;
+    row.textContent = 'Other function packages — from your search';
+    return;
+  }
+  row.hidden = true;
 }
 function svcDisplayName(s) {
   if (!s) return 'Service';
