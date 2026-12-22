@@ -1,6 +1,6 @@
 /** Gixbee decoration customer flow — search → decorator → packages / individual services → interest. */
 
-const DC_BUILD = 'decoration-customer-v1';
+const DC_BUILD = 'decoration-customer-v2';
 const DC_BUDGET_CAP = 500000;
 const DC_MONTH_NAMES = [
   'January',
@@ -57,6 +57,20 @@ const DECORATORS = [
           { moduleId: 'w04', customName: 'Stage carpet & skirting', inclusionType: 'included' },
           { moduleId: 'w11', customName: 'General seating bows', inclusionType: 'included' },
           { moduleId: 'w06', customName: 'Car floral set (1 car)', inclusionType: 'extra', extraPrice: 4500, unit: 'Per Event' },
+        ],
+      },
+      {
+        id: 'dm-muslim-std',
+        name: 'Muslim Wedding — Standard',
+        level: 'Standard',
+        packageCategory: 'wedding',
+        traditionTags: ['Muslim'],
+        blurb: 'Nikah and reception florals with community seating.',
+        listPrice: 72000,
+        gstTreatment: 'Included',
+        items: [
+          { moduleId: 'm01', customName: 'Nikah stage décor', inclusionType: 'included' },
+          { moduleId: 'm02', customName: 'Bride entry pathway', inclusionType: 'included' },
         ],
       },
       {
@@ -166,7 +180,8 @@ const DECORATORS = [
 const state = {
   location: 'Pathanamthitta',
   date: '2026-12-15',
-  functionType: '',
+  functionType: 'wedding',
+  weddingCommunity: 'Hindu',
   budgetMin: 0,
   budgetMax: 150000,
   decoratorId: '',
@@ -232,8 +247,9 @@ function packagesFor(d, opts) {
   let list = (d.packages || []).slice();
   const fn = opts.fn != null ? opts.fn : state.functionType;
   const lvl = opts.level != null ? opts.level : state.levelFilter;
+  const comm = opts.community != null ? opts.community : state.weddingCommunity;
   list = list.filter(function (p) {
-    return dcFunctionMatchesPackage(p, fn || 'all');
+    return dcFunctionMatchesPackage(p, fn || state.functionType, fn === 'wedding' ? comm : '');
   });
   if (lvl && lvl !== 'all') {
     list = list.filter(function (p) {
@@ -405,8 +421,7 @@ function initSearchDate() {
 function renderFunctions() {
   const host = el('dcFunctions');
   const opts = [
-    { id: '', title: 'All functions', sub: 'Show every package type' },
-    { id: 'wedding', title: 'Wedding & Related', sub: 'Community wedding packages' },
+    { id: 'wedding', title: 'Wedding & Related', sub: 'Pick community — Hindu, Christian, Muslim or Others' },
     { id: 'other', title: 'Other Functions', sub: 'Birthdays, baptism, corporate, etc.' },
   ];
   host.innerHTML = opts
@@ -418,7 +433,7 @@ function renderFunctions() {
         '" data-fn="' +
         esc(o.id) +
         '"><span class="fn-ico">' +
-        (o.id === 'wedding' ? '💒' : o.id === 'other' ? '🎉' : '✨') +
+        (o.id === 'wedding' ? '💒' : '🎉') +
         '</span><span><b>' +
         esc(o.title) +
         '</b><small>' +
@@ -429,19 +444,50 @@ function renderFunctions() {
     .join('');
   host.querySelectorAll('[data-fn]').forEach(function (btn) {
     btn.onclick = function () {
-      state.functionType = btn.getAttribute('data-fn') || '';
+      state.functionType = btn.getAttribute('data-fn') || 'wedding';
+      if (state.functionType !== 'wedding') state.weddingCommunity = '';
+      else if (!state.weddingCommunity) state.weddingCommunity = 'Hindu';
       renderFunctions();
+      renderWeddingCommunity();
+    };
+  });
+  renderWeddingCommunity();
+}
+
+function renderWeddingCommunity() {
+  const block = el('dcWeddingCommunityBlock');
+  const chips = el('dcCommunityChips');
+  if (!block || !chips) return;
+  const isWedding = state.functionType === 'wedding';
+  block.hidden = !isWedding;
+  if (!isWedding) return;
+  chips.innerHTML = dcWeddingCommunityOptions()
+    .map(function (c) {
+      const on = state.weddingCommunity === c;
+      return (
+        '<button type="button" class="chip' +
+        (on ? ' on' : '') +
+        '" data-comm="' +
+        esc(c) +
+        '">' +
+        esc(c) +
+        '</button>'
+      );
+    })
+    .join('');
+  chips.querySelectorAll('[data-comm]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.weddingCommunity = btn.getAttribute('data-comm') || 'Hindu';
+      renderWeddingCommunity();
     };
   });
 }
 function renderResults() {
   const list = matchingDecorators();
   const fn =
-    state.functionType === 'wedding'
-      ? 'Wedding & Related'
-      : state.functionType === 'other'
-        ? 'Other Functions'
-        : 'all functions';
+    state.functionType === 'other'
+      ? 'Other Functions'
+      : 'Wedding & Related' + (state.weddingCommunity ? ' · ' + state.weddingCommunity : '');
   el('dcResultsCtx').textContent =
     list.length +
     ' decorator' +
@@ -659,7 +705,9 @@ function renderMenu() {
   } else {
     const packs = packagesFor(d, {});
     const fnLabel =
-      state.functionType === 'other' ? 'Other Functions' : state.functionType === 'wedding' ? 'Wedding & Related' : 'all functions';
+      state.functionType === 'other'
+        ? 'Other Functions'
+        : 'Wedding · ' + (state.weddingCommunity || 'all communities');
     el('dcMenuCount').textContent = 'Showing ' + packs.length + ' packages · ' + fnLabel;
     el('dcMenuList').innerHTML = packs.length
       ? packs
@@ -911,6 +959,14 @@ function bootDecorationCustomer() {
     }
     if (!state.date) {
       toast('Choose the event date');
+      return;
+    }
+    if (!state.functionType) {
+      toast('Select Wedding & Related or Other Functions');
+      return;
+    }
+    if (state.functionType === 'wedding' && !state.weddingCommunity) {
+      toast('Select your wedding community');
       return;
     }
     clearServiceSelection();

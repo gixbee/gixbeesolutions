@@ -93,12 +93,28 @@ function dcPackageTraditionLabel(pkg) {
   return t;
 }
 
-function dcFunctionMatchesPackage(pkg, fn) {
-  if (!fn || fn === 'all') return true;
+function dcFunctionMatchesPackage(pkg, fn, community) {
   const cat = pkg.packageCategory || 'wedding';
-  if (fn === 'wedding') return cat === 'wedding';
   if (fn === 'other') return cat === 'other';
+  if (fn === 'wedding') {
+    if (cat !== 'wedding') return false;
+    return dcPackageMatchesWeddingCommunity(pkg, community);
+  }
   return true;
+}
+
+function dcPackageMatchesWeddingCommunity(pkg, community) {
+  if (!community) return true;
+  const tag = (pkg.traditionTags && pkg.traditionTags[0]) || '';
+  if (community === 'Others') return tag === 'Others' || tag === '';
+  return tag === community;
+}
+
+function dcWeddingCommunityOptions() {
+  if (typeof DECORATION_TRADITIONS !== 'undefined' && DECORATION_TRADITIONS.length) {
+    return DECORATION_TRADITIONS.slice();
+  }
+  return ['Hindu', 'Muslim', 'Christian', 'Others'];
 }
 
 function dcBudgetMatchesPackage(pkg, minB, maxB) {
