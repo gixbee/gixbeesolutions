@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE DECORATION OWNER — bundled demo. Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html (not this shell). Build: decoration-owner-svc-gst-na-v41. Regenerate with _gen_decoration_prototypes.py. -->
+<!-- GIXBEE DECORATION OWNER — bundled demo. Open GIXBEE-DECORATION-OWNER-FINALFLOW5.html (not this shell). Build: decoration-owner-svc-gst-na-v42. Regenerate with _gen_decoration_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -127,7 +127,6 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .dec-svc-gst-block{margin-top:14px;padding-top:12px;border-top:1px dashed #E2E8F0}
 .dec-svc-gst-check{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:800;color:var(--decor-navy);cursor:pointer}
 .dec-svc-gst-radio{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px;font-weight:700;color:var(--ink);cursor:pointer}
-.dec-svc-gst-na{margin-top:10px;padding:12px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0}
 .dec-chip-wrap.dec-comm-single .dec-chip{min-width:72px}
 .dec-pkg-price{margin-top:8px;font-weight:800;color:var(--decor);font-size:14px;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .dec-off{font-size:11px;color:#059669;font-weight:800}
@@ -957,12 +956,6 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
       <p class="sub" style="margin:8px 0 6px;font-weight:800">How GST shows for customers</p>
       <label class="dec-svc-gst-radio"><input type="radio" name="decSvcGstMode" value="Additional" checked> GST additional (as applicable)</label>
       <label class="dec-svc-gst-radio"><input type="radio" name="decSvcGstMode" value="Not Applicable"> GST not applicable</label>
-    </div>
-    <div id="decSvcGstNaSection" class="dec-svc-gst-na" hidden>
-      <p class="dec-sec-h" style="margin-top:10px">GST not applicable</p>
-      <p class="sub" style="margin:0 0 10px">No GST line will appear on the customer preview or listing.</p>
-      <label class="sub" for="decSvcGstNaNote" style="font-weight:800">Your note (optional, owner only)</label>
-      <textarea id="decSvcGstNaNote" rows="2" placeholder="e.g. Small home service — no GST billing" style="width:100%;margin-top:6px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit;resize:vertical"></textarea>
     </div>
     <div id="decSvcGstLivePreview" class="dec-offer-preview" style="margin-top:10px" aria-live="polite"></div>
   </div></div>
@@ -4933,7 +4926,6 @@ function newDecorServiceDraft() {
     offerEnabled: false,
     discountPercent: '',
     gstTreatment: 'Included',
-    gstNotApplicableNote: '',
     setupIncluded: 'Included',
     transport: 'Extra',
     status: 'live',
@@ -5152,8 +5144,6 @@ function renderDecorSvcStep2() {
     document.querySelectorAll('input[name="decSvcGstMode"]').forEach(function (r) {
       r.checked = r.value === mode;
     });
-    if (el('decSvcGstNaNote')) el('decSvcGstNaNote').value = d.gstNotApplicableNote || '';
-    decorSvcToggleGstNaSection();
   }
   paintDecorSvcPricePreview();
 }
@@ -5165,12 +5155,6 @@ function decorSvcGstShowsOnCustomerPreview(gstTreatment) {
 function decorSvcGstListingHtml(gstTreatment) {
   if (!decorSvcGstShowsOnCustomerPreview(gstTreatment)) return '';
   return decorGstPreviewHtml(gstTreatment || 'Included');
-}
-
-function decorSvcToggleGstNaSection() {
-  const d = decorSvcWizard.draft;
-  const na = el('decSvcGstNaSection');
-  if (na) na.hidden = d.gstTreatment !== 'Not Applicable';
 }
 
 function syncDecorSvcGstFromUi() {
@@ -5186,8 +5170,6 @@ function syncDecorSvcGstFromUi() {
     const picked = document.querySelector('input[name="decSvcGstMode"]:checked');
     d.gstTreatment = picked && picked.value === 'Not Applicable' ? 'Not Applicable' : 'Additional';
   }
-  if (el('decSvcGstNaNote')) d.gstNotApplicableNote = (el('decSvcGstNaNote').value || '').trim();
-  decorSvcToggleGstNaSection();
 }
 
 function paintDecorSvcGstStepPreview() {
@@ -5196,10 +5178,11 @@ function paintDecorSvcGstStepPreview() {
   const host = el('decSvcGstLivePreview');
   if (!host) return;
   if (!decorSvcGstShowsOnCustomerPreview(d.gstTreatment)) {
-    host.innerHTML =
-      '<p class="lbl" style="margin:0 0 8px">Customer preview</p><p class="sub" style="margin:0;font-weight:700">GST line hidden — nothing shown under price.</p>';
+    host.hidden = true;
+    host.innerHTML = '';
     return;
   }
+  host.hidden = false;
   host.innerHTML =
     '<p class="lbl" style="margin:0 0 8px">Customer sees (GST)</p>' + decorGstPreviewHtml(d.gstTreatment || 'Included');
 }
@@ -5488,9 +5471,6 @@ function bindDecorationIndividualUi() {
     r.addEventListener('change', function () {
       paintDecorSvcGstStepPreview();
     });
-  });
-  bindOnInput('decSvcGstNaNote', function () {
-    syncDecorSvcGstFromUi();
   });
   bindClick('decSvcPublish', function () {
     saveDecorService('live');
@@ -6036,7 +6016,7 @@ function bindDecorationPlatform() {
 
 
 /** Decoration owner app — dashboard/platform parity with catering + decoration hub. */
-const DECORATION_OWNER_BUILD = 'decoration-owner-svc-gst-na-v41';
+const DECORATION_OWNER_BUILD = 'decoration-owner-svc-gst-na-v42';
 const STORAGE_KEY = 'GIXBEE_DECORATION_OWNER_V1';
 
 function defaultStore() {

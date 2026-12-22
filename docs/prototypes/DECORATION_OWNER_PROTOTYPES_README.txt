@@ -3,8 +3,10 @@ Gixbee Decoration Owner — prototype
 
 PRIMARY DEMO (download & open offline):
 
-  docs/prototypes/DOWNLOAD-gixbee-decoration-owner.html
   docs/prototypes/GIXBEE-DECORATION-OWNER-FINALFLOW5.html
+  docs/prototypes/DOWNLOAD-gixbee-decoration-owner.html
+
+Branch with this file: cursor/catering-customer-flow-b579 (also cursor/decoration-owner-lmb-b579)
 
 Flow:
 
