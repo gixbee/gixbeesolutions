@@ -1,14 +1,26 @@
-Gixbee Decoration Customer — prototype
-=======================================
+Gixbee Decoration Customer — prototype (production-oriented copy)
+=================================================================
 
 PRIMARY DEMO:
 
   docs/prototypes/GIXBEE-DECORATION-CUSTOMER-FINALFLOW5.html
 
-Customer flow (mirrors catering customer spine):
+Customer flow:
 
-  Search (location, date, function type, package budget) → Decorator results
-  → Profile → Packages | Individual Services → Detail → Initiate interest
+  Search → Decorator results → Profile → Packages | Individual Services → Detail → Interest
+
+Search (required):
+
+  Location, event date
+  Function type: Wedding & Related OR Other Functions (nothing pre-selected)
+  Wedding: community chips (Hindu, Muslim, Christian, Others)
+  Other: occasion chips (Birthday, Baptism / Christening, Housewarming, Corporate / Inauguration, Other function)
+  Package budget (optional, total ₹)
+
+Menu packages:
+
+  Level: All, Basic, Standard, Premium
+  Second row: Community (wedding) or Occasion (other) — defaults from search, user can switch tab
 
 Sources:
 
@@ -21,7 +33,7 @@ Regenerate:
 
   python3 docs/prototypes/_gen_decoration_customer_prototypes.py
 
-Build tag: DC_BUILD in _decoration_customer_app.js
+Build id: DC_BUILD in _decoration_customer_app.js (console only, no on-screen stamp)
 
 Branch: cursor/catering-customer-flow-b579
 
