@@ -444,7 +444,7 @@ function renderDecorPackageList() {
   host.querySelectorAll('[data-dec-share]').forEach(function (btn) {
     btn.onclick = function (e) {
       e.stopPropagation();
-      toast('Share menu: WhatsApp, PDF, and link (prototype)');
+      toast('Share package — WhatsApp and link coming soon');
     };
   });
 }
@@ -805,7 +805,7 @@ function renderDecorPkgImages() {
   const coverTitle = el('muPkgCoverTitle');
   const coverSub = el('muPkgCoverSub');
   if (coverTitle) coverTitle.textContent = hasCover ? 'Cover photo added' : 'Upload cover photo';
-  if (coverSub) coverSub.textContent = hasCover ? 'Tap to change cover' : 'JPG or PNG · demo upload';
+  if (coverSub) coverSub.textContent = hasCover ? 'Tap to change cover photo' : 'JPG or PNG · shows on your shop listing';
   const row = el('muPkgImageRow');
   if (row) {
   let html = '';
@@ -934,26 +934,6 @@ function refreshDecorPkgItemsUi() {
   } else {
     renderDecorPkgStep3();
   }
-}
-
-function muCatalogItemBlurb(name) {
-  const n = String(name || '').toLowerCase();
-  if (n.indexOf('car') >= 0) return 'Artificial floral vehicle décor for the day.';
-  if (n.indexOf('stage') >= 0 || n.indexOf('mandap') >= 0) return 'Stage setup with backdrop, trim, and artificial florals.';
-  if (n.indexOf('church') >= 0 || n.indexOf('altar') >= 0 || n.indexOf('pew') >= 0) {
-    return 'Ceremony styling with artificial florals only.';
-  }
-  if (n.indexOf('entrance') >= 0 || n.indexOf('welcome') >= 0 || n.indexOf('arch') >= 0) {
-    return 'Entrance arch and welcome décor with artificial florals.';
-  }
-  if (n.indexOf('light') >= 0 || n.indexOf('sound') >= 0) return 'Lighting and ambience for the venue.';
-  if (n.indexOf('seat') >= 0 || n.indexOf('chair') >= 0) return 'Seating arrangement and furniture styling.';
-  if (n.indexOf('photo') >= 0 || n.indexOf('display') >= 0) return 'Photo walls and display corners.';
-  if (n.indexOf('floral') >= 0 || n.indexOf('flower') >= 0 || n.indexOf('bouquet') >= 0 || n.indexOf('garland') >= 0) {
-    return 'Artificial floral accents for this area.';
-  }
-  if (n.indexOf('path') >= 0 || n.indexOf('aisle') >= 0) return 'Walkway and aisle décor with artificial florals.';
-  return 'Artificial décor for this part of your event.';
 }
 
 function muFindDraftItemIdx(catalogueId) {
@@ -1155,9 +1135,9 @@ function renderDecorItemCard(it, mod, tab) {
   const extOn = tab === 'extra' && isExt;
   const qty = row ? Math.max(1, +row.quantity || 1) : 1;
   const showQty = incOn || extOn;
-  let extraLbl = 'Extra';
-  if (extOn && row.extraPrice) extraLbl += '<span class="pr">' + inr(row.extraPrice) + ' / ' + esc(row.unit || 'Per Event') + '</span>';
-  else if (tab === 'extra') extraLbl += '<span class="pr">Set add-on price</span>';
+  let extraLbl = '＋ Add-on';
+  if (extOn && row.extraPrice) extraLbl = '✓ Add-on<span class="pr">' + inr(row.extraPrice) + ' / ' + esc(row.unit || 'Per Event') + '</span>';
+  else if (tab === 'extra') extraLbl = '＋ Add-on<span class="pr">Set price</span>';
   const qtyHtml = showQty
     ? '<div class="dec-qty" data-dec-qty-wrap="' +
       esc(it.id) +
@@ -1175,7 +1155,7 @@ function renderDecorItemCard(it, mod, tab) {
     '</div><div class="mu-item-card-body"><b>' +
     esc(it.name) +
     '</b><div class="blurb">' +
-    esc(muCatalogItemBlurb(it.name)) +
+    esc(it.blurb || muCatalogItemBlurb(it.name)) +
     '</div><div class="mu-item-actions">' +
     qtyHtml +
     (tab === 'included'
@@ -1312,7 +1292,7 @@ function renderDecorCustomItemCard(row, mod, tab) {
   if (isExtra && it.extraPrice) {
     extraLbl += '<span class="pr">' + inr(it.extraPrice) + ' / ' + esc(it.unit || 'Per Event') + '</span>';
   }
-  const blurb = it.description || 'Custom requirement you added for this package.';
+  const blurb = it.description || 'Your custom service — customers see this name in the package.';
   return (
     '<div class="mu-item-card mu-item-custom" data-custom-idx="' +
     idx +

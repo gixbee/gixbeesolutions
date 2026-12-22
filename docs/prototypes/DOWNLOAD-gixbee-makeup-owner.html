@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3f. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3g. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -835,7 +835,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <p class="sub" style="margin:0 0 10px">Cover photo first — customers see this on search and booking. Add more portfolio shots (optional).</p>
   <button type="button" class="svc-cover-upload" id="muPkgCoverUpload">
     <span class="svc-cover-upload-ico" aria-hidden="true">📷</span>
-    <span class="svc-cover-upload-txt"><b id="muPkgCoverTitle">Upload cover photo</b><span class="sub" id="muPkgCoverSub">JPG or PNG · demo upload</span></span>
+    <span class="svc-cover-upload-txt"><b id="muPkgCoverTitle">Upload cover photo</b><span class="sub" id="muPkgCoverSub">JPG or PNG · shown on your shop listing</span></span>
   </button>
   <div class="cover-row" id="muPkgImageRow" style="margin-top:10px;flex-wrap:wrap"></div>
   <button type="button" class="btn btn-ghost" id="muPkgAddImage" style="width:100%;margin-top:8px">+ Add another photo</button></div></div>
@@ -946,7 +946,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 <section class="scr" id="muPkgSuccess">
   <div class="dec-success"><h1 style="font-size:18px;margin:0">Package created!</h1><p class="sub">Your makeup package is published.</p>
   <div class="ok">✓</div>
-  <div id="muSuccessCard"></div><p class="sub" style="margin:12px 0">Share: WhatsApp · PDF · Link (prototype)</p>
+  <div id="muSuccessCard"></div><p class="sub" style="margin:12px 0">Customers will see this package live on your Gixbee shop.</p>
   <button type="button" class="btn btn-mu" id="muPkgSuccessDone" style="width:min(100%,280px)">View packages</button></div>
 </section>
 
@@ -2536,6 +2536,109 @@ function inferMakeupItemScopes(name) {
   return { pkgScopes: pkgScopes, traditionScopes: traditionScopes };
 }
 
+/** Short customer-facing line under each catalogue item in the owner picker. */
+function muCatalogItemBlurb(name) {
+  const raw = String(name || '').trim();
+  const key = raw.toLowerCase();
+  const EXACT = {
+    'hd airbrush base': 'Camera-ready base that lasts through ceremony and photos.',
+    'traditional bridal look': 'Classic bridal makeup suited to your ceremony style.',
+    'reception touch-up': 'Quick refresh after the ceremony before reception photos.',
+    'open hair with jasmine': 'Fresh flowers woven into open bridal hair.',
+    'braid & floral': 'Traditional braid finished with floral accents.',
+    'bun for reception': 'Neat updo styled for evening reception.',
+    'kerala saree drape': 'Neat pleats and pins for Kerala saree.',
+    'mundu assist': 'Help draping mundu for groom or family.',
+    'pleating & pinning': 'Secure pleats so the look stays in place.',
+    'mehndi day makeup touch-up': 'Light makeup for mehndi or pre-wedding function.',
+    'hair for mehndi': 'Simple hairstyling for mehndi day.',
+    'light party look': 'Soft glam for close family functions.',
+    'ceremony makeup': 'Makeup tuned for the main wedding ceremony.',
+    'natural church look': 'Soft, natural makeup for church weddings.',
+    'veil setting assist': 'Help placing veil and final touch-ups.',
+    'soft curls': 'Soft curled hair for ceremony or photos.',
+    'veil placement': 'Veil set and secured with pins.',
+    'reception updo': 'Evening updo with long-wear setting.',
+    'evening bold look': 'Stronger makeup for reception lighting.',
+    'smoky eye option': 'Optional smoky eye for reception.',
+    'lip change for reception': 'Lip colour change between ceremony and reception.',
+    'soft hd base': 'HD base with even tone for Nikah and photos.',
+    'eye definition': 'Defined eyes that photograph well.',
+    'reception look': 'Reception-ready makeup and setting spray.',
+    'under-scarf styling': 'Volume and shape under hijab or scarf.',
+    'volume & pins': 'Secure volume with pins that stay comfortable.',
+    'jewellery framing': 'Hair styled to frame jewellery and face.',
+    'facial & cleanup': 'Cleanup and facial before grooming or event.',
+    'hair cut / styling': 'Haircut or styling for the groom.',
+    'beard groom': 'Beard trim, shape, and finish.',
+    'bridal trial session': 'Trial to finalise look before the wedding.',
+    'look approval photos': 'Reference photos after trial approval.',
+    'product allergy check': 'Patch test or allergy check on request.',
+    'ring ceremony look': 'Makeup and hair for engagement / ring ceremony.',
+    'hair & makeup': 'Coordinated hair and makeup for the function.',
+    'quick touch-up kit': 'Mini kit for small touch-ups on the day.',
+    'mother / sister makeup': 'Makeup for close family members.',
+    'bridesmaid look': 'Makeup for bridesmaids or squad.',
+    'per-person pricing': 'Priced per person — add count in package.',
+    'classic facial': 'Salon facial for glow and hydration.',
+    'de-tan / clean-up': 'De-tan or cleanup for even skin tone.',
+    'pre-bridal skin prep': 'Skin prep sessions before the wedding.',
+    'glow treatment': 'Treatment for brighter, event-ready skin.',
+    'haircut & blow dry': 'Cut with blow dry finish.',
+    'colour / highlights': 'Hair colour or highlight service.',
+    'spa hair treatment': 'Deep conditioning or spa hair care.',
+    'event updo': 'Styled updo for parties or functions.',
+    'haircut & beard': "Men's haircut and beard grooming.",
+    'cleanup / facial for men': "Men's cleanup or express facial.",
+    'hair colour': 'Hair colour service for men or women.',
+    'head massage': 'Relaxing head massage add-on.',
+    'party hd makeup': 'HD makeup for parties and celebrations.',
+    'hair styling': 'Blow dry, curls, or bun styling.',
+    'saree drape assist': 'Help draping saree for the event.',
+    'kids light makeup': 'Very light makeup for children if needed.',
+    'threading / waxing bundle': 'Threading or waxing as a bundle.',
+    'manicure & pedicure': 'Hands and feet grooming.',
+    'custom salon package': 'Describe your custom salon offer in notes.',
+    'party glam': 'Full party makeup with lashes and setting.',
+    'kids party light makeup': 'Minimal makeup suitable for kids.',
+    'hd bridal makeup only': 'Bridal HD makeup without hair bundle.',
+    'eye & lip focus': 'Detailed eye and lip work.',
+    'long-wear setting': 'Setting spray for long-wear hold.',
+    'pre-bridal facial': 'Facial scheduled before wedding week.',
+    'de-tan': 'De-tan treatment for brighter skin.',
+  };
+  if (EXACT[key]) return EXACT[key];
+  const n = key;
+  if (/makeup|hd|airbrush|glam|lip|eye|base/.test(n)) {
+    return 'Professional makeup service included in this package.';
+  }
+  if (/hair|curl|updo|braid|bun|blow|colour|highlight|jasmine/.test(n)) {
+    return 'Hair styling or care included in this package.';
+  }
+  if (/saree|drape|mundu|pleat|veil/.test(n)) {
+    return 'Draping or veil assistance on the event day.';
+  }
+  if (/facial|cleanup|de-tan|glow|skin|threading|wax|manicure|pedicure|massage/.test(n)) {
+    return 'Skin or salon grooming included in this package.';
+  }
+  if (/groom|beard|haircut|men/.test(n)) {
+    return "Grooming service for men's wedding or event look.";
+  }
+  if (/trial|allergy|patch/.test(n)) {
+    return 'Pre-event consultation or safety check.';
+  }
+  if (/family|mother|sister|bridesmaid|per-person|squad/.test(n)) {
+    return 'Per-person service — set quantity when you configure the item.';
+  }
+  if (/touch-up|kit/.test(n)) {
+    return 'Touch-up support on the event day.';
+  }
+  if (/engagement|ring|mehndi|party|reception|wedding|bridal|nikah|church/.test(n)) {
+    return 'Matched to the wedding or function you selected.';
+  }
+  return 'Beauty service you can include or offer as a paid add-on.';
+}
+
 function muNormalizePackageCategory(cat) {
   const c = String(cat || 'wedding').toLowerCase();
   if (c === 'other') return 'beauty';
@@ -2859,6 +2962,7 @@ function buildMakeupModules() {
       return {
         id: m.id + '::' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48),
         name: name,
+        blurb: muCatalogItemBlurb(name),
         pkgScopes: scopes.pkgScopes,
         traditionScopes: scopes.traditionScopes,
         weddingEvents: weddingEvents,
@@ -3376,7 +3480,7 @@ function renderDecorPackageList() {
   host.querySelectorAll('[data-dec-share]').forEach(function (btn) {
     btn.onclick = function (e) {
       e.stopPropagation();
-      toast('Share menu: WhatsApp, PDF, and link (prototype)');
+      toast('Share package — WhatsApp and link coming soon');
     };
   });
 }
@@ -3737,7 +3841,7 @@ function renderDecorPkgImages() {
   const coverTitle = el('muPkgCoverTitle');
   const coverSub = el('muPkgCoverSub');
   if (coverTitle) coverTitle.textContent = hasCover ? 'Cover photo added' : 'Upload cover photo';
-  if (coverSub) coverSub.textContent = hasCover ? 'Tap to change cover' : 'JPG or PNG · demo upload';
+  if (coverSub) coverSub.textContent = hasCover ? 'Tap to change cover photo' : 'JPG or PNG · shows on your shop listing';
   const row = el('muPkgImageRow');
   if (row) {
   let html = '';
@@ -3866,26 +3970,6 @@ function refreshDecorPkgItemsUi() {
   } else {
     renderDecorPkgStep3();
   }
-}
-
-function muCatalogItemBlurb(name) {
-  const n = String(name || '').toLowerCase();
-  if (n.indexOf('car') >= 0) return 'Artificial floral vehicle décor for the day.';
-  if (n.indexOf('stage') >= 0 || n.indexOf('mandap') >= 0) return 'Stage setup with backdrop, trim, and artificial florals.';
-  if (n.indexOf('church') >= 0 || n.indexOf('altar') >= 0 || n.indexOf('pew') >= 0) {
-    return 'Ceremony styling with artificial florals only.';
-  }
-  if (n.indexOf('entrance') >= 0 || n.indexOf('welcome') >= 0 || n.indexOf('arch') >= 0) {
-    return 'Entrance arch and welcome décor with artificial florals.';
-  }
-  if (n.indexOf('light') >= 0 || n.indexOf('sound') >= 0) return 'Lighting and ambience for the venue.';
-  if (n.indexOf('seat') >= 0 || n.indexOf('chair') >= 0) return 'Seating arrangement and furniture styling.';
-  if (n.indexOf('photo') >= 0 || n.indexOf('display') >= 0) return 'Photo walls and display corners.';
-  if (n.indexOf('floral') >= 0 || n.indexOf('flower') >= 0 || n.indexOf('bouquet') >= 0 || n.indexOf('garland') >= 0) {
-    return 'Artificial floral accents for this area.';
-  }
-  if (n.indexOf('path') >= 0 || n.indexOf('aisle') >= 0) return 'Walkway and aisle décor with artificial florals.';
-  return 'Artificial décor for this part of your event.';
 }
 
 function muFindDraftItemIdx(catalogueId) {
@@ -4087,9 +4171,9 @@ function renderDecorItemCard(it, mod, tab) {
   const extOn = tab === 'extra' && isExt;
   const qty = row ? Math.max(1, +row.quantity || 1) : 1;
   const showQty = incOn || extOn;
-  let extraLbl = 'Extra';
-  if (extOn && row.extraPrice) extraLbl += '<span class="pr">' + inr(row.extraPrice) + ' / ' + esc(row.unit || 'Per Event') + '</span>';
-  else if (tab === 'extra') extraLbl += '<span class="pr">Set add-on price</span>';
+  let extraLbl = '＋ Add-on';
+  if (extOn && row.extraPrice) extraLbl = '✓ Add-on<span class="pr">' + inr(row.extraPrice) + ' / ' + esc(row.unit || 'Per Event') + '</span>';
+  else if (tab === 'extra') extraLbl = '＋ Add-on<span class="pr">Set price</span>';
   const qtyHtml = showQty
     ? '<div class="dec-qty" data-dec-qty-wrap="' +
       esc(it.id) +
@@ -4107,7 +4191,7 @@ function renderDecorItemCard(it, mod, tab) {
     '</div><div class="mu-item-card-body"><b>' +
     esc(it.name) +
     '</b><div class="blurb">' +
-    esc(muCatalogItemBlurb(it.name)) +
+    esc(it.blurb || muCatalogItemBlurb(it.name)) +
     '</div><div class="mu-item-actions">' +
     qtyHtml +
     (tab === 'included'
@@ -4244,7 +4328,7 @@ function renderDecorCustomItemCard(row, mod, tab) {
   if (isExtra && it.extraPrice) {
     extraLbl += '<span class="pr">' + inr(it.extraPrice) + ' / ' + esc(it.unit || 'Per Event') + '</span>';
   }
-  const blurb = it.description || 'Custom requirement you added for this package.';
+  const blurb = it.description || 'Your custom service — customers see this name in the package.';
   return (
     '<div class="mu-item-card mu-item-custom" data-custom-idx="' +
     idx +
@@ -5253,7 +5337,7 @@ function renderDecorIndividualList() {
   if (!host) return;
   if (!list.length) {
     host.innerHTML =
-      '<div class="mu-empty"><div class="mu-empty-ico">✨</div><b>No individual services yet</b><p class="sub">Sell one service at one rate — car flowers, entrance arch, stage carpet, and more.</p></div>';
+      '<div class="mu-empty"><div class="mu-empty-ico">✨</div><b>No individual services yet</b><p class="sub">List one service at one price — bride HD makeup, groom grooming, hair session, trial, and more.</p></div>';
     return;
   }
   host.innerHTML = list
@@ -6266,7 +6350,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3f';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3g';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {

@@ -132,7 +132,7 @@ function renderDecorIndividualList() {
   if (!host) return;
   if (!list.length) {
     host.innerHTML =
-      '<div class="mu-empty"><div class="mu-empty-ico">✨</div><b>No individual services yet</b><p class="sub">Sell one service at one rate — car flowers, entrance arch, stage carpet, and more.</p></div>';
+      '<div class="mu-empty"><div class="mu-empty-ico">✨</div><b>No individual services yet</b><p class="sub">List one service at one price — bride HD makeup, groom grooming, hair session, trial, and more.</p></div>';
     return;
   }
   host.innerHTML = list

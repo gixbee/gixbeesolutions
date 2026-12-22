@@ -312,6 +312,109 @@ function inferMakeupItemScopes(name) {
   return { pkgScopes: pkgScopes, traditionScopes: traditionScopes };
 }
 
+/** Short customer-facing line under each catalogue item in the owner picker. */
+function muCatalogItemBlurb(name) {
+  const raw = String(name || '').trim();
+  const key = raw.toLowerCase();
+  const EXACT = {
+    'hd airbrush base': 'Camera-ready base that lasts through ceremony and photos.',
+    'traditional bridal look': 'Classic bridal makeup suited to your ceremony style.',
+    'reception touch-up': 'Quick refresh after the ceremony before reception photos.',
+    'open hair with jasmine': 'Fresh flowers woven into open bridal hair.',
+    'braid & floral': 'Traditional braid finished with floral accents.',
+    'bun for reception': 'Neat updo styled for evening reception.',
+    'kerala saree drape': 'Neat pleats and pins for Kerala saree.',
+    'mundu assist': 'Help draping mundu for groom or family.',
+    'pleating & pinning': 'Secure pleats so the look stays in place.',
+    'mehndi day makeup touch-up': 'Light makeup for mehndi or pre-wedding function.',
+    'hair for mehndi': 'Simple hairstyling for mehndi day.',
+    'light party look': 'Soft glam for close family functions.',
+    'ceremony makeup': 'Makeup tuned for the main wedding ceremony.',
+    'natural church look': 'Soft, natural makeup for church weddings.',
+    'veil setting assist': 'Help placing veil and final touch-ups.',
+    'soft curls': 'Soft curled hair for ceremony or photos.',
+    'veil placement': 'Veil set and secured with pins.',
+    'reception updo': 'Evening updo with long-wear setting.',
+    'evening bold look': 'Stronger makeup for reception lighting.',
+    'smoky eye option': 'Optional smoky eye for reception.',
+    'lip change for reception': 'Lip colour change between ceremony and reception.',
+    'soft hd base': 'HD base with even tone for Nikah and photos.',
+    'eye definition': 'Defined eyes that photograph well.',
+    'reception look': 'Reception-ready makeup and setting spray.',
+    'under-scarf styling': 'Volume and shape under hijab or scarf.',
+    'volume & pins': 'Secure volume with pins that stay comfortable.',
+    'jewellery framing': 'Hair styled to frame jewellery and face.',
+    'facial & cleanup': 'Cleanup and facial before grooming or event.',
+    'hair cut / styling': 'Haircut or styling for the groom.',
+    'beard groom': 'Beard trim, shape, and finish.',
+    'bridal trial session': 'Trial to finalise look before the wedding.',
+    'look approval photos': 'Reference photos after trial approval.',
+    'product allergy check': 'Patch test or allergy check on request.',
+    'ring ceremony look': 'Makeup and hair for engagement / ring ceremony.',
+    'hair & makeup': 'Coordinated hair and makeup for the function.',
+    'quick touch-up kit': 'Mini kit for small touch-ups on the day.',
+    'mother / sister makeup': 'Makeup for close family members.',
+    'bridesmaid look': 'Makeup for bridesmaids or squad.',
+    'per-person pricing': 'Priced per person — add count in package.',
+    'classic facial': 'Salon facial for glow and hydration.',
+    'de-tan / clean-up': 'De-tan or cleanup for even skin tone.',
+    'pre-bridal skin prep': 'Skin prep sessions before the wedding.',
+    'glow treatment': 'Treatment for brighter, event-ready skin.',
+    'haircut & blow dry': 'Cut with blow dry finish.',
+    'colour / highlights': 'Hair colour or highlight service.',
+    'spa hair treatment': 'Deep conditioning or spa hair care.',
+    'event updo': 'Styled updo for parties or functions.',
+    'haircut & beard': "Men's haircut and beard grooming.",
+    'cleanup / facial for men': "Men's cleanup or express facial.",
+    'hair colour': 'Hair colour service for men or women.',
+    'head massage': 'Relaxing head massage add-on.',
+    'party hd makeup': 'HD makeup for parties and celebrations.',
+    'hair styling': 'Blow dry, curls, or bun styling.',
+    'saree drape assist': 'Help draping saree for the event.',
+    'kids light makeup': 'Very light makeup for children if needed.',
+    'threading / waxing bundle': 'Threading or waxing as a bundle.',
+    'manicure & pedicure': 'Hands and feet grooming.',
+    'custom salon package': 'Describe your custom salon offer in notes.',
+    'party glam': 'Full party makeup with lashes and setting.',
+    'kids party light makeup': 'Minimal makeup suitable for kids.',
+    'hd bridal makeup only': 'Bridal HD makeup without hair bundle.',
+    'eye & lip focus': 'Detailed eye and lip work.',
+    'long-wear setting': 'Setting spray for long-wear hold.',
+    'pre-bridal facial': 'Facial scheduled before wedding week.',
+    'de-tan': 'De-tan treatment for brighter skin.',
+  };
+  if (EXACT[key]) return EXACT[key];
+  const n = key;
+  if (/makeup|hd|airbrush|glam|lip|eye|base/.test(n)) {
+    return 'Professional makeup service included in this package.';
+  }
+  if (/hair|curl|updo|braid|bun|blow|colour|highlight|jasmine/.test(n)) {
+    return 'Hair styling or care included in this package.';
+  }
+  if (/saree|drape|mundu|pleat|veil/.test(n)) {
+    return 'Draping or veil assistance on the event day.';
+  }
+  if (/facial|cleanup|de-tan|glow|skin|threading|wax|manicure|pedicure|massage/.test(n)) {
+    return 'Skin or salon grooming included in this package.';
+  }
+  if (/groom|beard|haircut|men/.test(n)) {
+    return "Grooming service for men's wedding or event look.";
+  }
+  if (/trial|allergy|patch/.test(n)) {
+    return 'Pre-event consultation or safety check.';
+  }
+  if (/family|mother|sister|bridesmaid|per-person|squad/.test(n)) {
+    return 'Per-person service — set quantity when you configure the item.';
+  }
+  if (/touch-up|kit/.test(n)) {
+    return 'Touch-up support on the event day.';
+  }
+  if (/engagement|ring|mehndi|party|reception|wedding|bridal|nikah|church/.test(n)) {
+    return 'Matched to the wedding or function you selected.';
+  }
+  return 'Beauty service you can include or offer as a paid add-on.';
+}
+
 function muNormalizePackageCategory(cat) {
   const c = String(cat || 'wedding').toLowerCase();
   if (c === 'other') return 'beauty';
@@ -635,6 +738,7 @@ function buildMakeupModules() {
       return {
         id: m.id + '::' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48),
         name: name,
+        blurb: muCatalogItemBlurb(name),
         pkgScopes: scopes.pkgScopes,
         traditionScopes: scopes.traditionScopes,
         weddingEvents: weddingEvents,
