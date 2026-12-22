@@ -64,7 +64,6 @@ function newDecorServiceDraft() {
     offerEnabled: false,
     discountPercent: '',
     gstTreatment: 'Included',
-    gstNotApplicableNote: '',
     setupIncluded: 'Included',
     transport: 'Extra',
     status: 'live',
