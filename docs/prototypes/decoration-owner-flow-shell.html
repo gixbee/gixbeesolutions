@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE DECORATION OWNER — single self-contained demo (offline). Save as .html and open in Chrome/Safari/Edge. Build: decoration-owner-dedupe-cats-v32. Do NOT open decoration-owner-flow-shell.html (shell only). -->
+<!-- GIXBEE DECORATION OWNER — single self-contained demo (offline). Save as .html and open in Chrome/Safari/Edge. Build: decoration-owner-individual-8-v33. Do NOT open decoration-owner-flow-shell.html (shell only). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -752,7 +752,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
     <div class="hub-cta-sticky"><button type="button" class="btn btn-decor" id="decAddPackageBtn">+ Create Package</button></div>
   </div>
   <div id="decHubSvcPanel" hidden>
-    <p class="sub pad">Standalone stage, arch, car flowers, lighting, and more.</p>
+    <p class="sub pad">8 standalone services: car, stage, entrance, floral, balloon, lighting, photo booth, effects.</p>
     <div id="decSvcList"></div>
     <div class="hub-cta-sticky"><button type="button" class="btn btn-decor" id="decAddServiceBtn">+ Add Individual Service</button></div>
   </div>
@@ -910,7 +910,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="decSvcWizardBack">←</button><h1><em>Gixbee</em><span>|</span>Add Service</h1><span class="hub-more">⋮</span></div>
   <div class="dec-svc-progress"><i class="on"></i><i></i><i></i><i></i></div>
   <p class="dec-svc-step">Step 1 of 4</p>
-  <p class="sub pad" id="decSvcCatHint">Pick one category — one price per service (not package tiers).</p>
+  <p class="sub pad" id="decSvcCatHint">Choose the service type — one price per booking (no wedding community).</p>
   <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="decSvcCatSearch" placeholder="Search categories" autocomplete="off"></form>
   <div class="dec-mod-list" id="decSvcCatList"></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-decor" id="decSvcStep1Next">Next →</button></div>
@@ -922,12 +922,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <p class="dec-svc-step">Step 2 of 4</p>
   <div class="dec-ban"><span>✨</span><b id="decSvcCatBanner">—</b><button type="button" id="decSvcChangeCat">Change</button></div>
   <div class="pad"><div class="fld"><label>Service name *</label><input id="decSvcName" placeholder="Wedding car floral decoration"></div>
-  <div class="fld"><label>Short description</label><textarea id="decSvcDesc" rows="2" placeholder="What is included in this service?"></textarea></div>
-  <p class="lbl">COMMUNITY *</p><div class="dec-chip-wrap" id="decSvcCommunityChips"></div>
-  <div class="fld" id="decSvcTraditionOtherWrap" hidden>
-    <label>Specify other community *</label>
-    <input type="text" id="decSvcTraditionOther" placeholder="e.g. Jain, Sikh, interfaith" autocomplete="off" maxlength="80">
-  </div></div>
+  <div class="fld"><label>Short description</label><textarea id="decSvcDesc" rows="2" placeholder="What is included in this service?"></textarea></div></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="decSvcStep2Back">← Back</button><button type="button" class="btn btn-decor" id="decSvcStep2Next">Next →</button></div>
 </section>
 

@@ -10,8 +10,6 @@ function newDecorServiceDraft() {
     categoryId: 'w06',
     name: '',
     description: '',
-    traditionTags: [],
-    traditionOtherText: '',
     designs: [{ id: 'dsg-1', name: 'Design 1', note: '' }],
     price: '',
     priceUnit: 'Per Event',
@@ -63,6 +61,9 @@ function startDecorServiceWizard(editId) {
   decorSvcWizard.catSearch = '';
   const src = editId ? findDecorService(editId) : null;
   decorSvcWizard.draft = src ? JSON.parse(JSON.stringify(src)) : newDecorServiceDraft();
+  decorSvcWizard.draft.categoryId = decorNormalizeIndividualCategoryId(decorSvcWizard.draft.categoryId);
+  delete decorSvcWizard.draft.traditionTags;
+  delete decorSvcWizard.draft.traditionOtherText;
   if (decorSvcWizard.draft.tierPrices && !decorSvcWizard.draft.price) {
     const t = decorSvcWizard.draft.tierPrices;
     decorSvcWizard.draft.price = Math.round(+(t.standard || t.basic || t.premium || 0)) || '';
@@ -120,11 +121,10 @@ function renderDecorSvcStep1() {
   const mod = findDecorationModule(decorSvcWizard.draft.categoryId);
   const hint = el('decSvcCatHint');
   if (hint) hint.textContent = mod ? 'Selected: ' + mod.name : 'Pick what you offer — customers book this as a standalone service.';
-  host.innerHTML = DECORATION_MODULES.filter(function (m) {
-    return !q || m.name.toLowerCase().indexOf(q) >= 0;
-  })
+  host.innerHTML = decorIndividualServiceModules(q)
     .map(function (m) {
       const on = decorSvcWizard.draft.categoryId === m.id;
+      const sub = decorIndividualServiceSubtitle(m);
       return (
         '<button type="button" class="dec-mod-row' +
         (on ? ' on' : '') +
@@ -135,8 +135,8 @@ function renderDecorSvcStep1() {
         '</span><span style="flex:1;min-width:0"><b>' +
         esc(m.name) +
         '</b><small>' +
-        (m.items ? m.items.length : 0) +
-        ' catalogue items</small></span></button>'
+        esc(sub) +
+        '</small></span></button>'
       );
     })
     .join('');
@@ -156,41 +156,6 @@ function renderDecorSvcStep2() {
   el('decSvcCatBanner').textContent = mod ? mod.name : '—';
   el('decSvcName').value = d.name || '';
   el('decSvcDesc').value = d.description || '';
-  el('decSvcCommunityChips').innerHTML = DECORATION_TRADITIONS.map(function (t) {
-    const on = (d.traditionTags || []).indexOf(t) >= 0;
-    return (
-      '<button type="button" class="dec-chip sm' +
-      (on ? ' on' : '') +
-      '" data-svc-comm="' +
-      esc(t) +
-      '">' +
-      esc(t) +
-      '</button>'
-    );
-  }).join('');
-  const svcOtherWrap = el('decSvcTraditionOtherWrap');
-  const svcOtherInp = el('decSvcTraditionOther');
-  const svcHasOthers = decorHasOthersTradition(d.traditionTags);
-  if (svcOtherWrap) svcOtherWrap.hidden = !svcHasOthers;
-  if (svcOtherInp) {
-    svcOtherInp.value = d.traditionOtherText || '';
-    svcOtherInp.oninput = function () {
-      decorSvcWizard.draft.traditionOtherText = svcOtherInp.value;
-    };
-  }
-  el('decSvcCommunityChips').querySelectorAll('[data-svc-comm]').forEach(function (btn) {
-    btn.onclick = function () {
-      const val = btn.getAttribute('data-svc-comm');
-      const arr = decorSvcWizard.draft.traditionTags || [];
-      const i = arr.indexOf(val);
-      if (i >= 0) {
-        arr.splice(i, 1);
-        if (decorTraditionKey(val) === 'others') decorSvcWizard.draft.traditionOtherText = '';
-      } else arr.push(val);
-      decorSvcWizard.draft.traditionTags = arr;
-      renderDecorSvcStep2();
-    };
-  });
 }
 
 function renderDecorSvcStep3() {
@@ -378,6 +343,10 @@ function bindDecorationIndividualUi() {
       toast('Select a category');
       return;
     }
+    if (DECORATION_INDIVIDUAL_MODULE_IDS.indexOf(decorSvcWizard.draft.categoryId) < 0) {
+      toast('Select one of the individual service categories');
+      return;
+    }
     renderDecorSvcStep2();
     show('decorSvcStep2');
   });
@@ -400,21 +369,6 @@ function bindDecorationIndividualUi() {
     if (!decorSvcWizard.draft.name) {
       toast('Give this service a clear name');
       return;
-    }
-    if (!(decorSvcWizard.draft.traditionTags || []).length) {
-      toast('Select at least one community');
-      return;
-    }
-    const svcD = decorSvcWizard.draft;
-    if (el('decSvcTraditionOther')) svcD.traditionOtherText = el('decSvcTraditionOther').value;
-    if (decorHasOthersTradition(svcD.traditionTags) && !(svcD.traditionOtherText || '').trim()) {
-      toast('Specify other community');
-      return;
-    }
-    if (decorHasOthersTradition(svcD.traditionTags)) {
-      svcD.traditionOtherText = (svcD.traditionOtherText || '').trim();
-    } else {
-      svcD.traditionOtherText = '';
     }
     renderDecorSvcStep3();
     show('decorSvcStep3');

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE DECORATION OWNER — single self-contained demo (offline). Save as .html and open in Chrome/Safari/Edge. Build: decoration-owner-dedupe-cats-v32. Do NOT open decoration-owner-flow-shell.html (shell only). -->
+<!-- GIXBEE DECORATION OWNER — single self-contained demo (offline). Save as .html and open in Chrome/Safari/Edge. Build: decoration-owner-individual-8-v33. Do NOT open decoration-owner-flow-shell.html (shell only). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -752,7 +752,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
     <div class="hub-cta-sticky"><button type="button" class="btn btn-decor" id="decAddPackageBtn">+ Create Package</button></div>
   </div>
   <div id="decHubSvcPanel" hidden>
-    <p class="sub pad">Standalone stage, arch, car flowers, lighting, and more.</p>
+    <p class="sub pad">8 standalone services: car, stage, entrance, floral, balloon, lighting, photo booth, effects.</p>
     <div id="decSvcList"></div>
     <div class="hub-cta-sticky"><button type="button" class="btn btn-decor" id="decAddServiceBtn">+ Add Individual Service</button></div>
   </div>
@@ -910,7 +910,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="decSvcWizardBack">←</button><h1><em>Gixbee</em><span>|</span>Add Service</h1><span class="hub-more">⋮</span></div>
   <div class="dec-svc-progress"><i class="on"></i><i></i><i></i><i></i></div>
   <p class="dec-svc-step">Step 1 of 4</p>
-  <p class="sub pad" id="decSvcCatHint">Pick one category — one price per service (not package tiers).</p>
+  <p class="sub pad" id="decSvcCatHint">Choose the service type — one price per booking (no wedding community).</p>
   <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="decSvcCatSearch" placeholder="Search categories" autocomplete="off"></form>
   <div class="dec-mod-list" id="decSvcCatList"></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-decor" id="decSvcStep1Next">Next →</button></div>
@@ -922,12 +922,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <p class="dec-svc-step">Step 2 of 4</p>
   <div class="dec-ban"><span>✨</span><b id="decSvcCatBanner">—</b><button type="button" id="decSvcChangeCat">Change</button></div>
   <div class="pad"><div class="fld"><label>Service name *</label><input id="decSvcName" placeholder="Wedding car floral decoration"></div>
-  <div class="fld"><label>Short description</label><textarea id="decSvcDesc" rows="2" placeholder="What is included in this service?"></textarea></div>
-  <p class="lbl">COMMUNITY *</p><div class="dec-chip-wrap" id="decSvcCommunityChips"></div>
-  <div class="fld" id="decSvcTraditionOtherWrap" hidden>
-    <label>Specify other community *</label>
-    <input type="text" id="decSvcTraditionOther" placeholder="e.g. Jain, Sikh, interfaith" autocomplete="off" maxlength="80">
-  </div></div>
+  <div class="fld"><label>Short description</label><textarea id="decSvcDesc" rows="2" placeholder="What is included in this service?"></textarea></div></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="decSvcStep2Back">← Back</button><button type="button" class="btn btn-decor" id="decSvcStep2Next">Next →</button></div>
 </section>
 
@@ -2815,6 +2810,41 @@ const DECORATION_MODULES = buildDecorationModules();
 
 function findDecorationModule(moduleId) {
   return DECORATION_MODULES.find(function (m) { return m.id === moduleId; });
+}
+
+/** Standalone individual services — not the full package catalogue. */
+const DECORATION_INDIVIDUAL_MODULE_IDS = ['w06', 'o01', 'w01', 'w03', 'o03', 'w04', 'w11', 'w08'];
+
+const DECORATION_INDIVIDUAL_SUBTITLES = {
+  w06: 'Car floral, ribbon & bonnet',
+  o01: 'Stage & backdrop for any function',
+  w01: 'Welcome arch & boards',
+  w03: 'Backdrops, walls & event florals',
+  o03: 'Balloon arch & theme décor',
+  w04: 'Decorative & stage lighting',
+  w11: 'Booth, displays & signage',
+  w08: 'Confetti, flower shower & effects',
+};
+
+function decorIndividualServiceModules(searchQ) {
+  const q = (searchQ || '').trim().toLowerCase();
+  return DECORATION_INDIVIDUAL_MODULE_IDS.map(function (id) {
+    return findDecorationModule(id);
+  }).filter(function (m) {
+    if (!m) return false;
+    if (q && m.name.toLowerCase().indexOf(q) < 0) return false;
+    return true;
+  });
+}
+
+function decorIndividualServiceSubtitle(mod) {
+  if (!mod) return '';
+  return DECORATION_INDIVIDUAL_SUBTITLES[mod.id] || '';
+}
+
+function decorNormalizeIndividualCategoryId(id) {
+  if (id && DECORATION_INDIVIDUAL_MODULE_IDS.indexOf(id) >= 0) return id;
+  return DECORATION_INDIVIDUAL_MODULE_IDS[0];
 }
 
 function defaultDecorationStore() {
@@ -4801,8 +4831,6 @@ function newDecorServiceDraft() {
     categoryId: 'w06',
     name: '',
     description: '',
-    traditionTags: [],
-    traditionOtherText: '',
     designs: [{ id: 'dsg-1', name: 'Design 1', note: '' }],
     price: '',
     priceUnit: 'Per Event',
@@ -4854,6 +4882,9 @@ function startDecorServiceWizard(editId) {
   decorSvcWizard.catSearch = '';
   const src = editId ? findDecorService(editId) : null;
   decorSvcWizard.draft = src ? JSON.parse(JSON.stringify(src)) : newDecorServiceDraft();
+  decorSvcWizard.draft.categoryId = decorNormalizeIndividualCategoryId(decorSvcWizard.draft.categoryId);
+  delete decorSvcWizard.draft.traditionTags;
+  delete decorSvcWizard.draft.traditionOtherText;
   if (decorSvcWizard.draft.tierPrices && !decorSvcWizard.draft.price) {
     const t = decorSvcWizard.draft.tierPrices;
     decorSvcWizard.draft.price = Math.round(+(t.standard || t.basic || t.premium || 0)) || '';
@@ -4911,11 +4942,10 @@ function renderDecorSvcStep1() {
   const mod = findDecorationModule(decorSvcWizard.draft.categoryId);
   const hint = el('decSvcCatHint');
   if (hint) hint.textContent = mod ? 'Selected: ' + mod.name : 'Pick what you offer — customers book this as a standalone service.';
-  host.innerHTML = DECORATION_MODULES.filter(function (m) {
-    return !q || m.name.toLowerCase().indexOf(q) >= 0;
-  })
+  host.innerHTML = decorIndividualServiceModules(q)
     .map(function (m) {
       const on = decorSvcWizard.draft.categoryId === m.id;
+      const sub = decorIndividualServiceSubtitle(m);
       return (
         '<button type="button" class="dec-mod-row' +
         (on ? ' on' : '') +
@@ -4926,8 +4956,8 @@ function renderDecorSvcStep1() {
         '</span><span style="flex:1;min-width:0"><b>' +
         esc(m.name) +
         '</b><small>' +
-        (m.items ? m.items.length : 0) +
-        ' catalogue items</small></span></button>'
+        esc(sub) +
+        '</small></span></button>'
       );
     })
     .join('');
@@ -4947,41 +4977,6 @@ function renderDecorSvcStep2() {
   el('decSvcCatBanner').textContent = mod ? mod.name : '—';
   el('decSvcName').value = d.name || '';
   el('decSvcDesc').value = d.description || '';
-  el('decSvcCommunityChips').innerHTML = DECORATION_TRADITIONS.map(function (t) {
-    const on = (d.traditionTags || []).indexOf(t) >= 0;
-    return (
-      '<button type="button" class="dec-chip sm' +
-      (on ? ' on' : '') +
-      '" data-svc-comm="' +
-      esc(t) +
-      '">' +
-      esc(t) +
-      '</button>'
-    );
-  }).join('');
-  const svcOtherWrap = el('decSvcTraditionOtherWrap');
-  const svcOtherInp = el('decSvcTraditionOther');
-  const svcHasOthers = decorHasOthersTradition(d.traditionTags);
-  if (svcOtherWrap) svcOtherWrap.hidden = !svcHasOthers;
-  if (svcOtherInp) {
-    svcOtherInp.value = d.traditionOtherText || '';
-    svcOtherInp.oninput = function () {
-      decorSvcWizard.draft.traditionOtherText = svcOtherInp.value;
-    };
-  }
-  el('decSvcCommunityChips').querySelectorAll('[data-svc-comm]').forEach(function (btn) {
-    btn.onclick = function () {
-      const val = btn.getAttribute('data-svc-comm');
-      const arr = decorSvcWizard.draft.traditionTags || [];
-      const i = arr.indexOf(val);
-      if (i >= 0) {
-        arr.splice(i, 1);
-        if (decorTraditionKey(val) === 'others') decorSvcWizard.draft.traditionOtherText = '';
-      } else arr.push(val);
-      decorSvcWizard.draft.traditionTags = arr;
-      renderDecorSvcStep2();
-    };
-  });
 }
 
 function renderDecorSvcStep3() {
@@ -5169,6 +5164,10 @@ function bindDecorationIndividualUi() {
       toast('Select a category');
       return;
     }
+    if (DECORATION_INDIVIDUAL_MODULE_IDS.indexOf(decorSvcWizard.draft.categoryId) < 0) {
+      toast('Select one of the individual service categories');
+      return;
+    }
     renderDecorSvcStep2();
     show('decorSvcStep2');
   });
@@ -5191,21 +5190,6 @@ function bindDecorationIndividualUi() {
     if (!decorSvcWizard.draft.name) {
       toast('Give this service a clear name');
       return;
-    }
-    if (!(decorSvcWizard.draft.traditionTags || []).length) {
-      toast('Select at least one community');
-      return;
-    }
-    const svcD = decorSvcWizard.draft;
-    if (el('decSvcTraditionOther')) svcD.traditionOtherText = el('decSvcTraditionOther').value;
-    if (decorHasOthersTradition(svcD.traditionTags) && !(svcD.traditionOtherText || '').trim()) {
-      toast('Specify other community');
-      return;
-    }
-    if (decorHasOthersTradition(svcD.traditionTags)) {
-      svcD.traditionOtherText = (svcD.traditionOtherText || '').trim();
-    } else {
-      svcD.traditionOtherText = '';
     }
     renderDecorSvcStep3();
     show('decorSvcStep3');
@@ -5783,7 +5767,7 @@ function bindDecorationPlatform() {
 
 
 /** Decoration owner app — dashboard/platform parity with catering + decoration hub. */
-const DECORATION_OWNER_BUILD = 'decoration-owner-dedupe-cats-v32';
+const DECORATION_OWNER_BUILD = 'decoration-owner-individual-8-v33';
 const STORAGE_KEY = 'GIXBEE_DECORATION_OWNER_V1';
 
 function defaultStore() {

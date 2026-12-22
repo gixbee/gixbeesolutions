@@ -473,6 +473,41 @@ function findDecorationModule(moduleId) {
   return DECORATION_MODULES.find(function (m) { return m.id === moduleId; });
 }
 
+/** Standalone individual services — not the full package catalogue. */
+const DECORATION_INDIVIDUAL_MODULE_IDS = ['w06', 'o01', 'w01', 'w03', 'o03', 'w04', 'w11', 'w08'];
+
+const DECORATION_INDIVIDUAL_SUBTITLES = {
+  w06: 'Car floral, ribbon & bonnet',
+  o01: 'Stage & backdrop for any function',
+  w01: 'Welcome arch & boards',
+  w03: 'Backdrops, walls & event florals',
+  o03: 'Balloon arch & theme décor',
+  w04: 'Decorative & stage lighting',
+  w11: 'Booth, displays & signage',
+  w08: 'Confetti, flower shower & effects',
+};
+
+function decorIndividualServiceModules(searchQ) {
+  const q = (searchQ || '').trim().toLowerCase();
+  return DECORATION_INDIVIDUAL_MODULE_IDS.map(function (id) {
+    return findDecorationModule(id);
+  }).filter(function (m) {
+    if (!m) return false;
+    if (q && m.name.toLowerCase().indexOf(q) < 0) return false;
+    return true;
+  });
+}
+
+function decorIndividualServiceSubtitle(mod) {
+  if (!mod) return '';
+  return DECORATION_INDIVIDUAL_SUBTITLES[mod.id] || '';
+}
+
+function decorNormalizeIndividualCategoryId(id) {
+  if (id && DECORATION_INDIVIDUAL_MODULE_IDS.indexOf(id) >= 0) return id;
+  return DECORATION_INDIVIDUAL_MODULE_IDS[0];
+}
+
 function defaultDecorationStore() {
   return {
     hubTab: 'packages',
