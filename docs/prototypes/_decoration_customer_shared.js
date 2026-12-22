@@ -98,6 +98,7 @@ function dcFunctionMatchesPackage(pkg, fn, community) {
   if (fn === 'other') return cat === 'other';
   if (fn === 'wedding') {
     if (cat !== 'wedding') return false;
+    if (!community) return true;
     return dcPackageMatchesWeddingCommunity(pkg, community);
   }
   return true;
