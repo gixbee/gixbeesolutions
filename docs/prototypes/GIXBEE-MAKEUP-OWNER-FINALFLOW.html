@@ -4706,7 +4706,14 @@ function renderDecorPkgStep5() {
     (muPkgHasCoverPhoto(d) ? '' : d.images && d.images[0] ? d.images[0] : '🎀') +
     '</div><h2 style="margin:8px 0;font-size:18px;color:var(--mu-navy)">' +
     esc(d.name) +
-    '</h2><p class="sub">' +
+    '</h2><div class="mu-pkg-chips" style="margin:8px 0">' +
+    '<span class="mu-pkg-level ' +
+    muLevelClass(d.level) +
+    '">' +
+    esc(d.level || 'Standard') +
+    '</span>' +
+    muPkgCardEventChipsHtml(d) +
+    '</div><p class="sub">' +
     esc(muPkgSummaryLine(d)) +
     '</p><div class="mu-preview-price">' +
     (pr.pct
