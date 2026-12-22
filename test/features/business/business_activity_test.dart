@@ -89,6 +89,7 @@ final _all = find.byKey(const Key('business-tab-all'));
 final _mine = find.byKey(const Key('business-tab-owned'));
 final _operator = find.byKey(const Key('business-tab-operator'));
 final _add = find.text('Add Business');
+final _addMore = find.text('Add more businesses');
 
 Future<void> _tap(WidgetTester tester, Finder target) async {
   await tester.ensureVisible(target);
@@ -105,6 +106,61 @@ void _noOwnerActions() {
 }
 
 void main() {
+  testWidgets(
+      'business header keeps Back, centred Gixbee, notifications and help',
+      (tester) async {
+    await _open(tester, _Directory([]),
+        owner: true, size: const Size(320, 680));
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push(
+        MaterialPageRoute<void>(builder: (_) => const BusinessUnitDashboard()));
+    await tester.pumpAndSettle();
+
+    final header = find.byType(AppBar);
+    expect(find.byType(BackButton).hitTestable(), findsOneWidget);
+    expect(
+        tester.getCenter(find.text('Gixbee')).dx, tester.getCenter(header).dx);
+    expect(tester.widget<AppBar>(header).actions, hasLength(2));
+    final notifications = find.byTooltip('Notifications').hitTestable();
+    final help = find.byTooltip('Help and support').hitTestable();
+    expect(tester.getCenter(notifications).dy, tester.getCenter(help).dy);
+    expect(tester.getCenter(notifications).dx,
+        lessThan(tester.getCenter(help).dx));
+    expect(find.byIcon(Icons.badge_outlined), findsNothing);
+    expect(find.byTooltip('Operator access'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(navigator.canPop(), isFalse);
+  });
+
+  for (final size in [const Size(320, 568), const Size(390, 900)]) {
+    testWidgets('All and My Business share the owner prompt at $size',
+        (tester) async {
+      await _open(tester, _Directory([]), owner: true, size: size);
+      final description = find.text(
+          'Register another business and manage all your bookings in one place.');
+      final button = tester.getRect(_add);
+      final scrollable = find.byType(Scrollable).first;
+
+      Future<Rect> showPrompt() async {
+        await tester.scrollUntilVisible(description, 150,
+            scrollable: scrollable);
+        await tester.pumpAndSettle();
+        expect(_addMore.hitTestable(), findsOneWidget);
+        expect(tester.getBottomLeft(description).dy, lessThan(button.top));
+        expect(tester.getRect(_add), button);
+        expect(_add.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        return tester.getRect(_addMore);
+      }
+
+      final allHeading = await showPrompt();
+      await tester.scrollUntilVisible(_mine, -150, scrollable: scrollable);
+      await _tap(tester, _mine);
+      expect(await showPrompt(), allHeading);
+    });
+  }
+
   testWidgets('an invitation received on the entry picker opens All',
       (tester) async {
     final directory = _Directory([]);
@@ -117,6 +173,7 @@ void main() {
     expect(_all, findsOneWidget);
     expect(_operator, findsOneWidget);
     expect(_mine, findsNothing);
+    expect(_addMore, findsNothing);
     expect(find.text('1 Pending'), findsOneWidget);
     await _tap(tester, find.text('Decline'));
     expect(find.byType(ListBusinessTypeScreen), findsOneWidget);
@@ -142,8 +199,14 @@ void main() {
     expect(find.text('Accepted Operator Businesses (2)'), findsOneWidget);
     expect(find.text('Calendar'), findsNothing);
     expect(find.text('Bookings'), findsNothing);
-    expect(find.byTooltip('Operator access'), findsOneWidget);
+    expect(find.byTooltip('Operator access'), findsNothing);
+    expect(find.textContaining('in the top bar'), findsNothing);
+    expect(find.text('Staff access starts once the business is verified.'),
+        findsOneWidget);
     _noOwnerActions();
+    await _tap(tester, find.text('Redeem coupon'));
+    expect(find.text('Redeem coupon at Stationery'), findsOneWidget);
+    await _tap(tester, find.text('Cancel'));
   });
 
   testWidgets('All groups distinct records and each tab keeps Add Business',
@@ -160,6 +223,8 @@ void main() {
     expect(find.text('City Events'), findsOneWidget);
     expect(find.text('Calendar'), findsNWidgets(2));
     expect(find.text('Bookings'), findsOneWidget);
+    expect(tester.getTopLeft(_addMore).dy,
+        greaterThan(tester.getBottomLeft(find.text('Bookings')).dy));
     final headings = [
       'Operator Requests',
       'My Businesses (1)',
@@ -170,6 +235,7 @@ void main() {
 
     for (final tab in [_mine, _operator, _all]) {
       await _tap(tester, tab);
+      expect(_addMore, tab == _operator ? findsNothing : findsOneWidget);
       expect(tester.getTopLeft(_add).dy, y);
       expect(_add.hitTestable(), findsOneWidget);
       await _tap(tester, _add);

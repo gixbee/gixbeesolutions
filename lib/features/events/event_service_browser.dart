@@ -14,6 +14,7 @@ import 'hall_booking_review_screen.dart';
 import 'catering_package_wizard_screen.dart';
 import 'catering_customer_search_screen.dart';
 import 'photography_customer_search_screen.dart';
+import 'decoration_customer_screen.dart';
 import 'hall_customer_search_screen.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_empty.dart';
@@ -80,6 +81,7 @@ class _EventServiceBrowserState extends ConsumerState<EventServiceBrowser> {
     super.initState();
     final city = ref.read(currentCityProvider)?.id;
     if (widget.service != 'CATERING' &&
+        widget.service != 'DECORATION' &&
         widget.service != 'PHOTOGRAPHY' && widget.service != 'HALL' &&
         city != null) {
       _load(city);
@@ -94,6 +96,13 @@ class _EventServiceBrowserState extends ConsumerState<EventServiceBrowser> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.service == 'DECORATION') {
+      return DecorationCustomerSearchScreen(
+        eventType: widget.eventType,
+        date: widget.date,
+        guests: widget.guests,
+      );
+    }
     if (widget.service == 'CATERING') {
       return CateringCustomerSearchScreen(
         eventType: widget.eventType,

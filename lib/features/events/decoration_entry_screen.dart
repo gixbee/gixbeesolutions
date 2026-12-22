@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
-import 'package:uuid/uuid.dart';
 
+import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
+import 'decoration_owner_wizard.dart';
 import 'decoration_price_math.dart';
 
 /// Owner editor for one package, standalone service or optional add-on.
 /// The editor only closes after the Rust catalogue API accepts the new revision.
-class DecorationEntryScreen extends StatefulWidget {
+class DecorationEntryScreen extends StatelessWidget {
   const DecorationEntryScreen({
     super.key,
     this.item,
@@ -21,10 +22,32 @@ class DecorationEntryScreen extends StatefulWidget {
   final bool createPackage;
 
   @override
-  State<DecorationEntryScreen> createState() => _DecorationEntryScreenState();
+  Widget build(BuildContext context) {
+    // Free-form listings and existing package add-ons have no taxonomy.
+    // Editing one should never silently convert it into a different product.
+    if (item != null && item!['decorationVersion'] != 1) {
+      return _LegacyListing(item: item!, onSave: onSave);
+    }
+    return BusinessWorkspace(
+      builder: (_) => DecorationOwnerWizard(
+        package: item == null ? createPackage : item!['kind'] == 'PACKAGE',
+        item: item,
+        onSave: onSave,
+      ),
+    );
+  }
 }
 
-class _DecorationEntryScreenState extends State<DecorationEntryScreen> {
+class _LegacyListing extends StatefulWidget {
+  const _LegacyListing({required this.item, required this.onSave});
+  final Map<String, dynamic> item;
+  final Future<bool> Function(Map<String, dynamic>) onSave;
+
+  @override
+  State<_LegacyListing> createState() => _LegacyListingState();
+}
+
+class _LegacyListingState extends State<_LegacyListing> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _category = TextEditingController();
@@ -42,24 +65,28 @@ class _DecorationEntryScreenState extends State<DecorationEntryScreen> {
   void initState() {
     super.initState();
     final item = widget.item;
-    _kind = item?['kind']?.toString() ??
-        (widget.createPackage ? 'PACKAGE' : 'ITEM');
-    _addon = item?['addon'] == true && _kind == 'ITEM';
-    _active = item?['active'] != false;
-    _name.text = item?['name']?.toString() ?? '';
-    _category.text = item?['category']?.toString() ?? '';
-    _description.text = item?['description']?.toString() ?? '';
-    _includes.text = item?['includes']?.toString() ?? '';
-    _policy.text = item?['policy']?.toString() ?? '';
-    _listPrice.text =
-        (item?['listPrice'] ?? item?['price'])?.toString() ?? '';
-    _discount.text = (item?['discountPct'] ?? 0).toString();
+    _kind = item['kind'] as String;
+    _addon = item['addon'] == true && _kind == 'ITEM';
+    _active = item['active'] != false;
+    _name.text = item['name']?.toString() ?? '';
+    _category.text = item['category']?.toString() ?? '';
+    _description.text = item['description']?.toString() ?? '';
+    _includes.text = item['includes']?.toString() ?? '';
+    _policy.text = item['policy']?.toString() ?? '';
+    _listPrice.text = (item['listPrice'] ?? item['price'])?.toString() ?? '';
+    _discount.text = (item['discountPct'] ?? 0).toString();
   }
 
   @override
   void dispose() {
     for (final c in [
-      _name, _category, _description, _includes, _policy, _listPrice, _discount
+      _name,
+      _category,
+      _description,
+      _includes,
+      _policy,
+      _listPrice,
+      _discount
     ]) {
       c.dispose();
     }
@@ -86,9 +113,12 @@ class _DecorationEntryScreenState extends State<DecorationEntryScreen> {
     final listPrice = int.parse(_listPrice.text.trim());
     final discount = int.parse(_discount.text.trim());
     final price = DecorationPriceMath.offerPrice(listPrice, discount);
+    if (price < 1) {
+      showGxSnack(context, 'Discounted price must be at least ₹1.');
+      return;
+    }
     final entry = <String, dynamic>{
-      ...?widget.item,
-      'id': widget.item?['id'] ?? const Uuid().v4(),
+      ...widget.item,
       'kind': _kind,
       'name': _name.text.trim(),
       'category': _category.text.trim(),
@@ -108,7 +138,8 @@ class _DecorationEntryScreenState extends State<DecorationEntryScreen> {
       if (saved) {
         Navigator.of(context).pop();
       } else {
-        showGxSnack(context, 'Could not save. Check pricing or reload the catalogue.',
+        showGxSnack(
+            context, 'Could not save. Check pricing or reload the catalogue.',
             type: GxSnackType.error);
       }
     } catch (error) {
@@ -128,39 +159,45 @@ class _DecorationEntryScreenState extends State<DecorationEntryScreen> {
         ? DecorationPriceMath.offerPrice(listPrice, discount)
         : null;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.item == null
-          ? 'Create decoration listing' : 'Edit decoration listing')),
+      appBar: AppBar(title: const Text('Edit decoration listing')),
       body: SafeArea(
         child: Form(
           key: _form,
           child: Column(children: [
-            Expanded(child: ListView(
+            Expanded(
+                child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
                 Text('Listing details',
-                  style: Theme.of(context).textTheme.titleLarge),
+                    style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 12),
                 SegmentedButton<String>(
                   segments: const [
-                    ButtonSegment(value: 'PACKAGE', label: Text('Package'),
+                    ButtonSegment(
+                        value: 'PACKAGE',
+                        label: Text('Package'),
                         icon: Icon(Icons.inventory_2_outlined)),
-                    ButtonSegment(value: 'ITEM', label: Text('Service / Add-on'),
+                    ButtonSegment(
+                        value: 'ITEM',
+                        label: Text('Service / Add-on'),
                         icon: Icon(Icons.add_circle_outline)),
                   ],
                   selected: {_kind},
-                  onSelectionChanged: _saving ? null : (choices) =>
-                      setState(() {
-                        _kind = choices.first;
-                        if (_kind == 'PACKAGE') _addon = false;
-                      }),
+                  onSelectionChanged: _saving
+                      ? null
+                      : (choices) => setState(() {
+                            _kind = choices.first;
+                            if (_kind == 'PACKAGE') _addon = false;
+                          }),
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: _name,
                   maxLength: 150,
-                  decoration: const InputDecoration(labelText: 'Listing name *'),
-                  validator: (v) => (v ?? '').trim().isEmpty
-                      ? 'Enter a name' : null,
+                  decoration:
+                      const InputDecoration(labelText: 'Listing name *'),
+                  validator: (v) =>
+                      (v ?? '').trim().isEmpty ? 'Enter a name' : null,
                 ),
                 TextFormField(
                   controller: _category,
@@ -180,34 +217,34 @@ class _DecorationEntryScreenState extends State<DecorationEntryScreen> {
                   maxLength: 3000,
                   maxLines: 3,
                   decoration: const InputDecoration(
-                    labelText: 'Included decorations and setup',
-                    hintText: 'Backdrop, flowers, installation, dismantling'),
+                      labelText: 'Included decorations and setup',
+                      hintText: 'Backdrop, flowers, installation, dismantling'),
                 ),
                 TextFormField(
                   controller: _policy,
                   maxLength: 3000,
                   maxLines: 2,
                   decoration: const InputDecoration(
-                    labelText: 'Cancellation / rescheduling terms'),
+                      labelText: 'Cancellation / rescheduling terms'),
                 ),
                 if (_kind == 'ITEM')
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Optional package add-on'),
                     subtitle: const Text(
-                      'Can be selected alongside one decoration package.'),
+                        'Can be selected alongside one decoration package.'),
                     value: _addon,
-                    onChanged: _saving ? null : (v) =>
-                        setState(() => _addon = v),
+                    onChanged:
+                        _saving ? null : (v) => setState(() => _addon = v),
                   ),
                 const SizedBox(height: 14),
-                Text('Pricing',
-                  style: Theme.of(context).textTheme.titleLarge),
+                Text('Pricing', style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 10),
                 TextFormField(
                   controller: _listPrice,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'List price (₹) *'),
+                  decoration:
+                      const InputDecoration(labelText: 'List price (₹) *'),
                   validator: _validatePrice,
                   onChanged: (_) => setState(() {}),
                 ),
@@ -222,8 +259,10 @@ class _DecorationEntryScreenState extends State<DecorationEntryScreen> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Text('Customer estimate: ₹$preview',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800,
-                        color: context.gx.accent)),
+                        style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: context.gx.accent)),
                   ),
                 const Text('The Rust API recalculates the published amount. '
                     'A vendor quote determines the final agreed price.'),
@@ -235,20 +274,22 @@ class _DecorationEntryScreenState extends State<DecorationEntryScreen> {
                       ? 'Visible in customer search after saving.'
                       : 'Hidden until you publish it.'),
                   value: _active,
-                  onChanged: _saving ? null : (v) =>
-                      setState(() => _active = v),
+                  onChanged:
+                      _saving ? null : (v) => setState(() => _active = v),
                 ),
               ],
             )),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: Row(children: [
-                Expanded(child: OutlinedButton(
+                Expanded(
+                    child: OutlinedButton(
                   onPressed: _saving ? null : () => _save(draft: true),
                   child: const Text('Save as draft'),
                 )),
                 const SizedBox(width: 12),
-                Expanded(child: GxButton(
+                Expanded(
+                    child: GxButton(
                   label: 'Save listing',
                   onTap: _saving ? null : () => _save(),
                   loading: _saving,

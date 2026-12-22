@@ -13,6 +13,23 @@ class EventVendorCalendarScreen extends ConsumerStatefulWidget {
   const EventVendorCalendarScreen({super.key, required this.businessId});
   final String businessId;
 
+  static Future<bool> addForDay(BuildContext context, WidgetRef ref,
+      String businessId, [DateTime? day]) async {
+    final draft = await Navigator.of(context).push<_CalendarDraft>(
+      ModuleRoute.business(builder: (_) => _NewCalendarBooking(day: day)),
+    );
+    if (!context.mounted || draft == null) return false;
+    try {
+      await ref.read(eventsRepositoryProvider).addCalendarBooking(
+            businessId, draft.title, draft.start, draft.end,
+          );
+      return true;
+    } catch (error) {
+      if (context.mounted) showGxSnack(context, eventError(error));
+      return false;
+    }
+  }
+
   @override
   ConsumerState<EventVendorCalendarScreen> createState() =>
       _EventVendorCalendarScreenState();
@@ -27,16 +44,15 @@ class _EventVendorCalendarScreenState
       ref.read(eventsRepositoryProvider).vendorCalendar(widget.businessId);
 
   Future<void> _add() async {
-    final draft = await Navigator.of(context).push<_CalendarDraft>(
-      ModuleRoute.business(builder: (_) => const _NewCalendarBooking()),
-    );
-    if (!mounted || draft == null) return;
-    await _save(() => ref.read(eventsRepositoryProvider).addCalendarBooking(
-          widget.businessId,
-          draft.title,
-          draft.start,
-          draft.end,
-        ));
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final added = await EventVendorCalendarScreen.addForDay(
+          context, ref, widget.businessId);
+      if (mounted && added) setState(() => _entries = _load());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _edit(Map<String, dynamic> item) async {
@@ -143,7 +159,8 @@ class _EventVendorCalendarScreenState
 typedef _CalendarDraft = ({String title, DateTime start, DateTime end});
 
 class _NewCalendarBooking extends StatefulWidget {
-  const _NewCalendarBooking({this.existing});
+  const _NewCalendarBooking({this.existing, this.day});
+  final DateTime? day;
   final Map<String, dynamic>? existing;
 
   @override
@@ -158,6 +175,12 @@ class _NewCalendarBookingState extends State<_NewCalendarBooking> {
   @override
   void initState() {
     super.initState();
+    final day = widget.day;
+    if (day != null) {
+      final morning = DateTime(day.year, day.month, day.day, 9);
+      final soon = DateTime.now().add(const Duration(minutes: 30));
+      _start = morning.isAfter(soon) ? morning : soon;
+    }
     final item = widget.existing;
     if (item != null) {
       _title.text = item['title']?.toString() ?? '';

@@ -55,7 +55,8 @@ class EventsRepository {
       service == 'HALL' ? '/halls/discover' : '/events/catalogues',
       queryParameters: {
         'cityId': cityId,
-        if (service == 'HALL' && day != null) 'day': day,
+        if ((service == 'HALL' || service == 'DECORATION') && day != null)
+          'day': day,
         if (service != 'HALL') 'serviceType': service,
       },
     );
@@ -104,9 +105,8 @@ class EventsRepository {
           String businessId) =>
       vendorCalendarOverview(businessId);
 
-  /// Same owner schedule as [photographyCalendar]. Pass `CATERING` to load
-  /// confirmed catering quotes instead of photography quotes. Outside
-  /// bookings stay on the shared vendor calendar either way.
+  /// Confirmed quotes are filtered by the selected service. Outside bookings
+  /// stay on the shared calendar for photography, catering and decoration.
   Future<List<Map<String, dynamic>>> vendorCalendarOverview(
       String businessId, {String service = 'PHOTOGRAPHY'}) async {
     final response = await _dio.get(

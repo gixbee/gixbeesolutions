@@ -17,7 +17,7 @@ import 'event_plans_screen.dart';
 import 'event_vendor_calendar_screen.dart';
 import 'calendar_booking_history_screen.dart';
 
-/// Owner schedule for photography or catering. Confirmed Gixbee quotes,
+/// Owner schedule for photography, catering or decoration. Confirmed Gixbee quotes,
 /// outside bookings, and unavailable days all come from the vendor interval
 /// calendar. [service] selects which confirmed quotes are shown.
 class PhotographyOwnerCalendarScreen extends ConsumerStatefulWidget {
@@ -61,13 +61,14 @@ class _PhotographyOwnerCalendarScreenState
   int _noticeDays = 0;
 
   bool get _catering => widget.catering;
-  String get _noun => _catering ? 'events' : 'shoots';
-  String get _addLabel => _catering ? 'Add event' : 'Add shoot';
-  String get _fallbackTitle =>
-      _catering ? 'Catering event' : 'Photography shoot';
-  String get _legend => _catering
-      ? 'Green: open · Orange: events · Red: full · Grey: unavailable'
-      : 'Green: open · Orange: shoots · Red: full · Grey: unavailable';
+  bool get _decoration => widget.service == 'DECORATION';
+  String get _noun => _decoration ? 'bookings' : _catering ? 'events' : 'shoots';
+  String get _addLabel => _decoration ? 'Add booking' : _catering ? 'Add event' : 'Add shoot';
+  String get _fallbackTitle => _decoration
+      ? 'Decoration booking'
+      : _catering ? 'Catering event' : 'Photography shoot';
+  String get _legend =>
+      'Green: open · Orange: $_noun · Red: full · Grey: unavailable';
 
   String _key(DateTime date) => DateFormat('yyyy-MM-dd').format(date);
 
@@ -175,6 +176,13 @@ class _PhotographyOwnerCalendarScreenState
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _addDecorationBooking() async {
+    final added = await EventVendorCalendarScreen.addForDay(
+      context, ref, widget.business.id, _selected,
+    );
+    if (mounted && added) await _refresh();
   }
 
   Future<void> _openOutsideBookings() async {
@@ -305,7 +313,7 @@ class _PhotographyOwnerCalendarScreenState
                 full ? Colors.redAccent :
                 booked > 0 ? Colors.orange : _green;
             return InkWell(
-              key: ValueKey('${_catering ? 'catering' : 'photo'}-day-${_key(date)}'),
+              key: ValueKey('${widget.service == 'PHOTOGRAPHY' ? 'photo' : widget.service.toLowerCase()}-day-${_key(date)}'),
               onTap: () => setState(() => _selected = date),
               child: Container(
                 decoration: BoxDecoration(
@@ -349,7 +357,10 @@ class _PhotographyOwnerCalendarScreenState
                 ? 'Mark available' : 'Mark unavailable'),
           ),
           TextButton.icon(
-            onPressed: _openOutsideBookings,
+            onPressed: _decoration
+                ? _busy || _selected.isBefore(DateUtils.dateOnly(DateTime.now()))
+                    ? null : _addDecorationBooking
+                : _openOutsideBookings,
             icon: const Icon(Icons.add_circle_outline),
             label: Text(_addLabel),
           ),
@@ -417,9 +428,11 @@ class _PhotographyOwnerCalendarScreenState
         leading: Icon(
             platform
                 ? Icons.verified_user_outlined
-                : (_catering
-                    ? Icons.restaurant_outlined
-                    : Icons.photo_camera_outlined),
+                : switch (widget.service) {
+                    'CATERING' => Icons.restaurant_outlined,
+                    'DECORATION' => Icons.celebration_outlined,
+                    _ => Icons.photo_camera_outlined,
+                  },
             color: context.gx.accent),
         title: Text(title,
           style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -502,8 +515,8 @@ class _PhotographyOwnerCalendarScreenState
               setState(() => _noticeDays = n)),
       ]),
       const SizedBox(height: 18),
-      Text('These settings are shared with the owner catalogue and '
-          'used by the Rust booking validation API.',
+      Text('These settings also apply to your catalogue and determine '
+          'when customers can request a booking.',
         style: TextStyle(color: context.gx.ink.withValues(alpha: 0.60))),
       const SizedBox(height: 10),
       GxButton(label: 'Save booking settings',

@@ -35,8 +35,8 @@ async fn schedule_access(
     let query = format!(
         r#"SELECT "ownerId",status::text AS status,{OFFERS_CATERING} AS catering,
                   {OFFERS_HALL} AS offers_hall, {venue_calendar} AS hall,
-                  (COALESCE("serviceType"::text IN ('PHOTOGRAPHY','CATERING'),false)
-                    OR COALESCE("eventServices" ?| ARRAY['PHOTOGRAPHY','CATERING'],false)) AS outside
+                  (COALESCE("serviceType"::text IN ('PHOTOGRAPHY','CATERING','DECORATION'),false)
+                    OR COALESCE("eventServices" ?| ARRAY['PHOTOGRAPHY','CATERING','DECORATION'],false)) AS outside
            FROM businesses b WHERE id=$1 AND type='SERVICE' {}"#,
         if lock { "FOR UPDATE" } else { "" },
         venue_calendar = super::venue_calendar_sql(),

@@ -1,6 +1,8 @@
 use super::*;
 use sqlx::PgConnection;
 
+mod decoration;
+
 // Package choices are shared across caterers. They are never independently
 // priced items in a vendor's catalogue. Keep published dish IDs stable.
 static PACKAGE_DISHES: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
@@ -21,6 +23,7 @@ pub(super) fn routes() -> Router<AppState> {
 struct Browse {
     service_type: String,
     city_id: Uuid,
+    day: Option<chrono::NaiveDate>,
 }
 
 #[derive(Deserialize)]
@@ -30,7 +33,7 @@ struct Save {
     catalogue: Value,
 }
 
-fn validate_service(service: &str) -> AppResult<()> {
+pub(super) fn validate_service(service: &str) -> AppResult<()> {
     if matches!(service, "PHOTOGRAPHY" | "CATERING" | "DECORATION") {
         return Ok(());
     }
@@ -45,15 +48,24 @@ async fn discover(
     Query(query): Query<Browse>,
 ) -> AppResult<Json<Vec<Value>>> {
     validate_service(&query.service_type)?;
+    let day = query.day.filter(|_| query.service_type == "DECORATION");
     let vendors = sqlx::query_scalar(concat!(
         include_str!("covered_vendors.sql"),
         r#"
         SELECT jsonb_build_object('businessId', b.id, 'name', b.name,
-               'location', b.location, 'catalogue', c.catalogue)
+               'location', b.location, 'catalogue',
+               CASE WHEN $1 = 'DECORATION' THEN jsonb_set(c.catalogue,'{items}',
+                  (SELECT jsonb_agg(item ORDER BY ord)
+                   FROM jsonb_array_elements(c.catalogue->'items') WITH ORDINALITY AS t(item,ord)
+                   WHERE item->'active' IS DISTINCT FROM 'false'::jsonb))
+               ELSE c.catalogue END)
            FROM covered c JOIN businesses b ON b.id=c.id
            WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(c.catalogue->'items') item
                          WHERE item->'active' IS DISTINCT FROM 'false'::jsonb
                             AND ($1 <> 'DECORATION' OR item->'addon' IS DISTINCT FROM 'true'::jsonb))
+           AND ($3::date IS NULL OR "#,
+        include_str!("decoration_available.sql"),
+        r#")
            ORDER BY COALESCE((SELECT MAX(CASE g.tier WHEN 'PRO' THEN 2 ELSE 1 END)
                     FROM platform_plan_grants g WHERE g.user_id=b."ownerId"
                       AND g.family='SERVICE' AND g.valid_until>NOW()),0) DESC,
@@ -61,6 +73,7 @@ async fn discover(
     ))
     .bind(query.service_type)
     .bind(query.city_id)
+    .bind(day)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(vendors))
@@ -350,6 +363,15 @@ fn validate_decoration_metadata(item: &Value) -> AppResult<()> {
             }
         }
         _ => return Err(invalid()),
+    }
+    // Earlier listings have no structured fields or version. Keep those
+    // editable and require a complete contract for the new wizard format.
+    if item.get("decorationVersion").is_some()
+        || item.get("components").is_some()
+        || item.get("categoryId").is_some()
+        || item.get("packageCategory").is_some()
+    {
+        decoration::validate(item)?;
     }
     Ok(())
 }
@@ -644,17 +666,30 @@ pub(super) async fn selection(
         .ok_or_else(|| AppError::BadRequest("Select a package or service".into()))?;
     if ids.is_empty() || ids.len() > 20 || (service == "PHOTOGRAPHY" && ids.len() != 1) {
         return Err(AppError::BadRequest(
-            "Select a package or up to 20 dishes".into(),
+            "Select a package or up to 20 individual items".into(),
         ));
     }
-    let catalogue: Value = sqlx::query_scalar(
-        r#"SELECT catalogue FROM event_service_catalogues WHERE "businessId"=$1 AND "serviceType"=$2"#,
-    )
+    // Recheck availability while the targeted provider row is locked. A day
+    // may have filled up between viewing a listing and sending an interest.
+    let catalogue: Value = sqlx::query_scalar(concat!(
+        r#"SELECT c.catalogue FROM event_service_catalogues c
+           WHERE c."businessId"=$1 AND c."serviceType"=$2
+             AND ($3::date IS NULL OR "#,
+        include_str!("decoration_available.sql"),
+        ")",
+    ))
     .bind(business)
     .bind(service)
+    .bind((service == "DECORATION").then(|| india_day(start)))
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or_else(|| AppError::NotFound("This catalogue is no longer available".into()))?;
+    .ok_or_else(|| {
+        if service == "DECORATION" {
+            AppError::Conflict("This decorator is unavailable on the selected date".into())
+        } else {
+            AppError::NotFound("This catalogue is no longer available".into())
+        }
+    })?;
     let today = india_day(Utc::now());
     let days = (india_day(start) - today).num_days();
     if days < catalogue["minNoticeDays"].as_i64().unwrap_or(0)
@@ -664,6 +699,15 @@ pub(super) async fn selection(
             "Choose a date within the provider's booking window".into(),
         ));
     }
+    selected_items(&catalogue, service, guests, ids)
+}
+
+fn selected_items(
+    catalogue: &Value,
+    service: &str,
+    guests: i32,
+    ids: &[Value],
+) -> AppResult<Value> {
     let mut seen = std::collections::HashSet::new();
     let mut lines = Vec::new();
     let mut estimate = 0;
@@ -727,6 +771,12 @@ pub(super) async fn selection(
             price
         };
         lines.push(json!({"item": item, "unitPrice": price}));
+    }
+    if service == "DECORATION" && decoration_packages == 0 && decoration_regular_items != ids.len()
+    {
+        return Err(AppError::BadRequest(
+            "Select a decoration package for add-ons".into(),
+        ));
     }
     if estimate > 999_999_999 {
         return Err(AppError::BadRequest(

@@ -18,13 +18,19 @@ import 'photography_service_wizard_screen.dart';
 import 'photography_owner_pricing.dart';
 import 'service_areas_flow_screen.dart';
 import 'decoration_entry_screen.dart';
+import 'decoration_hub.dart';
 import '../../shared/widgets/gx_network_error.dart';
 
 class EventServiceCatalogueScreen extends ConsumerStatefulWidget {
-  const EventServiceCatalogueScreen(
-      {super.key, required this.business, required this.service});
+  const EventServiceCatalogueScreen({
+    super.key,
+    required this.business,
+    required this.service,
+    this.galleryOnly = false,
+  });
   final Business business;
   final String service;
+  final bool galleryOnly;
 
   @override
   ConsumerState<EventServiceCatalogueScreen> createState() =>
@@ -144,8 +150,7 @@ class _EventServiceCatalogueScreenState
           'maxAdvanceDays': advance,
           'maxBookingsPerDay': limit,
           'serviceCityIds': _serviceCities.toList(),
-          if (_catering || _photography)
-            'serviceAreaIds': _serviceAreas.toList(),
+          'serviceAreaIds': _serviceAreas.toList(),
         },
       );
       if (!mounted) return false;
@@ -162,9 +167,8 @@ class _EventServiceCatalogueScreenState
       showGxSnack(context, 'Catalogue saved');
       return true;
     } catch (error) {
-      // Catering editors show the actual API validation or conflict message
-      // next to the draft, where the owner can make a correction.
-      if (_catering && entries != null) rethrow;
+      // Editors show validation and revision conflicts next to the draft.
+      if ((_catering || _decoration) && entries != null) rethrow;
       if (mounted && entries == null) {
         showGxSnack(context, eventError(error));
       }
@@ -486,74 +490,28 @@ class _EventServiceCatalogueScreenState
     ]);
   }
 
-  Widget _decorationHub() {
-    final packagesTab = _menuTab == 'packages';
-    final packages = _items.where((item) => item['kind'] == 'PACKAGE').length;
-    final services = _items.where((item) => item['kind'] == 'ITEM').length;
-    final matches = _items.indexed.where((entry) {
-      final item = entry.$2;
-      if ((item['kind'] == 'PACKAGE') != packagesTab) return false;
-      if (_menuStatus == 'live' && item['active'] == false) return false;
-      if (_menuStatus == 'draft' && item['active'] != false) return false;
-      return (item['name']?.toString() ?? '')
-          .toLowerCase().contains(_menuSearch.toLowerCase());
-    }).toList();
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('Decoration catalogue',
-          style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 8),
-      const Text('Create packages, individual services and optional add-ons. '
-          'Customers request a quote before a booking is confirmed.'),
-      const SizedBox(height: 14),
-      SegmentedButton<String>(
-        segments: [
-          ButtonSegment(value: 'packages', label: Text('Packages ($packages)')),
-          ButtonSegment(value: 'services',
-              label: Text('Services / add-ons ($services)')),
+  Future<void> _deleteDecoration(int index) async {
+    final listing = _items[index];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Delete listing?'),
+        content: Text('Remove "${listing['name']}" from your catalogue? '
+            'This cannot be undone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Delete')),
         ],
-        selected: {_menuTab},
-        onSelectionChanged: (values) => setState(() => _menuTab = values.first),
       ),
-      const SizedBox(height: 12),
-      TextField(
-        decoration: const InputDecoration(
-          prefixIcon: Icon(Icons.search),
-          labelText: 'Search decoration listings'),
-        onChanged: (value) => setState(() => _menuSearch = value),
-      ),
-      Wrap(spacing: 8, children: [
-        for (final (value, label) in const [
-          ('all', 'All'), ('live', 'Live'), ('draft', 'Draft')
-        ])
-          ChoiceChip(label: Text(label),
-            selected: _menuStatus == value,
-            onSelected: (_) => setState(() => _menuStatus = value)),
-      ]),
-      if (matches.isEmpty)
-        const Padding(padding: EdgeInsets.symmetric(vertical: 24),
-          child: Center(child: Text('No decoration listings match the filters.'))),
-      for (final entry in matches)
-        Card(margin: const EdgeInsets.only(bottom: 10),
-          child: ListTile(
-            title: Text(entry.$2['name']?.toString() ?? 'Untitled'),
-            subtitle: Text([
-              if (entry.$2['addon'] == true) 'Optional add-on',
-              if ((entry.$2['category']?.toString() ?? '').isNotEmpty)
-                entry.$2['category'].toString(),
-              if (entry.$2['price'] != null)
-                '₹${entry.$2['price']}',
-              entry.$2['active'] == false ? 'Draft' : 'Published',
-            ].join(' · ')),
-            trailing: const Icon(Icons.edit_outlined),
-            onTap: () => _edit(entry.$1),
-          )),
-      const SizedBox(height: 10),
-      GxButton(label: packagesTab ? 'Create package' : 'Add service / add-on',
-        icon: Icons.add,
-        onTap: _items.length >= 150 ? null :
-            () => _edit(null, createPackage: packagesTab)),
-      const SizedBox(height: 16),
-    ]);
+    );
+    if (!mounted || confirmed != true || _busy) return;
+    try {
+      await _save(entries: List.of(_items)..removeAt(index));
+    } catch (error) {
+      if (mounted) showGxSnack(context, eventError(error));
+    }
   }
 
   Widget _cateringHub() {
@@ -735,8 +693,10 @@ class _EventServiceCatalogueScreenState
 
   Widget _buildWorkspace(BuildContext context) => Scaffold(
         appBar: AppBar(
-            title:
-                Text(_catering ? 'Menu & packages' : _decoration ? 'Decoration catalogue' : 'Photography catalogue'),
+            title: Text(widget.galleryOnly ? 'Photos & Gallery'
+                : _catering ? 'Menu & packages'
+                : _decoration ? 'Packages & Services'
+                : 'Photography catalogue'),
             actions: [
               IconButton(
                   tooltip: 'Reload saved catalogue',
@@ -753,9 +713,18 @@ class _EventServiceCatalogueScreenState
                     absorbing: _busy,
                     child:
                         ListView(padding: const EdgeInsets.all(16), children: [
-                       if (_catering) _cateringHub()
-                        else if (_decoration) _decorationHub()
-                        else _photographyHub(),
+                      if (!widget.galleryOnly) ...[
+                        if (_catering)
+                          _cateringHub()
+                        else if (_decoration)
+                          DecorationHub(
+                            items: _items,
+                            onCreate: (package) => _edit(null, createPackage: package),
+                            onEdit: (index) => _edit(index),
+                            onDelete: _deleteDecoration,
+                          )
+                        else
+                          _photographyHub(),
                       _sectionTitle('About your business'),
                       _labeledField(
                         controller: _about,
@@ -764,10 +733,9 @@ class _EventServiceCatalogueScreenState
                         maxLength: 3000,
                       ),
                       _sectionTitle('Additional service areas'),
-                      if (_catering || _photography)
-                        _serviceAreasEntry()
-                      else
-                      ref.watch(citiesProvider).when(
+                      _serviceAreasEntry(),
+                      if (_decoration)
+                        ref.watch(citiesProvider).when(
                             loading: () => const LinearProgressIndicator(),
                             error: (_, __) => TextButton(
                                 onPressed: () => ref.invalidate(citiesProvider),
@@ -827,6 +795,7 @@ class _EventServiceCatalogueScreenState
                         controller: _perDay,
                         keyboardType: TextInputType.number,
                       ),
+                      ],
                       _sectionTitle('Gallery'),
                       Wrap(spacing: 8, runSpacing: 8, children: [
                         for (final photo in _photos)

@@ -21,6 +21,7 @@ import '../../theme.dart';
 import '../jobs/post_job_screen.dart';
 import '../billing/platform_plans_screen.dart';
 import '../rentals/owner_rentals_screen.dart';
+import '../events/decoration_dashboard.dart';
 import '../events/event_plans_screen.dart';
 import '../events/event_service_catalogue_screen.dart';
 import '../events/photography_owner_calendar_screen.dart';
@@ -141,13 +142,24 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
     final green = businessAccent(context);
     final displayTabs = !hiring && !waiting && !activity.isEmpty;
     final selection = _tab;
+    final showOwned =
+        selection != BusinessTab.operator && activity.owned.isNotEmpty;
+    final canPop = Navigator.of(context).canPop();
 
     return Scaffold(
       backgroundColor: context.gx.bg,
       appBar: AppBar(
         backgroundColor: context.gx.card,
         surfaceTintColor: Colors.transparent,
-        titleSpacing: Navigator.of(context).canPop() ? 0 : 16,
+        // Balance the two trailing buttons so the logo scales down in place.
+        leadingWidth: hiring ? null : 2 * kMinInteractiveDimension,
+        leading: hiring
+            ? null
+            : Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: canPop ? const BackButton() : null,
+              ),
+        titleSpacing: hiring && !canPop ? 16 : 0,
         centerTitle: hiring ? null : true,
         title: FittedBox(
             fit: BoxFit.scaleDown,
@@ -163,13 +175,6 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
                 child: const Icon(Icons.notifications_none)),
             onPressed: () => _open(const NotificationsScreen()),
           ),
-          if (!hiring)
-            IconButton(
-              tooltip: 'Operator access',
-              icon: const Icon(Icons.badge_outlined),
-              onPressed: () => _open(const AccessGuard(
-                  scope: 'business', child: OperatorAccessScreen())),
-            ),
           IconButton(
             tooltip: 'Help and support',
             icon: const Icon(Icons.help_outline),
@@ -246,8 +251,7 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
                               invitations: activity.pending,
                               responding: _responding,
                               onRespond: _respond),
-                        if (selection != BusinessTab.operator &&
-                            activity.owned.isNotEmpty) ...[
+                        if (showOwned) ...[
                           if (!hiring)
                             SliverToBoxAdapter(
                               child: ActivityHeading(
@@ -288,7 +292,7 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
                             ),
                           ),
                         ],
-                        if (selection == BusinessTab.owned)
+                        if (showOwned && !hiring)
                           const SliverFillRemaining(
                             hasScrollBody: false,
                             child: Center(child: AddMoreBusinesses()),
@@ -392,8 +396,10 @@ class _BusinessCard extends ConsumerWidget {
   bool get _isHiring => business.type == 'HIRING';
   bool get _hiringUnavailable => _isHiring && !business.hiringEnabled;
   bool get _hallLocked => business.offersHall && !_verified;
-  bool get _cateringLocked =>
-      business.type == 'SERVICE' && _offers('CATERING') && !_verified;
+  bool get _serviceLocked =>
+      business.type == 'SERVICE' &&
+      (_offers('CATERING') || _offers('DECORATION')) &&
+      !_verified;
   bool _offers(String service) =>
       business.serviceType == service ||
       business.eventServices.contains(service);
@@ -578,7 +584,7 @@ class _BusinessCard extends ConsumerWidget {
             if (_hallLocked) ...[
               const SizedBox(height: 12),
               HallVerificationNotice(business: business),
-            ] else if (_cateringLocked) ...[
+            ] else if (_serviceLocked) ...[
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -658,7 +664,7 @@ class _BusinessCard extends ConsumerWidget {
   }
 
   (List<_Action>, List<_Action>) _actions(BuildContext context, WidgetRef ref) {
-    if (_hallLocked || _cateringLocked || _hiringUnavailable) {
+    if (_hallLocked || _serviceLocked || _hiringUnavailable) {
       return (const [], const []);
     }
     void open(Widget page) => _open(context, ref, page);
@@ -676,8 +682,15 @@ class _BusinessCard extends ConsumerWidget {
         ),
       ],
     ];
-    final manage = _action(
-        Icons.settings_outlined, 'Manage', () => _showMenu(context, menu));
+    final primaryDecoration = business.type == 'SERVICE' &&
+        business.serviceType == 'DECORATION';
+    final manage = _action(Icons.settings_outlined, 'Manage', () {
+      if (primaryDecoration) {
+        open(DecorationDashboard(business: business));
+      } else {
+        _showMenu(context, menu);
+      }
+    });
     final pending = business.pendingActionCount;
 
     switch (business.type) {
@@ -795,14 +808,18 @@ class _BusinessCard extends ConsumerWidget {
               },
               () => open(EventServiceCatalogueScreen(
                   business: business, service: service))),
-          if (service != 'DECORATION')
-            _action(
-                Icons.map_outlined,
-                service == 'CATERING'
-                    ? 'Catering service areas'
-                    : 'Photography service areas',
-                () => open(ServiceAreasFlowScreen(
-                    business: business, service: service))),
+          _action(
+              Icons.map_outlined,
+              switch (service) {
+                'CATERING' => 'Catering service areas',
+                'DECORATION' => 'Decoration service areas',
+                _ => 'Photography service areas',
+              },
+              () => open(ServiceAreasFlowScreen(
+                  business: business, service: service))),
+          if (service == 'DECORATION' && !primaryDecoration)
+            _action(Icons.celebration_outlined, 'Decoration dashboard',
+                () => open(DecorationDashboard(business: business))),
         ],
     ]);
     if (primaryHall) {
@@ -897,6 +914,7 @@ class _BusinessCard extends ConsumerWidget {
     final services = [
       if (_offers('CATERING')) 'CATERING',
       if (_offers('PHOTOGRAPHY')) 'PHOTOGRAPHY',
+      if (_offers('DECORATION')) 'DECORATION',
     ];
     if (services.isEmpty) {
       await _manageOfflineDays(context, ref, business);
@@ -910,9 +928,11 @@ class _BusinessCard extends ConsumerWidget {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               for (final entry in services)
                 ListTile(
-                    title: Text(entry == 'CATERING'
-                        ? 'Catering calendar'
-                        : 'Photography calendar'),
+                    title: Text(switch (entry) {
+                      'CATERING' => 'Catering calendar',
+                      'DECORATION' => 'Decoration calendar',
+                      _ => 'Photography calendar',
+                    }),
                     onTap: () => Navigator.pop(context, entry)),
             ]),
           );
@@ -922,7 +942,8 @@ class _BusinessCard extends ConsumerWidget {
         ref,
         service == 'CATERING'
             ? CateringOwnerCalendarScreen(business: business)
-            : PhotographyOwnerCalendarScreen(business: business));
+            : PhotographyOwnerCalendarScreen(
+                business: business, service: service));
   }
 
   /// Classic job-board applications — pick a real job id (never `all`).

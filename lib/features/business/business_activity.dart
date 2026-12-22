@@ -437,9 +437,8 @@ class OperatorBusinessCard extends ConsumerWidget {
                       label: const Text('Bookings')),
                 )
               else
-                Text(access['verified'] == true
-                    ? 'Open Operator access in the top bar for your assigned tools.'
-                    : 'Staff access starts once the business is verified.'),
+                OperatorAssignmentActions(
+                    key: ValueKey(access['businessId']), assignment: access),
             ],
           )),
     );

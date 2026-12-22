@@ -472,15 +472,18 @@ class _BusinessOperatorsScreenState
   }
 }
 
-class OperatorAccessScreen extends ConsumerStatefulWidget {
-  const OperatorAccessScreen({super.key});
+class OperatorAssignmentActions extends ConsumerStatefulWidget {
+  const OperatorAssignmentActions({super.key, required this.assignment});
+
+  final Map<String, dynamic> assignment;
 
   @override
-  ConsumerState<OperatorAccessScreen> createState() =>
-      _OperatorAccessScreenState();
+  ConsumerState<OperatorAssignmentActions> createState() =>
+      _OperatorAssignmentActionsState();
 }
 
-class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
+class _OperatorAssignmentActionsState
+    extends ConsumerState<OperatorAssignmentActions> {
   bool _busy = false;
 
   Future<void> _respond(String id, bool accept) async {
@@ -546,7 +549,9 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
     if (mounted) ref.invalidate(myOperatorAccessProvider);
   }
 
-  Widget _accessActions(Map<String, dynamic> row) {
+  @override
+  Widget build(BuildContext context) {
+    final row = widget.assignment;
     final id = row['businessId'] as String;
     final name = row['businessName'] as String;
     final role = row['role'] as String;
@@ -631,12 +636,16 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
     }
     return unsupported;
   }
+}
+
+class OperatorAccessScreen extends ConsumerWidget {
+  const OperatorAccessScreen({super.key});
 
   @override
-  Widget build(BuildContext context) =>
-      BusinessWorkspace(builder: _buildWorkspace);
+  Widget build(BuildContext context, WidgetRef ref) =>
+      BusinessWorkspace(builder: (context) => _buildWorkspace(context, ref));
 
-  Widget _buildWorkspace(BuildContext context) {
+  Widget _buildWorkspace(BuildContext context, WidgetRef ref) {
     final provider = myOperatorAccessProvider;
     return Scaffold(
       appBar: AppBar(title: const Text('Operator access')),
@@ -681,7 +690,8 @@ class _OperatorAccessScreenState extends ConsumerState<OperatorAccessScreen> {
                                             .bodySmall,
                                       ),
                                       const SizedBox(height: 12),
-                                      _accessActions(row),
+                                      OperatorAssignmentActions(
+                                          assignment: row),
                                     ],
                                   ),
                                 ),

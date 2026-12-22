@@ -9,6 +9,7 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
 import '../../theme.dart';
+import 'decoration_customer_model.dart' show decorRequirements;
 import 'event_quote_milestones.dart';
 import 'photography_discussion.dart';
 import '../business/business_unit_dashboard.dart';
@@ -395,6 +396,9 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
                       Text(
                           '${line['item']['name']} · ${eventMoney(line['unitPrice'])}${request['kind'] == 'CATERING' ? ' / plate' : ''}'),
                   Text('Requested estimate ${eventMoney(request['estimate'])}'),
+                  for (final requirement
+                      in decorRequirements(request, plan['notes'] ?? ''))
+                    Text(requirement),
                 ],
                 if (plan['cancelledAt'] != null) const Text('Event cancelled'),
                 if (discussion != null)

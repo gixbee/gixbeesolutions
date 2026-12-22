@@ -117,6 +117,7 @@ void main() {
     expect(find.text('Hire Employee'), findsOneWidget);
     expect(find.text('Hire Employee Status'), findsOneWidget);
     expect(find.text('Operators'), findsNothing);
+    expect(find.text('Add more businesses'), findsNothing);
     expect(find.text('Add Business'), findsNothing);
     expect(find.text('Ownership transfers'), findsNothing);
   });

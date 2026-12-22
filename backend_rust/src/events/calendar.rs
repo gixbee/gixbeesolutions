@@ -80,11 +80,7 @@ async fn overview(
         .as_deref()
         .filter(|value| !value.is_empty())
         .unwrap_or("PHOTOGRAPHY");
-    if !matches!(service, "PHOTOGRAPHY" | "CATERING") {
-        return Err(AppError::BadRequest(
-            "Choose photography or catering".into(),
-        ));
-    }
+    super::catalogues::validate_service(service)?;
     let mut conn = state.db.acquire().await?;
     require_outside_calendar(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
     let mut rows: Vec<Value> = sqlx::query_scalar(

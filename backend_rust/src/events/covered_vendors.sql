@@ -28,7 +28,7 @@ WITH city AS (
     ))
   )
 ), covered AS (
-  SELECT b.id, c.catalogue
+  SELECT b.id, c."businessId", c.catalogue
   FROM city s CROSS JOIN businesses b
   LEFT JOIN event_service_catalogues c ON c."businessId"=b.id AND c."serviceType"=$1
   WHERE b.type='SERVICE' AND b.status='VERIFIED'
