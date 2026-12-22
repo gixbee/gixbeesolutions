@@ -1,6 +1,6 @@
 /** Gixbee decoration customer flow — search → decorator → packages / individual services → interest. */
 
-const DC_BUILD = 'decoration-customer-v7';
+const DC_BUILD = 'decoration-customer-v8';
 const DC_BUDGET_CAP = 500000;
 const DC_MONTH_NAMES = [
   'January',
