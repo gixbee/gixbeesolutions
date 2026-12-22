@@ -954,9 +954,8 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="decSvcStep4TopBack">←</button><h1><em>Gixbee</em><span>|</span>Publish</h1><span class="hub-more">⋮</span></div>
   <div class="dec-svc-progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="on"></i></div>
   <p class="dec-svc-step">Step 4 of 4</p>
-  <p class="sub pad">Setup and transport (optional). Price is set in step 2.</p>
+  <p class="sub pad">Setup and transport (optional). Price and GST note are set in earlier steps (GST included by default).</p>
   <div class="pad">
-    <p class="lbl">GST</p><div class="dec-chip-wrap" id="decSvcGstChips"></div>
     <p class="lbl">Setup charges</p><div class="dec-chip-wrap" id="decSvcSetupChips"></div>
     <p class="lbl">Transport</p><div class="dec-chip-wrap" id="decSvcTransportChips"></div>
   </div>
@@ -2983,6 +2982,17 @@ function decorOfferPct(d) {
   return n >= 1 && n <= 90 ? n : 0;
 }
 
+function decorGstCustomerLine(gstTreatment) {
+  const t = gstTreatment || 'Included';
+  if (t === 'Additional') return 'GST additional (as applicable)';
+  if (t === 'Not Applicable') return 'GST not applicable';
+  return 'GST included in price';
+}
+
+function decorGstPreviewHtml(gstTreatment) {
+  return '<p class="sub dec-gst-note" style="margin:8px 0 0;font-weight:700">' + esc(decorGstCustomerLine(gstTreatment)) + '</p>';
+}
+
 function decorPriceAfterOffer(base, pct) {
   const b = Math.max(0, Math.round(+base || 0));
   if (!pct) return b;
@@ -4535,7 +4545,8 @@ function renderDecorPkgStep5() {
     (pr.pct
       ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="dec-off">-' + pr.pct + '%</span>'
       : '<b>' + inr(pr.base) + '</b>') +
-    '</div>';
+    '</div>' +
+    decorGstPreviewHtml(d.gstTreatment);
   html +=
     '<p class="dec-sec-h">Package price</p><div class="dec-tier-row"><span>' +
     esc(d.level || 'Standard') +
@@ -4936,6 +4947,7 @@ function startDecorServiceWizard(editId) {
   }
   if (!decorSvcWizard.draft.priceUnit) decorSvcWizard.draft.priceUnit = 'Per Event';
   ensureDecorSvcImages(decorSvcWizard.draft);
+  if (!decorSvcWizard.draft.gstTreatment) decorSvcWizard.draft.gstTreatment = 'Included';
   delete decorSvcWizard.draft.designs;
   renderDecorSvcStep1();
   show('decorSvcStep1');
@@ -5120,7 +5132,8 @@ function renderDecorSvcCustomerPreview() {
     '</b>' +
     (d.description ? '<p class="sub" style="margin-top:6px">' + esc(d.description) + '</p>' : '') +
     '<p class="lbl" style="margin-top:14px">Price</p>' +
-    priceHtml
+    priceHtml +
+    decorGstPreviewHtml(d.gstTreatment || 'Included')
   );
 }
 
@@ -5180,17 +5193,7 @@ function paintDecorSvcPricePreview() {
 function renderDecorSvcStep4() {
   setDecorSvcProgress(4);
   const d = decorSvcWizard.draft;
-  el('decSvcGstChips').innerHTML = DECORATION_GST.map(function (g) {
-    return (
-      '<button type="button" class="dec-chip sm' +
-      (d.gstTreatment === g ? ' on' : '') +
-      '" data-svc-gst="' +
-      esc(g) +
-      '">' +
-      esc(g) +
-      '</button>'
-    );
-  }).join('');
+  if (!d.gstTreatment) d.gstTreatment = 'Included';
   el('decSvcSetupChips').innerHTML = DEC_SVC_SETUP.map(function (g) {
     return (
       '<button type="button" class="dec-chip sm' +
@@ -5221,7 +5224,6 @@ function renderDecorSvcStep4() {
       };
     });
   }
-  bindChip('decSvcGstChips', 'svc-gst', 'gstTreatment');
   bindChip('decSvcSetupChips', 'svc-setup', 'setupIncluded');
   bindChip('decSvcTransportChips', 'svc-tr', 'transport');
 }
@@ -5927,7 +5929,7 @@ function bindDecorationPlatform() {
 
 
 /** Decoration owner app — dashboard/platform parity with catering + decoration hub. */
-const DECORATION_OWNER_BUILD = 'decoration-owner-individual-svc-v34';
+const DECORATION_OWNER_BUILD = 'decoration-owner-gst-preview-v35';
 const STORAGE_KEY = 'GIXBEE_DECORATION_OWNER_V1';
 
 function defaultStore() {

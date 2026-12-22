@@ -107,6 +107,7 @@ function startDecorServiceWizard(editId) {
   }
   if (!decorSvcWizard.draft.priceUnit) decorSvcWizard.draft.priceUnit = 'Per Event';
   ensureDecorSvcImages(decorSvcWizard.draft);
+  if (!decorSvcWizard.draft.gstTreatment) decorSvcWizard.draft.gstTreatment = 'Included';
   delete decorSvcWizard.draft.designs;
   renderDecorSvcStep1();
   show('decorSvcStep1');
@@ -291,7 +292,8 @@ function renderDecorSvcCustomerPreview() {
     '</b>' +
     (d.description ? '<p class="sub" style="margin-top:6px">' + esc(d.description) + '</p>' : '') +
     '<p class="lbl" style="margin-top:14px">Price</p>' +
-    priceHtml
+    priceHtml +
+    decorGstPreviewHtml(d.gstTreatment || 'Included')
   );
 }
 
@@ -351,17 +353,7 @@ function paintDecorSvcPricePreview() {
 function renderDecorSvcStep4() {
   setDecorSvcProgress(4);
   const d = decorSvcWizard.draft;
-  el('decSvcGstChips').innerHTML = DECORATION_GST.map(function (g) {
-    return (
-      '<button type="button" class="dec-chip sm' +
-      (d.gstTreatment === g ? ' on' : '') +
-      '" data-svc-gst="' +
-      esc(g) +
-      '">' +
-      esc(g) +
-      '</button>'
-    );
-  }).join('');
+  if (!d.gstTreatment) d.gstTreatment = 'Included';
   el('decSvcSetupChips').innerHTML = DEC_SVC_SETUP.map(function (g) {
     return (
       '<button type="button" class="dec-chip sm' +
@@ -392,7 +384,6 @@ function renderDecorSvcStep4() {
       };
     });
   }
-  bindChip('decSvcGstChips', 'svc-gst', 'gstTreatment');
   bindChip('decSvcSetupChips', 'svc-setup', 'setupIncluded');
   bindChip('decSvcTransportChips', 'svc-tr', 'transport');
 }

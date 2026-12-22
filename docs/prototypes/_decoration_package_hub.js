@@ -114,6 +114,17 @@ function decorOfferPct(d) {
   return n >= 1 && n <= 90 ? n : 0;
 }
 
+function decorGstCustomerLine(gstTreatment) {
+  const t = gstTreatment || 'Included';
+  if (t === 'Additional') return 'GST additional (as applicable)';
+  if (t === 'Not Applicable') return 'GST not applicable';
+  return 'GST included in price';
+}
+
+function decorGstPreviewHtml(gstTreatment) {
+  return '<p class="sub dec-gst-note" style="margin:8px 0 0;font-weight:700">' + esc(decorGstCustomerLine(gstTreatment)) + '</p>';
+}
+
 function decorPriceAfterOffer(base, pct) {
   const b = Math.max(0, Math.round(+base || 0));
   if (!pct) return b;
@@ -1666,7 +1677,8 @@ function renderDecorPkgStep5() {
     (pr.pct
       ? '<s>' + inr(pr.base) + '</s> <b>' + inr(pr.offer) + '</b> <span class="dec-off">-' + pr.pct + '%</span>'
       : '<b>' + inr(pr.base) + '</b>') +
-    '</div>';
+    '</div>' +
+    decorGstPreviewHtml(d.gstTreatment);
   html +=
     '<p class="dec-sec-h">Package price</p><div class="dec-tier-row"><span>' +
     esc(d.level || 'Standard') +
