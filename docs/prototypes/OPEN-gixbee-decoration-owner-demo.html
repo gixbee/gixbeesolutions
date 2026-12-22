@@ -120,6 +120,10 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .dec-svc-photo-slot span{font-size:28px;line-height:1}
 .dec-svc-preview-photos{display:flex;gap:8px;margin:0 0 12px;overflow:auto}
 .dec-svc-preview-photos span{flex:none;width:72px;height:72px;border-radius:12px;background:#F3F4F6;display:grid;place-items:center;font-size:28px;border:1px solid var(--line)}
+.dec-svc-wiz-block{margin:0 16px 18px;padding:14px;border-radius:16px;background:#FAFAFA;border:1px solid #E2E8F0}
+.dec-svc-wiz-block .dec-sec-h{margin:0 0 12px;font-size:11px;font-weight:900;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+.dec-svc-wiz-block .fld:last-child{margin-bottom:0}
+#decorSvcStep2 .pad{padding-left:0;padding-right:0}
 .dec-chip-wrap.dec-comm-single .dec-chip{min-width:72px}
 .dec-pkg-price{margin-top:8px;font-weight:800;color:var(--decor);font-size:14px;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .dec-off{font-size:11px;color:#059669;font-weight:800}
@@ -926,18 +930,23 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="decSvcStep2TopBack">←</button><h1><em>Gixbee</em><span>|</span>Service details</h1><span class="hub-more">⋮</span></div>
   <div class="dec-svc-progress"><i class="done"></i><i class="on"></i><i></i><i></i></div>
   <p class="dec-svc-step">Step 2 of 4</p>
+  <p class="sub pad" style="margin-top:0">One page: description (optional), photos, then price and discount for this category.</p>
   <div class="dec-ban"><span>✨</span><b id="decSvcCatBanner">—</b><button type="button" id="decSvcChangeCat">Change</button></div>
-  <div class="pad"><div class="fld"><label>Service name *</label><input id="decSvcName" placeholder="Wedding car floral decoration"></div>
-  <div class="fld"><label>Short description</label><textarea id="decSvcDesc" rows="2" placeholder="What is included in this service?"></textarea></div>
-  <div class="fld dec-pkg-cover-zone"><label>Service photos *</label>
-  <p class="sub" style="margin:0 0 10px">Add 3 portfolio photos for this service (e.g. car decoration samples).</p>
+  <div class="pad">
+  <div class="dec-svc-wiz-block"><p class="dec-sec-h">1 · About this service</p>
+  <div class="fld"><label>Service name *</label><input id="decSvcName" placeholder="Wedding car floral decoration"></div>
+  <div class="fld"><label>Short description <span class="sub" style="font-weight:600">(optional)</span></label><textarea id="decSvcDesc" rows="2" placeholder="What is included — only if you want to explain more"></textarea></div></div>
+  <div class="dec-svc-wiz-block"><p class="dec-sec-h">2 · Photos</p>
+  <p class="sub" style="margin:0 0 10px">Add 3 sample photos for this category (tap each slot).</p>
   <div class="dec-svc-photo-grid" id="decSvcPhotoGrid"></div></div>
-  <div class="fld"><label>Service price (₹) *</label><input type="number" id="decSvcPrice" min="0" placeholder="e.g. 8000" inputmode="numeric"></div>
+  <div class="dec-svc-wiz-block"><p class="dec-sec-h" id="decSvcPriceSecTitle">3 · Price for this service</p>
+  <div class="fld"><label>Amount (₹) *</label><input type="number" id="decSvcPrice" min="0" placeholder="e.g. 8000" inputmode="numeric"></div>
   <div class="fld"><label>Price unit</label><select id="decSvcPriceUnit"></select></div>
-  <div class="dec-offer" style="margin-top:8px"><label><input type="checkbox" id="decSvcOfferOn"> Offer for customers</label>
-  <div id="decSvcOfferFields" hidden style="margin-top:8px"><label class="sub">Discount %</label><input type="number" id="decSvcOfferPct" min="1" max="90" placeholder="e.g. 10" inputmode="numeric" style="width:100%;margin-top:6px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit"></div></div>
+  <div class="dec-offer" style="margin-top:4px"><label><input type="checkbox" id="decSvcOfferOn"> Discount for customers</label>
+  <div id="decSvcOfferFields" hidden style="margin-top:8px"><label class="sub">Discount % (1–90)</label><input type="number" id="decSvcOfferPct" min="1" max="90" placeholder="e.g. 10" inputmode="numeric" style="width:100%;margin-top:6px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit"></div></div>
   <div id="decSvcOfferLivePreview" class="dec-offer-preview" hidden aria-live="polite"></div>
   <div id="decSvcPricePreview" style="margin-top:10px"></div></div>
+  </div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="decSvcStep2Back">← Back</button><button type="button" class="btn btn-decor" id="decSvcStep2Next">Next: Preview →</button></div>
 </section>
 
@@ -5086,6 +5095,8 @@ function renderDecorSvcStep2() {
   ensureDecorSvcImages(d);
   const mod = findDecorationModule(d.categoryId);
   el('decSvcCatBanner').textContent = mod ? mod.name : '—';
+  const priceSec = el('decSvcPriceSecTitle');
+  if (priceSec) priceSec.textContent = '3 · Price — ' + (mod ? mod.name : 'this service');
   const banIco = document.querySelector('#decorSvcStep2 .dec-ban span');
   if (banIco) banIco.textContent = mod ? mod.emoji : '✨';
   el('decSvcName').value = d.name || '';
@@ -5929,7 +5940,7 @@ function bindDecorationPlatform() {
 
 
 /** Decoration owner app — dashboard/platform parity with catering + decoration hub. */
-const DECORATION_OWNER_BUILD = 'decoration-owner-gst-preview-v35';
+const DECORATION_OWNER_BUILD = 'decoration-owner-svc-onepage-v36';
 const STORAGE_KEY = 'GIXBEE_DECORATION_OWNER_V1';
 
 function defaultStore() {

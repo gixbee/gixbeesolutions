@@ -246,6 +246,8 @@ function renderDecorSvcStep2() {
   ensureDecorSvcImages(d);
   const mod = findDecorationModule(d.categoryId);
   el('decSvcCatBanner').textContent = mod ? mod.name : '—';
+  const priceSec = el('decSvcPriceSecTitle');
+  if (priceSec) priceSec.textContent = '3 · Price — ' + (mod ? mod.name : 'this service');
   const banIco = document.querySelector('#decorSvcStep2 .dec-ban span');
   if (banIco) banIco.textContent = mod ? mod.emoji : '✨';
   el('decSvcName').value = d.name || '';
