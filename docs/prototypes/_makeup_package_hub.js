@@ -879,10 +879,25 @@ function muModuleItemCounts(moduleId) {
   return { total: items.length, included: included, extra: extra, custom: custom };
 }
 
+function muCatalogueItemDefaultUnit(mod, catItem) {
+  if (mod && mod.id === 'w04') return 'Per Person';
+  const n = (catItem && catItem.name) || '';
+  if (/extra guest|per person|per-person|bridesmaid|groomsmen|family|squad|mother|sister/.test(n.toLowerCase())) {
+    return 'Per Person';
+  }
+  return 'Per Event';
+}
+
+/** Label shown in owner preview and (later) customer package view. */
 function muPackageItemLabel(it) {
   let label = it.customName || it.name || 'Item';
   const qty = Math.max(1, +it.quantity || 1);
-  if (qty > 1) label += ' (×' + qty + ')';
+  const unit = it.unit || 'Per Event';
+  if (unit === 'Per Person') {
+    label += qty > 1 ? ' — ' + qty + ' people' : ' — 1 person';
+  } else if (qty > 1) {
+    label += ' (×' + qty + ')';
+  }
   if (muIsCustomPackageItem(it)) label += ' — Custom';
   return label;
 }
@@ -1108,7 +1123,9 @@ function renderDecorCategoryList(ctx, q) {
     }
     if (sharedRows.length) {
       html +=
-        '<p class="mu-cat-sec-h">Family &amp; party (' + sharedRows.length + ')</p>' +
+        '<p class="mu-cat-sec-h">Family &amp; wedding party — bride &amp; groom (' +
+        sharedRows.length +
+        ')</p>' +
         muRenderCategoryModRows(sharedRows);
     }
   }
@@ -1249,7 +1266,7 @@ function toggleDecorCatalogInclusion(catalogueItem, mod, mode) {
     name: catalogueItem.name,
     inclusionType: type,
     quantity: 1,
-    unit: 'Per Event',
+    unit: muCatalogueItemDefaultUnit(mod, catalogueItem),
     extraPrice: '',
     description: '',
   });
@@ -1533,8 +1550,13 @@ function renderDecorModulePick() {
   const list = muFilteredModuleItems(mod, ctx, q);
   const customRows = muCustomItemsForModule(mod.id, tab, q);
   const shownCount = list.length + customRows.length;
-  el('muPickModCount').textContent =
-    pickedTab + ' selected in this tab · ' + shownCount + ' items in list (catalogue + custom)';
+  let countLine =
+    pickedTab + ' selected · ' + shownCount + ' items. Quantity = number of people when unit is Per Person.';
+  if (mod.id === 'w04') {
+    countLine =
+      'Bride or groom packages — family, groomsmen, bridesmaids. Quantity = head count. Included = covered in package price; add-on + Per Person = customer pays ₹ per extra person.';
+  }
+  el('muPickModCount').textContent = countLine;
   const host = el('muPickModList');
   let html = list
     .map(function (it) {

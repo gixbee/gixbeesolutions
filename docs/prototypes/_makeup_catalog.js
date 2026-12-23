@@ -164,13 +164,17 @@ const MAKEUP_CATALOG_DEFS = [
     "items": ["Bridal trial session", "Look approval photos", "Product allergy check"]
   },
   {
-    "id": "w04",
-    "name": "Family / Squad Makeup",
-    "emoji": "\ud83d\udc69\u200d\ud83d\udc69\u200d\ud83d\udc67",
-    "scope": "common",
-    "traditions": [],
-    "functionTypes": [],
-    "items": ["Mother / sister makeup", "Bridesmaid look", "Per-person pricing"]
+    id: 'w04',
+    name: 'Family & wedding party',
+    emoji: '👨‍👩‍👧‍👦',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: [
+      'Close family makeup (bride or groom side)',
+      'Wedding party look (bridesmaids / groomsmen)',
+      'Extra guest beyond package',
+    ],
   },
   {
     "id": "g01",
@@ -361,9 +365,15 @@ function muCatalogItemBlurb(name) {
     'ring ceremony look': 'Makeup and hair for engagement / ring ceremony.',
     'hair & makeup': 'Coordinated hair and makeup for the function.',
     'quick touch-up kit': 'Mini kit for small touch-ups on the day.',
+    'close family makeup (bride or groom side)':
+      'Makeup for mother, sister, father, brother, or close relatives on either side. Quantity = how many people are covered.',
+    'wedding party look (bridesmaids / groomsmen)':
+      'Makeup or light grooming for bridesmaids, groomsmen, or friends in the squad. Works for bride or groom packages.',
+    'extra guest beyond package':
+      'Each additional person not in the base package. Use Per Person + price on add-ons — customer pays per head × quantity.',
     'mother / sister makeup': 'Makeup for close family members.',
     'bridesmaid look': 'Makeup for bridesmaids or squad.',
-    'per-person pricing': 'Priced per person — add count in package.',
+    'per-person pricing': 'Use quantity for head count; Per Person unit for per-head pricing.',
     'classic facial': 'Salon facial for glow and hydration.',
     'de-tan / clean-up': 'De-tan or cleanup for even skin tone.',
     'pre-bridal skin prep': 'Skin prep sessions before the wedding.',

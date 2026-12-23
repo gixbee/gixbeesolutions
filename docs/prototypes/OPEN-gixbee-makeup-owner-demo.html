@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3l. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3m. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -2391,13 +2391,17 @@ const MAKEUP_CATALOG_DEFS = [
     "items": ["Bridal trial session", "Look approval photos", "Product allergy check"]
   },
   {
-    "id": "w04",
-    "name": "Family / Squad Makeup",
-    "emoji": "\ud83d\udc69\u200d\ud83d\udc69\u200d\ud83d\udc67",
-    "scope": "common",
-    "traditions": [],
-    "functionTypes": [],
-    "items": ["Mother / sister makeup", "Bridesmaid look", "Per-person pricing"]
+    id: 'w04',
+    name: 'Family & wedding party',
+    emoji: '👨‍👩‍👧‍👦',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: [
+      'Close family makeup (bride or groom side)',
+      'Wedding party look (bridesmaids / groomsmen)',
+      'Extra guest beyond package',
+    ],
   },
   {
     "id": "g01",
@@ -2588,9 +2592,15 @@ function muCatalogItemBlurb(name) {
     'ring ceremony look': 'Makeup and hair for engagement / ring ceremony.',
     'hair & makeup': 'Coordinated hair and makeup for the function.',
     'quick touch-up kit': 'Mini kit for small touch-ups on the day.',
+    'close family makeup (bride or groom side)':
+      'Makeup for mother, sister, father, brother, or close relatives on either side. Quantity = how many people are covered.',
+    'wedding party look (bridesmaids / groomsmen)':
+      'Makeup or light grooming for bridesmaids, groomsmen, or friends in the squad. Works for bride or groom packages.',
+    'extra guest beyond package':
+      'Each additional person not in the base package. Use Per Person + price on add-ons — customer pays per head × quantity.',
     'mother / sister makeup': 'Makeup for close family members.',
     'bridesmaid look': 'Makeup for bridesmaids or squad.',
-    'per-person pricing': 'Priced per person — add count in package.',
+    'per-person pricing': 'Use quantity for head count; Per Person unit for per-head pricing.',
     'classic facial': 'Salon facial for glow and hydration.',
     'de-tan / clean-up': 'De-tan or cleanup for even skin tone.',
     'pre-bridal skin prep': 'Skin prep sessions before the wedding.',
@@ -3982,10 +3992,25 @@ function muModuleItemCounts(moduleId) {
   return { total: items.length, included: included, extra: extra, custom: custom };
 }
 
+function muCatalogueItemDefaultUnit(mod, catItem) {
+  if (mod && mod.id === 'w04') return 'Per Person';
+  const n = (catItem && catItem.name) || '';
+  if (/extra guest|per person|per-person|bridesmaid|groomsmen|family|squad|mother|sister/.test(n.toLowerCase())) {
+    return 'Per Person';
+  }
+  return 'Per Event';
+}
+
+/** Label shown in owner preview and (later) customer package view. */
 function muPackageItemLabel(it) {
   let label = it.customName || it.name || 'Item';
   const qty = Math.max(1, +it.quantity || 1);
-  if (qty > 1) label += ' (×' + qty + ')';
+  const unit = it.unit || 'Per Event';
+  if (unit === 'Per Person') {
+    label += qty > 1 ? ' — ' + qty + ' people' : ' — 1 person';
+  } else if (qty > 1) {
+    label += ' (×' + qty + ')';
+  }
   if (muIsCustomPackageItem(it)) label += ' — Custom';
   return label;
 }
@@ -4211,7 +4236,9 @@ function renderDecorCategoryList(ctx, q) {
     }
     if (sharedRows.length) {
       html +=
-        '<p class="mu-cat-sec-h">Family &amp; party (' + sharedRows.length + ')</p>' +
+        '<p class="mu-cat-sec-h">Family &amp; wedding party — bride &amp; groom (' +
+        sharedRows.length +
+        ')</p>' +
         muRenderCategoryModRows(sharedRows);
     }
   }
@@ -4352,7 +4379,7 @@ function toggleDecorCatalogInclusion(catalogueItem, mod, mode) {
     name: catalogueItem.name,
     inclusionType: type,
     quantity: 1,
-    unit: 'Per Event',
+    unit: muCatalogueItemDefaultUnit(mod, catalogueItem),
     extraPrice: '',
     description: '',
   });
@@ -4636,8 +4663,13 @@ function renderDecorModulePick() {
   const list = muFilteredModuleItems(mod, ctx, q);
   const customRows = muCustomItemsForModule(mod.id, tab, q);
   const shownCount = list.length + customRows.length;
-  el('muPickModCount').textContent =
-    pickedTab + ' selected in this tab · ' + shownCount + ' items in list (catalogue + custom)';
+  let countLine =
+    pickedTab + ' selected · ' + shownCount + ' items. Quantity = number of people when unit is Per Person.';
+  if (mod.id === 'w04') {
+    countLine =
+      'Bride or groom packages — family, groomsmen, bridesmaids. Quantity = head count. Included = covered in package price; add-on + Per Person = customer pays ₹ per extra person.';
+  }
+  el('muPickModCount').textContent = countLine;
   const host = el('muPickModList');
   let html = list
     .map(function (it) {
@@ -6482,7 +6514,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3l';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3m';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {
