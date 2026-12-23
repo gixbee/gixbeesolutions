@@ -37,6 +37,10 @@ class Business {
   final String? locationId;
   final double? pinLat;
   final double? pinLng;
+
+  /// Original geocoder components for validating a selected catalogue entry.
+  final String? pinLocality;
+  final String? pinState;
   final String ownerId;
   final String status;
   final DateTime? createdAt;
@@ -77,6 +81,8 @@ class Business {
     this.locationId,
     this.pinLat,
     this.pinLng,
+    this.pinLocality,
+    this.pinState,
     required this.ownerId,
     required this.status,
     this.createdAt,
@@ -133,6 +139,10 @@ class Business {
       if (pinLat != null) 'pinLat': pinLat,
       if (pinLng != null) 'pinLng': pinLng,
       if (locationId != null) 'locationId': locationId,
+      if (locationId != null && pinLocality != null && pinState != null) ...{
+        'pinLocality': pinLocality,
+        'pinState': pinState,
+      },
       if (hiringProfile != null && hiringProfile!.isNotEmpty)
         'hiringProfile': hiringProfile,
     };

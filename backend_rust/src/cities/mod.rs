@@ -112,27 +112,9 @@ async fn resolve_place(
     _user: AuthUser,
     Json(q): Json<PlaceQuery>,
 ) -> AppResult<Json<Value>> {
-    crate::geography::validate_pin(Some(q.lat), Some(q.lng))?;
-    let name = q.locality.trim();
-    let region = match q.state.trim() {
-        s if s.eq_ignore_ascii_case("keralam") => "Kerala",
-        s => s,
-    };
-    if name.is_empty() || region.is_empty() || name.len() > 300 || region.len() > 200 {
-        return Ok(Json(Value::Null));
-    }
-    let rows = sqlx::query_scalar::<_, Value>(include_str!("../resolve_place.sql"))
-        .bind(name)
-        .bind(region)
-        .bind(q.lat)
-        .bind(q.lng)
-        .fetch_all(&state.db)
-        .await?;
-    Ok(Json(if rows.len() == 1 {
-        rows[0].clone()
-    } else {
-        Value::Null
-    }))
+    let lookup = crate::geography::PlaceLookup::Locality(&q.locality, &q.state);
+    let place = crate::geography::resolve_place(&state.db, lookup, q.lat, q.lng).await?;
+    Ok(Json(place.unwrap_or(Value::Null)))
 }
 
 async fn create(

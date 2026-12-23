@@ -46,6 +46,44 @@ pub fn place_id(body: &Value) -> AppResult<Option<&str>> {
         .transpose()
 }
 
+pub enum PlaceLookup<'a> {
+    Locality(&'a str, &'a str),
+    LegacyId(&'a str),
+}
+
+/// Use the same active-place, ambiguity and distance rules for map previews and saves.
+pub async fn resolve_place<'e>(
+    db: impl sqlx::Executor<'e, Database = Postgres>,
+    lookup: PlaceLookup<'_>,
+    lat: f64,
+    lng: f64,
+) -> AppResult<Option<Value>> {
+    validate_pin(Some(lat), Some(lng))?;
+    let (name, region, id) = match lookup {
+        PlaceLookup::Locality(locality, state) => {
+            let name = locality.trim();
+            let region = match state.trim() {
+                s if s.eq_ignore_ascii_case("keralam") => "Kerala",
+                s => s,
+            };
+            if name.is_empty() || region.is_empty() || name.len() > 300 || region.len() > 200 {
+                return Ok(None);
+            }
+            (Some(name), Some(region), None)
+        }
+        PlaceLookup::LegacyId(id) => (None, None, Some(id)),
+    };
+    let mut rows = sqlx::query_scalar::<_, Value>(include_str!("resolve_place.sql"))
+        .bind(name)
+        .bind(region)
+        .bind(lat)
+        .bind(lng)
+        .bind(id)
+        .fetch_all(db)
+        .await?;
+    Ok(if rows.len() == 1 { rows.pop() } else { None })
+}
+
 /// Resolve only a unique two-way mapping. A place can be saved outside coverage.
 /// Neither an alias collision nor a repeated town name grants coverage.
 pub async fn coverage(

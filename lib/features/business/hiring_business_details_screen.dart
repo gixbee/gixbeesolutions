@@ -190,7 +190,13 @@ class _HiringBusinessDetailsScreenState
 
   void _continue() {
     ref.read(journeyTrackerProvider).track('business', 'verification_clicked');
-    if (_place == null) {
+    final pin = _pin;
+    final place = _place;
+    if (pin != null && (place == null || _addressCtrl.text != pin.address)) {
+      showGxSnack(context, 'Confirm the town for the current map pin');
+      return;
+    }
+    if (place == null) {
       showGxSnack(context, 'Choose a town or confirm the map locality');
       return;
     }
@@ -211,7 +217,7 @@ class _HiringBusinessDetailsScreenState
       showGxSnack(context, 'Verify your business phone number');
       return;
     }
-    if (_pin == null) {
+    if (pin == null) {
       showGxSnack(context, 'Pin the exact business location on the map');
       return;
     }
@@ -231,13 +237,14 @@ class _HiringBusinessDetailsScreenState
       phone: phoneDigits.length == 10 ? phoneDigits : '+$phoneDigits',
       phoneVerified: _phoneVerified,
       email: email,
-      address: _addressCtrl.text.trim(),
-      city: _place!.label,
-      locationId: _place!.id,
-      lat: _pin!.lat,
-      lng: _pin!.lng,
-      pinLabel: _pin!.locality,
-      pinSub: _pin!.address,
+      address: pin.address.trim(),
+      city: place.label,
+      locationId: place.id,
+      lat: pin.lat,
+      lng: pin.lng,
+      pinLabel: pin.locality,
+      pinState: pin.region,
+      pinSub: pin.address,
     );
 
     _journey.detailsSubmitted();
@@ -255,6 +262,7 @@ class _HiringBusinessDetailsScreenState
 
   Widget _buildWorkspace(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final pin = _pin;
     final kind = widget.employerKind;
     if (!kind.enabled) return const HiringUnavailableScreen();
 
@@ -519,11 +527,14 @@ class _HiringBusinessDetailsScreenState
                             label: 'Headquarters / Main Address *',
                             icon: Icons.location_on_outlined,
                             maxLines: 2,
+                            readOnly: pin != null,
                           ),
                           const SizedBox(height: 14),
                           AddressPlacePicker(
-                            pin: _pin,
+                            pin: pin,
+                            lockToPin: true,
                             onChanged: (value) {
+                              if (pin != _pin) return;
                               _journey.startDetails();
                               setState(() => _place = value);
                             },
@@ -658,11 +669,13 @@ class _HiringBusinessDetailsScreenState
     required String label,
     required IconData icon,
     int maxLines = 1,
+    bool readOnly = false,
     TextInputType keyboardType = TextInputType.text,
     String? hint,
   }) {
     return GxTextField(
       controller: controller,
+      readOnly: readOnly,
       onChanged: (_) => _journey.startDetails(),
       label: label,
       hint: hint,

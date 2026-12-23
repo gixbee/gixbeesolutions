@@ -122,7 +122,16 @@ class _ListBusinessDetailsScreenState
     if (_isSubmitting || _uploadingDoc) return;
     final existing = widget.existing;
     final category = widget.serviceCategory;
+    final pin = _pin;
     final place = _place;
+    if (_changeLocation && existing?.pinLat != null && pin == null) {
+      showGxSnack(context, 'Confirm the new headquarters on the map');
+      return;
+    }
+    if (pin != null && (place == null || _addressCtrl.text != pin.address)) {
+      showGxSnack(context, 'Confirm the town for the current map pin');
+      return;
+    }
     if ((existing == null || _changeLocation) && place == null) {
       showGxSnack(context, 'Choose a town or confirm the map locality');
       return;
@@ -150,7 +159,8 @@ class _ListBusinessDetailsScreenState
       final repository = ref.read(businessRepositoryProvider);
       final phone = phoneDigits.length == 10 ? phoneDigits : '+$phoneDigits';
       var address = _addressCtrl.text.trim();
-      if (place != null &&
+      if (pin == null &&
+          place != null &&
           place.id != null &&
           !address
               .toLowerCase()
@@ -165,13 +175,18 @@ class _ListBusinessDetailsScreenState
               'description': _descCtrl.text,
               'specialty': _specialtyCtrl.text,
               'phone': phone,
-              'address': address,
+              if (pin != null || address != existing.address)
+                'address': address,
               if (_docUrl != existing.documentUrl) 'documentUrl': _docUrl,
               if (place != null &&
-                  (place.id != existing.locationId || _pin != null)) ...{
+                  (place.id != existing.locationId || pin != null)) ...{
                 'locationId': place.id,
-                'pinLat': _pin?.lat,
-                'pinLng': _pin?.lng,
+                'pinLat': pin?.lat,
+                'pinLng': pin?.lng,
+                if (pin != null && place.id != null) ...{
+                  'pinLocality': pin.locality,
+                  'pinState': pin.region,
+                },
               },
             }));
         if (!mounted) return;
@@ -195,8 +210,10 @@ class _ListBusinessDetailsScreenState
         serviceType: category?.serviceType,
         eventServices: [if (category != null) category.id],
         locationId: place?.id,
-        pinLat: _pin?.lat,
-        pinLng: _pin?.lng,
+        pinLat: pin?.lat,
+        pinLng: pin?.lng,
+        pinLocality: pin?.locality,
+        pinState: pin?.region,
         ownerId: '', // Backend extracts this from JWT
         status: 'PENDING',
         hiringProfile: widget.type == BusinessType.shop
@@ -278,6 +295,7 @@ class _ListBusinessDetailsScreenState
   @override
   Widget build(BuildContext context) {
     final type = widget.type;
+    final pin = _pin;
     final shop = type == BusinessType.shop;
     final category = widget.serviceCategory;
     final existing = widget.existing;
@@ -375,6 +393,7 @@ class _ListBusinessDetailsScreenState
                 label: 'Headquarters / Main Address *',
                 icon: Icons.location_on_outlined,
                 maxLines: 4,
+                readOnly: pin != null || existing?.pinLat != null,
               ),
               if (existing != null)
                 CheckboxListTile(
@@ -383,7 +402,7 @@ class _ListBusinessDetailsScreenState
                   value: _changeLocation,
                   onChanged: (value) => setState(() {
                     _journey.startDetails();
-                    if (_addressCtrl.text == _pin?.address) {
+                    if (_pin != null) {
                       _addressCtrl.text = existing.address ?? '';
                     }
                     _changeLocation = value == true;
@@ -393,8 +412,10 @@ class _ListBusinessDetailsScreenState
                 ),
               if (existing == null || _changeLocation) ...[
                 AddressPlacePicker(
-                  pin: _pin,
+                  pin: pin,
+                  lockToPin: true,
                   onChanged: (value) {
+                    if (pin != _pin) return;
                     _journey.startDetails();
                     setState(() => _place = value);
                   },
@@ -404,9 +425,11 @@ class _ListBusinessDetailsScreenState
                     _addressCtrl.text = pin.address;
                   }),
                 ),
-                if (_place == null)
+                if (pin == null)
                   Text(
-                    '* Choose a town from the suggestions or confirm the map locality.',
+                    existing?.pinLat != null
+                        ? 'Confirm the new headquarters on the map.'
+                        : '* Choose a town from the suggestions or confirm the map locality.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
               ],
@@ -463,6 +486,7 @@ class _ListBusinessDetailsScreenState
     String? hint,
     String? help,
     int maxLines = 1,
+    bool readOnly = false,
     TextInputType keyboardType = TextInputType.text,
     List<TextInputFormatter>? inputFormatters,
   }) =>
@@ -477,6 +501,7 @@ class _ListBusinessDetailsScreenState
             label: label,
             child: TextField(
               controller: controller,
+              readOnly: readOnly,
               onChanged: (_) => _journey.startDetails(),
               keyboardType:
                   maxLines > 1 ? TextInputType.multiline : keyboardType,

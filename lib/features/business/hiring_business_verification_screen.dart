@@ -14,7 +14,6 @@ import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
 import '../../theme.dart';
-import '../profile/addresses/address_line.dart';
 import 'business_registration_tracking.dart';
 import 'hiring_application_submitted_screen.dart';
 import 'hiring_listing.dart';
@@ -250,14 +249,6 @@ class _HiringBusinessVerificationScreenState
                   },
                 ));
       } else {
-        var address = draft.address;
-        final cityLabel = draft.city;
-        final cityName = cityLabel.split(',').first.trim().toLowerCase();
-        if (draft.locationId != null &&
-            cityLabel.isNotEmpty &&
-            !address.toLowerCase().contains(cityName)) {
-          address = ensureCityInAddress(address, cityLabel);
-        }
         saved = await _journey
             .submit(() => ref.read(businessRepositoryProvider).registerBusiness(
                   Business(
@@ -267,11 +258,13 @@ class _HiringBusinessVerificationScreenState
                     description: draft.description,
                     specialty: draft.industries.join(', '),
                     phone: draft.phone,
-                    address: address,
+                    address: draft.address,
                     documentUrl: draft.documentUrl,
                     locationId: draft.locationId,
                     pinLat: draft.lat,
                     pinLng: draft.lng,
+                    pinLocality: draft.pinLabel,
+                    pinState: draft.pinState,
                     ownerId: '',
                     status: 'PENDING',
                     hiringProfile: draft.toProfileJson(),
@@ -799,18 +792,20 @@ class _HiringBusinessVerificationScreenState
     final color = done
         ? GixbeeTheme.accentGreen
         : Theme.of(context).colorScheme.onSurfaceVariant;
-    return Padding(
+    return Container(
+      width: double.infinity,
       padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        spacing: 8,
+        runSpacing: 2,
         children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: context.gx.ink,
-              ),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: context.gx.ink,
             ),
           ),
           Text(

@@ -1150,3 +1150,75 @@ async fn address_pin_and_service_coverage() {
     assert!(updated["locationId"].is_null() && updated["cityId"].is_null());
     assert_eq!(updated["lng"], 76.69);
 }
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema with address_locations.sql"]
+async fn business_pin_and_locality_stay_together() {
+    let (state, app) = fixture().await;
+    let (_, owner) = user(&state).await;
+    let place = Uuid::new_v4().to_string();
+    let nearby = format!("near-{place}");
+    let alias = format!("alias-{place}");
+    sqlx::query(
+        r#"INSERT INTO hiring_locations (id,kind,name,"stateName",lat,lng)
+           VALUES ($1,'PLACE',$1,'Kerala',9.38,76.57), ($2,'PLACE',$2,'Kerala',9.39,76.57)"#,
+    )
+    .bind(&place)
+    .bind(&nearby)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(r#"INSERT INTO hiring_location_aliases ("locationId",alias) VALUES ($1,$2)"#)
+        .bind(&place)
+        .bind(&alias)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let valid = json!({"type":"RENTAL","name":"Rental","address":"Map address",
+        "locationId":place,"pinLat":9.38,"pinLng":76.57,"pinLocality":alias,"pinState":"Keralam"});
+    let mut wrong_town = valid.clone();
+    wrong_town["locationId"] = json!(nearby);
+    let mut wrong_state = valid.clone();
+    wrong_state["pinState"] = json!("Karnataka");
+    let far = json!({"type":"RENTAL","name":"Rental","address":"Far away",
+        "locationId":place,"pinLat":8.4,"pinLng":76.96});
+    for body in [&wrong_town, &wrong_state, &far] {
+        let (status, error) = api(&app, &owner, "POST", "/businesses", body.clone()).await;
+        assert_eq!(status, 400, "{error}");
+    }
+
+    let (status, saved) = api(&app, &owner, "POST", "/businesses", valid).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["locationId"], place);
+    let path = format!("/businesses/{}", saved["id"].as_str().unwrap());
+    for body in [
+        wrong_town,
+        far,
+        json!({"address":"Replacement"}),
+        json!({"locationId":nearby}),
+        json!({"pinLat":8.4,"pinLng":76.96}),
+        json!({"address":"Replacement","pinLat":null,"pinLng":null}),
+    ] {
+        let (status, error) = api(&app, &owner, "PATCH", &path, body).await;
+        assert_eq!(status, 400, "{error}");
+    }
+    let (status, unchanged) = api(&app, &owner, "GET", &path, Value::Null).await;
+    assert_eq!(status, 200, "{unchanged}");
+    assert_eq!(unchanged["location"], "Map address");
+    assert_eq!(unchanged["locationId"], place);
+    assert_eq!(unchanged["pinLat"], 9.38);
+
+    let moved = json!({"address":"New map address","locationId":nearby,
+        "pinLat":9.39,"pinLng":76.57,"pinLocality":nearby,"pinState":"Kerala"});
+    let (status, updated) = api(&app, &owner, "PATCH", &path, moved).await;
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["locationId"], nearby);
+    assert_eq!(updated["pinLat"], 9.39);
+
+    let unlisted = json!({"address":"Unlisted village","pinLat":8.4,"pinLng":76.96});
+    let (status, updated) = api(&app, &owner, "PATCH", &path, unlisted).await;
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["location"], "Unlisted village");
+    assert!(updated["locationId"].is_null() && updated["cityId"].is_null());
+    assert_eq!(updated["pinLat"], 8.4);
+}

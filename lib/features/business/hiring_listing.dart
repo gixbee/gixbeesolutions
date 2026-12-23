@@ -102,6 +102,7 @@ class HiringListingDraft {
   double? lat;
   double? lng;
   String? pinLabel;
+  String? pinState;
   String? pinSub;
   String? roleInBusiness;
   String? registrationType;
@@ -131,6 +132,7 @@ class HiringListingDraft {
     this.lat,
     this.lng,
     this.pinLabel,
+    this.pinState,
     this.pinSub,
     this.roleInBusiness,
     this.registrationType,

@@ -16,11 +16,16 @@ class AddressPlacePicker extends ConsumerStatefulWidget {
   final ValueChanged<AddressPlace?> onChanged;
   final ValueChanged<PinnedLocation>? onPin;
 
+  /// Business headquarters use the pin as the sole source of the town.
+  /// Saved addresses and job locations still allow a manual override.
+  final bool lockToPin;
+
   const AddressPlacePicker({
     super.key,
     required this.pin,
     required this.onChanged,
     this.onPin,
+    this.lockToPin = false,
   });
 
   @override
@@ -32,6 +37,7 @@ class _AddressPlacePickerState extends ConsumerState<AddressPlacePicker> {
   HiringLocationPick? _suggested;
   int _revision = 0;
   bool _looking = false;
+  bool _lookupFailed = false;
 
   @override
   void initState() {
@@ -51,9 +57,19 @@ class _AddressPlacePickerState extends ConsumerState<AddressPlacePicker> {
     _place = null;
     _suggested = null;
     _looking = false;
+    _lookupFailed = false;
     final locality = pin?.locality?.trim() ?? '';
     final state = pin?.region?.trim() ?? '';
-    if (pin == null || locality.isEmpty || state.isEmpty) return;
+    if (pin == null || locality.isEmpty) return;
+    if (state.isEmpty) {
+      if (widget.lockToPin) {
+        // No state to disambiguate a catalogue ID. Keep the map name only.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && version == _revision) _useMapName(pin);
+        });
+      }
+      return;
+    }
     _looking = true;
     Map<String, dynamic>? row;
     try {
@@ -64,7 +80,12 @@ class _AddressPlacePickerState extends ConsumerState<AddressPlacePicker> {
             lng: pin.lng,
           );
     } catch (_) {
-      // Search and explicit confirmation of the pin remain available offline.
+      if (!mounted || version != _revision) return;
+      setState(() {
+        _looking = false;
+        _lookupFailed = true;
+      });
+      return;
     }
     if (!mounted || version != _revision) return;
     setState(() => _looking = false);
@@ -81,7 +102,13 @@ class _AddressPlacePickerState extends ConsumerState<AddressPlacePicker> {
           englishPlaceName([row['stateName'] as String?, pin.region]),
         ]),
       ));
+    } else if (widget.lockToPin) {
+      _useMapName(pin);
     }
+  }
+
+  void _useMapName(PinnedLocation pin) {
+    if (pin.cityLabel.isNotEmpty) _choose((id: null, label: pin.cityLabel));
   }
 
   void _choose(AddressPlace? place, {HiringLocationPick? suggestion}) {
@@ -135,25 +162,52 @@ class _AddressPlacePickerState extends ConsumerState<AddressPlacePicker> {
           style: Theme.of(context).textTheme.titleSmall),
       const SizedBox(height: 6),
       if (_looking) const LinearProgressIndicator(),
-      HiringLocationSearch(
-        key: ObjectKey(pin),
-        embedded: true,
-        placesOnly: true,
-        isFarFromPin: (p) =>
-            pin != null &&
-            p.lat != null &&
-            p.lng != null &&
-            Geolocator.distanceBetween(pin.lat, pin.lng, p.lat!, p.lng!) >
-                15000,
-        selectedId: _place?.id,
-        selectedLabel: _place?.label,
-        onQueryChanged: () {
-          if (_looking) _choose(null);
-        },
-        onSelectionCleared: () => _choose(null),
-        onPick: (p) => _choose((id: p.id, label: p.label), suggestion: p),
-      ),
-      if (pin != null && !_looking && _place == null)
+      if (pin != null && widget.lockToPin) ...[
+        InputDecorator(
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.location_on_outlined),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            filled: true,
+          ),
+          child: Text(_place?.label ??
+              (label.isNotEmpty
+                  ? label
+                  : _looking
+                      ? 'Looking up town…'
+                      : 'Town unavailable')),
+        ),
+        if (_lookupFailed)
+          TextButton.icon(
+            icon: const Icon(Icons.refresh),
+            label: const Text('Could not verify this town. Retry'),
+            onPressed: () => setState(() {
+              _resolve();
+            }),
+          )
+        else if (!_looking && _place == null)
+          const Text('Adjust the map pin to identify the town.')
+        else
+          const Text('The town updates when you adjust the map pin.'),
+      ] else
+        HiringLocationSearch(
+          key: ObjectKey(pin),
+          embedded: true,
+          placesOnly: true,
+          isFarFromPin: (p) =>
+              pin != null &&
+              p.lat != null &&
+              p.lng != null &&
+              Geolocator.distanceBetween(pin.lat, pin.lng, p.lat!, p.lng!) >
+                  15000,
+          selectedId: _place?.id,
+          selectedLabel: _place?.label,
+          onQueryChanged: () {
+            if (_looking) _choose(null);
+          },
+          onSelectionCleared: () => _choose(null),
+          onPick: (p) => _choose((id: p.id, label: p.label), suggestion: p),
+        ),
+      if (pin != null && !widget.lockToPin && !_looking && _place == null)
         TextButton.icon(
           icon: const Icon(Icons.location_on_outlined),
           label: Text(label.isEmpty

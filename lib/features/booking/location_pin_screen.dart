@@ -37,6 +37,7 @@ class PinnedLocation {
     final postalCode = first.postalCode?.trim();
     var city = first.locality?.trim();
     var state = first.administrativeArea?.trim();
+    String? fullAddress;
     // A street-level result can omit the town. Prefer a structured locality
     // from the same pin over a street, plus code, neighbourhood or district.
     if (preferEnglish) {
@@ -46,6 +47,12 @@ class PinnedLocation {
       });
       city = geocodedPlaceName(nearby.map((p) => p.locality));
       state = geocodedPlaceName(nearby.map((p) => p.administrativeArea));
+      final town = _formattedTown(first, state, postalCode);
+      if (town != null &&
+          (city == null || city.toLowerCase() == town.toLowerCase())) {
+        city ??= town;
+        fullAddress = first.street!.trim();
+      }
     }
     return PinnedLocation(
       lat: lat,
@@ -53,15 +60,37 @@ class PinnedLocation {
       locality: city,
       region: state,
       postalCode: postalCode,
-      address: locationLabel([
-        first.street,
-        first.subLocality,
-        city,
-        first.subAdministrativeArea,
-        state?.toLowerCase() == 'keralam' ? 'Kerala' : state,
-        postalCode,
-      ]),
+      address: fullAddress ??
+          locationLabel([
+            first.street,
+            first.subLocality,
+            city,
+            first.subAdministrativeArea,
+            state?.toLowerCase() == 'keralam' ? 'Kerala' : state,
+            postalCode,
+          ]),
     );
+  }
+
+  // Android can put "…, town, state PIN, India" in the street field.
+  // Require the same state and postal code, never a user-entered address.
+  static String? _formattedTown(Placemark mark, String? state, String? code) {
+    if (state == null || code == null || !RegExp(r'^\d{6}$').hasMatch(code)) {
+      return null;
+    }
+    final parts = (mark.street ?? '').split(',').map((s) => s.trim()).toList();
+    if (parts.length < 4 || parts.last.toLowerCase() != 'india') return null;
+    String normalize(String s) =>
+        s.toLowerCase().replaceFirst(RegExp(r'^keralam\b'), 'kerala');
+    if (normalize(parts[parts.length - 2]) != normalize('$state $code')) {
+      return null;
+    }
+    final town = parts[parts.length - 3];
+    if (town.toLowerCase() == mark.subLocality?.trim().toLowerCase() ||
+        englishPlaceName([town]).isEmpty) {
+      return null;
+    }
+    return town;
   }
 
   String get cityLabel {

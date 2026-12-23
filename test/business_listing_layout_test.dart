@@ -1,33 +1,64 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gixbee/features/booking/location_pin_screen.dart';
 import 'package:gixbee/features/business/business_unit_dashboard.dart';
 import 'package:gixbee/features/business/business_registration_tracking.dart';
+import 'package:gixbee/features/business/hiring_business_details_screen.dart';
+import 'package:gixbee/features/business/hiring_business_verification_screen.dart';
 import 'package:gixbee/features/business/list_business_details_screen.dart';
 import 'package:gixbee/features/business/list_business_type_screen.dart';
 import 'package:gixbee/features/home/offer_categories.dart';
+import 'package:gixbee/features/jobs/hiring_master_picker.dart';
 import 'package:gixbee/features/notifications/notifications_screen.dart';
 import 'package:gixbee/features/profile/addresses/address_place_picker.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/business_repository.dart';
+import 'package:gixbee/repositories/cities_repository.dart';
 import 'package:gixbee/services/journey_tracker.dart';
 import 'package:gixbee/shared/models/business.dart';
+import 'package:gixbee/shared/models/user.dart';
 
 import 'recording_journey_tracker.dart';
+
+class _PinLookups extends CitiesRepository {
+  _PinLookups() : super(Dio());
+
+  final pending = <String, Completer<Map<String, dynamic>?>>{};
+  @override
+  Future<Map<String, dynamic>?> resolvePlace({
+    required String locality,
+    required String state,
+    required double lat,
+    required double lng,
+  }) =>
+      (pending[locality] = Completer<Map<String, dynamic>?>()).future;
+}
 
 class _RegistrationRepository extends BusinessRepository {
   _RegistrationRepository() : super(Dio());
 
   final submissions = <Business>[];
+  final updates = <Map<String, dynamic>>[];
+  late Map<String, dynamic> request;
+
+  @override
+  Future<Business> updateBusiness(String id, Map<String, dynamic> data) async {
+    updates.add(data);
+    return Business.fromJson({...data, 'id': id, 'type': 'SERVICE'});
+  }
 
   @override
   Future<List<Business>> getBusinessDashboard() async => [...submissions];
 
   @override
   Future<Business> registerBusiness(Business business) async {
+    request = business.toJson();
     final saved = Business.fromJson({
-      ...business.toJson(),
+      ...request,
       'id': 'first-business',
       'ownerId': 'owner',
       'status': 'PENDING',
@@ -40,6 +71,8 @@ class _RegistrationRepository extends BusinessRepository {
 Future<RecordingJourneyTracker> _open(WidgetTester tester, Widget screen,
     {Business? business,
     BusinessRepository? repository,
+    CitiesRepository? cities,
+    User? user,
     double scale = 2,
     double width = 320,
     Brightness brightness = Brightness.light}) async {
@@ -51,9 +84,10 @@ Future<RecordingJourneyTracker> _open(WidgetTester tester, Widget screen,
   await tester.pumpWidget(ProviderScope(
     overrides: [
       journeyTrackerProvider.overrideWithValue(journey),
-      currentUserProvider.overrideWith((ref) async => null),
+      currentUserProvider.overrideWith((ref) => user),
       hasUnreadNotificationsProvider.overrideWith((ref) async => false),
       myOperatorAccessProvider.overrideWith((ref) async => []),
+      if (cities != null) citiesRepositoryProvider.overrideWithValue(cities),
       if (repository != null)
         businessRepositoryProvider.overrideWithValue(repository),
       if (business != null)
@@ -108,6 +142,185 @@ Future<void> _tapShopRow(WidgetTester tester, String id,
 }
 
 void main() {
+  const alamcode = PinnedLocation(
+    lat: 8.77,
+    lng: 76.82,
+    address: 'PRCF+MMF, Pallimukku, Alamcode, Kerala, 695102',
+    locality: 'Alamcode',
+    region: 'Keralam',
+  );
+  const oldPin = PinnedLocation(
+    lat: 9.59,
+    lng: 76.52,
+    address: 'Kottayam, Kerala',
+    locality: 'Kottayam',
+    region: 'Kerala',
+  );
+  AddressPlacePicker picker(WidgetTester tester) =>
+      tester.widget<AddressPlacePicker>(find.byType(AddressPlacePicker));
+
+  testWidgets(
+      'headquarters replaces a manual town and ignores late pin results',
+      (tester) async {
+    final repo = _RegistrationRepository();
+    final cities = _PinLookups();
+    await _open(
+      tester,
+      const ListBusinessDetailsScreen(
+          type: BusinessType.service, serviceCategory: ServiceCategory.hall),
+      scale: 1,
+      repository: repo,
+      cities: cities,
+    );
+    await tester.enterText(find.byType(TextField).first, 'Town Hall');
+    await tester.enterText(
+        find.byWidgetPredicate(
+            (w) => w is TextField && w.keyboardType == TextInputType.phone),
+        '9876543210');
+    final search =
+        tester.widget<HiringLocationSearch>(find.byType(HiringLocationSearch));
+    search.onPick(const HiringLocationPick(
+      id: 'manual',
+      name: 'Kottayam',
+      districtName: 'Pathanamthitta',
+      stateName: 'Kerala',
+      needsConfirmation: false,
+    ));
+    await tester.pump();
+    expect(find.text('Kottayam, Pathanamthitta, Kerala'), findsOneWidget);
+    picker(tester).onPin!(oldPin);
+    await tester.pump();
+    picker(tester).onPin!(alamcode);
+    await tester.pump();
+    expect(find.byType(HiringLocationSearch), findsNothing);
+    expect(find.textContaining('Kottayam'), findsNothing);
+    expect(
+        tester
+            .widget<TextField>(find.widgetWithText(TextField, alamcode.address))
+            .readOnly,
+        isTrue);
+    await tester.tap(find.text('Submit Application'));
+    await tester.pump();
+    expect(repo.submissions, isEmpty);
+    cities.pending['Alamcode']!.complete({
+      'id': 'alamcode',
+      'name': 'Alamcode',
+      'districtName': 'Thiruvananthapuram',
+      'stateName': 'Kerala',
+    });
+    await tester.pump();
+    cities.pending['Kottayam']!.complete({'id': 'old', 'name': 'Kottayam'});
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Alamcode, Thiruvananthapuram, Kerala'), findsOneWidget);
+    expect(find.textContaining('Kottayam'), findsNothing);
+    await tester.tap(find.text('Submit Application'));
+    await tester.pump();
+    final saved = repo.request;
+    expect(saved['locationId'], 'alamcode');
+    expect(saved['pinLocality'], 'Alamcode');
+    expect(saved['pinState'], 'Keralam');
+    expect(saved['address'], alamcode.address);
+    expect(saved['pinLat'], alamcode.lat);
+    expect(saved['pinLng'], alamcode.lng);
+  });
+
+  testWidgets(
+      'resubmission retries a failed pin and clears the old town ID for an unlisted locality',
+      (tester) async {
+    final repo = _RegistrationRepository();
+    final cities = _PinLookups();
+    final business = Business(
+      id: 'hall',
+      name: 'Town Hall',
+      type: 'SERVICE',
+      ownerId: 'owner',
+      status: 'NEEDS_CHANGES',
+      phone: '9876543210',
+      locationId: 'old',
+      address: oldPin.address,
+      pinLat: oldPin.lat,
+      pinLng: oldPin.lng,
+    );
+    await _open(
+        tester,
+        ListBusinessDetailsScreen(
+            type: BusinessType.service, existing: business),
+        scale: 1,
+        repository: repo,
+        cities: cities);
+    await _tap(tester, 'Change town or map pin');
+    picker(tester).onPin!(alamcode);
+    await tester.pump();
+    cities.pending['Alamcode']!.completeError(Exception('offline'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Kottayam'), findsNothing);
+    await _tap(tester, 'Resubmit verification');
+    expect(repo.updates, isEmpty);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    final retry = find.text('Could not verify this town. Retry');
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pump();
+    cities.pending['Alamcode']!.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.text('Alamcode, Kerala'), findsOneWidget);
+    await tester.tap(find.text('Resubmit verification'));
+    await tester.pump();
+    final patch = repo.updates.single;
+    expect(patch, containsPair('locationId', null));
+    expect(patch['address'], alamcode.address);
+    expect(patch['pinLat'], alamcode.lat);
+    expect(patch['pinLng'], alamcode.lng);
+  });
+
+  testWidgets('hiring sends only the current pinned town to verification',
+      (tester) async {
+    final cities = _PinLookups();
+    await _open(
+      tester,
+      const HiringBusinessDetailsScreen(
+          employerKind: HiringEmployerKind.direct),
+      scale: 1,
+      user: User(id: 'owner', phone: '9876543210'),
+      cities: cities,
+    );
+    await tester.enterText(find.byType(TextField).first, 'Hiring Company');
+    await _tap(tester, 'Healthcare');
+    picker(tester).onChanged((id: 'old', label: 'Kottayam'));
+    picker(tester).onPin!(
+        const PinnedLocation(lat: 8.77, lng: 76.82, address: 'PRCF+MMF'));
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Adjust the map pin to identify the town.'), findsOneWidget);
+    expect(find.byType(HiringLocationSearch), findsNothing);
+    await _tap(tester, 'Continue to Verification');
+    expect(find.byType(HiringBusinessVerificationScreen), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    picker(tester).onPin!(alamcode);
+    await tester.pump();
+    cities.pending['Alamcode']!.complete({
+      'id': 'alamcode',
+      'name': 'Alamcode',
+      'districtName': 'Thiruvananthapuram',
+      'stateName': 'Kerala',
+    });
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Continue to Verification');
+    final draft = tester
+        .widget<HiringBusinessVerificationScreen>(
+            find.byType(HiringBusinessVerificationScreen))
+        .draft;
+    expect(draft.address, alamcode.address);
+    expect(draft.city, 'Alamcode, Thiruvananthapuram, Kerala');
+    expect(draft.locationId, 'alamcode');
+    expect((draft.lat, draft.lng), (alamcode.lat, alamcode.lng));
+    expect(
+        (draft.pinLabel, draft.pinState), (alamcode.locality, alamcode.region));
+  });
+
   testWidgets('first registration tracks validation and returns to the list',
       (tester) async {
     final repository = _RegistrationRepository();

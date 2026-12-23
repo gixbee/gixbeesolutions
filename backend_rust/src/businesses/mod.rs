@@ -254,6 +254,36 @@ async fn check_service_capacity(db: &mut sqlx::PgConnection, uid: Uuid) -> AppRe
     crate::plans::check_limit(count, limit)
 }
 
+async fn business_coverage(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    body: &Value,
+    place: Option<&str>,
+    lat: Option<f64>,
+    lng: Option<f64>,
+) -> AppResult<Option<Uuid>> {
+    use crate::geography::{resolve_place, PlaceLookup};
+
+    // A map locality may be absent from the catalogue. Never guess a nearby ID.
+    if let (Some(id), Some(lat), Some(lng)) = (place, lat, lng) {
+        let lookup = match (&body["pinLocality"], &body["pinState"]) {
+            (Value::String(name), Value::String(state)) => PlaceLookup::Locality(name, state),
+            (Value::Null, Value::Null) => PlaceLookup::LegacyId(id),
+            _ => {
+                return Err(AppError::BadRequest(
+                    "Confirm the map locality and state".into(),
+                ))
+            }
+        };
+        let resolved = resolve_place(&mut **tx, lookup, lat, lng).await?;
+        if resolved.as_ref().and_then(|p| p["id"].as_str()) != Some(id) {
+            return Err(AppError::BadRequest(
+                "The selected city, town or village does not match the map pin".into(),
+            ));
+        }
+    }
+    crate::geography::coverage(tx, place, body.get("cityId")).await
+}
+
 async fn create(
     State(state): State<AppState>,
     user: AuthUser,
@@ -299,7 +329,7 @@ async fn create(
     let phone = phone(body.get("phone"))?;
     let hiring_profile = hiring_profile(body.get("hiringProfile"), biz_type)?;
     let mut tx = state.db.begin().await?;
-    let city_id = crate::geography::coverage(&mut tx, place, body.get("cityId")).await?;
+    let city_id = business_coverage(&mut tx, &body, place, lat, lng).await?;
     let document_url = body
         .get("documentUrl")
         .and_then(Value::as_str)
@@ -397,6 +427,7 @@ async fn update(
     }
     let owned = sqlx::query(&format!(
         r#"SELECT name, type::text AS type, status::text AS status, "hiringProfile",
+        location, "pinLat" IS NOT NULL AS pinned,
         "serviceType"::text AS primary_service, {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall,
         {OFFERS_DECORATION} AS decoration
         FROM businesses b WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#
@@ -428,7 +459,9 @@ async fn update(
                 && fields.iter().all(|(key, value)| match key.as_str() {
                     "resubmitVerification" => true,
                     "name" | "address" | "description" | "specialty" | "phone" => value.is_string(),
-                    "locationId" | "cityId" | "documentUrl" => value.is_null() || value.is_string(),
+                    "locationId" | "cityId" | "documentUrl" | "pinLocality" | "pinState" => {
+                        value.is_null() || value.is_string()
+                    }
                     "pinLat" | "pinLng" => value.is_null() || value.is_number(),
                     _ => false,
                 })
@@ -447,6 +480,24 @@ async fn update(
             hall,
             owned.get("decoration"),
         )?;
+    }
+    // A pinned address and its coordinates must be replaced together. An
+    // unchanged address may be echoed by older clients during resubmission.
+    let (lat, lng) = crate::geography::pin(&body)?;
+    let address = body["address"].as_str().map(str::trim);
+    let replace_location = ["locationId", "pinLat", "pinLng"]
+        .into_iter()
+        .any(|key| body.get(key).is_some());
+    let changed_address = address.is_some_and(|a| a != owned.get::<&str, _>("location").trim());
+    if (lat.is_some() && address.is_none())
+        || (lat.is_none() && (body.get("pinLocality").is_some() || body.get("pinState").is_some()))
+        || (owned.get::<bool, _>("pinned")
+            && (replace_location || changed_address)
+            && lat.is_none())
+    {
+        return Err(AppError::BadRequest(
+            "Confirm the business address and map pin together".into(),
+        ));
     }
     if let Some(name) = body.get("name").and_then(|v| v.as_str()) {
         let name = name.trim();
@@ -511,12 +562,9 @@ async fn update(
         sqlx::query(r#"UPDATE businesses SET "eventServices"=$1,"serviceType"=$3::businesses_servicetype_enum WHERE id=$2 AND type='SERVICE'"#)
             .bind(json!(services)).bind(bid).bind(primary).execute(&mut *tx).await?;
     }
-    let changed_place = body.get("locationId").is_some();
-    let changed_pin = body.get("pinLat").is_some() || body.get("pinLng").is_some();
-    if changed_place || body.get("cityId").is_some() || changed_pin {
+    if replace_location || body.get("cityId").is_some() {
         let place = crate::geography::place_id(&body)?;
-        let (lat, lng) = crate::geography::pin(&body)?;
-        let city = crate::geography::coverage(&mut tx, place, body.get("cityId")).await?;
+        let city = business_coverage(&mut tx, &body, place, lat, lng).await?;
         sqlx::query(
             r#"UPDATE businesses SET "cityId"=$1,
           "locationId"=CASE WHEN $2 THEN $3 ELSE "locationId" END,
@@ -524,7 +572,7 @@ async fn update(
           "pinLng"=CASE WHEN $2 THEN $5 ELSE "pinLng" END WHERE id=$6"#,
         )
         .bind(city)
-        .bind(changed_place || changed_pin)
+        .bind(replace_location)
         .bind(place)
         .bind(lat)
         .bind(lng)

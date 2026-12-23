@@ -166,6 +166,34 @@ void main() {
     expect(pin.address, 'Market Road, Kochi, Kerala');
   });
 
+  test('a full Android map address can supply a missing town for the same PIN',
+      () {
+    const address = 'PRCF+MMF, Pallimukku, Alamcode, Keralam 695102, India';
+    PinnedLocation pin(String state, String postalCode, {String? locality}) =>
+        PinnedLocation.fromPlacemarks(
+          lat: 8.77,
+          lng: 76.82,
+          preferEnglish: true,
+          placemarks: [
+            Placemark(
+              street: address,
+              subLocality: 'Pallimukku',
+              locality: locality,
+              subAdministrativeArea: 'Chirayinkizh',
+              administrativeArea: state,
+              postalCode: postalCode,
+            ),
+          ],
+        );
+    final result = pin('Kerala', '695102');
+    expect(result.cityLabel, 'Alamcode, Kerala');
+    expect(result.address, address);
+    expect(pin('Kerala', '695103').locality, isNull);
+    expect(pin('Karnataka', '695102').locality, isNull);
+    expect(pin('Kerala', '695102', locality: 'Structured town').locality,
+        'Structured town');
+  });
+
   test('use an intact English alias from the same postal area for lookup', () {
     final pin = PinnedLocation.fromPlacemarks(
       lat: 9.93,
