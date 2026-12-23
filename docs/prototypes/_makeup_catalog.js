@@ -1,25 +1,40 @@
 /** Makeup & beauty package catalogue — bridal, grooming & events. */
 const MAKEUP_PACKAGE_MODULE_IDS = [
-  "c01", "c02", "c03", "h01", "h02", "h03", "h04", "m01", "m02",
+  "wb01", "wb02", "wb03", "wb04", "wb05",
+  "w01", "w02", "w04", "w07",
   "g01", "g02", "g03", "g04", "g05",
   "o01", "o02", "o03", "o04", "o05",
-  "w01", "w02", "w03", "w04", "w06", "w07",
 ];
+
+/** Bride-side wedding package modules (no religion / community split). */
+const MU_BRIDE_WEDDING_MODULE_IDS = ['wb01', 'wb02', 'wb03', 'wb04', 'wb05', 'w02', 'w07'];
+const MU_SHARED_WEDDING_MODULE_IDS = ['w04'];
+const MU_GROOM_WEDDING_MODULE_IDS = ['w01'];
+
+/** Map retired community / duplicate modules to the general catalogue. */
+const MU_PACKAGE_MODULE_LEGACY_MAP = {
+  h01: 'wb01',
+  c01: 'wb01',
+  m01: 'wb01',
+  w06: 'wb01',
+  w03: 'wb01',
+  h02: 'wb02',
+  c02: 'wb02',
+  m02: 'wb02',
+  h03: 'wb03',
+  h04: 'wb04',
+  c03: 'wb05',
+};
 
 /** Which package events each catalogue module applies to (India-wide owner pick list). */
 const MU_MODULE_WEDDING_EVENTS = {
-  h01: ['bride_wedding', 'bride_reception'],
-  h02: ['bride_wedding', 'bride_reception'],
-  h03: ['bride_wedding', 'bride_engagement', 'bride_reception'],
-  h04: ['bride_engagement'],
-  c01: ['bride_wedding'],
-  c02: ['bride_wedding', 'bride_reception'],
-  c03: ['bride_reception'],
-  m01: ['bride_wedding', 'bride_reception'],
-  m02: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  wb01: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  wb02: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  wb03: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  wb04: ['bride_engagement'],
+  wb05: ['bride_reception'],
   w01: ['groom_wedding', 'groom_engagement', 'groom_reception'],
   w02: ['bride_wedding', 'bride_engagement', 'bride_reception'],
-  w03: ['bride_engagement', 'groom_engagement'],
   w04: [
     'bride_wedding',
     'bride_engagement',
@@ -28,7 +43,6 @@ const MU_MODULE_WEDDING_EVENTS = {
     'groom_engagement',
     'groom_reception',
   ],
-  w06: ['bride_wedding', 'bride_engagement', 'bride_reception'],
   w07: ['bride_wedding', 'bride_engagement'],
 };
 const MAKEUP_PKG_LEVELS = ['Basic', 'Standard', 'Premium'];
@@ -67,85 +81,62 @@ const MAKEUP_GST = ['Included','Additional','Not Applicable'];
 
 const MAKEUP_CATALOG_DEFS = [
   {
-    "id": "h01",
-    "name": "Bridal HD Makeup",
-    "emoji": "\ud83d\udc84",
-    "scope": "community",
-    "traditions": ["hindu"],
-    "functionTypes": [],
-    "items": ["HD airbrush base", "Traditional bridal look", "Reception touch-up"]
+    id: 'wb01',
+    name: 'Bridal makeup',
+    emoji: '💄',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: [
+      'HD / airbrush bridal base',
+      'Classic bridal look',
+      'Engagement makeup',
+      'Reception touch-up',
+      'Eye & lip focus',
+      'Long-wear setting',
+    ],
   },
   {
-    "id": "h02",
-    "name": "Hair Styling & Flowers",
-    "emoji": "\ud83d\udc87\u200d\u2640\ufe0f",
-    "scope": "community",
-    "traditions": ["hindu"],
-    "functionTypes": [],
-    "items": ["Open hair with jasmine", "Braid & floral", "Bun for reception"]
+    id: 'wb02',
+    name: 'Hair styling',
+    emoji: '💇‍♀️',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: [
+      'Open hair with flowers',
+      'Braid & floral',
+      'Bun / updo',
+      'Veil placement',
+      'Reception hairstyle',
+    ],
   },
   {
-    "id": "h03",
-    "name": "Saree / Mundu Draping",
-    "emoji": "\ud83d\udc57",
-    "scope": "community",
-    "traditions": ["hindu"],
-    "functionTypes": [],
-    "items": ["Kerala saree drape", "Mundu assist", "Pleating & pinning"]
+    id: 'wb03',
+    name: 'Saree & outfit draping',
+    emoji: '🥻',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: ['Saree drape', 'Mundu assist', 'Pleating & pinning'],
   },
   {
-    "id": "h04",
-    "name": "Mehndi Coordination",
-    "emoji": "\ud83e\udd32",
-    "scope": "community",
-    "traditions": ["hindu"],
-    "functionTypes": [],
-    "items": ["Mehndi day makeup touch-up", "Hair for mehndi", "Light party look"]
+    id: 'wb04',
+    name: 'Mehendi & pre-event look',
+    emoji: '🌺',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: ['Mehndi day makeup touch-up', 'Light party hair & makeup'],
   },
   {
-    "id": "c01",
-    "name": "Church Bridal Makeup",
-    "emoji": "\u26ea",
-    "scope": "community",
-    "traditions": ["christian"],
-    "functionTypes": [],
-    "items": ["Ceremony makeup", "Natural church look", "Veil setting assist"]
-  },
-  {
-    "id": "c02",
-    "name": "Hair & Veil Styling",
-    "emoji": "\ud83d\udc70",
-    "scope": "community",
-    "traditions": ["christian"],
-    "functionTypes": [],
-    "items": ["Soft curls", "Veil placement", "Reception updo"]
-  },
-  {
-    "id": "c03",
-    "name": "Reception Glam",
-    "emoji": "\u2728",
-    "scope": "community",
-    "traditions": ["christian"],
-    "functionTypes": [],
-    "items": ["Evening bold look", "Smoky eye option", "Lip change for reception"]
-  },
-  {
-    "id": "m01",
-    "name": "Nikah Bridal Makeup",
-    "emoji": "\ud83d\udc84",
-    "scope": "community",
-    "traditions": ["muslim"],
-    "functionTypes": [],
-    "items": ["Soft HD base", "Eye definition", "Reception look"]
-  },
-  {
-    "id": "m02",
-    "name": "Hijab-Friendly Hair",
-    "emoji": "\ud83e\uddd5",
-    "scope": "community",
-    "traditions": ["muslim"],
-    "functionTypes": [],
-    "items": ["Under-scarf styling", "Volume & pins", "Jewellery framing"]
+    id: 'wb05',
+    name: 'Reception glam',
+    emoji: '✨',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: ['Evening bold look', 'Smoky eye option', 'Lip / look change'],
   },
   {
     "id": "w01",
@@ -164,15 +155,6 @@ const MAKEUP_CATALOG_DEFS = [
     "traditions": [],
     "functionTypes": [],
     "items": ["Bridal trial session", "Look approval photos", "Product allergy check"]
-  },
-  {
-    "id": "w03",
-    "name": "Engagement Makeup",
-    "emoji": "\ud83d\udc8d",
-    "scope": "common",
-    "traditions": [],
-    "functionTypes": [],
-    "items": ["Ring ceremony look", "Hair & makeup", "Quick touch-up kit"]
   },
   {
     "id": "w04",
@@ -274,7 +256,6 @@ const MAKEUP_CATALOG_DEFS = [
     "items": ["Custom event makeup", "Hair & drape", "Theme look"]
   },
 
-  {"id": "w06", "name": "Bride HD Makeup", "emoji": "💄", "scope": "common", "traditions": [], "functionTypes": [], "items": ["HD bridal makeup only", "Eye & lip focus", "Long-wear setting"]},
   {"id": "w07", "name": "Skin Prep / Facial", "emoji": "✨", "scope": "common", "traditions": [], "functionTypes": [], "items": ["Pre-bridal facial", "De-tan", "Glow treatment"]},
 ];
 
@@ -317,9 +298,17 @@ function muCatalogItemBlurb(name) {
   const raw = String(name || '').trim();
   const key = raw.toLowerCase();
   const EXACT = {
+    'hd / airbrush bridal base': 'Camera-ready base that lasts through ceremony and photos.',
+    'engagement makeup': 'Makeup for engagement or ring ceremony.',
     'hd airbrush base': 'Camera-ready base that lasts through ceremony and photos.',
     'traditional bridal look': 'Classic bridal makeup suited to your ceremony style.',
     'reception touch-up': 'Quick refresh after the ceremony before reception photos.',
+    'open hair with flowers': 'Styled open hair with fresh or artificial flowers.',
+    'bun / updo': 'Neat bun or updo for ceremony or reception.',
+    'reception hairstyle': 'Evening hairstyle with long-wear setting.',
+    'saree drape': 'Saree draping with secure pleats and pins.',
+    'lip / look change': 'Quick look or lip change before reception.',
+    'light party hair & makeup': 'Soft hair and makeup for mehndi or pre-wedding.',
     'open hair with jasmine': 'Fresh flowers woven into open bridal hair.',
     'braid & floral': 'Traditional braid finished with floral accents.',
     'bun for reception': 'Neat updo styled for evening reception.',
@@ -759,8 +748,23 @@ function buildMakeupModules() {
 }
 const MAKEUP_MODULES = buildMakeupModules();
 
+function normalizePackageModuleId(moduleId) {
+  const key = moduleId || '';
+  return MU_PACKAGE_MODULE_LEGACY_MAP[key] || key;
+}
+
+function muMigratePackageCatalogItemIds(items) {
+  if (!items || !items.length) return;
+  items.forEach(function (it) {
+    if (it && it.moduleId) it.moduleId = normalizePackageModuleId(it.moduleId);
+  });
+}
+
 function findMakeupModule(moduleId) {
-  return MAKEUP_MODULES.find(function (m) { return m.id === moduleId; });
+  const id = normalizePackageModuleId(moduleId);
+  return MAKEUP_MODULES.find(function (m) {
+    return m.id === id;
+  });
 }
 
 /** Standalone salon services — main names only (men + women), not wedding package modules. */

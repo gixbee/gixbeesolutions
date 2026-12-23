@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3j. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3k. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -864,9 +864,9 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="sheet dec-custom-sheet">
     <div class="sheet-head"><h2>Add Custom Item</h2><button type="button" class="sheet-close" id="muCustomClose" aria-label="Close">×</button></div>
     <p class="sub" style="margin-top:0">Add a requirement not in the catalogue (arch, stands, coolers, car makeup, etc.).</p>
-    <div class="fld"><label>Item name *</label><input id="muCustomSheetName" placeholder="Church entrance arch" autocomplete="off"></div>
+    <div class="fld"><label>Item name *</label><input id="muCustomSheetName" placeholder="e.g. Lash extensions" autocomplete="off"></div>
     <div class="fld"><label>Category</label><select id="muCustomSheetCategory"></select></div>
-    <div class="fld"><label>Location / placement</label><input id="muCustomSheetLocation" placeholder="Church entrance" autocomplete="off"></div>
+    <div class="fld"><label>When / notes</label><input id="muCustomSheetLocation" placeholder="e.g. Morning ceremony" autocomplete="off"></div>
     <div class="fld"><label>Quantity</label><input type="number" id="muCustomSheetQty" min="1" value="1" inputmode="numeric"></div>
     <div class="fld"><label>Unit</label><select id="muCustomSheetUnit"></select></div>
     <p class="lbl" style="margin:8px 0 6px">Add to package as</p>
@@ -2227,26 +2227,41 @@ function bindPhotoCalendarUi() {
 
 /** Makeup & beauty package catalogue — bridal, grooming & events. */
 const MAKEUP_PACKAGE_MODULE_IDS = [
-  "c01", "c02", "c03", "h01", "h02", "h03", "h04", "m01", "m02",
+  "wb01", "wb02", "wb03", "wb04", "wb05",
+  "w01", "w02", "w04", "w07",
   "g01", "g02", "g03", "g04", "g05",
   "o01", "o02", "o03", "o04", "o05",
-  "w01", "w02", "w03", "w04", "w06", "w07",
 ];
+
+/** Bride-side wedding package modules (no religion / community split). */
+const MU_BRIDE_WEDDING_MODULE_IDS = ['wb01', 'wb02', 'wb03', 'wb04', 'wb05', 'w02', 'w07'];
+const MU_SHARED_WEDDING_MODULE_IDS = ['w04'];
+const MU_GROOM_WEDDING_MODULE_IDS = ['w01'];
+
+/** Map retired community / duplicate modules to the general catalogue. */
+const MU_PACKAGE_MODULE_LEGACY_MAP = {
+  h01: 'wb01',
+  c01: 'wb01',
+  m01: 'wb01',
+  w06: 'wb01',
+  w03: 'wb01',
+  h02: 'wb02',
+  c02: 'wb02',
+  m02: 'wb02',
+  h03: 'wb03',
+  h04: 'wb04',
+  c03: 'wb05',
+};
 
 /** Which package events each catalogue module applies to (India-wide owner pick list). */
 const MU_MODULE_WEDDING_EVENTS = {
-  h01: ['bride_wedding', 'bride_reception'],
-  h02: ['bride_wedding', 'bride_reception'],
-  h03: ['bride_wedding', 'bride_engagement', 'bride_reception'],
-  h04: ['bride_engagement'],
-  c01: ['bride_wedding'],
-  c02: ['bride_wedding', 'bride_reception'],
-  c03: ['bride_reception'],
-  m01: ['bride_wedding', 'bride_reception'],
-  m02: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  wb01: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  wb02: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  wb03: ['bride_wedding', 'bride_engagement', 'bride_reception'],
+  wb04: ['bride_engagement'],
+  wb05: ['bride_reception'],
   w01: ['groom_wedding', 'groom_engagement', 'groom_reception'],
   w02: ['bride_wedding', 'bride_engagement', 'bride_reception'],
-  w03: ['bride_engagement', 'groom_engagement'],
   w04: [
     'bride_wedding',
     'bride_engagement',
@@ -2255,7 +2270,6 @@ const MU_MODULE_WEDDING_EVENTS = {
     'groom_engagement',
     'groom_reception',
   ],
-  w06: ['bride_wedding', 'bride_engagement', 'bride_reception'],
   w07: ['bride_wedding', 'bride_engagement'],
 };
 const MAKEUP_PKG_LEVELS = ['Basic', 'Standard', 'Premium'];
@@ -2294,85 +2308,62 @@ const MAKEUP_GST = ['Included','Additional','Not Applicable'];
 
 const MAKEUP_CATALOG_DEFS = [
   {
-    "id": "h01",
-    "name": "Bridal HD Makeup",
-    "emoji": "\ud83d\udc84",
-    "scope": "community",
-    "traditions": ["hindu"],
-    "functionTypes": [],
-    "items": ["HD airbrush base", "Traditional bridal look", "Reception touch-up"]
+    id: 'wb01',
+    name: 'Bridal makeup',
+    emoji: '💄',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: [
+      'HD / airbrush bridal base',
+      'Classic bridal look',
+      'Engagement makeup',
+      'Reception touch-up',
+      'Eye & lip focus',
+      'Long-wear setting',
+    ],
   },
   {
-    "id": "h02",
-    "name": "Hair Styling & Flowers",
-    "emoji": "\ud83d\udc87\u200d\u2640\ufe0f",
-    "scope": "community",
-    "traditions": ["hindu"],
-    "functionTypes": [],
-    "items": ["Open hair with jasmine", "Braid & floral", "Bun for reception"]
+    id: 'wb02',
+    name: 'Hair styling',
+    emoji: '💇‍♀️',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: [
+      'Open hair with flowers',
+      'Braid & floral',
+      'Bun / updo',
+      'Veil placement',
+      'Reception hairstyle',
+    ],
   },
   {
-    "id": "h03",
-    "name": "Saree / Mundu Draping",
-    "emoji": "\ud83d\udc57",
-    "scope": "community",
-    "traditions": ["hindu"],
-    "functionTypes": [],
-    "items": ["Kerala saree drape", "Mundu assist", "Pleating & pinning"]
+    id: 'wb03',
+    name: 'Saree & outfit draping',
+    emoji: '🥻',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: ['Saree drape', 'Mundu assist', 'Pleating & pinning'],
   },
   {
-    "id": "h04",
-    "name": "Mehndi Coordination",
-    "emoji": "\ud83e\udd32",
-    "scope": "community",
-    "traditions": ["hindu"],
-    "functionTypes": [],
-    "items": ["Mehndi day makeup touch-up", "Hair for mehndi", "Light party look"]
+    id: 'wb04',
+    name: 'Mehendi & pre-event look',
+    emoji: '🌺',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: ['Mehndi day makeup touch-up', 'Light party hair & makeup'],
   },
   {
-    "id": "c01",
-    "name": "Church Bridal Makeup",
-    "emoji": "\u26ea",
-    "scope": "community",
-    "traditions": ["christian"],
-    "functionTypes": [],
-    "items": ["Ceremony makeup", "Natural church look", "Veil setting assist"]
-  },
-  {
-    "id": "c02",
-    "name": "Hair & Veil Styling",
-    "emoji": "\ud83d\udc70",
-    "scope": "community",
-    "traditions": ["christian"],
-    "functionTypes": [],
-    "items": ["Soft curls", "Veil placement", "Reception updo"]
-  },
-  {
-    "id": "c03",
-    "name": "Reception Glam",
-    "emoji": "\u2728",
-    "scope": "community",
-    "traditions": ["christian"],
-    "functionTypes": [],
-    "items": ["Evening bold look", "Smoky eye option", "Lip change for reception"]
-  },
-  {
-    "id": "m01",
-    "name": "Nikah Bridal Makeup",
-    "emoji": "\ud83d\udc84",
-    "scope": "community",
-    "traditions": ["muslim"],
-    "functionTypes": [],
-    "items": ["Soft HD base", "Eye definition", "Reception look"]
-  },
-  {
-    "id": "m02",
-    "name": "Hijab-Friendly Hair",
-    "emoji": "\ud83e\uddd5",
-    "scope": "community",
-    "traditions": ["muslim"],
-    "functionTypes": [],
-    "items": ["Under-scarf styling", "Volume & pins", "Jewellery framing"]
+    id: 'wb05',
+    name: 'Reception glam',
+    emoji: '✨',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: ['Evening bold look', 'Smoky eye option', 'Lip / look change'],
   },
   {
     "id": "w01",
@@ -2391,15 +2382,6 @@ const MAKEUP_CATALOG_DEFS = [
     "traditions": [],
     "functionTypes": [],
     "items": ["Bridal trial session", "Look approval photos", "Product allergy check"]
-  },
-  {
-    "id": "w03",
-    "name": "Engagement Makeup",
-    "emoji": "\ud83d\udc8d",
-    "scope": "common",
-    "traditions": [],
-    "functionTypes": [],
-    "items": ["Ring ceremony look", "Hair & makeup", "Quick touch-up kit"]
   },
   {
     "id": "w04",
@@ -2501,7 +2483,6 @@ const MAKEUP_CATALOG_DEFS = [
     "items": ["Custom event makeup", "Hair & drape", "Theme look"]
   },
 
-  {"id": "w06", "name": "Bride HD Makeup", "emoji": "💄", "scope": "common", "traditions": [], "functionTypes": [], "items": ["HD bridal makeup only", "Eye & lip focus", "Long-wear setting"]},
   {"id": "w07", "name": "Skin Prep / Facial", "emoji": "✨", "scope": "common", "traditions": [], "functionTypes": [], "items": ["Pre-bridal facial", "De-tan", "Glow treatment"]},
 ];
 
@@ -2544,9 +2525,17 @@ function muCatalogItemBlurb(name) {
   const raw = String(name || '').trim();
   const key = raw.toLowerCase();
   const EXACT = {
+    'hd / airbrush bridal base': 'Camera-ready base that lasts through ceremony and photos.',
+    'engagement makeup': 'Makeup for engagement or ring ceremony.',
     'hd airbrush base': 'Camera-ready base that lasts through ceremony and photos.',
     'traditional bridal look': 'Classic bridal makeup suited to your ceremony style.',
     'reception touch-up': 'Quick refresh after the ceremony before reception photos.',
+    'open hair with flowers': 'Styled open hair with fresh or artificial flowers.',
+    'bun / updo': 'Neat bun or updo for ceremony or reception.',
+    'reception hairstyle': 'Evening hairstyle with long-wear setting.',
+    'saree drape': 'Saree draping with secure pleats and pins.',
+    'lip / look change': 'Quick look or lip change before reception.',
+    'light party hair & makeup': 'Soft hair and makeup for mehndi or pre-wedding.',
     'open hair with jasmine': 'Fresh flowers woven into open bridal hair.',
     'braid & floral': 'Traditional braid finished with floral accents.',
     'bun for reception': 'Neat updo styled for evening reception.',
@@ -2986,8 +2975,23 @@ function buildMakeupModules() {
 }
 const MAKEUP_MODULES = buildMakeupModules();
 
+function normalizePackageModuleId(moduleId) {
+  const key = moduleId || '';
+  return MU_PACKAGE_MODULE_LEGACY_MAP[key] || key;
+}
+
+function muMigratePackageCatalogItemIds(items) {
+  if (!items || !items.length) return;
+  items.forEach(function (it) {
+    if (it && it.moduleId) it.moduleId = normalizePackageModuleId(it.moduleId);
+  });
+}
+
 function findMakeupModule(moduleId) {
-  return MAKEUP_MODULES.find(function (m) { return m.id === moduleId; });
+  const id = normalizePackageModuleId(moduleId);
+  return MAKEUP_MODULES.find(function (m) {
+    return m.id === id;
+  });
 }
 
 /** Standalone salon services — main names only (men + women), not wedding package modules. */
@@ -3087,6 +3091,9 @@ function ensureMakeupStore() {
   if (!store.makeupMenu.catPackages) store.makeupMenu.catPackages = [];
   if (!store.makeupMenu.individualServices) store.makeupMenu.individualServices = [];
   if (!store.makeupMenu.pkgCategoryFilter) store.makeupMenu.pkgCategoryFilter = 'all';
+  store.makeupMenu.catPackages.forEach(function (p) {
+    if (p && p.items) muMigratePackageCatalogItemIds(p.items);
+  });
 }
 
 function muLevelClass(level) {
@@ -3121,6 +3128,7 @@ function muPkgHeroClass(d) {
 
 function normalizeDecorPackage(d) {
   if (!d) return;
+  if (d.items) muMigratePackageCatalogItemIds(d.items);
   d.packageCategory = muNormalizePackageCategory(d.packageCategory);
   if (!d.weddingEventChips) d.weddingEventChips = [];
   d.weddingEventChips = muNormalizeWeddingEventChips(d);
@@ -4160,12 +4168,29 @@ function renderDecorCategoryList(ctx, q) {
   }
   let html = '';
   const wedChips = muNormalizeWeddingEventChips(d);
-  if (d.packageCategory === 'wedding' && grouped.community.length && muPackageHasBrideEvents(wedChips)) {
-    html +=
-      '<p class="mu-cat-sec-h">Bridal looks (' +
-      grouped.community.length +
-      ')</p>' +
-      muRenderCategoryModRows(grouped.community);
+  if (d.packageCategory === 'wedding' && grouped.common.length) {
+    const brideRows = grouped.common.filter(function (row) {
+      return MU_BRIDE_WEDDING_MODULE_IDS.indexOf(row.mod.id) >= 0 && muPackageHasBrideEvents(wedChips);
+    });
+    const groomRows = grouped.common.filter(function (row) {
+      return MU_GROOM_WEDDING_MODULE_IDS.indexOf(row.mod.id) >= 0 && muPackageHasGroomEvents(wedChips);
+    });
+    const sharedRows = grouped.common.filter(function (row) {
+      return MU_SHARED_WEDDING_MODULE_IDS.indexOf(row.mod.id) >= 0 && wedChips.length > 0;
+    });
+    if (brideRows.length) {
+      html +=
+        '<p class="mu-cat-sec-h">For the bride (' + brideRows.length + ')</p>' + muRenderCategoryModRows(brideRows);
+    }
+    if (groomRows.length) {
+      html +=
+        '<p class="mu-cat-sec-h">For the groom (' + groomRows.length + ')</p>' + muRenderCategoryModRows(groomRows);
+    }
+    if (sharedRows.length) {
+      html +=
+        '<p class="mu-cat-sec-h">Family &amp; party (' + sharedRows.length + ')</p>' +
+        muRenderCategoryModRows(sharedRows);
+    }
   }
   if (d.packageCategory === 'beauty' && grouped.function && grouped.function.length) {
     const fnLbl = muBeautyServiceSummary(d) || 'this service';
@@ -4177,23 +4202,9 @@ function renderDecorCategoryList(ctx, q) {
       ')</p>' +
       muRenderCategoryModRows(grouped.function);
   }
-  if (grouped.common.length) {
-    let commonLbl = 'Shared makeup categories';
-    if (d.packageCategory === 'wedding') {
-      if (muPackageHasGroomEvents(wedChips) && !muPackageHasBrideEvents(wedChips)) {
-        commonLbl = 'Grooming & essentials';
-      } else if (muPackageHasBrideEvents(wedChips) && muPackageHasGroomEvents(wedChips)) {
-        commonLbl = 'Bride & groom essentials';
-      } else {
-        commonLbl = 'Bridal support & extras';
-      }
-    }
+  if (d.packageCategory === 'beauty' && grouped.common.length) {
     html +=
-      '<p class="mu-cat-sec-h">' +
-      commonLbl +
-      ' (' +
-      grouped.common.length +
-      ')</p>' +
+      '<p class="mu-cat-sec-h">General add-ons (' + grouped.common.length + ')</p>' +
       muRenderCategoryModRows(grouped.common);
   }
   host.innerHTML = html;
@@ -6430,7 +6441,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3j';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3k';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {

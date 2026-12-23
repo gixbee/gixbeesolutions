@@ -46,7 +46,7 @@ def build() -> str:
         raise SystemExit("missing makeup bundle")
     if "bindPhotoCalendarUi" not in out or "renderPhotoDash" not in out:
         raise SystemExit("missing platform/calendar bundle")
-    if "Bride HD Makeup" not in out or "muPkgListPrice" not in out:
+    if "Bridal makeup" not in out or "muPkgListPrice" not in out:
         raise SystemExit("missing catalogue or pricing UI")
     if build_tag not in out:
         raise SystemExit("build tag missing")

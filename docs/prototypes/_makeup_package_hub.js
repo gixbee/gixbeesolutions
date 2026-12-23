@@ -9,6 +9,9 @@ function ensureMakeupStore() {
   if (!store.makeupMenu.catPackages) store.makeupMenu.catPackages = [];
   if (!store.makeupMenu.individualServices) store.makeupMenu.individualServices = [];
   if (!store.makeupMenu.pkgCategoryFilter) store.makeupMenu.pkgCategoryFilter = 'all';
+  store.makeupMenu.catPackages.forEach(function (p) {
+    if (p && p.items) muMigratePackageCatalogItemIds(p.items);
+  });
 }
 
 function muLevelClass(level) {
@@ -43,6 +46,7 @@ function muPkgHeroClass(d) {
 
 function normalizeDecorPackage(d) {
   if (!d) return;
+  if (d.items) muMigratePackageCatalogItemIds(d.items);
   d.packageCategory = muNormalizePackageCategory(d.packageCategory);
   if (!d.weddingEventChips) d.weddingEventChips = [];
   d.weddingEventChips = muNormalizeWeddingEventChips(d);
@@ -1082,12 +1086,29 @@ function renderDecorCategoryList(ctx, q) {
   }
   let html = '';
   const wedChips = muNormalizeWeddingEventChips(d);
-  if (d.packageCategory === 'wedding' && grouped.community.length && muPackageHasBrideEvents(wedChips)) {
-    html +=
-      '<p class="mu-cat-sec-h">Bridal looks (' +
-      grouped.community.length +
-      ')</p>' +
-      muRenderCategoryModRows(grouped.community);
+  if (d.packageCategory === 'wedding' && grouped.common.length) {
+    const brideRows = grouped.common.filter(function (row) {
+      return MU_BRIDE_WEDDING_MODULE_IDS.indexOf(row.mod.id) >= 0 && muPackageHasBrideEvents(wedChips);
+    });
+    const groomRows = grouped.common.filter(function (row) {
+      return MU_GROOM_WEDDING_MODULE_IDS.indexOf(row.mod.id) >= 0 && muPackageHasGroomEvents(wedChips);
+    });
+    const sharedRows = grouped.common.filter(function (row) {
+      return MU_SHARED_WEDDING_MODULE_IDS.indexOf(row.mod.id) >= 0 && wedChips.length > 0;
+    });
+    if (brideRows.length) {
+      html +=
+        '<p class="mu-cat-sec-h">For the bride (' + brideRows.length + ')</p>' + muRenderCategoryModRows(brideRows);
+    }
+    if (groomRows.length) {
+      html +=
+        '<p class="mu-cat-sec-h">For the groom (' + groomRows.length + ')</p>' + muRenderCategoryModRows(groomRows);
+    }
+    if (sharedRows.length) {
+      html +=
+        '<p class="mu-cat-sec-h">Family &amp; party (' + sharedRows.length + ')</p>' +
+        muRenderCategoryModRows(sharedRows);
+    }
   }
   if (d.packageCategory === 'beauty' && grouped.function && grouped.function.length) {
     const fnLbl = muBeautyServiceSummary(d) || 'this service';
@@ -1099,23 +1120,9 @@ function renderDecorCategoryList(ctx, q) {
       ')</p>' +
       muRenderCategoryModRows(grouped.function);
   }
-  if (grouped.common.length) {
-    let commonLbl = 'Shared makeup categories';
-    if (d.packageCategory === 'wedding') {
-      if (muPackageHasGroomEvents(wedChips) && !muPackageHasBrideEvents(wedChips)) {
-        commonLbl = 'Grooming & essentials';
-      } else if (muPackageHasBrideEvents(wedChips) && muPackageHasGroomEvents(wedChips)) {
-        commonLbl = 'Bride & groom essentials';
-      } else {
-        commonLbl = 'Bridal support & extras';
-      }
-    }
+  if (d.packageCategory === 'beauty' && grouped.common.length) {
     html +=
-      '<p class="mu-cat-sec-h">' +
-      commonLbl +
-      ' (' +
-      grouped.common.length +
-      ')</p>' +
+      '<p class="mu-cat-sec-h">General add-ons (' + grouped.common.length + ')</p>' +
       muRenderCategoryModRows(grouped.common);
   }
   host.innerHTML = html;
