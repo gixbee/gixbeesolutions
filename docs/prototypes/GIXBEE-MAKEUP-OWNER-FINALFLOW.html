@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3h. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3j. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -2997,13 +2997,19 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
   { id: 'ind_haircut_w', name: 'Haircut (women)', emoji: '💇‍♀️', audience: 'women' },
   { id: 'ind_hair_styling', name: 'Hair styling', emoji: '💨', audience: 'women' },
   { id: 'ind_hair_colour', name: 'Hair colour', emoji: '🎨', audience: 'women' },
+  { id: 'ind_hair_spa', name: 'Hair spa', emoji: '🧴', audience: 'women' },
+  { id: 'ind_hair_treatment', name: 'Hair treatment', emoji: '💫', audience: 'women' },
   { id: 'ind_threading', name: 'Threading & waxing', emoji: '🪷', audience: 'women' },
   { id: 'ind_manicure', name: 'Manicure & pedicure', emoji: '💅', audience: 'women' },
+  { id: 'ind_body_massage', name: 'Body massage', emoji: '🛀', audience: 'unisex' },
   { id: 'ind_party_makeup', name: 'Party makeup', emoji: '💄', audience: 'women' },
   { id: 'ind_bridal_makeup', name: 'Bridal makeup', emoji: '👰', audience: 'women' },
+  { id: 'ind_saree_draping', name: 'Saree draping', emoji: '🥻', audience: 'women' },
+  { id: 'ind_mehendi', name: 'Mehendi', emoji: '🌺', audience: 'women' },
   { id: 'ind_haircut_m', name: 'Haircut (men)', emoji: '💇‍♂️', audience: 'men' },
   { id: 'ind_mens_grooming', name: "Men's grooming", emoji: '🧔', audience: 'men' },
   { id: 'ind_beard', name: 'Beard trim', emoji: '✂️', audience: 'men' },
+  { id: 'ind_shave', name: 'Shave', emoji: '🪒', audience: 'men' },
   { id: 'ind_mens_facial', name: "Men's facial", emoji: '🧖‍♂️', audience: 'men' },
   { id: 'ind_head_massage', name: 'Head massage', emoji: '💆', audience: 'unisex' },
 ];
@@ -3053,7 +3059,8 @@ function muIndividualServiceSubtitle() {
 }
 
 function muNormalizeIndividualCategoryId(id) {
-  if (findIndividualServiceDef(id)) return id;
+  const def = findIndividualServiceDef(id);
+  if (def) return def.id;
   return MAKEUP_INDIVIDUAL_SERVICE_DEFS[0].id;
 }
 
@@ -5531,10 +5538,13 @@ function renderDecorSvcStep2() {
   setDecorSvcProgress(2);
   const d = muSvcWizard.draft;
   ensureDecorSvcImages(d);
-  const mod = findMakeupModule(d.categoryId);
-  el('muSvcCatBanner').textContent = mod ? mod.name : '—';
+  d.categoryId = muNormalizeIndividualCategoryId(d.categoryId);
+  const def = findIndividualServiceDef(d.categoryId);
+  const mod = def ? null : findMakeupModule(d.categoryId);
+  const label = def ? def.name : mod ? mod.name : '—';
+  el('muSvcCatBanner').textContent = label;
   const priceSec = el('muSvcPriceSecTitle');
-  if (priceSec) priceSec.textContent = '3 · Price — ' + (mod ? mod.name : 'this service');
+  if (priceSec) priceSec.textContent = '3 · Price — ' + (label !== '—' ? label : 'this service');
   const banIco = document.querySelector('#muSvcStep2 .dec-ban span');
   if (banIco) banIco.textContent = mod ? mod.emoji : '✨';
   muSvcSyncNameFromCategory(d);
@@ -5811,8 +5821,8 @@ function bindMakeupIndividualUi() {
       toast('Select a category');
       return;
     }
-    if (MAKEUP_INDIVIDUAL_MODULE_IDS.indexOf(muSvcWizard.draft.categoryId) < 0) {
-      toast('Select one of the individual service categories');
+    if (!findIndividualServiceDef(muSvcWizard.draft.categoryId)) {
+      toast('Select a service');
       return;
     }
     muSvcSyncNameFromCategory(muSvcWizard.draft);
@@ -6420,7 +6430,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3h';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3j';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {
