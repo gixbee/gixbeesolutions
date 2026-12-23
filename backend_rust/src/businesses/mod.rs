@@ -75,6 +75,10 @@ pub(crate) const OFFERS_CATERING: &str = r#"(b.type='SERVICE'
     AND (COALESCE(b."serviceType"::text='CATERING',false)
     OR COALESCE(b."eventServices" ? 'CATERING',false)))"#;
 
+pub(crate) const OFFERS_DECORATION: &str = r#"(b.type='SERVICE'
+    AND (COALESCE(b."serviceType"::text='DECORATION',false)
+    OR COALESCE(b."eventServices" ? 'DECORATION',false)))"#;
+
 // Legacy listings may only have serviceType. A hall can also be one of
 // several services, even when another category is the primary label.
 pub(crate) const OFFERS_HALL: &str = r#"(b.type='SERVICE'
@@ -94,6 +98,7 @@ pub(crate) fn require_service_verification(
     status: &str,
     offers_catering: bool,
     offers_hall: bool,
+    offers_decoration: bool,
 ) -> AppResult<()> {
     if offers_hall {
         crate::halls::require_hall_verification(status)?;
@@ -101,6 +106,11 @@ pub(crate) fn require_service_verification(
     if offers_catering && status != "VERIFIED" {
         return Err(AppError::Forbidden(
             "Catering management is available after business verification".into(),
+        ));
+    }
+    if offers_decoration && status != "VERIFIED" {
+        return Err(AppError::Forbidden(
+            "Decoration management is available after business verification".into(),
         ));
     }
     Ok(())
@@ -387,7 +397,8 @@ async fn update(
     }
     let owned = sqlx::query(&format!(
         r#"SELECT name, type::text AS type, status::text AS status, "hiringProfile",
-        "serviceType"::text AS primary_service, {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall
+        "serviceType"::text AS primary_service, {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall,
+        {OFFERS_DECORATION} AS decoration
         FROM businesses b WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#
     ))
     .bind(bid)
@@ -430,7 +441,12 @@ async fn update(
             check_service_capacity(&mut tx, uid).await?;
         }
     } else if hall || body.get("eventServices").is_some() {
-        require_service_verification(&current_status, owned.get("catering"), hall)?;
+        require_service_verification(
+            &current_status,
+            owned.get("catering"),
+            hall,
+            owned.get("decoration"),
+        )?;
     }
     if let Some(name) = body.get("name").and_then(|v| v.as_str()) {
         let name = name.trim();
@@ -962,7 +978,7 @@ async fn overlay_offline_days<'e>(
     let rows = sqlx::query(&format!(
         r#"WITH calendars AS (
              SELECT b.id, {venue_calendar} AS venue FROM businesses b WHERE b.id=ANY($1)
-               AND (b.status='VERIFIED' OR NOT {OFFERS_HALL})
+               AND (b.status='VERIFIED' OR NOT ({OFFERS_HALL} OR {OFFERS_DECORATION}))
            )
            SELECT "businessId", day FROM (
              SELECT e."businessId",

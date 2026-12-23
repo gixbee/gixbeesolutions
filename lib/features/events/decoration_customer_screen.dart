@@ -264,53 +264,101 @@ class _Results extends ConsumerStatefulWidget {
 }
 
 class _ResultsState extends ConsumerState<_Results> {
-  late Future<List<Decorator>> _data = _load();
+  static const _pageSize = 20;
+  Future<void>? _data;
   final _shortlist = <String>{};
-  Future<List<Decorator>> _load() =>
-      widget.query.discover(ref.read(eventsRepositoryProvider));
+  final _rows = <Decorator>[];
+  bool _hasMore = false;
+  int _offset = 0;
+
+  Future<void> _load() async {
+    // Look ahead one row so an exact page doesn't need an empty follow-up.
+    final page = await widget.query.discover(ref.read(eventsRepositoryProvider),
+        limit: _pageSize + 1, offset: _offset);
+    if (!mounted) return;
+    final seen = _rows.map((row) => row.id).toSet();
+    final before = _rows.length;
+    _rows.addAll(page.take(_pageSize).where((row) => seen.add(row.id)));
+    _hasMore = page.length > _pageSize && _rows.length > before;
+    _offset += _pageSize;
+  }
+
+  void _fetchPage() {
+    setState(() {
+      // Start the request when the builder can immediately listen for errors.
+      _data = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final q = widget.query;
     return Scaffold(
         appBar: AppBar(title: const Text('Decoration Services')),
-        body: Column(children: [
-          ListTile(
-              title: Text(q.city.displayName),
-              subtitle: Text('${decorDate(q.day)} · ${q.function}'),
-              trailing: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Edit search'))),
-          Expanded(
-              child: FutureBuilder<List<Decorator>>(
-                  future: _data,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    if (snapshot.hasError) {
-                      return GxNetworkError(
-                          error: snapshot.error!,
-                          title: 'Could not load decorators',
-                          onRetry: () => setState(() {
-                                _data = _load();
-                              }));
-                    }
-                    final rows = snapshot.requireData;
-                    if (rows.isEmpty) {
-                      return const GxEmptyState(
-                          icon: Icons.local_florist_outlined,
-                          title: 'No matching decorators',
-                          message: 'Try another date, city or budget.');
-                    }
-                    return ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        itemCount: rows.length + 1,
+        body: CustomScrollView(slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.end,
+                children: [
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(q.city.displayName,
+                          style: Theme.of(context).textTheme.titleMedium),
+                      Text('${decorDate(q.day)} · ${q.function}'),
+                    ],
+                  ),
+                  TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Edit search')),
+                ],
+              ),
+            ),
+          ),
+          FutureBuilder<void>(
+              future: _data ??= _load(),
+              builder: (context, snapshot) {
+                final loading =
+                    snapshot.connectionState != ConnectionState.done;
+                if (_rows.isEmpty) {
+                  return SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : snapshot.hasError
+                            ? GxNetworkError(
+                                error: snapshot.error!,
+                                title: 'Could not load decorators',
+                                onRetry: _fetchPage)
+                            : const GxEmptyState(
+                                icon: Icons.local_florist_outlined,
+                                title: 'No matching decorators',
+                                message: 'Try another date, city or budget.'),
+                  );
+                }
+                return SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    sliver: SliverList.builder(
+                        itemCount: _rows.length + (_hasMore ? 2 : 1),
                         itemBuilder: (context, index) {
                           if (index == 0) {
-                            return _title('${rows.length} available');
+                            return _title(
+                                '${_rows.length}${_hasMore ? '+' : ''} available');
                           }
-                          final vendor = rows[index - 1];
+                          if (index > _rows.length) {
+                            return TextButton(
+                                onPressed: loading ? null : _fetchPage,
+                                child: Text(loading
+                                    ? 'Loading…'
+                                    : snapshot.hasError
+                                        ? 'Retry loading more decorators'
+                                        : 'Load more decorators'));
+                          }
+                          final vendor = _rows[index - 1];
                           return Card(
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
@@ -342,8 +390,8 @@ class _ResultsState extends ConsumerState<_Results> {
                                                   const Text('View profile')),
                                         ])),
                               ));
-                        });
-                  })),
+                        }));
+              }),
         ]));
   }
 }
@@ -359,6 +407,14 @@ class _Profile extends StatefulWidget {
 }
 
 class _ProfileState extends State<_Profile> {
+  Widget _tab(Widget sliver) => Builder(
+        builder: (context) => CustomScrollView(slivers: [
+          SliverOverlapInjector(
+              handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context)),
+          sliver,
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final v = widget.vendor;
@@ -388,7 +444,7 @@ class _ProfileState extends State<_Profile> {
                 icon: Icon(saved ? Icons.favorite : Icons.favorite_border)),
           ]),
           body: NestedScrollView(
-              headerSliverBuilder: (_, __) => [
+              headerSliverBuilder: (context, _) => [
                     SliverToBoxAdapter(
                         child: Padding(
                             padding: const EdgeInsets.all(16),
@@ -404,16 +460,21 @@ class _ProfileState extends State<_Profile> {
                                       style: TextStyle(
                                           color: context.gxSuccessInk)),
                                 ]))),
+                    SliverOverlapAbsorber(
+                        handle: NestedScrollView.sliverOverlapAbsorberHandleFor(
+                            context),
+                        sliver: const PinnedHeaderSliver(
+                            child: Material(
+                                child: TabBar(tabs: [
+                          Tab(text: 'Overview'),
+                          Tab(text: 'Photos'),
+                          Tab(text: 'Reviews')
+                        ])))),
                   ],
-              body: Column(children: [
-                const TabBar(tabs: [
-                  Tab(text: 'Overview'),
-                  Tab(text: 'Photos'),
-                  Tab(text: 'Reviews')
-                ]),
-                Expanded(
-                    child: TabBarView(children: [
-                  ListView(padding: const EdgeInsets.all(16), children: [
+              body: TabBarView(children: [
+                _tab(SliverPadding(
+                  padding: const EdgeInsets.all(16),
+                  sliver: SliverList.list(children: [
                     if (v.catalogue['about'] case final String about
                         when about.isNotEmpty) ...[
                       _title('About Us'),
@@ -427,18 +488,23 @@ class _ProfileState extends State<_Profile> {
                     ],
                     Text(v.pricing(widget.query)),
                   ]),
-                  photos.isEmpty
-                      ? const Center(child: Text('No photos yet.'))
-                      : ListView.separated(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: photos.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (context, i) => _photo(
-                              context, photos[i],
-                              height: 260, fit: BoxFit.contain)),
-                  const Center(child: Text('No reviews available.')),
-                ])),
+                )),
+                _tab(photos.isEmpty
+                    ? const SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(child: Text('No photos yet.')))
+                    : SliverPadding(
+                        padding: const EdgeInsets.all(16),
+                        sliver: SliverList.separated(
+                            itemCount: photos.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, i) => _photo(
+                                context, photos[i],
+                                height: 260, fit: BoxFit.contain)))),
+                _tab(const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(child: Text('No reviews available.')))),
               ])),
           bottomNavigationBar: _footer(FilledButton(
             onPressed: () => _open(context, _Menu(v, widget.query)),

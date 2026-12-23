@@ -1,6 +1,99 @@
 use super::*;
 
 #[tokio::test]
+#[ignore = "Requires isolated PostgreSQL with event catalogues"]
+async fn decoration_discovery_filters_before_paging_and_excludes_the_owner() {
+    let (state, app) = fixture().await;
+    let (_, customer) = user(&state).await;
+    let (owner_id, owner) = user(&state).await;
+    let (other_id, _) = user(&state).await;
+    let city = Uuid::new_v4();
+    sqlx::query(r#"INSERT INTO cities (id,name,state,lat,lng) VALUES ($1,$2,'Kerala',9.4,76.5)"#)
+        .bind(city)
+        .bind(format!("City-{city}"))
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+    // The only matching package sorts after the old 100-row cut-off.
+    let target = Uuid::new_v4();
+    sqlx::query(
+        r#"WITH vendors AS (
+            INSERT INTO businesses (id,"ownerId",name,location,type,"serviceType",status,"cityId")
+            SELECT CASE WHEN n=101 THEN $1 ELSE gen_random_uuid() END,
+                   CASE WHEN n=101 THEN $2::uuid ELSE $3::uuid END,
+                   'Decor '||lpad(n::text,3,'0'),'Here','SERVICE','DECORATION','VERIFIED',$4
+            FROM generate_series(1,101) n RETURNING id
+        )
+        INSERT INTO event_service_catalogues ("businessId","serviceType",catalogue)
+        SELECT id,'DECORATION',jsonb_build_object('items',jsonb_build_array(
+            jsonb_build_object('id','pkg','kind','PACKAGE','packageCategory','wedding',
+                               'community','Christian','price',CASE WHEN id=$1 THEN 9000 ELSE 50000 END),
+            '{"id":"different","kind":"PACKAGE","packageCategory":"wedding","community":"Hindu","price":9000}'::jsonb,
+            '{"id":"extra","kind":"ITEM","addon":true,"price":9000}'::jsonb,
+            '{"id":"draft","kind":"PACKAGE","active":false,"price":9000}'::jsonb))
+        FROM vendors"#,
+    )
+    .bind(target)
+    .bind(owner_id)
+    .bind(other_id)
+    .bind(city)
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    let day = (chrono::Utc::now() + chrono::Duration::days(10)).date_naive();
+    let path = format!("/events/catalogues?serviceType=DECORATION&cityId={city}&day={day}");
+    let filtered = "&packageCategory=wedding&choice=Christian&minPrice=9000&maxPrice=9000";
+    let named = format!("&vendorId={target}");
+    for query in [
+        format!("{filtered}&limit=1"),
+        "&offset=100".to_owned(),
+        format!("{named}&maxPrice=100"),
+    ] {
+        let url = format!("{path}{query}");
+        let (code, rows) = api(&app, &customer, "GET", &url, Value::Null).await;
+        assert_eq!(code, 200, "{rows}");
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{query}");
+        assert_eq!(rows[0]["businessId"], json!(target));
+        assert_eq!(rows[0]["catalogue"]["items"].as_array().unwrap().len(), 3);
+        let (code, rows) = api(&app, &owner, "GET", &url, Value::Null).await;
+        assert_eq!(code, 200);
+        assert_eq!(rows, json!([]), "{query}");
+    }
+    let (_, others) = api(&app, &owner, "GET", &path, Value::Null).await;
+    assert_eq!(others.as_array().unwrap().len(), 100);
+    assert!(others
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["businessId"] != json!(target)));
+
+    // Standalone services need no package budget. Legacy packages have no occasion.
+    sqlx::query(r#"UPDATE event_service_catalogues SET catalogue=$2 WHERE "businessId"=$1"#)
+        .bind(target)
+        .bind(json!({"items":[{"id":"service","kind":"ITEM","price":9000}]}))
+        .execute(&state.db)
+        .await
+        .unwrap();
+    for (suffix, count) in [("&offset=100", 1), (filtered, 0)] {
+        let url = format!("{path}{suffix}");
+        let (code, rows) = api(&app, &customer, "GET", &url, Value::Null).await;
+        assert_eq!(code, 200);
+        assert_eq!(rows.as_array().unwrap().len(), count);
+    }
+    sqlx::query(r#"UPDATE event_service_catalogues SET catalogue=$2 WHERE "businessId"=$1"#)
+        .bind(target)
+        .bind(json!({"items":[{"id":"legacy","kind":"PACKAGE","price":9000}]}))
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let url = format!("{path}{filtered}");
+    let (_, rows) = api(&app, &customer, "GET", &url, Value::Null).await;
+    assert_eq!(rows[0]["businessId"], json!(target));
+}
+
+#[tokio::test]
 #[ignore = "Requires isolated PostgreSQL with the place catalogue and event plans"]
 async fn catalogue_and_named_requests_share_district_coverage() {
     let (state, app) = fixture().await;

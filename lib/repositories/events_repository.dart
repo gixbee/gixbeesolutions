@@ -50,6 +50,13 @@ class EventsRepository {
     String service,
     String cityId, {
     String? day,
+    String? vendorId,
+    String? packageCategory,
+    String? choice,
+    int? minPrice,
+    int? maxPrice,
+    int? limit,
+    int? offset,
   }) async {
     final response = await _dio.get(
       service == 'HALL' ? '/halls/discover' : '/events/catalogues',
@@ -58,6 +65,13 @@ class EventsRepository {
         if ((service == 'HALL' || service == 'DECORATION') && day != null)
           'day': day,
         if (service != 'HALL') 'serviceType': service,
+        if (vendorId != null) 'vendorId': vendorId,
+        if (packageCategory != null) 'packageCategory': packageCategory,
+        if (choice != null) 'choice': choice,
+        if (minPrice != null) 'minPrice': minPrice,
+        if (maxPrice != null) 'maxPrice': maxPrice,
+        if (limit != null) 'limit': limit,
+        if (offset != null) 'offset': offset,
       },
     );
     return (response.data as List)

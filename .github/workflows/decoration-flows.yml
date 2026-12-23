@@ -12,14 +12,21 @@ on:
       - 'lib/features/events/photography_owner_calendar_screen.dart'
       - 'lib/features/booking/book_services_split_screen.dart'
       - 'lib/repositories/events_repository.dart'
+      - 'lib/shared/widgets/gx_empty.dart'
       - 'lib/features/business/business_unit_dashboard.dart'
       - 'backend_rust/src/events/catalogues.rs'
       - 'backend_rust/src/events/catalogues/decoration.rs'
       - 'backend_rust/src/events/calendar.rs'
       - 'backend_rust/src/events/covered_vendors.sql'
       - 'backend_rust/src/events/decoration_available.sql'
+      - 'backend_rust/src/events/decoration_matches.sql'
+      - 'backend_rust/src/businesses/mod.rs'
+      - 'backend_rust/src/businesses/operators.rs'
       - 'backend_rust/src/businesses/service_schedule.rs'
       - 'backend_rust/src/events/mod.rs'
+      - 'backend_rust/src/events/quotes.rs'
+      - 'backend_rust/src/discovery_tests.rs'
+      - 'backend_rust/src/marketplace_tests/business_verification.rs'
       - 'test/features/events/decoration_*'
       - '.github/workflows/decoration-flows.yml'
   workflow_dispatch:
@@ -49,6 +56,7 @@ jobs:
             lib/features/events/event_plan_detail_screen.dart \
             lib/features/booking/book_services_split_screen.dart \
             lib/repositories/events_repository.dart \
+            lib/shared/widgets/gx_empty.dart \
             lib/features/events/event_service_catalogue_screen.dart \
             lib/features/events/event_service_browser.dart \
             lib/features/events/event_interest_customize_screen.dart \
@@ -73,3 +81,15 @@ jobs:
           workspaces: backend_rust
       - run: cargo check --manifest-path backend_rust/Cargo.toml
       - run: cargo test --manifest-path backend_rust/Cargo.toml decoration
+      - name: Test decorator verification and discovery with isolated PostgreSQL
+        run: |
+          # The contract schema requires a loopback connection on the server too.
+          export PATH="$(pg_config --bindir):$PATH"
+          cluster="$(mktemp -d)"
+          password="$(openssl rand -hex 24)"
+          initdb -D "$cluster/data" -U postgres --auth=scram-sha-256 --pwfile=<(echo "$password") --no-sync
+          pg_ctl -D "$cluster/data" -l "$cluster/server.log" -o "-h 127.0.0.1 -k $cluster -p 55432" -w start
+          trap 'pg_ctl -D "$cluster/data" -m fast -w stop' EXIT
+          export GIXBEE_TEST_DATABASE_URL="postgresql://postgres:$password@127.0.0.1:55432/gixbee_contract_decoration"
+          node backend_rust/tests/setup-database.cjs
+          cargo test --manifest-path backend_rust/Cargo.toml decoration_ -- --ignored --test-threads=1

@@ -1,6 +1,6 @@
 use super::{
     business_changed, require_service_verification, AppError, AppResult, AppState, AuthUser, Json,
-    Path, Row, State, Uuid, LISTING_COVER, OFFERS_CATERING, OFFERS_HALL,
+    Path, Row, State, Uuid, LISTING_COVER, OFFERS_CATERING, OFFERS_DECORATION, OFFERS_HALL,
 };
 use crate::hiring::ELIGIBLE_EMPLOYERS;
 use serde::Deserialize;
@@ -131,8 +131,8 @@ async fn owned_kind(
     business: Uuid,
     owner: Uuid,
 ) -> AppResult<String> {
-    let (kind, status, catering, hall): (String, String, bool, bool) = sqlx::query_as(&format!(
-        r#"SELECT b.type::text, status::text, {OFFERS_CATERING}, {OFFERS_HALL}
+    let (kind, status, catering, hall, decoration): (String, String, bool, bool, bool) = sqlx::query_as(&format!(
+        r#"SELECT b.type::text, status::text, {OFFERS_CATERING}, {OFFERS_HALL}, {OFFERS_DECORATION}
            FROM businesses b WHERE id=$1 AND "ownerId"=$2 FOR UPDATE"#,
     ))
     .bind(business)
@@ -140,7 +140,7 @@ async fn owned_kind(
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
-    require_service_verification(&status, catering, hall)?;
+    require_service_verification(&status, catering, hall, decoration)?;
     Ok(kind)
 }
 
@@ -175,8 +175,8 @@ async fn lock_owned(
     business: Uuid,
     owner: Uuid,
 ) -> AppResult<()> {
-    let (status, hall): (String, bool) = sqlx::query_as(&format!(
-        r#"SELECT b.status::text, {OFFERS_HALL} FROM businesses b
+    let (status, hall, decoration): (String, bool, bool) = sqlx::query_as(&format!(
+        r#"SELECT b.status::text, {OFFERS_HALL}, {OFFERS_DECORATION} FROM businesses b
            WHERE id=$1 AND "ownerId"=$2 FOR UPDATE"#,
     ))
     .bind(business)
@@ -184,10 +184,7 @@ async fn lock_owned(
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
-    if hall {
-        crate::halls::require_hall_verification(&status)?;
-    }
-    Ok(())
+    require_service_verification(&status, false, hall, decoration)
 }
 
 pub(super) async fn invite(
@@ -295,16 +292,17 @@ pub(super) async fn list(
     Path(business): Path<Uuid>,
 ) -> AppResult<Json<Vec<Value>>> {
     let owner = Uuid::parse_str(&user.user_id)?;
-    let (status, catering, hall): (String, bool, bool) = sqlx::query_as(&format!(
-        r#"SELECT status::text, {OFFERS_CATERING}, {OFFERS_HALL}
+    let (status, catering, hall, decoration): (String, bool, bool, bool) =
+        sqlx::query_as(&format!(
+            r#"SELECT status::text, {OFFERS_CATERING}, {OFFERS_HALL}, {OFFERS_DECORATION}
            FROM businesses b WHERE id=$1 AND "ownerId"=$2"#,
-    ))
-    .bind(business)
-    .bind(owner)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
-    require_service_verification(&status, catering, hall)?;
+        ))
+        .bind(business)
+        .bind(owner)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
+    require_service_verification(&status, catering, hall, decoration)?;
     let rows = sqlx::query(
         r#"SELECT o."userId",o.role,o.status,u.name,u."phoneNumber"
            FROM business_operators o JOIN users u ON u.id=o."userId"
@@ -395,7 +393,7 @@ pub(super) async fn respond(
     let owner = sqlx::query_scalar::<_, Uuid>(&format!(
         r#"SELECT b."ownerId" FROM businesses b JOIN business_operators o ON o."businessId"=b.id
            WHERE b.id=$1 AND o."userId"=$2 AND b."ownerId"<>$2
-             AND (NOT $3 OR NOT {OFFERS_HALL} OR b.status='VERIFIED') FOR UPDATE OF b"#,
+             AND (NOT $3 OR NOT ({OFFERS_HALL} OR {OFFERS_DECORATION}) OR b.status='VERIFIED') FOR UPDATE OF b"#,
     ))
     .bind(business)
     .bind(uid)

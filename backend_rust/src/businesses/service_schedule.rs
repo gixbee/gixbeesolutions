@@ -1,7 +1,7 @@
 use super::operators::{schedule_permissions, Permission};
 use super::{
     overlay_offline_days, require_service_verification, AppError, AppResult, AppState, AuthUser,
-    Json, Path, Row, State, Uuid, OFFERS_CATERING, OFFERS_HALL,
+    Json, Path, Row, State, Uuid, OFFERS_CATERING, OFFERS_DECORATION, OFFERS_HALL,
 };
 use serde_json::{json, Value};
 use sqlx::PgConnection;
@@ -34,7 +34,8 @@ async fn schedule_access(
     // before reading membership so revocation and calendar changes are ordered.
     let query = format!(
         r#"SELECT "ownerId",status::text AS status,{OFFERS_CATERING} AS catering,
-                  {OFFERS_HALL} AS offers_hall, {venue_calendar} AS hall,
+                  {OFFERS_HALL} AS offers_hall, {OFFERS_DECORATION} AS decoration,
+                  {venue_calendar} AS hall,
                   (COALESCE("serviceType"::text IN ('PHOTOGRAPHY','CATERING','DECORATION'),false)
                     OR COALESCE("eventServices" ?| ARRAY['PHOTOGRAPHY','CATERING','DECORATION'],false)) AS outside
            FROM businesses b WHERE id=$1 AND type='SERVICE' {}"#,
@@ -57,7 +58,12 @@ async fn schedule_access(
         }
         granted.contains(&Permission::ManageSchedule)
     };
-    require_service_verification(&status, row.get("catering"), row.get("offers_hall"))?;
+    require_service_verification(
+        &status,
+        row.get("catering"),
+        row.get("offers_hall"),
+        row.get("decoration"),
+    )?;
     Ok(ScheduleAccess {
         is_hall: row.get("hall"),
         outside_bookings: can_manage && row.get("outside"),

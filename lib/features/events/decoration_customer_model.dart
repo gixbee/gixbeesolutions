@@ -101,10 +101,24 @@ class DecorSearch {
         (price >= minPrice && (maxPrice == null || price <= maxPrice!));
   }
 
-  Future<List<Decorator>> discover(EventsRepository repo,
-      {String? vendorId}) async {
-    final data = await repo.discover('DECORATION', city.id,
-        day: day.toIso8601String().substring(0, 10));
+  Future<List<Decorator>> discover(
+    EventsRepository repo, {
+    String? vendorId,
+    int? limit,
+    int? offset,
+  }) async {
+    final data = await repo.discover(
+      'DECORATION',
+      city.id,
+      day: day.toIso8601String().substring(0, 10),
+      vendorId: vendorId,
+      packageCategory: vendorId == null ? category : null,
+      choice: vendorId == null ? choice : null,
+      minPrice: vendorId == null && minPrice > 0 ? minPrice : null,
+      maxPrice: vendorId == null ? maxPrice : null,
+      limit: limit,
+      offset: offset,
+    );
     // Once inside a decorator's menu the budget filter no longer applies.
     if (vendorId != null) {
       return data

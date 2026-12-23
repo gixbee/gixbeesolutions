@@ -132,19 +132,22 @@ class _PhotographyOwnerCalendarScreenState
 
   Future<void> _markOffline(bool blocked) async {
     if (_busy) return;
+    final day = _selected;
     setState(() => _busy = true);
     try {
       await ref.read(eventsRepositoryProvider).setUnavailable(
             widget.business.id,
-            _selected,
+            day,
             blocked: blocked,
           );
       if (!mounted) return;
       setState(() {
-        if (blocked) { _blocked.add(_key(_selected)); }
-        else { _blocked.remove(_key(_selected)); }
+        if (blocked) {
+          _blocked.add(_key(day));
+        } else {
+          _blocked.remove(_key(day));
+        }
       });
-
     } catch (error) {
       if (mounted) showGxSnack(context, eventError(error));
     } finally {

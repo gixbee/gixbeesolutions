@@ -7,6 +7,104 @@ const LOCATIONS: &str = "/businesses/admin/verification/locations";
 const TEAMS: &str = "/businesses/admin/verification/teams";
 const ASSIGN: &str = "/businesses/admin/verification/assign";
 
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn decoration_management_requires_verification_for_primary_and_secondary_listings() {
+    let (state, app) = fixture().await;
+    let (owner_id, owner) = user(&state).await;
+    let (customer_id, customer) = user(&state).await;
+    for (primary, services) in [
+        ("DECORATION", json!([])),
+        ("PHOTOGRAPHY", json!(["PHOTOGRAPHY", "DECORATION"])),
+    ] {
+        let id: Uuid = sqlx::query_scalar(
+            r#"INSERT INTO businesses ("ownerId",name,type,location,status,"serviceType","eventServices")
+               VALUES ($1,'Test Decorator','SERVICE','Kochi','PENDING',$2::businesses_servicetype_enum,$3)
+               RETURNING id"#,
+        )
+        .bind(owner_id)
+        .bind(primary)
+        .bind(services)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        let (plan, quote): (Uuid, Uuid) = sqlx::query_as(
+            r#"WITH plan AS (
+                 INSERT INTO event_plans ("customerId","eventType","startTime","endTime","guestCount",location,services,"targetBusinessId")
+                 VALUES ($1,'Wedding',NOW()+INTERVAL '3 days',NOW()+INTERVAL '4 days',60,'Kochi','["DECORATION"]',$2)
+                 RETURNING id
+               )
+               INSERT INTO event_quotes ("planId","businessId","serviceType",amount,inclusions,
+                   "cancellationTerms",status,"expiresAt")
+               SELECT id,$2,'DECORATION',1000,'Entrance','Full refund','OFFERED',NOW()+INTERVAL '1 day'
+               FROM plan RETURNING "planId",id"#,
+        )
+        .bind(customer_id)
+        .bind(id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        let business = format!("/businesses/{id}");
+        let catalogue = format!("/events/catalogues/{id}/DECORATION");
+        let calendar = format!("/events/vendor/calendar/{id}");
+        let detail = format!("/events/{plan}");
+        let day = (chrono::Utc::now() + chrono::Duration::days(7)).date_naive();
+        let save = json!({"revision":0,"catalogue":{"items":[],"photos":[]}});
+        for status in ["PENDING", "REJECTED", "NEEDS_CHANGES", "VERIFIED"] {
+            sqlx::query("UPDATE businesses SET status=$1::businesses_status_enum WHERE id=$2")
+                .bind(status)
+                .bind(id)
+                .execute(&state.db)
+                .await
+                .unwrap();
+            let allowed = status == "VERIFIED";
+            // Owners retain access to the application, customers to their event.
+            assert_eq!(get(&app, &owner, &business).await["status"], status);
+            get(&app, &customer, &detail).await;
+            for (method, path, payload) in [
+                ("GET", catalogue.clone(), Value::Null),
+                ("PUT", catalogue.clone(), save.clone()),
+                (
+                    "GET",
+                    format!("/events/vendor/inbox?businessId={id}"),
+                    Value::Null,
+                ),
+                (
+                    "GET",
+                    format!("{calendar}/overview?service=DECORATION"),
+                    Value::Null,
+                ),
+                (
+                    "POST",
+                    format!("{calendar}/unavailable"),
+                    json!({"date":day}),
+                ),
+                (
+                    "DELETE",
+                    format!("{calendar}/unavailable?date={day}"),
+                    Value::Null,
+                ),
+                ("GET", format!("{business}/operator-schedule"), Value::Null),
+                ("GET", format!("{business}/operators"), Value::Null),
+            ] {
+                let (code, body) = api(&app, &owner, method, &path, payload).await;
+                assert_eq!(
+                    code,
+                    if allowed { 200 } else { 403 },
+                    "{primary} {status} {method} {path}: {body}"
+                );
+            }
+            if allowed {
+                get(&app, &owner, &detail).await;
+            } else {
+                assert_eq!(api(&app, &owner, "GET", &detail, Value::Null).await.0, 404);
+                let action = format!("/events/quotes/{quote}/request-cancel");
+                assert_eq!(api(&app, &owner, "POST", &action, json!({})).await.0, 403);
+            }
+        }
+    }
+}
+
 async fn staff(state: &AppState, role: &str, pages: &str) -> (Uuid, String) {
     let id = Uuid::new_v4();
     sqlx::query(

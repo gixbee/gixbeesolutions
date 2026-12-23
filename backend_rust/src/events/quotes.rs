@@ -483,7 +483,8 @@ pub(super) async fn action(
         });
     }
     let business = sqlx::query(&format!(
-        r#"SELECT id,"ownerId",status::text AS status, {OFFERS_HALL} AS offers_hall
+        r#"SELECT id,"ownerId",status::text AS status, {OFFERS_HALL} AS offers_hall,
+              {OFFERS_DECORATION} AS offers_decoration
            FROM businesses b WHERE id=$1"#,
     ))
     .bind(business_id)
@@ -524,9 +525,13 @@ pub(super) async fn action(
     let status = quote.get::<String, _>("status");
     let hall_id: Option<Uuid> = quote.try_get("hallId").ok().flatten();
     let service_type: String = quote.get("serviceType");
-    if !is_customer && (hall_id.is_some() || service_type == "HALL" || business.get("offers_hall"))
-    {
-        crate::halls::require_hall_verification(business.get("status"))?;
+    if !is_customer {
+        require_service_verification(
+            business.get("status"),
+            false,
+            hall_id.is_some() || service_type == "HALL" || business.get("offers_hall"),
+            service_type == "DECORATION" || business.get("offers_decoration"),
+        )?;
     }
     if (hall_id.is_some() || service_type == "HALL") && hall_id != preview_hall {
         // The event lock blocks other quote writers, so this is a stale preview.

@@ -1,5 +1,5 @@
 use crate::{
-    businesses::{require_service_verification, OFFERS_CATERING, OFFERS_HALL},
+    businesses::{require_service_verification, OFFERS_CATERING, OFFERS_DECORATION, OFFERS_HALL},
     error::{AppError, AppResult},
     middleware::auth::AuthUser,
     state::AppState,
@@ -343,7 +343,7 @@ async fn vendor_inbox(
     let uid = Uuid::parse_str(&user.user_id)?;
     let business = sqlx::query(&format!(
         r#"SELECT "serviceType"::text AS service,"eventServices","cityId",status::text AS status,
-               {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall
+               {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall, {OFFERS_DECORATION} AS decoration
         FROM businesses b WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'"#,
     ))
     .bind(q.business_id)
@@ -352,7 +352,12 @@ async fn vendor_inbox(
     .await?
     .ok_or_else(|| AppError::NotFound("Service business not found on your account".into()))?;
     let status = business.get::<String, _>("status");
-    require_service_verification(&status, business.get("catering"), business.get("hall"))?;
+    require_service_verification(
+        &status,
+        business.get("catering"),
+        business.get("hall"),
+        business.get("decoration"),
+    )?;
     let mut services = business
         .get::<Value, _>("eventServices")
         .as_array()
@@ -387,12 +392,11 @@ async fn vendor_inbox(
     ))
 }
 
-/// Applies to the vendor side only. A hall quote stays protected even if
-/// the hall service was later removed from the listing.
+/// Vendor checks also cover quotes for services removed after booking.
 pub(crate) fn vendor_quote_visible_sql() -> String {
     format!(
-        r#"(b.status='VERIFIED' OR (NOT {OFFERS_HALL}
-            AND q."serviceType"<>'HALL' AND q."hallId" IS NULL))"#
+        r#"(b.status='VERIFIED' OR (NOT {OFFERS_HALL} AND NOT {OFFERS_DECORATION}
+            AND q."serviceType" NOT IN ('HALL','DECORATION') AND q."hallId" IS NULL))"#
     )
 }
 

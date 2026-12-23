@@ -108,6 +108,10 @@ Future<List<RequestOptions>> _openMenu(WidgetTester tester) async {
     'cityId': _city.id,
     'serviceType': 'DECORATION',
     'day': DateFormat('yyyy-MM-dd', 'en_US').format(_day),
+    'packageCategory': 'wedding',
+    'choice': 'Christian',
+    'limit': 21,
+    'offset': 0,
   });
   await _tap(tester, 'View profile');
   await _tap(tester, 'Show Packages / Individual Services');
@@ -201,6 +205,83 @@ void main() {
         choice: 'Christian',
         maxPrice: 50000);
     expect(await filtered.discover(repo), isEmpty);
+  });
+
+  test('search sends net budget and filters but date changes target one vendor',
+      () async {
+    final dio = Dio();
+    late Map<String, dynamic> params;
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
+      params = request.queryParameters;
+      handler.resolve(Response(requestOptions: request, data: [
+        _vendor([_package])
+      ]));
+    }));
+    final repo = EventsRepository(dio);
+    final query = DecorSearch(
+        city: _city,
+        day: _day,
+        guests: 50,
+        category: 'wedding',
+        choice: 'Christian',
+        minPrice: 8000,
+        maxPrice: 9000);
+    await query.discover(repo, limit: 21, offset: 100);
+    expect(params['minPrice'], 8000);
+    expect(params['maxPrice'], 9000);
+    expect(params['offset'], 100);
+    expect(params['choice'], 'Christian');
+    final rows = await query.discover(repo, vendorId: 'florist');
+    expect(rows.single.id, 'florist');
+    expect(params, {
+      'serviceType': 'DECORATION',
+      'cityId': _city.id,
+      'day': DateFormat('yyyy-MM-dd', 'en_US').format(_day),
+      'vendorId': 'florist',
+    });
+  });
+
+  testWidgets('more decorators retries the same page and keeps existing cards',
+      (tester) async {
+    final offsets = <int>[];
+    final dio = Dio();
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
+      final offset = request.queryParameters['offset'] as int;
+      offsets.add(offset);
+      if (offsets.length == 2) {
+        handler.reject(DioException(requestOptions: request));
+        return;
+      }
+      handler.resolve(Response(requestOptions: request, data: [
+        for (var i = offset; i <= 20; i++)
+          {..._vendor([_package]), 'businessId': 'id-$i', 'name': 'Decor $i'}
+      ]));
+    }));
+    await tester.pumpWidget(ProviderScope(
+        overrides: [
+          currentCityProvider.overrideWith((ref) => _city),
+          citiesProvider.overrideWith((ref) async => [_city]),
+          eventsRepositoryProvider.overrideWithValue(EventsRepository(dio)),
+        ],
+        child: MaterialApp(
+            home: EventServiceBrowser(
+                service: 'DECORATION',
+                eventType: 'Wedding',
+                date: _day,
+                guests: 70))));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Christian');
+    await _tap(tester, 'Search Decorators');
+    expect(find.text('20+ available'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Load more decorators'), 480,
+        scrollable: find.byType(Scrollable).first);
+    await _tap(tester, 'Load more decorators');
+    expect(find.text('Decor 19'), findsOneWidget);
+    await _tap(tester, 'Retry loading more decorators');
+    expect(offsets, [0, 20, 20]);
+    expect(find.text('Decor 20'), findsOneWidget);
+    expect(find.text('Load more decorators'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('package interest excludes optional extras from the estimate',

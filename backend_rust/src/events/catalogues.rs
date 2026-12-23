@@ -24,6 +24,13 @@ struct Browse {
     service_type: String,
     city_id: Uuid,
     day: Option<chrono::NaiveDate>,
+    vendor_id: Option<Uuid>,
+    package_category: Option<String>,
+    choice: Option<String>,
+    min_price: Option<i64>,
+    max_price: Option<i64>,
+    limit: Option<u32>,
+    offset: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -44,11 +51,19 @@ pub(super) fn validate_service(service: &str) -> AppResult<()> {
 
 async fn discover(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     Query(query): Query<Browse>,
 ) -> AppResult<Json<Vec<Value>>> {
     validate_service(&query.service_type)?;
-    let day = query.day.filter(|_| query.service_type == "DECORATION");
+    let decoration = query.service_type == "DECORATION";
+    let day = query.day.filter(|_| decoration);
+    let minimum = query.min_price.unwrap_or(0);
+    if minimum < 0 || query.max_price.is_some_and(|max| max < minimum) {
+        return Err(AppError::BadRequest("Check the package budget".into()));
+    }
+    // Named lookups refresh a vendor's entire menu, independently of the
+    // original search budget. Both paths still enforce ownership and dates.
+    let search = decoration && query.vendor_id.is_none();
     let vendors = sqlx::query_scalar(concat!(
         include_str!("covered_vendors.sql"),
         r#"
@@ -60,20 +75,32 @@ async fn discover(
                    WHERE item->'active' IS DISTINCT FROM 'false'::jsonb))
                ELSE c.catalogue END)
            FROM covered c JOIN businesses b ON b.id=c.id
-           WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(c.catalogue->'items') item
+           WHERE ($1 <> 'DECORATION' OR b."ownerId" <> $4)
+           AND ($5::uuid IS NULL OR b.id = $5)
+           AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.catalogue->'items') item
                          WHERE item->'active' IS DISTINCT FROM 'false'::jsonb
-                            AND ($1 <> 'DECORATION' OR item->'addon' IS DISTINCT FROM 'true'::jsonb))
+                            AND ($1 <> 'DECORATION' OR "#,
+        include_str!("decoration_matches.sql"),
+        r#"))
            AND ($3::date IS NULL OR "#,
         include_str!("decoration_available.sql"),
         r#")
            ORDER BY COALESCE((SELECT MAX(CASE g.tier WHEN 'PRO' THEN 2 ELSE 1 END)
                     FROM platform_plan_grants g WHERE g.user_id=b."ownerId"
                       AND g.family='SERVICE' AND g.valid_until>NOW()),0) DESC,
-                    b.name,b.id LIMIT 100"#,
+                    b.name,b.id LIMIT $10 OFFSET $11"#,
     ))
     .bind(query.service_type)
     .bind(query.city_id)
     .bind(day)
+    .bind(Uuid::parse_str(&user.user_id)?)
+    .bind(query.vendor_id)
+    .bind(query.package_category.filter(|_| search))
+    .bind(query.choice.filter(|_| search))
+    .bind(if search { minimum } else { 0 })
+    .bind(query.max_price.filter(|_| search))
+    .bind(i64::from(query.limit.unwrap_or(100).clamp(1, 100)))
+    .bind(i64::from(query.offset.unwrap_or(0)))
     .fetch_all(&state.db)
     .await?;
     Ok(Json(vendors))
@@ -85,9 +112,9 @@ async fn get_catalogue(
     Path((business, service)): Path<(Uuid, String)>,
 ) -> AppResult<Json<Value>> {
     validate_service(&service)?;
-    let (status, catering, hall, mut value): (String, bool, bool, Value) =
+    let (status, catering, hall, decoration, mut value): (String, bool, bool, bool, Value) =
         sqlx::query_as(&format!(
-            r#"SELECT b.status::text, {OFFERS_CATERING}, {OFFERS_HALL},
+            r#"SELECT b.status::text, {OFFERS_CATERING}, {OFFERS_HALL}, {OFFERS_DECORATION},
                jsonb_build_object('revision', COALESCE(c.revision,0),
                  'catalogue', COALESCE(c.catalogue, '{{"items":[],"photos":[]}}'::jsonb))
            FROM businesses b LEFT JOIN event_service_catalogues c
@@ -101,7 +128,7 @@ async fn get_catalogue(
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
-    require_service_verification(&status, catering, hall)?;
+    require_service_verification(&status, catering, hall, decoration)?;
     if service == "CATERING" {
         value["packageDishes"] = PACKAGE_DISHES.clone();
     }
@@ -123,18 +150,19 @@ async fn save_catalogue(
         }
     }
     let mut tx = state.db.begin().await?;
-    let (status, catering, hall): (String, bool, bool) = sqlx::query_as(&format!(
-        r#"SELECT status::text, {OFFERS_CATERING}, {OFFERS_HALL}
+    let (status, catering, hall, decoration): (String, bool, bool, bool) =
+        sqlx::query_as(&format!(
+            r#"SELECT status::text, {OFFERS_CATERING}, {OFFERS_HALL}, {OFFERS_DECORATION}
            FROM businesses b WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'
            AND ("serviceType"::text=$3 OR "eventServices" ? $3) FOR UPDATE"#,
-    ))
-    .bind(business)
-    .bind(Uuid::parse_str(&user.user_id)?)
-    .bind(&service)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
-    require_service_verification(&status, catering, hall)?;
+        ))
+        .bind(business)
+        .bind(Uuid::parse_str(&user.user_id)?)
+        .bind(&service)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
+    require_service_verification(&status, catering, hall, decoration)?;
     let revision: i32 = sqlx::query_scalar(
         r#"SELECT revision FROM event_service_catalogues WHERE "businessId"=$1 AND "serviceType"=$2"#,
     )
