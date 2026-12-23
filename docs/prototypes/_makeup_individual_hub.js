@@ -7,12 +7,16 @@ const DEC_SVC_MAX_PHOTOS = 3;
 let muSvcWizard = { editId: null, draft: null, catSearch: '' };
 
 function muSvcDefaultSlotEmoji(categoryId) {
+  const def = findIndividualServiceDef(categoryId);
+  if (def) return def.emoji;
   const mod = findMakeupModule(categoryId);
   return mod ? mod.emoji : '🖼️';
 }
 
 function muSvcDisplayName(s) {
   if (!s) return 'Service';
+  const def = findIndividualServiceDef(s.categoryId);
+  if (def) return def.name;
   const mod = findMakeupModule(s.categoryId);
   if (mod && mod.name) return mod.name;
   return (s.name || '').trim() || 'Service';
@@ -51,7 +55,7 @@ function muSvcUploadedCount(d) {
 }
 
 function newDecorServiceDraft() {
-  const cat = 'w06';
+  const cat = muNormalizeIndividualCategoryId('ind_facial');
   const em = muSvcDefaultSlotEmoji(cat);
   return {
     categoryId: cat,
@@ -132,18 +136,19 @@ function renderDecorIndividualList() {
   if (!host) return;
   if (!list.length) {
     host.innerHTML =
-      '<div class="mu-empty"><div class="mu-empty-ico">✨</div><b>No individual services yet</b><p class="sub">List one service at one price — bride HD makeup, groom grooming, hair session, trial, and more.</p></div>';
+      '<div class="mu-empty"><div class="mu-empty-ico">✨</div><b>No individual services yet</b><p class="sub">Add salon services at one price — facial, haircut, threading, men\'s grooming, and more.</p></div>';
     return;
   }
   host.innerHTML = list
     .map(function (s) {
-      const mod = findMakeupModule(s.categoryId);
+      const def = findIndividualServiceDef(s.categoryId);
+      const mod = def ? null : findMakeupModule(s.categoryId);
       const pr = muSvcResolvedPrice(s);
       const priceLine = pr.pct
         ? '<span class="mu-pkg-price"><s>' + inr(pr.base) + '</s> ' + inr(pr.offer) + ' <span class="mu-off">-' + pr.pct + '%</span></span>'
         : '<span class="mu-pkg-price">' + inr(pr.base) + '</span>';
       const thumb =
-        s.imageUploaded && s.imageUploaded[0] ? '📷' : mod ? mod.emoji : '✨';
+        s.imageUploaded && s.imageUploaded[0] ? '📷' : def ? def.emoji : mod ? mod.emoji : '✨';
       return (
         '<article class="mu-pkg-card"><div class="mu-pkg-thumb">' +
         thumb +
@@ -166,32 +171,62 @@ function renderDecorIndividualList() {
   });
 }
 
+function muSvcCatSection(title, defs, selectedId) {
+  if (!defs.length) return '';
+  return (
+    '<p class="mu-cat-sec-h">' +
+    esc(title) +
+    '</p>' +
+    defs
+      .map(function (d) {
+        const on = selectedId === d.id;
+        return (
+          '<button type="button" class="mu-mod-row' +
+          (on ? ' on' : '') +
+          '" data-svc-cat="' +
+          esc(d.id) +
+          '"><span class="mu-mod-ico" aria-hidden="true">' +
+          d.emoji +
+          '</span><span style="flex:1;min-width:0"><b>' +
+          esc(d.name) +
+          '</b></span></button>'
+        );
+      })
+      .join('')
+  );
+}
+
 function renderDecorSvcStep1() {
   setDecorSvcProgress(1);
   const q = (muSvcWizard.catSearch || '').trim().toLowerCase();
   const host = el('muSvcCatList');
-  const mod = findMakeupModule(muSvcWizard.draft.categoryId);
+  const sel = muNormalizeIndividualCategoryId(muSvcWizard.draft.categoryId);
+  muSvcWizard.draft.categoryId = sel;
+  const def = findIndividualServiceDef(sel);
   const hint = el('muSvcCatHint');
-  if (hint) hint.textContent = mod ? 'Selected: ' + mod.name : 'Pick what you offer — customers book this as a standalone service.';
-  host.innerHTML = muIndividualServiceModules(q)
-    .map(function (m) {
-      const on = muSvcWizard.draft.categoryId === m.id;
-      const sub = muIndividualServiceSubtitle(m);
-      return (
-        '<button type="button" class="mu-mod-row' +
-        (on ? ' on' : '') +
-        '" data-svc-cat="' +
-        esc(m.id) +
-        '"><span class="mu-mod-ico">' +
-        m.emoji +
-        '</span><span style="flex:1;min-width:0"><b>' +
-        esc(m.name) +
-        '</b><small>' +
-        esc(sub) +
-        '</small></span></button>'
-      );
-    })
-    .join('');
+  if (hint) {
+    hint.textContent = def
+      ? 'Selected: ' + def.name
+      : 'Choose a salon service — facial, haircut, grooming, and more.';
+  }
+  const all = muIndividualServiceDefs(q);
+  const women = all.filter(function (d) {
+    return d.audience === 'women';
+  });
+  const men = all.filter(function (d) {
+    return d.audience === 'men';
+  });
+  const unisex = all.filter(function (d) {
+    return d.audience === 'unisex';
+  });
+  host.innerHTML =
+    muSvcCatSection('Women', women, sel) +
+    muSvcCatSection('Men', men, sel) +
+    muSvcCatSection('Women & men', unisex, sel);
+  if (!all.length) {
+    host.innerHTML =
+      '<p class="mu-items-empty" style="margin:12px 16px">No service matches your search.</p>';
+  }
   host.querySelectorAll('[data-svc-cat]').forEach(function (btn) {
     btn.onclick = function () {
       const next = btn.getAttribute('data-svc-cat');
@@ -256,10 +291,13 @@ function renderDecorSvcStep2() {
   setDecorSvcProgress(2);
   const d = muSvcWizard.draft;
   ensureDecorSvcImages(d);
-  const mod = findMakeupModule(d.categoryId);
-  el('muSvcCatBanner').textContent = mod ? mod.name : '—';
+  d.categoryId = muNormalizeIndividualCategoryId(d.categoryId);
+  const def = findIndividualServiceDef(d.categoryId);
+  const mod = def ? null : findMakeupModule(d.categoryId);
+  const label = def ? def.name : mod ? mod.name : '—';
+  el('muSvcCatBanner').textContent = label;
   const priceSec = el('muSvcPriceSecTitle');
-  if (priceSec) priceSec.textContent = '3 · Price — ' + (mod ? mod.name : 'this service');
+  if (priceSec) priceSec.textContent = '3 · Price — ' + (label !== '—' ? label : 'this service');
   const banIco = document.querySelector('#muSvcStep2 .dec-ban span');
   if (banIco) banIco.textContent = mod ? mod.emoji : '✨';
   muSvcSyncNameFromCategory(d);
@@ -536,8 +574,8 @@ function bindMakeupIndividualUi() {
       toast('Select a category');
       return;
     }
-    if (MAKEUP_INDIVIDUAL_MODULE_IDS.indexOf(muSvcWizard.draft.categoryId) < 0) {
-      toast('Select one of the individual service categories');
+    if (!findIndividualServiceDef(muSvcWizard.draft.categoryId)) {
+      toast('Select a service');
       return;
     }
     muSvcSyncNameFromCategory(muSvcWizard.draft);

@@ -763,39 +763,72 @@ function findMakeupModule(moduleId) {
   return MAKEUP_MODULES.find(function (m) { return m.id === moduleId; });
 }
 
-/** Standalone individual services — not the full package catalogue. */
-const MAKEUP_INDIVIDUAL_MODULE_IDS = ['w06', 'o01', 'w01', 'w03', 'o03', 'w04', 'w11', 'w08'];
+/** Standalone salon services — main names only (men + women), not wedding package modules. */
+const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
+  { id: 'ind_facial', name: 'Facial & cleanup', emoji: '✨', audience: 'unisex' },
+  { id: 'ind_detan', name: 'De-tan', emoji: '🌿', audience: 'unisex' },
+  { id: 'ind_haircut_w', name: 'Haircut (women)', emoji: '💇‍♀️', audience: 'women' },
+  { id: 'ind_hair_styling', name: 'Hair styling', emoji: '💨', audience: 'women' },
+  { id: 'ind_hair_colour', name: 'Hair colour', emoji: '🎨', audience: 'women' },
+  { id: 'ind_threading', name: 'Threading & waxing', emoji: '🪷', audience: 'women' },
+  { id: 'ind_manicure', name: 'Manicure & pedicure', emoji: '💅', audience: 'women' },
+  { id: 'ind_party_makeup', name: 'Party makeup', emoji: '💄', audience: 'women' },
+  { id: 'ind_bridal_makeup', name: 'Bridal makeup', emoji: '👰', audience: 'women' },
+  { id: 'ind_haircut_m', name: 'Haircut (men)', emoji: '💇‍♂️', audience: 'men' },
+  { id: 'ind_mens_grooming', name: "Men's grooming", emoji: '🧔', audience: 'men' },
+  { id: 'ind_beard', name: 'Beard trim', emoji: '✂️', audience: 'men' },
+  { id: 'ind_mens_facial', name: "Men's facial", emoji: '🧖‍♂️', audience: 'men' },
+  { id: 'ind_head_massage', name: 'Head massage', emoji: '💆', audience: 'unisex' },
+];
 
-const MAKEUP_INDIVIDUAL_SUBTITLES = {
-  w06: 'Standalone bridal / party HD makeup',
-  o01: 'Birthday & party glam',
-  w01: 'Groom grooming & hair',
-  w03: 'Engagement makeup & hair',
-  o03: 'Housewarming / traditional look',
-  w04: 'Family / bridesmaid per person',
-  w11: 'Hair styling session',
-  w08: 'Pre-wedding trial',
+const MU_INDIVIDUAL_LEGACY_CATEGORY_MAP = {
+  w06: 'ind_bridal_makeup',
+  o01: 'ind_party_makeup',
+  w01: 'ind_mens_grooming',
+  w03: 'ind_party_makeup',
+  o03: 'ind_party_makeup',
+  w04: 'ind_party_makeup',
+  w11: 'ind_hair_styling',
+  w08: 'ind_bridal_makeup',
+  g01: 'ind_facial',
+  g02: 'ind_haircut_w',
+  g03: 'ind_mens_grooming',
 };
 
-function muIndividualServiceModules(searchQ) {
+function findIndividualServiceDef(id) {
+  const key = id || '';
+  const direct = MAKEUP_INDIVIDUAL_SERVICE_DEFS.filter(function (d) {
+    return d.id === key;
+  })[0];
+  if (direct) return direct;
+  const mapped = MU_INDIVIDUAL_LEGACY_CATEGORY_MAP[key];
+  if (mapped) return findIndividualServiceDef(mapped);
+  return null;
+}
+
+function muIndividualServiceDefs(searchQ) {
   const q = (searchQ || '').trim().toLowerCase();
-  return MAKEUP_INDIVIDUAL_MODULE_IDS.map(function (id) {
-    return findMakeupModule(id);
-  }).filter(function (m) {
-    if (!m) return false;
-    if (q && m.name.toLowerCase().indexOf(q) < 0) return false;
-    return true;
+  return MAKEUP_INDIVIDUAL_SERVICE_DEFS.filter(function (d) {
+    if (!q) return true;
+    return d.name.toLowerCase().indexOf(q) >= 0;
   });
 }
 
-function muIndividualServiceSubtitle(mod) {
-  if (!mod) return '';
-  return MAKEUP_INDIVIDUAL_SUBTITLES[mod.id] || '';
+/** @deprecated use muIndividualServiceDefs */
+function muIndividualServiceModules(searchQ) {
+  return muIndividualServiceDefs(searchQ).map(function (d) {
+    return { id: d.id, name: d.name, emoji: d.emoji, audience: d.audience };
+  });
+}
+
+function muIndividualServiceSubtitle() {
+  return '';
 }
 
 function muNormalizeIndividualCategoryId(id) {
-  if (id && MAKEUP_INDIVIDUAL_MODULE_IDS.indexOf(id) >= 0) return id;
-  return MAKEUP_INDIVIDUAL_MODULE_IDS[0];
+  const def = findIndividualServiceDef(id);
+  if (def) return def.id;
+  return MAKEUP_INDIVIDUAL_SERVICE_DEFS[0].id;
 }
 
 function defaultMakeupStore() {

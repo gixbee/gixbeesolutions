@@ -792,7 +792,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
     <div class="hub-cta-sticky" id="muHubPkgSticky"><button type="button" class="btn btn-mu" id="muAddPackageBtn">+ Create Package</button></div>
   </div>
   <div id="muHubSvcPanel" hidden>
-    <p class="sub pad" style="margin-bottom:8px;line-height:1.45">8 standalone services — bride HD makeup, hair, draping, groom grooming, trial, family makeup, and more.</p>
+    <p class="sub pad" style="margin-bottom:8px;line-height:1.45">Salon services for women and men — facial, haircut, grooming, threading, and more. One price per booking.</p>
     <div id="muSvcList"></div>
     <div class="hub-cta-sticky"><button type="button" class="btn btn-mu" id="muAddServiceBtn">+ Add Individual Service</button></div>
   </div>
@@ -812,7 +812,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="muPkgStep2Back">←</button><h1><em>Gixbee</em><span>|</span>Package Details</h1><span class="hub-more">⋮</span></div>
   <div class="dec-progress"><i class="done"></i><i class="on"></i><i></i><i></i><i></i></div>
   <p class="mu-wiz-step">Step 2 of 5</p>
-  <div class="dec-ban"><span>📦</span><b id="muPkgCatBanner">—</b><button type="button" id="muPkgChangeCategory">Change</button></div>
+  <div class="mu-ban"><span class="mu-ban-ico" aria-hidden="true">💄</span><b id="muPkgCatBanner">—</b><button type="button" class="mu-wiz-edit-btn" id="muPkgChangeCategory"><span aria-hidden="true">✎</span> Edit category</button></div>
   <div class="pad">
   <p class="sub" id="muPkgCategoryHint" style="margin:0 0 12px">Event category is from step 1 — set events, level, and name before inclusions.</p>
   <div id="muWeddingEventsBlock" hidden>
@@ -957,8 +957,8 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="muSvcWizardBack">←</button><h1><em>Gixbee</em><span>|</span>Add Service</h1><span class="hub-more">⋮</span></div>
   <div class="mu-svc-progress"><i class="on"></i><i></i><i></i><i></i></div>
   <p class="mu-svc-step">Step 1 of 4</p>
-  <p class="sub pad" id="muSvcCatHint">Choose the service type — one price per booking (no wedding community).</p>
-  <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muSvcCatSearch" placeholder="Search categories" autocomplete="off"></form>
+  <p class="sub pad" id="muSvcCatHint">Pick a service — facial, haircut, party makeup, men's grooming, etc.</p>
+  <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muSvcCatSearch" placeholder="Search services" autocomplete="off"></form>
   <div class="dec-mod-list" id="muSvcCatList"></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-mu" id="muSvcStep1Next">Next →</button></div>
 </section>
@@ -968,7 +968,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="mu-svc-progress"><i class="done"></i><i class="on"></i><i></i><i></i></div>
   <p class="mu-svc-step">Step 2 of 4</p>
   <p class="sub pad" style="margin-top:0">Service title is the category below. Add description (optional), photos, then price.</p>
-  <div class="dec-ban"><span>✨</span><b id="muSvcCatBanner">—</b><button type="button" id="muSvcChangeCat">Change</button></div>
+  <div class="mu-ban"><span class="mu-ban-ico" aria-hidden="true">✨</span><b id="muSvcCatBanner">—</b><button type="button" class="mu-wiz-edit-btn" id="muSvcChangeCat"><span aria-hidden="true">✎</span> Edit service</button></div>
   <p class="sub pad" style="margin-top:4px;font-weight:800;color:var(--mu-navy)">Customers see this as the service name</p>
   <div class="pad">
   <div class="mu-svc-wiz-block"><p class="mu-sec-h">1 · Short description <span class="sub" style="font-weight:700;text-transform:none;letter-spacing:0">(optional)</span></p>
@@ -2990,39 +2990,71 @@ function findMakeupModule(moduleId) {
   return MAKEUP_MODULES.find(function (m) { return m.id === moduleId; });
 }
 
-/** Standalone individual services — not the full package catalogue. */
-const MAKEUP_INDIVIDUAL_MODULE_IDS = ['w06', 'o01', 'w01', 'w03', 'o03', 'w04', 'w11', 'w08'];
+/** Standalone salon services — main names only (men + women), not wedding package modules. */
+const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
+  { id: 'ind_facial', name: 'Facial & cleanup', emoji: '✨', audience: 'unisex' },
+  { id: 'ind_detan', name: 'De-tan', emoji: '🌿', audience: 'unisex' },
+  { id: 'ind_haircut_w', name: 'Haircut (women)', emoji: '💇‍♀️', audience: 'women' },
+  { id: 'ind_hair_styling', name: 'Hair styling', emoji: '💨', audience: 'women' },
+  { id: 'ind_hair_colour', name: 'Hair colour', emoji: '🎨', audience: 'women' },
+  { id: 'ind_threading', name: 'Threading & waxing', emoji: '🪷', audience: 'women' },
+  { id: 'ind_manicure', name: 'Manicure & pedicure', emoji: '💅', audience: 'women' },
+  { id: 'ind_party_makeup', name: 'Party makeup', emoji: '💄', audience: 'women' },
+  { id: 'ind_bridal_makeup', name: 'Bridal makeup', emoji: '👰', audience: 'women' },
+  { id: 'ind_haircut_m', name: 'Haircut (men)', emoji: '💇‍♂️', audience: 'men' },
+  { id: 'ind_mens_grooming', name: "Men's grooming", emoji: '🧔', audience: 'men' },
+  { id: 'ind_beard', name: 'Beard trim', emoji: '✂️', audience: 'men' },
+  { id: 'ind_mens_facial', name: "Men's facial", emoji: '🧖‍♂️', audience: 'men' },
+  { id: 'ind_head_massage', name: 'Head massage', emoji: '💆', audience: 'unisex' },
+];
 
-const MAKEUP_INDIVIDUAL_SUBTITLES = {
-  w06: 'Standalone bridal / party HD makeup',
-  o01: 'Birthday & party glam',
-  w01: 'Groom grooming & hair',
-  w03: 'Engagement makeup & hair',
-  o03: 'Housewarming / traditional look',
-  w04: 'Family / bridesmaid per person',
-  w11: 'Hair styling session',
-  w08: 'Pre-wedding trial',
+const MU_INDIVIDUAL_LEGACY_CATEGORY_MAP = {
+  w06: 'ind_bridal_makeup',
+  o01: 'ind_party_makeup',
+  w01: 'ind_mens_grooming',
+  w03: 'ind_party_makeup',
+  o03: 'ind_party_makeup',
+  w04: 'ind_party_makeup',
+  w11: 'ind_hair_styling',
+  w08: 'ind_bridal_makeup',
+  g01: 'ind_facial',
+  g02: 'ind_haircut_w',
+  g03: 'ind_mens_grooming',
 };
 
-function muIndividualServiceModules(searchQ) {
+function findIndividualServiceDef(id) {
+  const key = id || '';
+  const direct = MAKEUP_INDIVIDUAL_SERVICE_DEFS.filter(function (d) {
+    return d.id === key;
+  })[0];
+  if (direct) return direct;
+  const mapped = MU_INDIVIDUAL_LEGACY_CATEGORY_MAP[key];
+  if (mapped) return findIndividualServiceDef(mapped);
+  return null;
+}
+
+function muIndividualServiceDefs(searchQ) {
   const q = (searchQ || '').trim().toLowerCase();
-  return MAKEUP_INDIVIDUAL_MODULE_IDS.map(function (id) {
-    return findMakeupModule(id);
-  }).filter(function (m) {
-    if (!m) return false;
-    if (q && m.name.toLowerCase().indexOf(q) < 0) return false;
-    return true;
+  return MAKEUP_INDIVIDUAL_SERVICE_DEFS.filter(function (d) {
+    if (!q) return true;
+    return d.name.toLowerCase().indexOf(q) >= 0;
   });
 }
 
-function muIndividualServiceSubtitle(mod) {
-  if (!mod) return '';
-  return MAKEUP_INDIVIDUAL_SUBTITLES[mod.id] || '';
+/** @deprecated use muIndividualServiceDefs */
+function muIndividualServiceModules(searchQ) {
+  return muIndividualServiceDefs(searchQ).map(function (d) {
+    return { id: d.id, name: d.name, emoji: d.emoji, audience: d.audience };
+  });
+}
+
+function muIndividualServiceSubtitle() {
+  return '';
 }
 
 function muNormalizeIndividualCategoryId(id) {
-  if (id && MAKEUP_INDIVIDUAL_MODULE_IDS.indexOf(id) >= 0) return id;
-  return MAKEUP_INDIVIDUAL_MODULE_IDS[0];
+  if (findIndividualServiceDef(id)) return id;
+  return MAKEUP_INDIVIDUAL_SERVICE_DEFS[0].id;
 }
 
 function defaultMakeupStore() {
@@ -5215,12 +5247,16 @@ const DEC_SVC_MAX_PHOTOS = 3;
 let muSvcWizard = { editId: null, draft: null, catSearch: '' };
 
 function muSvcDefaultSlotEmoji(categoryId) {
+  const def = findIndividualServiceDef(categoryId);
+  if (def) return def.emoji;
   const mod = findMakeupModule(categoryId);
   return mod ? mod.emoji : '🖼️';
 }
 
 function muSvcDisplayName(s) {
   if (!s) return 'Service';
+  const def = findIndividualServiceDef(s.categoryId);
+  if (def) return def.name;
   const mod = findMakeupModule(s.categoryId);
   if (mod && mod.name) return mod.name;
   return (s.name || '').trim() || 'Service';
@@ -5259,7 +5295,7 @@ function muSvcUploadedCount(d) {
 }
 
 function newDecorServiceDraft() {
-  const cat = 'w06';
+  const cat = muNormalizeIndividualCategoryId('ind_facial');
   const em = muSvcDefaultSlotEmoji(cat);
   return {
     categoryId: cat,
@@ -5340,18 +5376,19 @@ function renderDecorIndividualList() {
   if (!host) return;
   if (!list.length) {
     host.innerHTML =
-      '<div class="mu-empty"><div class="mu-empty-ico">✨</div><b>No individual services yet</b><p class="sub">List one service at one price — bride HD makeup, groom grooming, hair session, trial, and more.</p></div>';
+      '<div class="mu-empty"><div class="mu-empty-ico">✨</div><b>No individual services yet</b><p class="sub">Add salon services at one price — facial, haircut, threading, men\'s grooming, and more.</p></div>';
     return;
   }
   host.innerHTML = list
     .map(function (s) {
-      const mod = findMakeupModule(s.categoryId);
+      const def = findIndividualServiceDef(s.categoryId);
+      const mod = def ? null : findMakeupModule(s.categoryId);
       const pr = muSvcResolvedPrice(s);
       const priceLine = pr.pct
         ? '<span class="mu-pkg-price"><s>' + inr(pr.base) + '</s> ' + inr(pr.offer) + ' <span class="mu-off">-' + pr.pct + '%</span></span>'
         : '<span class="mu-pkg-price">' + inr(pr.base) + '</span>';
       const thumb =
-        s.imageUploaded && s.imageUploaded[0] ? '📷' : mod ? mod.emoji : '✨';
+        s.imageUploaded && s.imageUploaded[0] ? '📷' : def ? def.emoji : mod ? mod.emoji : '✨';
       return (
         '<article class="mu-pkg-card"><div class="mu-pkg-thumb">' +
         thumb +
@@ -5374,32 +5411,62 @@ function renderDecorIndividualList() {
   });
 }
 
+function muSvcCatSection(title, defs, selectedId) {
+  if (!defs.length) return '';
+  return (
+    '<p class="mu-cat-sec-h">' +
+    esc(title) +
+    '</p>' +
+    defs
+      .map(function (d) {
+        const on = selectedId === d.id;
+        return (
+          '<button type="button" class="mu-mod-row' +
+          (on ? ' on' : '') +
+          '" data-svc-cat="' +
+          esc(d.id) +
+          '"><span class="mu-mod-ico" aria-hidden="true">' +
+          d.emoji +
+          '</span><span style="flex:1;min-width:0"><b>' +
+          esc(d.name) +
+          '</b></span></button>'
+        );
+      })
+      .join('')
+  );
+}
+
 function renderDecorSvcStep1() {
   setDecorSvcProgress(1);
   const q = (muSvcWizard.catSearch || '').trim().toLowerCase();
   const host = el('muSvcCatList');
-  const mod = findMakeupModule(muSvcWizard.draft.categoryId);
+  const sel = muNormalizeIndividualCategoryId(muSvcWizard.draft.categoryId);
+  muSvcWizard.draft.categoryId = sel;
+  const def = findIndividualServiceDef(sel);
   const hint = el('muSvcCatHint');
-  if (hint) hint.textContent = mod ? 'Selected: ' + mod.name : 'Pick what you offer — customers book this as a standalone service.';
-  host.innerHTML = muIndividualServiceModules(q)
-    .map(function (m) {
-      const on = muSvcWizard.draft.categoryId === m.id;
-      const sub = muIndividualServiceSubtitle(m);
-      return (
-        '<button type="button" class="mu-mod-row' +
-        (on ? ' on' : '') +
-        '" data-svc-cat="' +
-        esc(m.id) +
-        '"><span class="mu-mod-ico">' +
-        m.emoji +
-        '</span><span style="flex:1;min-width:0"><b>' +
-        esc(m.name) +
-        '</b><small>' +
-        esc(sub) +
-        '</small></span></button>'
-      );
-    })
-    .join('');
+  if (hint) {
+    hint.textContent = def
+      ? 'Selected: ' + def.name
+      : 'Choose a salon service — facial, haircut, grooming, and more.';
+  }
+  const all = muIndividualServiceDefs(q);
+  const women = all.filter(function (d) {
+    return d.audience === 'women';
+  });
+  const men = all.filter(function (d) {
+    return d.audience === 'men';
+  });
+  const unisex = all.filter(function (d) {
+    return d.audience === 'unisex';
+  });
+  host.innerHTML =
+    muSvcCatSection('Women', women, sel) +
+    muSvcCatSection('Men', men, sel) +
+    muSvcCatSection('Women & men', unisex, sel);
+  if (!all.length) {
+    host.innerHTML =
+      '<p class="mu-items-empty" style="margin:12px 16px">No service matches your search.</p>';
+  }
   host.querySelectorAll('[data-svc-cat]').forEach(function (btn) {
     btn.onclick = function () {
       const next = btn.getAttribute('data-svc-cat');
