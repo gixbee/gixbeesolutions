@@ -173,7 +173,6 @@ const MAKEUP_CATALOG_DEFS = [
     items: [
       'Close family makeup (bride or groom side)',
       'Wedding party look (bridesmaids / groomsmen)',
-      'Extra guest beyond package',
     ],
   },
   {
@@ -366,11 +365,9 @@ function muCatalogItemBlurb(name) {
     'hair & makeup': 'Coordinated hair and makeup for the function.',
     'quick touch-up kit': 'Mini kit for small touch-ups on the day.',
     'close family makeup (bride or groom side)':
-      'Makeup for mother, sister, father, brother, or close relatives on either side. Quantity = how many people are covered.',
+      'Included: how many people are in the package price. Add-on: enter price per person (₹) on the next screen.',
     'wedding party look (bridesmaids / groomsmen)':
-      'Makeup or light grooming for bridesmaids, groomsmen, or friends in the squad. Works for bride or groom packages.',
-    'extra guest beyond package':
-      'Each additional person not in the base package. Use Per Person + price on add-ons — customer pays per head × quantity.',
+      'Bridesmaids, groomsmen, or friends. Included = head count covered; Add-on = price per person (₹).',
     'mother / sister makeup': 'Makeup for close family members.',
     'bridesmaid look': 'Makeup for bridesmaids or squad.',
     'per-person pricing': 'Use quantity for head count; Per Person unit for per-head pricing.',
@@ -786,9 +783,17 @@ function normalizePackageModuleId(moduleId) {
 
 function muMigratePackageCatalogItemIds(items) {
   if (!items || !items.length) return;
-  items.forEach(function (it) {
-    if (it && it.moduleId) it.moduleId = normalizePackageModuleId(it.moduleId);
-  });
+  let i;
+  for (i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (!it) continue;
+    const nm = (it.name || it.customName || '').toLowerCase();
+    if (nm.indexOf('extra guest beyond') >= 0) {
+      items.splice(i, 1);
+      continue;
+    }
+    if (it.moduleId) it.moduleId = normalizePackageModuleId(it.moduleId);
+  }
 }
 
 function findMakeupModule(moduleId) {

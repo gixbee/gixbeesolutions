@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3m. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3n. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -901,9 +901,10 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
     <label><input type="radio" name="muInc" id="muIncIncluded" checked><span><b>Included</b><small>In package price</small></span></label>
     <label><input type="radio" name="muInc" id="muIncExtra"><span><b>Extra</b><small>Add-on — enter price below</small></span></label></div>
     <div id="muExtraPriceWrap" hidden>
-    <div class="fld"><label>Extra price (₹) *</label><input type="number" id="muItemExtraPrice" min="0" inputmode="numeric"></div>
-    <div class="fld"><label>Pricing unit</label><select id="muItemUnit"></select></div></div>
-    <div class="fld"><label>Quantity</label><input type="number" id="muItemQty" min="1" value="1"></div>
+    <div class="fld"><label id="muItemPriceLabel">Extra price (₹) *</label><input type="number" id="muItemExtraPrice" min="0" inputmode="numeric"></div>
+    <div class="fld"><label>Pricing unit</label><select id="muItemUnit"></select></div>
+    <p id="muItemCustomerHint" class="sub" style="margin:0 0 12px;display:none" aria-live="polite"></p></div>
+    <div class="fld"><label id="muItemQtyLabel">Quantity</label><input type="number" id="muItemQty" min="1" value="1"></div>
     <div class="fld"><label>Description (optional)</label><textarea id="muItemNote" rows="2"></textarea></div>
   </div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-mu" id="muItemCfgSave">Save item</button></div>
@@ -2400,7 +2401,6 @@ const MAKEUP_CATALOG_DEFS = [
     items: [
       'Close family makeup (bride or groom side)',
       'Wedding party look (bridesmaids / groomsmen)',
-      'Extra guest beyond package',
     ],
   },
   {
@@ -2593,11 +2593,9 @@ function muCatalogItemBlurb(name) {
     'hair & makeup': 'Coordinated hair and makeup for the function.',
     'quick touch-up kit': 'Mini kit for small touch-ups on the day.',
     'close family makeup (bride or groom side)':
-      'Makeup for mother, sister, father, brother, or close relatives on either side. Quantity = how many people are covered.',
+      'Included: how many people are in the package price. Add-on: enter price per person (₹) on the next screen.',
     'wedding party look (bridesmaids / groomsmen)':
-      'Makeup or light grooming for bridesmaids, groomsmen, or friends in the squad. Works for bride or groom packages.',
-    'extra guest beyond package':
-      'Each additional person not in the base package. Use Per Person + price on add-ons — customer pays per head × quantity.',
+      'Bridesmaids, groomsmen, or friends. Included = head count covered; Add-on = price per person (₹).',
     'mother / sister makeup': 'Makeup for close family members.',
     'bridesmaid look': 'Makeup for bridesmaids or squad.',
     'per-person pricing': 'Use quantity for head count; Per Person unit for per-head pricing.',
@@ -3013,9 +3011,17 @@ function normalizePackageModuleId(moduleId) {
 
 function muMigratePackageCatalogItemIds(items) {
   if (!items || !items.length) return;
-  items.forEach(function (it) {
-    if (it && it.moduleId) it.moduleId = normalizePackageModuleId(it.moduleId);
-  });
+  let i;
+  for (i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (!it) continue;
+    const nm = (it.name || it.customName || '').toLowerCase();
+    if (nm.indexOf('extra guest beyond') >= 0) {
+      items.splice(i, 1);
+      continue;
+    }
+    if (it.moduleId) it.moduleId = normalizePackageModuleId(it.moduleId);
+  }
 }
 
 function findMakeupModule(moduleId) {
@@ -4667,7 +4673,7 @@ function renderDecorModulePick() {
     pickedTab + ' selected · ' + shownCount + ' items. Quantity = number of people when unit is Per Person.';
   if (mod.id === 'w04') {
     countLine =
-      'Bride or groom packages — family, groomsmen, bridesmaids. Quantity = head count. Included = covered in package price; add-on + Per Person = customer pays ₹ per extra person.';
+      'Bride or groom — 2 services only. Included tab = people covered in package price. Add-ons tab = set price per person (₹) on Configure; quantity = head count.';
   }
   el('muPickModCount').textContent = countLine;
   const host = el('muPickModList');
@@ -4694,6 +4700,75 @@ function renderDecorModulePick() {
   el('muPickModSearch').value = muModulePickCtx.search || '';
 }
 
+function paintDecorItemConfigLabels(it) {
+  const unit = it.unit || 'Per Event';
+  const perPerson = unit === 'Per Person' || (it.moduleId === 'w04' && it.inclusionType === 'extra');
+  const priceLbl = el('muItemPriceLabel');
+  const qtyLbl = el('muItemQtyLabel');
+  if (priceLbl) {
+    priceLbl.textContent = perPerson && it.inclusionType === 'extra' ? 'Price per person (₹) *' : 'Extra price (₹) *';
+  }
+  if (qtyLbl) {
+    qtyLbl.textContent = perPerson ? 'Number of people' : 'Quantity';
+  }
+  paintDecorItemCustomerHint(it);
+}
+
+function paintDecorItemCustomerHint(it) {
+  const host = el('muItemCustomerHint');
+  if (!host) return;
+  if (!it || it.inclusionType !== 'extra') {
+    host.style.display = 'none';
+    host.textContent = '';
+    return;
+  }
+  const unit = (el('muItemUnit') && el('muItemUnit').value) || it.unit || 'Per Event';
+  const p = Math.round(+(el('muItemExtraPrice') ? el('muItemExtraPrice').value : it.extraPrice) || 0);
+  const qty = Math.max(1, Math.round(+(el('muItemQty') ? el('muItemQty').value : it.quantity) || 1));
+  if (unit === 'Per Person' && p > 0) {
+    host.style.display = 'block';
+    host.textContent =
+      'Customer sees: ' +
+      inr(p) +
+      ' per person' +
+      (qty > 1 ? ' (up to ' + qty + ' people — up to ' + inr(p * qty) + ' if all booked).' : '.');
+    return;
+  }
+  if (p > 0) {
+    host.style.display = 'block';
+    host.textContent = 'Customer sees: ' + inr(p) + ' / ' + unit + (qty > 1 ? ' (qty ' + qty + ').' : '.');
+    return;
+  }
+  host.style.display = 'block';
+  host.textContent = 'Enter the amount customers pay for this add-on.';
+}
+
+function abandonDecorItemConfigIfIncomplete() {
+  const idx = muItemPickCtx.configuringId;
+  if (idx == null) return;
+  const items = muPkgWizard.draft.items || [];
+  const it = items[idx];
+  if (!it) return;
+  if (it.inclusionType === 'extra' && !(+it.extraPrice > 0)) {
+    items.splice(idx, 1);
+    muPkgWizard.draft.items = items;
+  }
+  muItemPickCtx.configuringId = null;
+}
+
+function muPackageAddOnsValid(items) {
+  const list = items || [];
+  let bad = null;
+  list.some(function (it) {
+    if (it.inclusionType === 'extra' && !(+it.extraPrice > 0)) {
+      bad = it;
+      return true;
+    }
+    return false;
+  });
+  return bad;
+}
+
 function renderDecorItemConfig() {
   const idx = muItemPickCtx.configuringId;
   const it = idx != null ? muPkgWizard.draft.items[idx] : null;
@@ -4708,6 +4783,7 @@ function renderDecorItemConfig() {
   }).join('');
   el('muItemQty').value = it.quantity || 1;
   el('muItemNote').value = it.description || '';
+  paintDecorItemConfigLabels(it);
 }
 
 function saveDecorItemConfig() {
@@ -5043,14 +5119,14 @@ function renderDecorPkgStep5() {
         esc(grp.title) +
         '</p><ul class="dec-ul">';
       grp.items.forEach(function (it) {
-        html +=
-          '<li>' +
-          esc(muPackageItemLabel(it)) +
-          ' — ' +
-          inr(it.extraPrice) +
-          ' / ' +
-          esc(it.unit || 'Per Event') +
-          '</li>';
+        const unit = it.unit || 'Per Event';
+        const qty = Math.max(1, +it.quantity || 1);
+        let line =
+          esc(muPackageItemLabel(it)) + ' — ' + inr(it.extraPrice) + ' / ' + esc(unit);
+        if (unit === 'Per Person' && qty > 1) {
+          line += ' <span class="sub">(up to ' + inr(Math.round(+it.extraPrice * qty)) + ')</span>';
+        }
+        html += '<li>' + line + '</li>';
       });
       html += '</ul></div>';
     });
@@ -5109,12 +5185,24 @@ function validateDecorPkgStep(step) {
     }
     d.name = d.name.trim();
   }
-  if (step === 3 && !(d.items || []).length) {
-    toast('Add at least one makeup item');
-    return false;
+  if (step === 3) {
+    if (!(d.items || []).length) {
+      toast('Add at least one makeup item');
+      return false;
+    }
+    const badAddon = muPackageAddOnsValid(d.items);
+    if (badAddon) {
+      toast('Set price per person (₹) for each add-on — tap the item and Save');
+      return false;
+    }
   }
   if (step === 4) {
     syncDecorTierFromInputs();
+    const badAddon = muPackageAddOnsValid(d.items);
+    if (badAddon) {
+      toast('Each add-on needs a price — go back to items and Edit');
+      return false;
+    }
     if (!(+d.listPrice > 0)) {
       toast('Enter package amount (₹)');
       return false;
@@ -5254,17 +5342,54 @@ function bindMakeupPackageUi() {
   });
   bindClick('muCustomItemAdd', addDecorCustomItem);
   bindClick('muItemCfgBack', function () {
-    if (muModulePickCtx.moduleId) show('muModPick');
-    else show('muPkgStep3');
+    abandonDecorItemConfigIfIncomplete();
+    renderDecorPkgStep3();
+    if (muModulePickCtx.moduleId) {
+      renderDecorModulePick();
+      show('muModPick');
+    } else show('muPkgStep3');
   });
   bindClick('muItemCfgSave', saveDecorItemConfig);
   bindClick('muIncIncluded', function () {
     el('muIncExtra').checked = false;
     el('muExtraPriceWrap').hidden = true;
+    const idx = muItemPickCtx.configuringId;
+    const it = idx != null ? muPkgWizard.draft.items[idx] : null;
+    if (it) paintDecorItemConfigLabels(it);
   });
   bindClick('muIncExtra', function () {
     el('muIncIncluded').checked = false;
     el('muExtraPriceWrap').hidden = false;
+    const idx = muItemPickCtx.configuringId;
+    const it = idx != null ? muPkgWizard.draft.items[idx] : null;
+    if (it) {
+      if (!it.unit || it.unit === 'Per Event') {
+        const mod = findMakeupModule(it.moduleId);
+        it.unit = muCatalogueItemDefaultUnit(mod, { name: it.name });
+        el('muItemUnit').innerHTML = MAKEUP_UNITS.map(function (u) {
+          return '<option' + (it.unit === u ? ' selected' : '') + '>' + esc(u) + '</option>';
+        }).join('');
+      }
+      paintDecorItemConfigLabels(it);
+    }
+  });
+  bindOnInput('muItemExtraPrice', function () {
+    const idx = muItemPickCtx.configuringId;
+    const it = idx != null ? muPkgWizard.draft.items[idx] : null;
+    if (it) paintDecorItemCustomerHint(it);
+  });
+  bindOnInput('muItemQty', function () {
+    const idx = muItemPickCtx.configuringId;
+    const it = idx != null ? muPkgWizard.draft.items[idx] : null;
+    if (it) paintDecorItemCustomerHint(it);
+  });
+  bindOnInput('muItemUnit', function () {
+    const idx = muItemPickCtx.configuringId;
+    const it = idx != null ? muPkgWizard.draft.items[idx] : null;
+    if (it) {
+      it.unit = el('muItemUnit').value;
+      paintDecorItemConfigLabels(it);
+    }
   });
   bindClick('muPkgStep4Back', function () {
     renderDecorPkgStep3();
@@ -6514,7 +6639,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3m';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3n';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {

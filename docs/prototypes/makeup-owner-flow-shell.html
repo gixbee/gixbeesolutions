@@ -901,9 +901,10 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
     <label><input type="radio" name="muInc" id="muIncIncluded" checked><span><b>Included</b><small>In package price</small></span></label>
     <label><input type="radio" name="muInc" id="muIncExtra"><span><b>Extra</b><small>Add-on — enter price below</small></span></label></div>
     <div id="muExtraPriceWrap" hidden>
-    <div class="fld"><label>Extra price (₹) *</label><input type="number" id="muItemExtraPrice" min="0" inputmode="numeric"></div>
-    <div class="fld"><label>Pricing unit</label><select id="muItemUnit"></select></div></div>
-    <div class="fld"><label>Quantity</label><input type="number" id="muItemQty" min="1" value="1"></div>
+    <div class="fld"><label id="muItemPriceLabel">Extra price (₹) *</label><input type="number" id="muItemExtraPrice" min="0" inputmode="numeric"></div>
+    <div class="fld"><label>Pricing unit</label><select id="muItemUnit"></select></div>
+    <p id="muItemCustomerHint" class="sub" style="margin:0 0 12px;display:none" aria-live="polite"></p></div>
+    <div class="fld"><label id="muItemQtyLabel">Quantity</label><input type="number" id="muItemQty" min="1" value="1"></div>
     <div class="fld"><label>Description (optional)</label><textarea id="muItemNote" rows="2"></textarea></div>
   </div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-mu" id="muItemCfgSave">Save item</button></div>
