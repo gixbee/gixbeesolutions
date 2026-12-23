@@ -969,7 +969,7 @@ function renderDecorPkgStep3Banner() {
     esc(name) +
     '</b><div class="tags">' +
     esc(tags) +
-    '</div></div><button type="button" id="muPkgStep3Change">Change</button>';
+    '</div></div><button type="button" class="mu-wiz-edit-btn" id="muPkgStep3Change"><span aria-hidden="true">✎</span> Edit details</button>';
 }
 
 function paintMuPkgCatalogHint() {
