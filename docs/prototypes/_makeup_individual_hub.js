@@ -54,9 +54,24 @@ function muSvcUploadedCount(d) {
   return n;
 }
 
+function muSvcDefaultPriceUnit(categoryId) {
+  const def = findIndividualServiceDef(categoryId);
+  if (!def) return 'Per Session';
+  if (
+    def.id === 'ind_bridal_makeup' ||
+    def.id === 'ind_party_makeup' ||
+    def.id === 'ind_saree_draping' ||
+    def.id === 'ind_mehendi'
+  ) {
+    return 'Per Event';
+  }
+  return 'Per Session';
+}
+
 function newDecorServiceDraft() {
   const cat = muNormalizeIndividualCategoryId('ind_facial');
   const em = muSvcDefaultSlotEmoji(cat);
+  const unit = muSvcDefaultPriceUnit(cat);
   return {
     categoryId: cat,
     name: '',
@@ -64,7 +79,7 @@ function newDecorServiceDraft() {
     images: [em, em, em],
     imageUploaded: [false, false, false],
     price: '',
-    priceUnit: 'Per Event',
+    priceUnit: unit,
     offerEnabled: false,
     discountPercent: '',
     gstTreatment: 'Included',
@@ -121,7 +136,9 @@ function startDecorServiceWizard(editId) {
     muSvcWizard.draft.price = Math.round(+(t.standard || t.basic || t.premium || 0)) || '';
     delete muSvcWizard.draft.tierPrices;
   }
-  if (!muSvcWizard.draft.priceUnit) muSvcWizard.draft.priceUnit = 'Per Event';
+  if (!muSvcWizard.draft.priceUnit) {
+    muSvcWizard.draft.priceUnit = muSvcDefaultPriceUnit(muSvcWizard.draft.categoryId);
+  }
   ensureDecorSvcImages(muSvcWizard.draft);
   if (!muSvcWizard.draft.gstTreatment) muSvcWizard.draft.gstTreatment = 'Included';
   delete muSvcWizard.draft.designs;
@@ -234,6 +251,7 @@ function renderDecorSvcStep1() {
       const was = d.categoryId;
       d.categoryId = next;
       if (was !== next) {
+        d.priceUnit = muSvcDefaultPriceUnit(next);
         const em = muSvcDefaultSlotEmoji(next);
         if (!muSvcUploadedCount(d)) {
           d.images = [em, em, em];

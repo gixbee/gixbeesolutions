@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3k. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3l. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -2336,6 +2336,7 @@ const MAKEUP_CATALOG_DEFS = [
       'Bun / updo',
       'Veil placement',
       'Reception hairstyle',
+      'Hair spa / deep conditioning',
     ],
   },
   {
@@ -2372,7 +2373,13 @@ const MAKEUP_CATALOG_DEFS = [
     "scope": "common",
     "traditions": [],
     "functionTypes": [],
-    "items": ["Facial & cleanup", "Hair cut / styling", "Beard groom"]
+    "items": [
+      "Facial & cleanup",
+      "Hair cut / styling",
+      "Beard groom",
+      "Groom makeup (light HD)",
+      "Reception touch-up (groom)"
+    ]
   },
   {
     "id": "w02",
@@ -2483,7 +2490,15 @@ const MAKEUP_CATALOG_DEFS = [
     "items": ["Custom event makeup", "Hair & drape", "Theme look"]
   },
 
-  {"id": "w07", "name": "Skin Prep / Facial", "emoji": "✨", "scope": "common", "traditions": [], "functionTypes": [], "items": ["Pre-bridal facial", "De-tan", "Glow treatment"]},
+  {
+    id: 'w07',
+    name: 'Pre-bridal care',
+    emoji: '✨',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: ['Pre-bridal facial', 'De-tan', 'Glow treatment', 'Hair spa (pre-bridal)', 'Manicure & pedicure'],
+  },
 ];
 
 function muTraditionKey(tag) {
@@ -2536,6 +2551,10 @@ function muCatalogItemBlurb(name) {
     'saree drape': 'Saree draping with secure pleats and pins.',
     'lip / look change': 'Quick look or lip change before reception.',
     'light party hair & makeup': 'Soft hair and makeup for mehndi or pre-wedding.',
+    'hair spa / deep conditioning': 'Deep-conditioning spa for healthier event-day hair.',
+    'hair spa (pre-bridal)': 'Pre-wedding hair spa before the main functions.',
+    'groom makeup (light hd)': 'Light HD makeup so groom photographs well.',
+    'reception touch-up (groom)': 'Quick groom refresh before reception.',
     'open hair with jasmine': 'Fresh flowers woven into open bridal hair.',
     'braid & floral': 'Traditional braid finished with floral accents.',
     'bun for reception': 'Neat updo styled for evening reception.',
@@ -2831,7 +2850,9 @@ function muShouldSuppressCommonModule(mod, ctx) {
 
 function muShouldSuppressFunctionModule(mod, ctx) {
   if ((mod.moduleScope || 'common') !== 'function') return false;
-  if (mod.id === 'o01' && muOtherFunctionKey(ctx) === 'corporate') return true;
+  const ft = muOtherFunctionKey(ctx);
+  if (mod.id === 'o01' && (ft === 'corporate' || ft === 'party')) return true;
+  if (mod.id === 'o05' && ft === 'other') return true;
   return false;
 }
 
@@ -4077,15 +4098,17 @@ function paintMuPkgCatalogHint() {
         n += r.visibleCount;
       });
       hint.textContent =
-        'For ' +
-        chips.map(function (id) {
-          return muWeddingEventChipLabel(id, false);
-        }).join(' + ') +
-        ' — ' +
+        'General bridal & groom services (no religion-specific lists). For ' +
+        chips
+          .map(function (id) {
+            return muWeddingEventChipLabel(id, false);
+          })
+          .join(' + ') +
+        ' — tap a category, then tick Included or Add-on for each item (' +
         rows.length +
         ' categories, ' +
         n +
-        ' items you can include or sell as add-ons.';
+        ' items).';
       return;
     }
   }
@@ -5312,9 +5335,24 @@ function muSvcUploadedCount(d) {
   return n;
 }
 
+function muSvcDefaultPriceUnit(categoryId) {
+  const def = findIndividualServiceDef(categoryId);
+  if (!def) return 'Per Session';
+  if (
+    def.id === 'ind_bridal_makeup' ||
+    def.id === 'ind_party_makeup' ||
+    def.id === 'ind_saree_draping' ||
+    def.id === 'ind_mehendi'
+  ) {
+    return 'Per Event';
+  }
+  return 'Per Session';
+}
+
 function newDecorServiceDraft() {
   const cat = muNormalizeIndividualCategoryId('ind_facial');
   const em = muSvcDefaultSlotEmoji(cat);
+  const unit = muSvcDefaultPriceUnit(cat);
   return {
     categoryId: cat,
     name: '',
@@ -5322,7 +5360,7 @@ function newDecorServiceDraft() {
     images: [em, em, em],
     imageUploaded: [false, false, false],
     price: '',
-    priceUnit: 'Per Event',
+    priceUnit: unit,
     offerEnabled: false,
     discountPercent: '',
     gstTreatment: 'Included',
@@ -5379,7 +5417,9 @@ function startDecorServiceWizard(editId) {
     muSvcWizard.draft.price = Math.round(+(t.standard || t.basic || t.premium || 0)) || '';
     delete muSvcWizard.draft.tierPrices;
   }
-  if (!muSvcWizard.draft.priceUnit) muSvcWizard.draft.priceUnit = 'Per Event';
+  if (!muSvcWizard.draft.priceUnit) {
+    muSvcWizard.draft.priceUnit = muSvcDefaultPriceUnit(muSvcWizard.draft.categoryId);
+  }
   ensureDecorSvcImages(muSvcWizard.draft);
   if (!muSvcWizard.draft.gstTreatment) muSvcWizard.draft.gstTreatment = 'Included';
   delete muSvcWizard.draft.designs;
@@ -5492,6 +5532,7 @@ function renderDecorSvcStep1() {
       const was = d.categoryId;
       d.categoryId = next;
       if (was !== next) {
+        d.priceUnit = muSvcDefaultPriceUnit(next);
         const em = muSvcDefaultSlotEmoji(next);
         if (!muSvcUploadedCount(d)) {
           d.images = [em, em, em];
@@ -6441,7 +6482,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3k';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3l';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {

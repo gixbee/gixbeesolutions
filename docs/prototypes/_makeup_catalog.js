@@ -109,6 +109,7 @@ const MAKEUP_CATALOG_DEFS = [
       'Bun / updo',
       'Veil placement',
       'Reception hairstyle',
+      'Hair spa / deep conditioning',
     ],
   },
   {
@@ -145,7 +146,13 @@ const MAKEUP_CATALOG_DEFS = [
     "scope": "common",
     "traditions": [],
     "functionTypes": [],
-    "items": ["Facial & cleanup", "Hair cut / styling", "Beard groom"]
+    "items": [
+      "Facial & cleanup",
+      "Hair cut / styling",
+      "Beard groom",
+      "Groom makeup (light HD)",
+      "Reception touch-up (groom)"
+    ]
   },
   {
     "id": "w02",
@@ -256,7 +263,15 @@ const MAKEUP_CATALOG_DEFS = [
     "items": ["Custom event makeup", "Hair & drape", "Theme look"]
   },
 
-  {"id": "w07", "name": "Skin Prep / Facial", "emoji": "✨", "scope": "common", "traditions": [], "functionTypes": [], "items": ["Pre-bridal facial", "De-tan", "Glow treatment"]},
+  {
+    id: 'w07',
+    name: 'Pre-bridal care',
+    emoji: '✨',
+    scope: 'common',
+    traditions: [],
+    functionTypes: [],
+    items: ['Pre-bridal facial', 'De-tan', 'Glow treatment', 'Hair spa (pre-bridal)', 'Manicure & pedicure'],
+  },
 ];
 
 function muTraditionKey(tag) {
@@ -309,6 +324,10 @@ function muCatalogItemBlurb(name) {
     'saree drape': 'Saree draping with secure pleats and pins.',
     'lip / look change': 'Quick look or lip change before reception.',
     'light party hair & makeup': 'Soft hair and makeup for mehndi or pre-wedding.',
+    'hair spa / deep conditioning': 'Deep-conditioning spa for healthier event-day hair.',
+    'hair spa (pre-bridal)': 'Pre-wedding hair spa before the main functions.',
+    'groom makeup (light hd)': 'Light HD makeup so groom photographs well.',
+    'reception touch-up (groom)': 'Quick groom refresh before reception.',
     'open hair with jasmine': 'Fresh flowers woven into open bridal hair.',
     'braid & floral': 'Traditional braid finished with floral accents.',
     'bun for reception': 'Neat updo styled for evening reception.',
@@ -604,7 +623,9 @@ function muShouldSuppressCommonModule(mod, ctx) {
 
 function muShouldSuppressFunctionModule(mod, ctx) {
   if ((mod.moduleScope || 'common') !== 'function') return false;
-  if (mod.id === 'o01' && muOtherFunctionKey(ctx) === 'corporate') return true;
+  const ft = muOtherFunctionKey(ctx);
+  if (mod.id === 'o01' && (ft === 'corporate' || ft === 'party')) return true;
+  if (mod.id === 'o05' && ft === 'other') return true;
   return false;
 }
 

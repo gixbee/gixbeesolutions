@@ -995,15 +995,17 @@ function paintMuPkgCatalogHint() {
         n += r.visibleCount;
       });
       hint.textContent =
-        'For ' +
-        chips.map(function (id) {
-          return muWeddingEventChipLabel(id, false);
-        }).join(' + ') +
-        ' — ' +
+        'General bridal & groom services (no religion-specific lists). For ' +
+        chips
+          .map(function (id) {
+            return muWeddingEventChipLabel(id, false);
+          })
+          .join(' + ') +
+        ' — tap a category, then tick Included or Add-on for each item (' +
         rows.length +
         ' categories, ' +
         n +
-        ' items you can include or sell as add-ons.';
+        ' items).';
       return;
     }
   }
