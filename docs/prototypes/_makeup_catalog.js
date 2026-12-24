@@ -432,9 +432,9 @@ function muCatalogItemBlurb(name) {
     'product allergy check':
       'Patch test on request if the bride has sensitive skin or product concerns.',
     'close family makeup (bride or groom side)':
-      'Makeup for mother, sister, or close family. Included = people covered in the package; add-on = price per person.',
+      'Makeup or grooming for close family members.',
     'wedding party look (bridesmaids / groomsmen)':
-      'Look for bridesmaids, groomsmen, or friends. Included = head count covered; add-on = price per person.',
+      'Look for the wedding party — bridesmaids, groomsmen, or friends.',
     'pre-bridal facial':
       'Facial in the weeks before the wedding or engagement for a smoother base.',
     'de-tan':

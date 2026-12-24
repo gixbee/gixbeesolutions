@@ -879,6 +879,61 @@ function muModuleItemCounts(moduleId) {
   return { total: items.length, included: included, extra: extra, custom: custom };
 }
 
+function muFamilyPartyCopy(itemName, chips) {
+  const bride = muPackageHasBrideEvents(chips);
+  const groom = muPackageHasGroomEvents(chips);
+  const key = String(itemName || '').toLowerCase();
+  if (key.indexOf('close family') === 0) {
+    if (bride && !groom) {
+      return {
+        name: 'Close family makeup',
+        blurb: 'Makeup for the bride’s mother, sister, or close family.',
+      };
+    }
+    if (groom && !bride) {
+      return {
+        name: 'Close family makeup',
+        blurb: 'Grooming or light makeup for the groom’s father, brother, or close family.',
+      };
+    }
+    return {
+      name: 'Close family makeup',
+      blurb: 'Makeup or grooming for close family on the bride or groom side.',
+    };
+  }
+  if (key.indexOf('wedding party') === 0) {
+    if (bride && !groom) {
+      return {
+        name: 'Bridesmaid / friend look',
+        blurb: 'Makeup for bridesmaids or friends in the wedding party.',
+      };
+    }
+    if (groom && !bride) {
+      return {
+        name: 'Groomsman / friend look',
+        blurb: 'Grooming or light makeup for groomsmen or friends in the wedding party.',
+      };
+    }
+    return {
+      name: 'Wedding party look',
+      blurb: 'Look for bridesmaids, groomsmen, or friends on either side.',
+    };
+  }
+  return null;
+}
+
+function muCatalogItemDisplayName(it) {
+  const copy = muFamilyPartyCopy(it && (it.name || it.customName), muNormalizeWeddingEventChips(muPkgWizard.draft));
+  if (copy) return copy.name;
+  return (it && (it.customName || it.name)) || 'Item';
+}
+
+function muCatalogItemDisplayBlurb(it) {
+  const copy = muFamilyPartyCopy(it && it.name, muNormalizeWeddingEventChips(muPkgWizard.draft));
+  if (copy) return copy.blurb;
+  return (it && (it.blurb || muCatalogItemBlurb(it.name))) || '';
+}
+
 function muCatalogueItemDefaultUnit(mod, catItem) {
   if (mod && mod.id === 'w04') return 'Per Person';
   const n = (catItem && catItem.name) || '';
@@ -890,7 +945,7 @@ function muCatalogueItemDefaultUnit(mod, catItem) {
 
 /** Label shown in owner preview and (later) customer package view. */
 function muPackageItemLabel(it) {
-  let label = it.customName || it.name || 'Item';
+  let label = muCatalogItemDisplayName(it);
   const qty = Math.max(1, +it.quantity || 1);
   const unit = it.unit || 'Per Event';
   if (unit === 'Per Person') {
@@ -1059,8 +1114,8 @@ function renderDecorItemsTabSeg(opts) {
   if (hint) {
     hint.textContent =
       tab === 'extra'
-        ? 'Optional add-ons — customer pays the item price on top of the package.'
-        : 'Covered by your package price — customer does not pay extra for these.';
+        ? 'Add-ons are extra. For family or wedding party, set a price per person after you tap Add-on.'
+        : 'Included items are in the package price. For family or wedding party, set how many people are covered.';
   }
 }
 
@@ -1175,38 +1230,56 @@ function renderDecorItemCard(it, mod, tab) {
       esc(it.id) +
       '" data-delta="1" aria-label="Increase">+</button></div>'
     : '';
-  return (
-    '<div class="mu-item-card"><div class="mu-item-thumb" aria-hidden="true">' +
-    mod.emoji +
-    '</div><div class="mu-item-card-body"><b>' +
-    esc(it.name) +
-    '</b><div class="blurb">' +
-    esc(it.blurb || muCatalogItemBlurb(it.name)) +
-    '</div><div class="mu-item-actions">' +
-    qtyHtml +
-    (tab === 'included'
-      ? '<button type="button" class="dec-act-inc' +
+  let actionHtml = '';
+  if (tab === 'included') {
+    if (isExt) {
+      actionHtml =
+        '<span class="sub">Already added as an add-on</span>' +
+        '<button type="button" class="dec-link" data-dec-edit-item="' +
+        idx +
+        '">Change</button>';
+    } else {
+      actionHtml =
+        '<button type="button" class="dec-act-inc' +
         (incOn ? ' on' : '') +
         '" data-dec-toggle="include" data-cat-id="' +
         esc(it.id) +
         '">' +
         (incOn ? '✓ Included' : '＋ Include') +
-        '</button>'
-      : '') +
-    (tab === 'extra'
-      ? '<button type="button" class="dec-act-extra' +
-        (extOn ? ' on' : '') +
-        '" data-dec-toggle="extra" data-cat-id="' +
-        esc(it.id) +
-        '">' +
-        (extOn ? '✓ Add-on' : extraLbl) +
-        '</button>'
-      : '') +
-    (row && ((tab === 'included' && isExt) || (tab === 'extra' && isInc))
-      ? '<button type="button" class="dec-link" data-dec-edit-item="' +
-        idx +
-        '">Edit</button>'
-      : '') +
+        '</button>' +
+        (incOn
+          ? '<button type="button" class="dec-link" data-dec-edit-item="' + idx + '">Edit people</button>'
+          : '');
+    }
+  } else if (isInc) {
+    actionHtml =
+      '<span class="sub">Already included in the package</span>' +
+      '<button type="button" class="dec-link" data-dec-edit-item="' +
+      idx +
+      '">Change</button>';
+  } else {
+    actionHtml =
+      '<button type="button" class="dec-act-extra' +
+      (extOn ? ' on' : '') +
+      '" data-dec-toggle="extra" data-cat-id="' +
+      esc(it.id) +
+      '">' +
+      (extOn ? '✓ Add-on' : extraLbl) +
+      '</button>' +
+      (extOn
+        ? '<button type="button" class="dec-link" data-dec-edit-item="' + idx + '">Edit price</button>'
+        : '');
+  }
+  return (
+    '<div class="mu-item-card"><div class="mu-item-thumb" aria-hidden="true">' +
+    mod.emoji +
+    '</div><div class="mu-item-card-body"><b>' +
+    esc(muCatalogItemDisplayName(it)) +
+    '</b><div class="blurb">' +
+    esc(muCatalogItemDisplayBlurb(it)) +
+    '</div><div class="mu-item-actions">' +
+    qtyHtml +
+    actionHtml +
     '</div></div></div>'
   );
 }
@@ -1553,8 +1626,14 @@ function renderDecorModulePick() {
   let countLine =
     pickedTab + ' selected · ' + shownCount + ' items. Quantity = number of people when unit is Per Person.';
   if (mod.id === 'w04') {
-    countLine =
-      'Bride or groom — 2 services only. Included tab = people covered in package price. Add-ons tab = set price per person (₹) on Configure; quantity = head count.';
+    const chips = muNormalizeWeddingEventChips(muPkgWizard.draft);
+    if (muPackageHasBrideEvents(chips) && !muPackageHasGroomEvents(chips)) {
+      countLine = 'Bride package: family and bridesmaids. Use Included for people in the package price, or Add-ons to charge per person.';
+    } else if (muPackageHasGroomEvents(chips) && !muPackageHasBrideEvents(chips)) {
+      countLine = 'Groom package: family and groomsmen. Use Included for people in the package price, or Add-ons to charge per person.';
+    } else {
+      countLine = 'Family and wedding party for bride and groom. Use Included for people in the package price, or Add-ons to charge per person.';
+    }
   }
   el('muPickModCount').textContent = countLine;
   const host = el('muPickModList');
@@ -1654,7 +1733,7 @@ function renderDecorItemConfig() {
   const idx = muItemPickCtx.configuringId;
   const it = idx != null ? muPkgWizard.draft.items[idx] : null;
   if (!it) return;
-  el('muItemCfgTitle').textContent = it.customName || it.name || 'Item';
+  el('muItemCfgTitle').textContent = muCatalogItemDisplayName(it);
   el('muIncIncluded').checked = it.inclusionType !== 'extra';
   el('muIncExtra').checked = it.inclusionType === 'extra';
   el('muExtraPriceWrap').hidden = it.inclusionType !== 'extra';
