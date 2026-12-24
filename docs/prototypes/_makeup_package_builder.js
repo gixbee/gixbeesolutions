@@ -707,11 +707,7 @@ function renderPackageBuilder() {
   const errors = muPkgBuilder.errors || {};
   const levelId = d.active_package_level;
   const level = muActivePackageLevel(d);
-  const totals = muBuilderLevelTotals(d, levelId);
   const price = Math.round(+level.package_price_inr || 0);
-  const saveAmt = Math.max(0, totals.single_services_total_inr - price);
-  const savePct =
-    totals.single_services_total_inr > 0 ? Math.round((saveAmt / totals.single_services_total_inr) * 100) : 0;
   const events = d.gender ? MU_PACKAGE_BUILDER_CATALOG.events_by_gender[d.gender] : [];
   const cats = muBuilderVisibleCategories(d);
   if (!muPkgBuilder.openCategoryId && cats[0]) muPkgBuilder.openCategoryId = cats[0].id;
@@ -809,7 +805,6 @@ function renderPackageBuilder() {
         selectedCount +
         ' selected</span></summary>';
       services.forEach(function (svc) {
-        const unit = muBuilderUnitPrice(svc, d.gender);
         const checked = (level.included_service_ids || []).indexOf(svc.id) >= 0;
         html +=
           '<label class="mu-b-svc"><input type="checkbox" data-mu-svc="' +
@@ -818,10 +813,7 @@ function renderPackageBuilder() {
           (checked ? ' checked' : '') +
           '><span><b>' +
           esc(svc.label) +
-          '</b><small>' +
-          inr(unit.amount) +
-          (unit.source === 'default' ? ' <span class="mu-b-est">Default est.</span>' : '') +
-          '</small></span></label>';
+          '</b></span></label>';
       });
       (level.custom_services || [])
         .filter(function (c) {
@@ -831,9 +823,7 @@ function renderPackageBuilder() {
           html +=
             '<div class="mu-b-svc"><span></span><span style="flex:1"><b>' +
             esc(c.label) +
-            '</b><small>' +
-            inr(c.price_inr) +
-            '</small></span><button type="button" class="mu-link" data-mu-del-custom="' +
+            '</b></span><button type="button" class="mu-link" data-mu-del-custom="' +
             esc(c.id) +
             '">Remove</button></div>';
         });
@@ -841,8 +831,10 @@ function renderPackageBuilder() {
       if (muPkgBuilder.customFormCategoryId === cat.id) {
         html +=
           '<input id="muBCustomLabel" placeholder="Custom service name" style="width:100%;padding:10px;border:1.5px solid var(--line);border-radius:10px;font:inherit">';
-        html += '<div class="row"><input id="muBCustomPrice" type="number" min="0" inputmode="numeric" placeholder="Price ₹">';
-        html += '<button type="button" class="btn btn-mu" id="muBCustomAdd" data-mu-custom-cat="' + esc(cat.id) + '">Add</button></div>';
+        html +=
+          '<button type="button" class="btn btn-mu" id="muBCustomAdd" data-mu-custom-cat="' +
+          esc(cat.id) +
+          '" style="width:100%;margin-top:8px">Add</button>';
       } else {
         html +=
           '<button type="button" class="mu-link" data-mu-custom-open="' +
@@ -876,11 +868,7 @@ function renderPackageBuilder() {
 
   let barHtml = '';
   if (d.section && d.gender && level.enabled) {
-    barHtml += '<div class="tot"><span>Single services total</span><b>' + inr(totals.single_services_total_inr) + '</b></div>';
-    barHtml +=
-      '<div class="tot" style="margin-top:4px"><span>Suggested package price</span><b>' +
-      inr(totals.suggested_package_price_inr) +
-      '</b></div>';
+    barHtml += '<p class="sub" style="margin:0 0 4px;font-weight:800">Package price</p>';
     barHtml +=
       '<input id="muBPackagePrice" type="number" min="0" inputmode="numeric" value="' +
       (price || '') +
@@ -888,19 +876,7 @@ function renderPackageBuilder() {
     if ((errors[levelId] || {}).package_price_inr) {
       barHtml += '<p class="mu-b-err">' + esc(errors[levelId].package_price_inr) + '</p>';
     }
-    barHtml += '<div id="muBSavings">';
-    if (totals.single_services_total_inr > 0 && price < totals.single_services_total_inr) {
-      barHtml += '<p class="sub" style="margin-top:6px">Save ' + inr(saveAmt) + ' (' + savePct + '%)</p>';
-    }
-    if (totals.single_services_total_inr > 0 && price >= totals.single_services_total_inr) {
-      barHtml += '<span class="mu-b-warn">Package price isn\'t lower than single services</span>';
-    }
-    barHtml += '</div>';
     barHtml += '<div class="mu-b-actions">';
-    barHtml +=
-      '<button type="button" class="btn btn-ghost" id="muBUseSuggested">Use suggested ' +
-      inr(totals.suggested_package_price_inr) +
-      '</button>';
     if (levelId === 'basic' || levelId === 'standard') {
       barHtml += '<button type="button" class="btn btn-ghost" id="muBCopyNext">Save &amp; Copy to Next Package Level</button>';
     }
@@ -910,24 +886,6 @@ function renderPackageBuilder() {
   }
   bar.innerHTML = barHtml;
   bindPackageBuilderUi();
-}
-
-function muPaintBuilderSavings(d) {
-  const host = el('muBSavings');
-  if (!host) return;
-  const levelId = d.active_package_level;
-  const totals = muBuilderLevelTotals(d, levelId);
-  const price = Math.round(+muActivePackageLevel(d).package_price_inr || 0);
-  const saveAmt = Math.max(0, totals.single_services_total_inr - price);
-  const savePct =
-    totals.single_services_total_inr > 0 ? Math.round((saveAmt / totals.single_services_total_inr) * 100) : 0;
-  if (totals.single_services_total_inr > 0 && price >= totals.single_services_total_inr) {
-    host.innerHTML = '<span class="mu-b-warn">Package price isn\'t lower than single services</span>';
-  } else if (totals.single_services_total_inr > 0 && price > 0 && price < totals.single_services_total_inr) {
-    host.innerHTML = '<p class="sub" style="margin-top:6px">Save ' + inr(saveAmt) + ' (' + savePct + '%)</p>';
-  } else {
-    host.innerHTML = '';
-  }
 }
 
 function muSyncBuilderNameAndPrice() {
@@ -1044,16 +1002,15 @@ function bindPackageBuilderUi() {
     el('muBCustomAdd').onclick = function () {
       muSyncBuilderNameAndPrice();
       const label = (el('muBCustomLabel').value || '').trim();
-      const price = Math.round(+el('muBCustomPrice').value || 0);
-      if (label.length < 2 || !(price > 0)) {
-        toast('Enter a custom service name and one price.');
+      if (label.length < 2) {
+        toast('Enter a custom service name.');
         return;
       }
       muActivePackageLevel(d).custom_services.push({
         id: uid('csvc'),
         category_id: el('muBCustomAdd').getAttribute('data-mu-custom-cat'),
         label: label,
-        price_inr: price,
+        price_inr: 0,
       });
       muPkgBuilder.customFormCategoryId = null;
       muRecalcPackageLevelPrice(d, d.active_package_level, false);
@@ -1087,14 +1044,6 @@ function bindPackageBuilderUi() {
     el('muBPackagePrice').oninput = function () {
       muClearBuilderErrors();
       muActivePackageLevel(d).package_price_inr = Math.round(+el('muBPackagePrice').value || 0);
-      muPaintBuilderSavings(d);
-    };
-  }
-  if (el('muBUseSuggested')) {
-    el('muBUseSuggested').onclick = function () {
-      muSyncBuilderNameAndPrice();
-      muRecalcPackageLevelPrice(d, d.active_package_level, true);
-      renderPackageBuilder();
     };
   }
   if (el('muBCopyNext')) {
