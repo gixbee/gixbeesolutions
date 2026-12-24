@@ -264,9 +264,11 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-sel-row span,.dec-sel-row span{flex:1;min-width:0;line-height:1.4}
 .mu-link,.dec-link{border:0;background:none;color:var(--mu2);font-weight:800;font-size:12px;cursor:pointer;padding:6px 4px;flex-shrink:0}
 .mu-ul,.dec-ul{margin:0 0 12px;padding-left:18px;font-size:13px;line-height:1.5;color:#374151}
-.mu-offer{border:1px solid #FBCFE8;border-radius:14px;padding:12px 14px;background:#FFF1F2}
-.mu-offer label{display:flex;align-items:center;gap:8px;font-weight:800;font-size:13px}
-.mu-offer input[type=number]{margin-top:10px;width:100%;border:1.5px solid #FBCFE8;border-radius:10px;padding:10px}
+.mu-offer,.dec-offer{border:1px solid #FBCFE8;border-radius:14px;padding:12px 14px;background:#FFF1F2}
+.mu-offer label,.dec-offer label{display:flex;align-items:center;gap:8px;font-weight:800;font-size:13px}
+.mu-offer input[type=number],.dec-offer input[type=number]{margin-top:10px;width:100%;border:1.5px solid #FBCFE8;border-radius:10px;padding:10px}
+.dec-offer-preview{margin-top:12px;padding:12px 14px;border-radius:12px;background:#fff;border:1.5px solid #FBCFE8}
+.dec-offer-preview .lbl{margin:0 0 8px;font-size:11px;font-weight:800;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
 .mu-preview-hero{width:100%;height:128px;border-radius:16px;background:linear-gradient(145deg,#9D174D,#DB2777);display:grid;place-items:center;font-size:52px;margin:0 0 12px}
 .mu-preview-price{font-size:20px;font-weight:900;margin:8px 0 12px;color:var(--mu-navy);display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .mu-sec-h{font-size:13px;font-weight:800;margin:14px 0 8px;color:var(--mu-navy)}
@@ -309,7 +311,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-b-actions{display:grid;gap:8px;margin-top:8px}
 .mu-addon-price{display:flex;align-items:center;gap:8px;padding:0 12px 10px 42px}
 .mu-addon-price input{width:120px;padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;font:inherit;font-weight:800}
-#muPkgAddons,#muPkgPrice,#muPkgPreview{padding-bottom:0}
+#muPkgAddons,#muPkgStep4,#muPkgStep5{padding-bottom:0}
 .mu-pkg-gender{font-weight:900;color:var(--mu-navy);font-size:13px;margin:4px 0}
 .mu-pkg-events{font-size:12px;font-weight:700;color:#475569;line-height:1.4;margin:0 0 6px}
 #muPkgBuilder{padding-bottom:0}
@@ -857,16 +859,44 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="mu-b-bar" id="muPkgAddonsBar"></div>
 </section>
 
-<section class="scr" id="muPkgPrice">
-  <div class="top gx-top"><button type="button" class="back" id="muPkgPriceBack">←</button><h1><em>Gixbee</em><span>|</span>Package price</h1><span class="hub-more">⋮</span></div>
-  <div class="mu-b-body" id="muPkgPriceBody"></div>
-  <div class="mu-b-bar" id="muPkgPriceBar"></div>
+<section class="scr" id="muPkgStep4">
+  <div class="top gx-top"><button type="button" class="back" id="muPkgStep4Back">←</button><h1><em>Gixbee</em><span>|</span>Package Price</h1><span class="hub-more">⋮</span></div>
+  <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="on"></i><i></i></div>
+  <p class="mu-wiz-step">Step 4 of 5</p>
+  <div class="pad" id="muPkgPriceLevels" hidden></div>
+  <p class="pad sub" id="muPkgPriceIntro">Price for this Standard package. Add a separate package card for each level (Basic, Standard, Premium).</p>
+  <div class="pad">
+    <div class="fld"><label id="muPkgPriceLabel">Standard package amount (₹) *</label><input type="number" id="muPkgListPrice" min="0" placeholder="40,000" inputmode="numeric"></div>
+    <p class="mu-b-err" id="muPkgPriceErr" hidden></p>
+  </div>
+  <div class="pad dec-offer"><label><input type="checkbox" id="muOfferOn"> Offer / discount for customers</label>
+  <div id="muOfferFields" hidden>
+    <label class="sub" for="muOfferPct" style="display:block;margin:10px 0 6px;font-weight:800">Discount % (1–90)</label>
+    <input type="number" id="muOfferPct" min="1" max="90" placeholder="e.g. 10" inputmode="numeric">
+    <p class="mu-b-err" id="muPkgOfferErr" hidden></p>
+    <div id="muOfferLivePreview" class="dec-offer-preview" hidden aria-live="polite"></div>
+  </div></div>
+  <div class="pad">
+    <div id="muPkgGstBlock" class="mu-svc-gst-block" style="margin-top:0;padding-top:0;border-top:none">
+      <label class="mu-svc-gst-check"><input type="checkbox" id="muPkgGstIncluded" checked> GST included in price</label>
+      <div id="muPkgGstExtraOpts" hidden>
+        <p class="sub" style="margin:8px 0 6px;font-weight:800">How GST shows for customers</p>
+        <label class="mu-svc-gst-radio"><input type="radio" name="muPkgGstMode" value="Additional" checked> GST additional (as applicable)</label>
+        <label class="mu-svc-gst-radio"><input type="radio" name="muPkgGstMode" value="Not Applicable"> GST not applicable</label>
+      </div>
+      <div id="muPkgGstLivePreview" class="dec-offer-preview" style="margin-top:10px" aria-live="polite"></div>
+    </div>
+  </div>
+  <div class="pad" id="muTierPreview"></div>
+  <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="muPkgStep4Back2">← Back</button><button type="button" class="btn btn-mu" id="muPkgStep4Next">Preview →</button></div>
 </section>
 
-<section class="scr" id="muPkgPreview">
-  <div class="top gx-top"><button type="button" class="back" id="muPkgPreviewBack">←</button><h1><em>Gixbee</em><span>|</span>Preview</h1><span class="hub-more">⋮</span></div>
-  <div class="mu-b-body pad" id="muPkgPreviewBody"></div>
-  <div class="mu-b-bar" id="muPkgPreviewBar"></div>
+<section class="scr" id="muPkgStep5">
+  <div class="top gx-top"><button type="button" class="back" id="muPkgStep5Back">←</button><h1><em>Gixbee</em><span>|</span>Preview</h1><span class="hub-more">⋮</span></div>
+  <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i class="on"></i></div>
+  <p class="mu-wiz-step">Step 5 of 5</p>
+  <div class="pad" id="muPkgPreviewBody"></div>
+  <div class="cat-wiz-foot" style="flex-direction:column;gap:8px"><button type="button" class="btn btn-mu" id="muPkgPublish">Publish Package</button><button type="button" class="btn btn-ghost" id="muPkgSaveDraft">Save as Draft</button></div>
 </section>
 
 <section class="scr" id="muPkgSuccess">
