@@ -281,6 +281,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-b-sec{padding:14px 16px 4px}
 .mu-b-h{font-size:12px;font-weight:900;letter-spacing:.03em;text-transform:uppercase;color:var(--mu-navy);margin:0 0 8px}
 .mu-b-toggle{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#muSvcAudienceTabs button.on{background:#2563EB;border-color:#2563EB;color:#fff}
 .mu-b-toggle button,.mu-b-chip{border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:10px 8px;font:inherit;font-weight:800;font-size:13px;color:var(--mu-navy);cursor:pointer}
 .mu-b-toggle button.on,.mu-b-chip.on{border-color:#BE185D;background:#FFF1F5;color:#9D174D}
 .mu-b-chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -907,7 +908,11 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="muSvcWizardBack">←</button><h1><em>Gixbee</em><span>|</span>Add Service</h1><span class="hub-more">⋮</span></div>
   <div class="mu-svc-progress"><i class="on"></i><i></i><i></i><i></i></div>
   <p class="mu-svc-step">Step 1 of 4</p>
-  <p class="sub pad" id="muSvcCatHint">Pick one service from Women or Men. The short line explains what the customer gets.</p>
+  <div class="mu-b-toggle pad" id="muSvcAudienceTabs" style="padding-top:4px;padding-bottom:8px">
+    <button type="button" data-svc-audience="women" class="on">Women</button>
+    <button type="button" data-svc-audience="men">Men</button>
+  </div>
+  <p class="sub pad" id="muSvcCatHint">Pick one service. The short line explains what the customer gets.</p>
   <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muSvcCatSearch" placeholder="Search services" autocomplete="off"></form>
   <div class="dec-mod-list" id="muSvcCatList"></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-mu" id="muSvcStep1Next">Next →</button></div>

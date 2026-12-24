@@ -4,7 +4,7 @@ const DEC_SVC_SETUP = ['Included', 'Extra', 'Not applicable'];
 const DEC_SVC_TRANSPORT = ['Included', 'Extra', 'Not applicable'];
 const DEC_SVC_MAX_PHOTOS = 3;
 
-let muSvcWizard = { editId: null, draft: null, catSearch: '' };
+let muSvcWizard = { editId: null, draft: null, catSearch: '', audience: 'women' };
 
 function muSvcDefaultSlotEmoji(categoryId) {
   const def = findIndividualServiceDef(categoryId);
@@ -83,17 +83,15 @@ function muSvcDefaultPriceUnit(categoryId) {
 }
 
 function newDecorServiceDraft() {
-  const cat = muNormalizeIndividualCategoryId('ind_w_haircut');
-  const em = muSvcDefaultSlotEmoji(cat);
-  const unit = muSvcDefaultPriceUnit(cat);
+  const em = '✨';
   return {
-    categoryId: cat,
+    categoryId: '',
     name: '',
     description: '',
     images: [em, em, em],
     imageUploaded: [false, false, false],
-    price: muSvcSuggestedPrice(cat),
-    priceUnit: unit,
+    price: '',
+    priceUnit: 'Per Session',
     offerEnabled: false,
     discountPercent: '',
     gstTreatment: 'Included',
@@ -140,9 +138,12 @@ function setDecorSvcProgress(step) {
 function startDecorServiceWizard(editId) {
   muSvcWizard.editId = editId || null;
   muSvcWizard.catSearch = '';
+  muSvcWizard.audience = 'women';
   const src = editId ? findDecorService(editId) : null;
   muSvcWizard.draft = src ? JSON.parse(JSON.stringify(src)) : newDecorServiceDraft();
-  muSvcWizard.draft.categoryId = muNormalizeIndividualCategoryId(muSvcWizard.draft.categoryId);
+  if (editId) muSvcWizard.draft.categoryId = muNormalizeIndividualCategoryId(muSvcWizard.draft.categoryId);
+  const startDef = findIndividualServiceDef(muSvcWizard.draft.categoryId);
+  if (startDef && startDef.audience === 'men') muSvcWizard.audience = 'men';
   delete muSvcWizard.draft.traditionTags;
   delete muSvcWizard.draft.traditionOtherText;
   if (muSvcWizard.draft.tierPrices && !muSvcWizard.draft.price) {
@@ -205,9 +206,7 @@ function renderDecorIndividualList() {
 function muSvcCatSection(title, defs, selectedId) {
   if (!defs.length) return '';
   return (
-    '<p class="mu-cat-sec-h">' +
-    esc(title) +
-    '</p>' +
+    (title ? '<p class="mu-cat-sec-h">' + esc(title) + '</p>' : '') +
     defs
       .map(function (d) {
         const on = selectedId === d.id;
@@ -233,27 +232,25 @@ function renderDecorSvcStep1() {
   setDecorSvcProgress(1);
   const q = (muSvcWizard.catSearch || '').trim().toLowerCase();
   const host = el('muSvcCatList');
-  const sel = muNormalizeIndividualCategoryId(muSvcWizard.draft.categoryId);
-  muSvcWizard.draft.categoryId = sel;
+  const audience = muSvcWizard.audience === 'men' ? 'men' : 'women';
+  muSvcWizard.audience = audience;
+  document.querySelectorAll('[data-svc-audience]').forEach(function (btn) {
+    btn.classList.toggle('on', btn.getAttribute('data-svc-audience') === audience);
+  });
+  const sel = muSvcWizard.draft.categoryId || '';
   const def = findIndividualServiceDef(sel);
   const hint = el('muSvcCatHint');
   if (hint) {
-    hint.textContent = def
+    hint.textContent = def && def.audience === audience
       ? 'Selected: ' + def.name
-      : 'Choose a salon service — facial, haircut, grooming, and more.';
+      : 'Pick one ' + (audience === 'men' ? 'Men' : 'Women') + ' service.';
   }
-  const all = muIndividualServiceDefs(q);
-  const women = all.filter(function (d) {
-    return d.audience === 'women';
+  const list = muIndividualServiceDefs(q).filter(function (d) {
+    return d.audience === audience;
   });
-  const men = all.filter(function (d) {
-    return d.audience === 'men';
-  });
-  host.innerHTML = muSvcCatSection('Women', women, sel) + muSvcCatSection('Men', men, sel);
-  if (!all.length) {
-    host.innerHTML =
-      '<p class="mu-items-empty" style="margin:12px 16px">No service matches your search.</p>';
-  }
+  host.innerHTML = list.length
+    ? muSvcCatSection('', list, sel)
+    : '<p class="mu-items-empty" style="margin:12px 16px">No service matches your search.</p>';
   host.querySelectorAll('[data-svc-cat]').forEach(function (btn) {
     btn.onclick = function () {
       const next = btn.getAttribute('data-svc-cat');
@@ -624,6 +621,20 @@ function bindMakeupIndividualUi() {
     muSvcSyncNameFromCategory(muSvcWizard.draft);
     renderDecorSvcStep2();
     show('muSvcStep2');
+  });
+  document.querySelectorAll('[data-svc-audience]').forEach(function (btn) {
+    btn.onclick = function () {
+      const next = btn.getAttribute('data-svc-audience') === 'men' ? 'men' : 'women';
+      if (muSvcWizard.audience === next) return;
+      muSvcWizard.audience = next;
+      muSvcWizard.catSearch = '';
+      const def = findIndividualServiceDef(muSvcWizard.draft && muSvcWizard.draft.categoryId);
+      if (def && def.audience !== next) {
+        muSvcWizard.draft.categoryId = '';
+        muSvcWizard.draft.name = '';
+      }
+      renderDecorSvcStep1();
+    };
   });
   bindOnInput('muSvcCatSearch', function () {
     muSvcWizard.catSearch = el('muSvcCatSearch').value;

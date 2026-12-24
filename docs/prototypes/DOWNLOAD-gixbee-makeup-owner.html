@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v4l. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v4m. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -281,6 +281,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-b-sec{padding:14px 16px 4px}
 .mu-b-h{font-size:12px;font-weight:900;letter-spacing:.03em;text-transform:uppercase;color:var(--mu-navy);margin:0 0 8px}
 .mu-b-toggle{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#muSvcAudienceTabs button.on{background:#2563EB;border-color:#2563EB;color:#fff}
 .mu-b-toggle button,.mu-b-chip{border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:10px 8px;font:inherit;font-weight:800;font-size:13px;color:var(--mu-navy);cursor:pointer}
 .mu-b-toggle button.on,.mu-b-chip.on{border-color:#BE185D;background:#FFF1F5;color:#9D174D}
 .mu-b-chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -907,7 +908,11 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="muSvcWizardBack">←</button><h1><em>Gixbee</em><span>|</span>Add Service</h1><span class="hub-more">⋮</span></div>
   <div class="mu-svc-progress"><i class="on"></i><i></i><i></i><i></i></div>
   <p class="mu-svc-step">Step 1 of 4</p>
-  <p class="sub pad" id="muSvcCatHint">Pick one service from Women or Men. The short line explains what the customer gets.</p>
+  <div class="mu-b-toggle pad" id="muSvcAudienceTabs" style="padding-top:4px;padding-bottom:8px">
+    <button type="button" data-svc-audience="women" class="on">Women</button>
+    <button type="button" data-svc-audience="men">Men</button>
+  </div>
+  <p class="sub pad" id="muSvcCatHint">Pick one service. The short line explains what the customer gets.</p>
   <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muSvcCatSearch" placeholder="Search services" autocomplete="off"></form>
   <div class="dec-mod-list" id="muSvcCatList"></div>
   <div class="cat-wiz-foot"><button type="button" class="btn btn-mu" id="muSvcStep1Next">Next →</button></div>
@@ -7565,7 +7570,7 @@ const DEC_SVC_SETUP = ['Included', 'Extra', 'Not applicable'];
 const DEC_SVC_TRANSPORT = ['Included', 'Extra', 'Not applicable'];
 const DEC_SVC_MAX_PHOTOS = 3;
 
-let muSvcWizard = { editId: null, draft: null, catSearch: '' };
+let muSvcWizard = { editId: null, draft: null, catSearch: '', audience: 'women' };
 
 function muSvcDefaultSlotEmoji(categoryId) {
   const def = findIndividualServiceDef(categoryId);
@@ -7644,17 +7649,15 @@ function muSvcDefaultPriceUnit(categoryId) {
 }
 
 function newDecorServiceDraft() {
-  const cat = muNormalizeIndividualCategoryId('ind_w_haircut');
-  const em = muSvcDefaultSlotEmoji(cat);
-  const unit = muSvcDefaultPriceUnit(cat);
+  const em = '✨';
   return {
-    categoryId: cat,
+    categoryId: '',
     name: '',
     description: '',
     images: [em, em, em],
     imageUploaded: [false, false, false],
-    price: muSvcSuggestedPrice(cat),
-    priceUnit: unit,
+    price: '',
+    priceUnit: 'Per Session',
     offerEnabled: false,
     discountPercent: '',
     gstTreatment: 'Included',
@@ -7701,9 +7704,12 @@ function setDecorSvcProgress(step) {
 function startDecorServiceWizard(editId) {
   muSvcWizard.editId = editId || null;
   muSvcWizard.catSearch = '';
+  muSvcWizard.audience = 'women';
   const src = editId ? findDecorService(editId) : null;
   muSvcWizard.draft = src ? JSON.parse(JSON.stringify(src)) : newDecorServiceDraft();
-  muSvcWizard.draft.categoryId = muNormalizeIndividualCategoryId(muSvcWizard.draft.categoryId);
+  if (editId) muSvcWizard.draft.categoryId = muNormalizeIndividualCategoryId(muSvcWizard.draft.categoryId);
+  const startDef = findIndividualServiceDef(muSvcWizard.draft.categoryId);
+  if (startDef && startDef.audience === 'men') muSvcWizard.audience = 'men';
   delete muSvcWizard.draft.traditionTags;
   delete muSvcWizard.draft.traditionOtherText;
   if (muSvcWizard.draft.tierPrices && !muSvcWizard.draft.price) {
@@ -7766,9 +7772,7 @@ function renderDecorIndividualList() {
 function muSvcCatSection(title, defs, selectedId) {
   if (!defs.length) return '';
   return (
-    '<p class="mu-cat-sec-h">' +
-    esc(title) +
-    '</p>' +
+    (title ? '<p class="mu-cat-sec-h">' + esc(title) + '</p>' : '') +
     defs
       .map(function (d) {
         const on = selectedId === d.id;
@@ -7794,27 +7798,25 @@ function renderDecorSvcStep1() {
   setDecorSvcProgress(1);
   const q = (muSvcWizard.catSearch || '').trim().toLowerCase();
   const host = el('muSvcCatList');
-  const sel = muNormalizeIndividualCategoryId(muSvcWizard.draft.categoryId);
-  muSvcWizard.draft.categoryId = sel;
+  const audience = muSvcWizard.audience === 'men' ? 'men' : 'women';
+  muSvcWizard.audience = audience;
+  document.querySelectorAll('[data-svc-audience]').forEach(function (btn) {
+    btn.classList.toggle('on', btn.getAttribute('data-svc-audience') === audience);
+  });
+  const sel = muSvcWizard.draft.categoryId || '';
   const def = findIndividualServiceDef(sel);
   const hint = el('muSvcCatHint');
   if (hint) {
-    hint.textContent = def
+    hint.textContent = def && def.audience === audience
       ? 'Selected: ' + def.name
-      : 'Choose a salon service — facial, haircut, grooming, and more.';
+      : 'Pick one ' + (audience === 'men' ? 'Men' : 'Women') + ' service.';
   }
-  const all = muIndividualServiceDefs(q);
-  const women = all.filter(function (d) {
-    return d.audience === 'women';
+  const list = muIndividualServiceDefs(q).filter(function (d) {
+    return d.audience === audience;
   });
-  const men = all.filter(function (d) {
-    return d.audience === 'men';
-  });
-  host.innerHTML = muSvcCatSection('Women', women, sel) + muSvcCatSection('Men', men, sel);
-  if (!all.length) {
-    host.innerHTML =
-      '<p class="mu-items-empty" style="margin:12px 16px">No service matches your search.</p>';
-  }
+  host.innerHTML = list.length
+    ? muSvcCatSection('', list, sel)
+    : '<p class="mu-items-empty" style="margin:12px 16px">No service matches your search.</p>';
   host.querySelectorAll('[data-svc-cat]').forEach(function (btn) {
     btn.onclick = function () {
       const next = btn.getAttribute('data-svc-cat');
@@ -8185,6 +8187,20 @@ function bindMakeupIndividualUi() {
     muSvcSyncNameFromCategory(muSvcWizard.draft);
     renderDecorSvcStep2();
     show('muSvcStep2');
+  });
+  document.querySelectorAll('[data-svc-audience]').forEach(function (btn) {
+    btn.onclick = function () {
+      const next = btn.getAttribute('data-svc-audience') === 'men' ? 'men' : 'women';
+      if (muSvcWizard.audience === next) return;
+      muSvcWizard.audience = next;
+      muSvcWizard.catSearch = '';
+      const def = findIndividualServiceDef(muSvcWizard.draft && muSvcWizard.draft.categoryId);
+      if (def && def.audience !== next) {
+        muSvcWizard.draft.categoryId = '';
+        muSvcWizard.draft.name = '';
+      }
+      renderDecorSvcStep1();
+    };
   });
   bindOnInput('muSvcCatSearch', function () {
     muSvcWizard.catSearch = el('muSvcCatSearch').value;
@@ -8787,7 +8803,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v4l';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v4m';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {
