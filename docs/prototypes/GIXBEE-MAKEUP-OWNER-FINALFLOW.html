@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v4f. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v4g. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -5700,10 +5700,12 @@ const MU_PACKAGE_BUILDER_CATALOG = {
     ],
   },
   addon_flags: [
-    { id: 'long_hair_extra', label: 'Long hair extra' },
-    { id: 'rica_wax_upgrade', label: 'Rica / chocolate wax upgrade' },
     { id: 'gst_extra', label: 'GST applicable' },
     { id: 'home_visit_travel_extra', label: 'Venue travel charges extra' },
+  ],
+  priced_extras: [
+    { id: 'long_hair_extra', label: 'Long hair extra', genders: ['female', 'male'] },
+    { id: 'rica_wax_upgrade', label: 'Rica / chocolate wax upgrade', genders: ['female'] },
   ],
   categories: [
     {
@@ -6020,7 +6022,10 @@ function muApplySuggestedFlags(level) {
   (level.included_service_ids || []).forEach(function (id) {
     const hit = muFindBuilderService(id);
     const flag = hit && hit.service.suggested_flag;
-    if (flag && level.addon_flags.indexOf(flag) < 0) level.addon_flags.push(flag);
+    const stillAFlag = MU_PACKAGE_BUILDER_CATALOG.addon_flags.some(function (row) {
+      return row.id === flag;
+    });
+    if (flag && stillAFlag && level.addon_flags.indexOf(flag) < 0) level.addon_flags.push(flag);
   });
 }
 
@@ -6879,6 +6884,11 @@ function renderPackageAddons() {
   if (!d || !body || !bar) return;
   const level = muActivePackageLevel(d);
   if (!level.extra_addons) level.extra_addons = [];
+  level.addon_flags = (level.addon_flags || []).filter(function (id) {
+    return MU_PACKAGE_BUILDER_CATALOG.addon_flags.some(function (flag) {
+      return flag.id === id;
+    });
+  });
   const cats = muBuilderVisibleCategories(d);
   let html = '<p class="sub pad" style="margin:12px 0 4px">Optional extras for ' +
     esc(MU_PACKAGE_LEVEL_LABELS[d.active_package_level]) +
@@ -6933,6 +6943,35 @@ function renderPackageAddons() {
       esc(cat.id) +
       '">+ Add custom add-on</button></div></details>';
   });
+  const pricedExtras = (MU_PACKAGE_BUILDER_CATALOG.priced_extras || []).filter(function (item) {
+    return item.genders.indexOf(d.gender) >= 0;
+  });
+  if (pricedExtras.length) {
+    const pricedSelected = pricedExtras.filter(function (item) {
+      return !!muFindExtraAddon(level, item.id);
+    }).length;
+    html += '<details class="mu-b-acc" open><summary><span>Long hair &amp; wax upgrade</span><span>' + pricedSelected + ' selected</span></summary>';
+    pricedExtras.forEach(function (item) {
+      const extra = muFindExtraAddon(level, item.id);
+      html +=
+        '<label class="mu-b-svc"><input type="checkbox" data-mu-addon="' +
+        esc(item.id) +
+        '"' +
+        (extra ? ' checked' : '') +
+        '><span><b>' +
+        esc(item.label) +
+        '</b></span></label>';
+      if (extra) {
+        html +=
+          '<div class="mu-addon-price"><span class="sub">Amount ₹</span><input type="number" min="0" inputmode="numeric" data-mu-addon-price="' +
+          esc(item.id) +
+          '" value="' +
+          (extra.price_inr || '') +
+          '" placeholder="Type amount"></div>';
+      }
+    });
+    html += '</details>';
+  }
   if (muPkgBuilder.addonCustomCategoryId) {
     html +=
       '<div class="mu-b-sec"><p class="mu-b-h">Custom add-on</p><input id="muAddonCustomLabel" placeholder="Add-on name" style="width:100%;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit"><input id="muAddonCustomPrice" type="number" min="0" inputmode="numeric" placeholder="Extra price ₹" style="width:100%;margin-top:8px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit"><button type="button" class="btn btn-mu" id="muAddonCustomAdd" style="width:100%;margin-top:8px">Add</button></div>';
@@ -6979,14 +7018,17 @@ function bindPackageAddonsUi() {
       muSyncAddonPrices();
       const id = box.getAttribute('data-mu-addon');
       const hit = muFindBuilderService(id);
+      const priced = (MU_PACKAGE_BUILDER_CATALOG.priced_extras || []).find(function (item) {
+        return item.id === id;
+      });
       if (box.checked) {
         if (!muFindExtraAddon(level, id)) {
-          const unit = hit ? muBuilderUnitPrice(hit.service, d.gender).amount : 0;
+          const unit = priced ? 0 : hit ? muBuilderUnitPrice(hit.service, d.gender).amount : 0;
           level.extra_addons.push({
             id: uid('addon'),
             service_id: id,
-            category_id: hit ? hit.category.id : '',
-            label: hit ? hit.service.label : id,
+            category_id: priced ? 'priced_extras' : hit ? hit.category.id : '',
+            label: priced ? priced.label : hit ? hit.service.label : id,
             price_inr: unit,
           });
         }
@@ -8578,7 +8620,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v4f';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v4g';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {
