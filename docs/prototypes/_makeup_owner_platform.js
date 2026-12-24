@@ -197,7 +197,7 @@ function renderPhotoBizProfile() {
       esc(b.memberSince || '—') +
       '</b><span>Member since</span></div>' +
       '<div class="prof-chip"><b>' +
-      ((store.makeupMenu && store.makeupMenu.catPackages) ? store.makeupMenu.catPackages.length : 0) +
+      ((store.makeupMenu && store.makeupMenu.packageGroups) ? store.makeupMenu.packageGroups.length : ((store.makeupMenu && store.makeupMenu.catPackages) ? store.makeupMenu.catPackages.length : 0)) +
       '</b><span>Packages &amp; services</span></div>' +
       '<div class="prof-chip"><b>' +
       areaN +

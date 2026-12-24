@@ -10,6 +10,7 @@ PARTS = [
     "_photo_calendar.js",
     "_makeup_catalog.js",
     "_makeup_package_hub.js",
+    "_makeup_package_builder.js",
     "_makeup_individual_hub.js",
     "_makeup_owner_platform.js",
     "_makeup_owner_app.js",

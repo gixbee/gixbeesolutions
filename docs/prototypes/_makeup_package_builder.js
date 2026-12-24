@@ -1,0 +1,1184 @@
+/** Create / Edit Package builder. Package Level keys: basic, standard, premium. */
+
+const MU_PACKAGE_LEVEL_IDS = ['basic', 'standard', 'premium'];
+const MU_PACKAGE_LEVEL_LABELS = { basic: 'Basic', standard: 'Standard', premium: 'Premium' };
+const MU_BUILDER_SALON_ID = 'salon_demo';
+
+const MU_PACKAGE_BUILDER_CATALOG = {
+  currency: 'INR',
+  region_defaults: 'Thiruvalla, Kerala',
+  bundle_discount_default_pct: 18,
+  package_level_options: [
+    { id: 'basic', label: 'Basic', sort_order: 1 },
+    { id: 'standard', label: 'Standard', sort_order: 2 },
+    { id: 'premium', label: 'Premium', sort_order: 3 },
+  ],
+  events_by_gender: {
+    female: [
+      { id: 'bride_wedding', label: 'Bride — Wedding' },
+      { id: 'bride_engagement', label: 'Bride — Engagement' },
+      { id: 'bride_reception', label: 'Bride — Reception' },
+      { id: 'bride_haldi_mehendi_sangeet', label: 'Bride — Haldi / Mehendi / Sangeet' },
+      { id: 'female_family_guest', label: 'Family / Bridesmaid / Guest' },
+    ],
+    male: [
+      { id: 'groom_wedding', label: 'Groom — Wedding' },
+      { id: 'groom_engagement', label: 'Groom — Engagement' },
+      { id: 'groom_reception', label: 'Groom — Reception' },
+      { id: 'groom_haldi_sangeet', label: 'Groom — Haldi / Sangeet' },
+      { id: 'male_family_guest', label: 'Family / Guest' },
+    ],
+  },
+  addon_flags: [
+    { id: 'long_hair_extra', label: 'Long hair extra' },
+    { id: 'rica_wax_upgrade', label: 'Rica / chocolate wax upgrade' },
+    { id: 'gst_extra', label: 'GST applicable' },
+    { id: 'home_visit_travel_extra', label: 'Venue travel charges extra' },
+  ],
+  categories: [
+    {
+      id: 'makeup_draping',
+      label: 'Makeup & Draping',
+      sections: ['wedding_related'],
+      genders: ['female', 'male'],
+      services: [
+        { id: 'mk_classic_bridal', label: 'Classic bridal makeup', genders: ['female'], min_inr: 4500, max_inr: 6500 },
+        { id: 'mk_hd_bridal', label: 'HD bridal makeup', genders: ['female'], min_inr: 8000, max_inr: 12000 },
+        { id: 'mk_airbrush_bridal', label: 'Airbrush / glass-skin bridal makeup', genders: ['female'], min_inr: 15000, max_inr: 22000 },
+        { id: 'mk_event_soft_glam', label: 'Event / guest makeup', genders: ['female'], min_inr: 1500, max_inr: 5000 },
+        { id: 'mk_lashes', label: 'Eyelashes', genders: ['female'], min_inr: 500, max_inr: 1000 },
+        { id: 'mk_draping', label: 'Saree / manthrakodi draping', genders: ['female'], min_inr: 800, max_inr: 1500 },
+        { id: 'mk_trial', label: 'Bridal trial session', genders: ['female'], min_inr: 1500, max_inr: 3000 },
+        { id: 'mk_groom_light', label: 'Light oil-control groom base', genders: ['male'], min_inr: 1000, max_inr: 1500 },
+        { id: 'mk_groom_hd', label: 'Camera-ready / HD groom makeup', genders: ['male'], min_inr: 2500, max_inr: 4000 },
+      ],
+    },
+    {
+      id: 'hair_styling',
+      label: 'Hair & Styling',
+      sections: ['wedding_related', 'beauty_grooming'],
+      genders: ['female', 'male'],
+      services: [
+        { id: 'hr_cut_f', label: 'Haircut or trim', genders: ['female'], min_inr: 450, max_inr: 900 },
+        { id: 'hr_cut_m', label: 'Haircut', genders: ['male'], min_inr: 200, max_inr: 500 },
+        { id: 'hr_wash_blowdry_f', label: 'Hair wash and blow-dry', genders: ['female'], min_inr: 350, max_inr: 850 },
+        { id: 'hr_wash_style_m', label: 'Hair wash and styling', genders: ['male'], min_inr: 250, max_inr: 500 },
+        { id: 'hr_event_style_f', label: 'Bridal / event hairstyling', genders: ['female'], min_inr: 1500, max_inr: 3500 },
+        { id: 'hr_spa_f', label: 'Hair spa', genders: ['female'], min_inr: 850, max_inr: 1500, suggested_flag: 'long_hair_extra' },
+        { id: 'hr_spa_m', label: 'Hair spa', genders: ['male'], min_inr: 700, max_inr: 1100 },
+        { id: 'hr_colour_f', label: 'Hair colouring or root touch-up', genders: ['female'], min_inr: 900, max_inr: 3000, suggested_flag: 'long_hair_extra' },
+        { id: 'hr_colour_m', label: 'Hair or beard colouring', genders: ['male'], min_inr: 400, max_inr: 1200 },
+      ],
+    },
+    {
+      id: 'beard_shave',
+      label: 'Beard & Shave',
+      sections: ['wedding_related', 'beauty_grooming'],
+      genders: ['male'],
+      services: [
+        { id: 'bd_trim', label: 'Beard trim or shaping', genders: ['male'], min_inr: 150, max_inr: 250 },
+        { id: 'bd_shave', label: 'Clean shave', genders: ['male'], min_inr: 120, max_inr: 220 },
+      ],
+    },
+    {
+      id: 'skin_facial',
+      label: 'Skin & Facial',
+      sections: ['wedding_related', 'beauty_grooming'],
+      genders: ['female', 'male'],
+      services: [
+        { id: 'sk_cleanup', label: 'Basic cleanup', genders: ['female', 'male'], min_inr: 500, max_inr: 600 },
+        { id: 'sk_facial_fruit_pearl', label: 'Fruit or pearl facial', genders: ['female', 'male'], min_inr: 900, max_inr: 1200 },
+        { id: 'sk_facial_gold', label: 'Gold or specialized facial', genders: ['female', 'male'], min_inr: 1800, max_inr: 2500 },
+        { id: 'sk_bleach_detan', label: 'Bleach or de-tan (face and neck)', genders: ['female', 'male'], min_inr: 350, max_inr: 500 },
+      ],
+    },
+    {
+      id: 'hair_removal',
+      label: 'Hair Removal',
+      sections: ['wedding_related', 'beauty_grooming'],
+      genders: ['female'],
+      services: [
+        { id: 'rm_threading', label: 'Eyebrow or upper-lip threading', genders: ['female'], min_inr: 30, max_inr: 130 },
+        { id: 'rm_wax_underarms', label: 'Waxing — underarms', genders: ['female'], min_inr: 200, max_inr: 250, suggested_flag: 'rica_wax_upgrade' },
+        { id: 'rm_wax_half_arms', label: 'Waxing — half arms', genders: ['female'], min_inr: 350, max_inr: 450, suggested_flag: 'rica_wax_upgrade' },
+        { id: 'rm_wax_full_arms', label: 'Waxing — full arms', genders: ['female'], min_inr: 600, max_inr: 750, suggested_flag: 'rica_wax_upgrade' },
+        { id: 'rm_wax_half_legs', label: 'Waxing — half legs', genders: ['female'], min_inr: 450, max_inr: 550, suggested_flag: 'rica_wax_upgrade' },
+        { id: 'rm_wax_full_legs', label: 'Waxing — full legs', genders: ['female'], min_inr: 800, max_inr: 950, suggested_flag: 'rica_wax_upgrade' },
+      ],
+    },
+    {
+      id: 'hands_feet_massage',
+      label: 'Hands, Feet & Massage',
+      sections: ['wedding_related', 'beauty_grooming'],
+      genders: ['female', 'male'],
+      services: [
+        { id: 'hf_manicure', label: 'Manicure', genders: ['female', 'male'], min_inr: 800, max_inr: 1300 },
+        { id: 'hf_pedicure', label: 'Pedicure', genders: ['female', 'male'], min_inr: 900, max_inr: 1600 },
+        { id: 'hf_champi', label: 'Head massage (oil champi)', genders: ['female', 'male'], min_inr: 350, max_inr: 650 },
+      ],
+    },
+  ],
+  starter_presets_by_package_level: {
+    wedding_related: {
+      female: {
+        basic: {
+          default_name: 'Classic Bridal Basic',
+          service_ids: ['mk_classic_bridal', 'hr_event_style_f', 'mk_draping', 'rm_threading'],
+        },
+        standard: {
+          default_name: 'HD Bridal Standard',
+          service_ids: ['mk_hd_bridal', 'hr_event_style_f', 'mk_lashes', 'mk_draping', 'sk_cleanup', 'sk_bleach_detan', 'hf_manicure', 'hf_pedicure'],
+        },
+        premium: {
+          default_name: 'Airbrush Bridal Premium',
+          service_ids: ['mk_airbrush_bridal', 'mk_trial', 'hr_event_style_f', 'mk_lashes', 'mk_draping', 'sk_facial_gold', 'rm_wax_full_arms', 'rm_wax_full_legs', 'rm_wax_underarms', 'hr_spa_f', 'hf_manicure', 'hf_pedicure'],
+        },
+      },
+      male: {
+        basic: {
+          default_name: 'Groom Basic',
+          service_ids: ['hr_cut_m', 'bd_trim', 'hr_wash_style_m', 'mk_groom_light'],
+        },
+        standard: {
+          default_name: 'Groom Standard',
+          service_ids: ['hr_cut_m', 'bd_trim', 'mk_groom_hd', 'hr_wash_style_m', 'sk_facial_fruit_pearl', 'sk_bleach_detan'],
+        },
+        premium: {
+          default_name: 'Groom Complete Premium',
+          service_ids: ['hr_cut_m', 'bd_trim', 'mk_groom_hd', 'hr_wash_style_m', 'hr_spa_m', 'sk_facial_gold', 'sk_bleach_detan', 'hf_manicure', 'hf_pedicure'],
+        },
+      },
+    },
+    beauty_grooming: {
+      female: {
+        basic: {
+          default_name: 'Everyday Fresh-Up Basic',
+          service_ids: ['sk_cleanup', 'sk_bleach_detan', 'rm_threading'],
+        },
+        standard: {
+          default_name: 'Care & Glow Standard',
+          service_ids: ['sk_facial_fruit_pearl', 'rm_wax_full_arms', 'rm_wax_underarms', 'rm_wax_half_legs', 'rm_threading', 'hr_wash_blowdry_f'],
+        },
+        premium: {
+          default_name: 'Full Pamper Premium',
+          service_ids: ['sk_facial_gold', 'sk_bleach_detan', 'rm_wax_full_arms', 'rm_wax_full_legs', 'rm_wax_underarms', 'hr_spa_f', 'hf_manicure', 'hf_pedicure', 'rm_threading'],
+        },
+      },
+      male: {
+        basic: {
+          default_name: 'Quick Groom Basic',
+          service_ids: ['hr_cut_m', 'bd_trim', 'hr_wash_style_m'],
+        },
+        standard: {
+          default_name: 'Groom & Facial Standard',
+          service_ids: ['hr_cut_m', 'bd_trim', 'sk_facial_fruit_pearl', 'sk_bleach_detan', 'hf_champi'],
+        },
+        premium: {
+          default_name: 'Complete Groom Premium',
+          service_ids: ['hr_cut_m', 'bd_trim', 'sk_facial_gold', 'sk_bleach_detan', 'hr_spa_m', 'hf_champi', 'hf_manicure', 'hf_pedicure'],
+        },
+      },
+    },
+  },
+};
+
+const MU_BUILDER_SALON_RATE_IDS = {
+  hr_cut_f: { female: 'ind_w_haircut' },
+  hr_cut_m: { male: 'ind_m_haircut' },
+  hr_wash_blowdry_f: { female: 'ind_w_wash' },
+  hr_wash_style_m: { male: 'ind_m_wash' },
+  hr_spa_f: { female: 'ind_w_spa' },
+  hr_spa_m: { male: 'ind_m_spa' },
+  hr_colour_f: { female: 'ind_w_colour' },
+  hr_colour_m: { male: 'ind_m_colour' },
+  bd_trim: { male: 'ind_m_beard' },
+  bd_shave: { male: 'ind_m_shave' },
+  sk_cleanup: { female: 'ind_w_facial', male: 'ind_m_facial' },
+  sk_bleach_detan: { female: 'ind_w_detan', male: 'ind_m_detan' },
+  rm_threading: { female: 'ind_w_threading' },
+  rm_wax_underarms: { female: 'ind_w_wax' },
+  hf_manicure: { female: 'ind_w_mani', male: 'ind_m_mani' },
+  hf_pedicure: { female: 'ind_w_mani', male: 'ind_m_mani' },
+  hf_champi: { female: 'ind_w_massage', male: 'ind_m_massage' },
+};
+
+let muPkgBuilder = {
+  editId: null,
+  draft: null,
+  openCategoryId: null,
+  customFormCategoryId: null,
+  errors: {},
+};
+
+function muEmptyPackageLevel() {
+  return {
+    enabled: false,
+    initialized: false,
+    package_name: '',
+    included_service_ids: [],
+    custom_services: [],
+    addon_flags: [],
+    package_price_inr: 0,
+  };
+}
+
+function muNewPackageGroupDraft() {
+  return {
+    salon_id: MU_BUILDER_SALON_ID,
+    section: null,
+    gender: null,
+    events_covered: [],
+    active_package_level: 'basic',
+    package_levels: {
+      basic: muEmptyPackageLevel(),
+      standard: muEmptyPackageLevel(),
+      premium: muEmptyPackageLevel(),
+    },
+    status: 'live',
+  };
+}
+
+function muFindPackageGroup(id) {
+  return ((store.makeupMenu && store.makeupMenu.packageGroups) || []).find(function (g) {
+    return g.id === id;
+  });
+}
+
+function muFindBuilderService(serviceId) {
+  const cats = MU_PACKAGE_BUILDER_CATALOG.categories;
+  for (let i = 0; i < cats.length; i++) {
+    const hit = cats[i].services.find(function (s) {
+      return s.id === serviceId;
+    });
+    if (hit) return { category: cats[i], service: hit };
+  }
+  return null;
+}
+
+function muRoundNearest10(n) {
+  return Math.round(+n / 10) * 10;
+}
+
+function muSalonSavedRate(serviceId, gender) {
+  const map = MU_BUILDER_SALON_RATE_IDS[serviceId];
+  const salonId = map && gender ? map[gender] : null;
+  if (!salonId || !store.makeupMenu) return 0;
+  const row = (store.makeupMenu.individualServices || []).find(function (s) {
+    return s && s.categoryId === salonId && +s.price > 0 && s.status !== 'draft';
+  });
+  return row ? Math.round(+row.price) : 0;
+}
+
+function muBuilderUnitPrice(service, gender) {
+  const salon = muSalonSavedRate(service.id, gender);
+  if (salon > 0) return { amount: salon, source: 'salon' };
+  const mid = muRoundNearest10((+service.min_inr + +service.max_inr) / 2);
+  return { amount: mid, source: 'default' };
+}
+
+function muBuilderVisibleCategories(draft) {
+  if (!draft || !draft.section || !draft.gender) return [];
+  return MU_PACKAGE_BUILDER_CATALOG.categories.filter(function (cat) {
+    if (cat.sections.indexOf(draft.section) < 0) return false;
+    if (cat.genders.indexOf(draft.gender) < 0) return false;
+    if (draft.section === 'beauty_grooming' && cat.id === 'makeup_draping') return false;
+    return true;
+  });
+}
+
+function muBuilderVisibleServices(cat, gender) {
+  return (cat.services || []).filter(function (s) {
+    return s.genders.indexOf(gender) >= 0;
+  });
+}
+
+function muActivePackageLevel(draft) {
+  return draft.package_levels[draft.active_package_level] || draft.package_levels.basic;
+}
+
+function muBuilderLevelTotals(draft, levelId) {
+  const level = draft.package_levels[levelId];
+  let total = 0;
+  (level.included_service_ids || []).forEach(function (id) {
+    const hit = muFindBuilderService(id);
+    if (!hit) return;
+    total += muBuilderUnitPrice(hit.service, draft.gender).amount;
+  });
+  (level.custom_services || []).forEach(function (c) {
+    total += Math.max(0, Math.round(+c.price_inr || 0));
+  });
+  const suggested = total > 0 ? Math.round((total * 0.82) / 50) * 50 : 0;
+  return { single_services_total_inr: total, suggested_package_price_inr: suggested };
+}
+
+function muRecalcPackageLevelPrice(draft, levelId, forceSuggested) {
+  const level = draft.package_levels[levelId];
+  const totals = muBuilderLevelTotals(draft, levelId);
+  if (forceSuggested || !(+level.package_price_inr > 0)) {
+    level.package_price_inr = totals.suggested_package_price_inr;
+  }
+  return totals;
+}
+
+function muRecalcEnabledPackageLevels(draft) {
+  MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
+    if (draft.package_levels[id].enabled || draft.package_levels[id].initialized) {
+      const totals = muBuilderLevelTotals(draft, id);
+      const level = draft.package_levels[id];
+      if (!(+level.package_price_inr > 0) || level.package_price_inr === level._last_suggested) {
+        level.package_price_inr = totals.suggested_package_price_inr;
+      }
+      level._last_suggested = totals.suggested_package_price_inr;
+    }
+  });
+}
+
+function muBuilderPreset(draft, levelId) {
+  const bySection = MU_PACKAGE_BUILDER_CATALOG.starter_presets_by_package_level[draft.section];
+  const byGender = bySection && bySection[draft.gender];
+  return byGender ? byGender[levelId] : null;
+}
+
+function muApplySuggestedFlags(level) {
+  (level.included_service_ids || []).forEach(function (id) {
+    const hit = muFindBuilderService(id);
+    const flag = hit && hit.service.suggested_flag;
+    if (flag && level.addon_flags.indexOf(flag) < 0) level.addon_flags.push(flag);
+  });
+}
+
+function muInitPackageLevel(draft, levelId) {
+  const level = draft.package_levels[levelId];
+  if (!level || level.initialized) return;
+  if (!draft.section || !draft.gender) return;
+  const preset = muBuilderPreset(draft, levelId);
+  if (!preset) return;
+  level.package_name = preset.default_name;
+  level.included_service_ids = preset.service_ids.slice();
+  level.custom_services = [];
+  level.addon_flags = [];
+  muApplySuggestedFlags(level);
+  const totals = muBuilderLevelTotals(draft, levelId);
+  level.package_price_inr = totals.suggested_package_price_inr;
+  level._last_suggested = totals.suggested_package_price_inr;
+  level.initialized = true;
+}
+
+function muPackageLevelHasWork(draft) {
+  if ((draft.events_covered || []).length) return true;
+  return MU_PACKAGE_LEVEL_IDS.some(function (id) {
+    const level = draft.package_levels[id];
+    return (
+      level.initialized ||
+      (level.included_service_ids || []).length ||
+      (level.custom_services || []).length ||
+      +level.package_price_inr > 0
+    );
+  });
+}
+
+function muResetPackageLevels(draft) {
+  MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
+    draft.package_levels[id] = muEmptyPackageLevel();
+  });
+}
+
+function muStripMakeupServices(draft) {
+  MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
+    const level = draft.package_levels[id];
+    level.included_service_ids = (level.included_service_ids || []).filter(function (sid) {
+      return String(sid).indexOf('mk_') !== 0;
+    });
+    level.custom_services = (level.custom_services || []).filter(function (c) {
+      return c.category_id !== 'makeup_draping';
+    });
+  });
+}
+
+function muBuildPackageGroupPayload(draft) {
+  const package_levels = {};
+  MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
+    const level = draft.package_levels[id];
+    if (!level.enabled) {
+      package_levels[id] = { enabled: false, package_level: id };
+      return;
+    }
+    const totals = muBuilderLevelTotals(draft, id);
+    package_levels[id] = {
+      enabled: true,
+      package_level: id,
+      package_name: String(level.package_name || '').trim(),
+      included_service_ids: (level.included_service_ids || []).slice(),
+      custom_services: (level.custom_services || []).map(function (c) {
+        return {
+          id: c.id,
+          category_id: c.category_id,
+          label: c.label,
+          price_inr: Math.round(+c.price_inr || 0),
+        };
+      }),
+      addon_flags: (level.addon_flags || []).slice(),
+      single_services_total_inr: totals.single_services_total_inr,
+      package_price_inr: Math.round(+level.package_price_inr || 0),
+    };
+  });
+  return {
+    salon_id: draft.salon_id || MU_BUILDER_SALON_ID,
+    section: draft.section,
+    gender: draft.gender,
+    events_covered: draft.section === 'wedding_related' ? (draft.events_covered || []).slice() : [],
+    package_levels: package_levels,
+  };
+}
+
+function muValidatePackageLevel(draft, levelId) {
+  const level = draft.package_levels[levelId];
+  const errors = {};
+  if (!level.enabled) return errors;
+  if (String(level.package_name || '').trim().length < 2) errors.package_name = 'Enter a package name (at least 2 characters).';
+  if ((level.included_service_ids || []).length + (level.custom_services || []).length < 1) {
+    errors.services = 'Select at least one service.';
+  }
+  if (!(Math.round(+level.package_price_inr || 0) > 0)) errors.package_price_inr = 'Enter one package price.';
+  return errors;
+}
+
+function muValidatePackageGroup(draft) {
+  const errors = {};
+  if (draft.section !== 'wedding_related' && draft.section !== 'beauty_grooming') {
+    errors.section = 'Choose Wedding & Related or Beauty & Grooming.';
+  }
+  if (draft.gender !== 'female' && draft.gender !== 'male') errors.gender = 'Choose Female or Male.';
+  if (draft.section === 'wedding_related' && !(draft.events_covered || []).length) {
+    errors.events_covered = 'Select at least one event.';
+  }
+  const enabled = MU_PACKAGE_LEVEL_IDS.filter(function (id) {
+    return draft.package_levels[id].enabled;
+  });
+  if (!enabled.length) errors.package_levels = 'Turn on at least one Package Level.';
+  let firstFail = null;
+  enabled.forEach(function (id) {
+    const levelErrors = muValidatePackageLevel(draft, id);
+    if (Object.keys(levelErrors).length) {
+      errors[id] = levelErrors;
+      if (!firstFail) firstFail = id;
+    }
+  });
+  return { errors: errors, firstFail: firstFail, ok: !Object.keys(errors).length };
+}
+
+function muGroupTitle(group) {
+  const enabled = MU_PACKAGE_LEVEL_IDS.map(function (id) {
+    return group.package_levels[id];
+  }).filter(function (level) {
+    return level && level.enabled && level.package_name;
+  });
+  return (enabled[0] && enabled[0].package_name) || 'Package';
+}
+
+function muGroupEnabledSummary(group) {
+  return MU_PACKAGE_LEVEL_IDS.filter(function (id) {
+    return group.package_levels[id] && group.package_levels[id].enabled;
+  })
+    .map(function (id) {
+      const level = group.package_levels[id];
+      return MU_PACKAGE_LEVEL_LABELS[id] + ' ' + inr(level.package_price_inr);
+    })
+    .join(' · ');
+}
+
+function renderDecorPkgFilters() {
+  const host = el('muPkgFilters');
+  if (!host) return;
+  const allowed = ['all'].concat(MU_PACKAGE_LEVEL_IDS);
+  if (allowed.indexOf(store.makeupMenu.pkgFilter) < 0) store.makeupMenu.pkgFilter = 'all';
+  const filters = [{ id: 'all', label: 'All Package Levels' }].concat(
+    MU_PACKAGE_LEVEL_IDS.map(function (id) {
+      return { id: id, label: MU_PACKAGE_LEVEL_LABELS[id] };
+    })
+  );
+  host.innerHTML = filters
+    .map(function (f) {
+      return (
+        '<button type="button"' +
+        (store.makeupMenu.pkgFilter === f.id ? ' class="on"' : '') +
+        ' data-dec-f="' +
+        esc(f.id) +
+        '">' +
+        esc(f.label) +
+        '</button>'
+      );
+    })
+    .join('');
+  host.querySelectorAll('[data-dec-f]').forEach(function (btn) {
+    btn.onclick = function () {
+      store.makeupMenu.pkgFilter = btn.getAttribute('data-dec-f');
+      saveStore();
+      renderDecorPkgFilters();
+      renderDecorPackageList();
+    };
+  });
+}
+
+function renderDecorPkgCategoryFilters() {
+  const row = el('muPkgCategoryFilters');
+  if (!row) return;
+  const sel = store.makeupMenu.pkgCategoryFilter || 'all';
+  const ids = [
+    { id: 'wedding_related', title: 'Wedding & Related', sub: 'Bride or groom events', icon: '💍' },
+    { id: 'beauty_grooming', title: 'Beauty & Grooming', sub: 'Salon packages', icon: '💇' },
+  ];
+  row.innerHTML =
+    '<div class="mu-pkg-ev-grid mu-hub-cat-row" role="group" aria-label="Package category">' +
+    ids
+      .map(function (ui) {
+        const on = sel === ui.id;
+        return (
+          '<button type="button" class="mu-pkg-ev-card' +
+          (on ? ' on' : '') +
+          '" data-dec-ev="' +
+          esc(ui.id) +
+          '"><span class="mu-pkg-ev-chk" aria-hidden="true">' +
+          (on ? '✓' : '') +
+          '</span><span class="mu-pkg-ev-ico" aria-hidden="true">' +
+          ui.icon +
+          '</span><b>' +
+          esc(ui.title) +
+          '</b><small>' +
+          esc(ui.sub) +
+          '</small></button>'
+        );
+      })
+      .join('') +
+    '</div>';
+  row.querySelectorAll('[data-dec-ev]').forEach(function (btn) {
+    btn.onclick = function () {
+      const id = btn.getAttribute('data-dec-ev');
+      const cur = store.makeupMenu.pkgCategoryFilter || 'all';
+      store.makeupMenu.pkgCategoryFilter = cur === id ? 'all' : id;
+      saveStore();
+      renderDecorPkgCategoryFilters();
+      renderDecorPackageList();
+    };
+  });
+}
+
+function renderDecorPackageList() {
+  const q = (el('muPkgSearch') && el('muPkgSearch').value ? el('muPkgSearch').value : '').trim().toLowerCase();
+  const filter = store.makeupMenu.pkgFilter || 'all';
+  let sectionFilter = store.makeupMenu.pkgCategoryFilter || 'all';
+  if (sectionFilter === 'wedding') sectionFilter = 'wedding_related';
+  if (sectionFilter === 'beauty') sectionFilter = 'beauty_grooming';
+  let list = ((store.makeupMenu && store.makeupMenu.packageGroups) || []).slice();
+  if (filter !== 'all') {
+    list = list.filter(function (g) {
+      return g.package_levels && g.package_levels[filter] && g.package_levels[filter].enabled;
+    });
+  }
+  if (sectionFilter !== 'all') {
+    list = list.filter(function (g) {
+      return g.section === sectionFilter;
+    });
+  }
+  if (q) {
+    list = list.filter(function (g) {
+      return muGroupTitle(g).toLowerCase().indexOf(q) >= 0 || muGroupEnabledSummary(g).toLowerCase().indexOf(q) >= 0;
+    });
+  }
+  const host = el('muPkgList');
+  const stickyPkgCta = el('muHubPkgSticky');
+  if (stickyPkgCta) stickyPkgCta.hidden = false;
+  if (!host) return;
+  el('muHubStat').textContent = list.length + ' package' + (list.length === 1 ? '' : 's');
+  if (!list.length) {
+    const total = ((store.makeupMenu && store.makeupMenu.packageGroups) || []).length;
+    const filtered = total > 0 && (filter !== 'all' || sectionFilter !== 'all' || q);
+    host.innerHTML =
+      '<div class="mu-empty"><div class="mu-empty-ico">' +
+      (filtered ? '🔍' : '💄') +
+      '</div><b>' +
+      (filtered ? 'No packages match these filters' : 'Create your first package') +
+      '</b><p class="sub">' +
+      (filtered
+        ? 'Try another Package Level or category.'
+        : 'Choose Female or Male, pick services, and set one package price. Use + Create Package below.') +
+      '</p>' +
+      (filtered ? '<button type="button" class="mu-empty-cta" data-mu-clear-filters>Clear filters</button>' : '') +
+      '</div>';
+    const clear = host.querySelector('[data-mu-clear-filters]');
+    if (clear) {
+      clear.onclick = function () {
+        store.makeupMenu.pkgFilter = 'all';
+        store.makeupMenu.pkgCategoryFilter = 'all';
+        if (el('muPkgSearch')) el('muPkgSearch').value = '';
+        saveStore();
+        renderDecorPkgFilters();
+        renderDecorPkgCategoryFilters();
+        renderDecorPackageList();
+      };
+    }
+    return;
+  }
+  host.innerHTML = list
+    .map(function (g) {
+      const sectionLabel = g.section === 'beauty_grooming' ? 'Beauty & Grooming' : 'Wedding & Related';
+      const genderLabel = g.gender === 'male' ? 'Male' : 'Female';
+      return (
+        '<article class="mu-pkg-card" data-dec-pkg="' +
+        esc(g.id) +
+        '"><div class="mu-pkg-thumb">💄</div><div><div class="mu-pkg-chips"><span class="mu-pkg-ev-chip">' +
+        esc(sectionLabel) +
+        '</span><span class="mu-pkg-ev-chip">' +
+        esc(genderLabel) +
+        '</span></div><b>' +
+        esc(muGroupTitle(g)) +
+        '</b><p class="sub">' +
+        esc(muGroupEnabledSummary(g) || 'No Package Level on') +
+        '</p><div class="mu-pkg-meta"><span class="mu-pill live">Live</span></div><div class="mu-card-actions"><button type="button" data-dec-edit="' +
+        esc(g.id) +
+        '">Edit</button><button type="button" data-dec-del="' +
+        esc(g.id) +
+        '">Delete</button></div></div></article>'
+      );
+    })
+    .join('');
+  host.querySelectorAll('[data-dec-edit]').forEach(function (btn) {
+    btn.onclick = function (e) {
+      e.stopPropagation();
+      startDecorPackageWizard(btn.getAttribute('data-dec-edit'));
+    };
+  });
+  host.querySelectorAll('[data-dec-del]').forEach(function (btn) {
+    btn.onclick = function (e) {
+      e.stopPropagation();
+      const id = btn.getAttribute('data-dec-del');
+      if (!confirm('Delete this package?')) return;
+      store.makeupMenu.packageGroups = store.makeupMenu.packageGroups.filter(function (x) {
+        return x.id !== id;
+      });
+      saveStore();
+      renderDecorPackageList();
+      toast('Package deleted');
+    };
+  });
+}
+
+function startDecorPackageWizard(editId) {
+  muPkgBuilder.editId = editId || null;
+  muPkgBuilder.openCategoryId = null;
+  muPkgBuilder.customFormCategoryId = null;
+  muPkgBuilder.errors = {};
+  const src = editId ? muFindPackageGroup(editId) : null;
+  muPkgBuilder.draft = src ? JSON.parse(JSON.stringify(src)) : muNewPackageGroupDraft();
+  if (el('muPkgBuilderTitle')) el('muPkgBuilderTitle').textContent = editId ? 'Edit Package' : 'Create Package';
+  renderPackageBuilder();
+  show('muPkgBuilder');
+}
+
+function muBuilderMaybeInitActive() {
+  const d = muPkgBuilder.draft;
+  if (!d || !d.section || !d.gender) return;
+  muInitPackageLevel(d, d.active_package_level);
+}
+
+function renderPackageBuilder() {
+  const d = muPkgBuilder.draft;
+  const body = el('muPkgBuilderBody');
+  const bar = el('muPkgBuilderBar');
+  if (!d || !body || !bar) return;
+  muBuilderMaybeInitActive();
+  const errors = muPkgBuilder.errors || {};
+  const levelId = d.active_package_level;
+  const level = muActivePackageLevel(d);
+  const totals = muBuilderLevelTotals(d, levelId);
+  const price = Math.round(+level.package_price_inr || 0);
+  const saveAmt = Math.max(0, totals.single_services_total_inr - price);
+  const savePct =
+    totals.single_services_total_inr > 0 ? Math.round((saveAmt / totals.single_services_total_inr) * 100) : 0;
+  const events = d.gender ? MU_PACKAGE_BUILDER_CATALOG.events_by_gender[d.gender] : [];
+  const cats = muBuilderVisibleCategories(d);
+  if (!muPkgBuilder.openCategoryId && cats[0]) muPkgBuilder.openCategoryId = cats[0].id;
+
+  let html = '';
+  html += '<div class="mu-b-sec" id="muBSection"><p class="mu-b-h">Section</p><div class="mu-b-toggle">';
+  html +=
+    '<button type="button" data-mu-section="wedding_related"' +
+    (d.section === 'wedding_related' ? ' class="on"' : '') +
+    '>Wedding &amp; Related</button>';
+  html +=
+    '<button type="button" data-mu-section="beauty_grooming"' +
+    (d.section === 'beauty_grooming' ? ' class="on"' : '') +
+    '>Beauty &amp; Grooming</button></div>';
+  if (errors.section) html += '<p class="mu-b-err">' + esc(errors.section) + '</p>';
+  html += '</div>';
+
+  html += '<div class="mu-b-sec" id="muBGender"><p class="mu-b-h">Gender</p><div class="mu-b-toggle">';
+  html +=
+    '<button type="button" data-mu-gender="female"' + (d.gender === 'female' ? ' class="on"' : '') + '>Female</button>';
+  html += '<button type="button" data-mu-gender="male"' + (d.gender === 'male' ? ' class="on"' : '') + '>Male</button></div>';
+  if (errors.gender) html += '<p class="mu-b-err">' + esc(errors.gender) + '</p>';
+  html += '</div>';
+
+  if (d.section === 'wedding_related' && d.gender) {
+    html += '<div class="mu-b-sec" id="muBEvents"><p class="mu-b-h">Events covered</p><div class="mu-b-chips">';
+    events.forEach(function (ev) {
+      const on = (d.events_covered || []).indexOf(ev.id) >= 0;
+      html +=
+        '<button type="button" class="mu-b-chip' +
+        (on ? ' on' : '') +
+        '" data-mu-event="' +
+        esc(ev.id) +
+        '">' +
+        esc(ev.label) +
+        '</button>';
+    });
+    html += '</div>';
+    if (errors.events_covered) html += '<p class="mu-b-err">' + esc(errors.events_covered) + '</p>';
+    html += '</div>';
+  }
+
+  html += '<div class="mu-b-sec" id="muBLevels"><p class="mu-b-h">Package Level</p><div class="mu-b-levels">';
+  MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
+    const lv = d.package_levels[id];
+    const badge = lv.enabled ? 'Enabled ' + inr(lv.package_price_inr) : 'Off';
+    html +=
+      '<button type="button" class="mu-b-level' +
+      (levelId === id ? ' on' : '') +
+      '" data-mu-level="' +
+      id +
+      '"><b>' +
+      MU_PACKAGE_LEVEL_LABELS[id] +
+      '</b><small class="' +
+      (lv.enabled ? 'on' : '') +
+      '">' +
+      esc(badge) +
+      '</small></button>';
+  });
+  html += '</div>';
+  html +=
+    '<label class="mu-b-switch"><span>Enable ' +
+    MU_PACKAGE_LEVEL_LABELS[levelId] +
+    '</span><input type="checkbox" id="muBLevelEnabled"' +
+    (level.enabled ? ' checked' : '') +
+    '></label>';
+  if (errors.package_levels) html += '<p class="mu-b-err">' + esc(errors.package_levels) + '</p>';
+  html += '</div>';
+
+  if (d.section && d.gender) {
+    const levelErrors = errors[levelId] || {};
+    html += '<div class="mu-b-sec" id="muBName"><p class="mu-b-h">Package name</p>';
+    html +=
+      '<input id="muBPackageName" value="' +
+      esc(level.package_name || '') +
+      '" placeholder="Package name" style="width:100%;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit">';
+    if (levelErrors.package_name) html += '<p class="mu-b-err">' + esc(levelErrors.package_name) + '</p>';
+    html += '</div>';
+
+    cats.forEach(function (cat) {
+      const services = muBuilderVisibleServices(cat, d.gender);
+      const selectedCount =
+        services.filter(function (s) {
+          return (level.included_service_ids || []).indexOf(s.id) >= 0;
+        }).length +
+        (level.custom_services || []).filter(function (c) {
+          return c.category_id === cat.id;
+        }).length;
+      const open = muPkgBuilder.openCategoryId === cat.id;
+      html += '<details class="mu-b-acc" data-mu-cat="' + esc(cat.id) + '"' + (open ? ' open' : '') + '>';
+      html +=
+        '<summary><span>' +
+        esc(cat.label) +
+        '</span><span>' +
+        selectedCount +
+        ' selected</span></summary>';
+      services.forEach(function (svc) {
+        const unit = muBuilderUnitPrice(svc, d.gender);
+        const checked = (level.included_service_ids || []).indexOf(svc.id) >= 0;
+        html +=
+          '<label class="mu-b-svc"><input type="checkbox" data-mu-svc="' +
+          esc(svc.id) +
+          '"' +
+          (checked ? ' checked' : '') +
+          '><span><b>' +
+          esc(svc.label) +
+          '</b><small>' +
+          inr(unit.amount) +
+          (unit.source === 'default' ? ' <span class="mu-b-est">Default est.</span>' : '') +
+          '</small></span></label>';
+      });
+      (level.custom_services || [])
+        .filter(function (c) {
+          return c.category_id === cat.id;
+        })
+        .forEach(function (c) {
+          html +=
+            '<div class="mu-b-svc"><span></span><span style="flex:1"><b>' +
+            esc(c.label) +
+            '</b><small>' +
+            inr(c.price_inr) +
+            '</small></span><button type="button" class="mu-link" data-mu-del-custom="' +
+            esc(c.id) +
+            '">Remove</button></div>';
+        });
+      html += '<div class="mu-b-custom">';
+      if (muPkgBuilder.customFormCategoryId === cat.id) {
+        html +=
+          '<input id="muBCustomLabel" placeholder="Custom service name" style="width:100%;padding:10px;border:1.5px solid var(--line);border-radius:10px;font:inherit">';
+        html += '<div class="row"><input id="muBCustomPrice" type="number" min="0" inputmode="numeric" placeholder="Price ₹">';
+        html += '<button type="button" class="btn btn-mu" id="muBCustomAdd" data-mu-custom-cat="' + esc(cat.id) + '">Add</button></div>';
+      } else {
+        html +=
+          '<button type="button" class="mu-link" data-mu-custom-open="' +
+          esc(cat.id) +
+          '">+ Add custom service</button>';
+      }
+      html += '</div></details>';
+    });
+    if ((errors[levelId] || {}).services) {
+      html += '<p class="mu-b-err pad" id="muBServicesErr">' + esc(errors[levelId].services) + '</p>';
+    }
+
+    html += '<div class="mu-b-sec" id="muBFlags"><p class="mu-b-h">Extra charges</p><div class="mu-b-chips">';
+    MU_PACKAGE_BUILDER_CATALOG.addon_flags.forEach(function (flag) {
+      const on = (level.addon_flags || []).indexOf(flag.id) >= 0;
+      html +=
+        '<button type="button" class="mu-b-chip' +
+        (on ? ' on' : '') +
+        '" data-mu-flag="' +
+        esc(flag.id) +
+        '">' +
+        esc(flag.label) +
+        '</button>';
+    });
+    html += '</div></div>';
+  } else {
+    html += '<p class="sub pad" style="margin:12px 0">Choose a section and gender to load Package Level presets and services.</p>';
+  }
+
+  body.innerHTML = html;
+
+  let barHtml = '';
+  if (d.section && d.gender && level.enabled) {
+    barHtml += '<div class="tot"><span>Single services total</span><b>' + inr(totals.single_services_total_inr) + '</b></div>';
+    barHtml +=
+      '<div class="tot" style="margin-top:4px"><span>Suggested package price</span><b>' +
+      inr(totals.suggested_package_price_inr) +
+      '</b></div>';
+    barHtml +=
+      '<input id="muBPackagePrice" type="number" min="0" inputmode="numeric" value="' +
+      (price || '') +
+      '" placeholder="Package price ₹">';
+    if ((errors[levelId] || {}).package_price_inr) {
+      barHtml += '<p class="mu-b-err">' + esc(errors[levelId].package_price_inr) + '</p>';
+    }
+    if (totals.single_services_total_inr > 0 && price < totals.single_services_total_inr) {
+      barHtml += '<p class="sub" style="margin-top:6px">Save ' + inr(saveAmt) + ' (' + savePct + '%)</p>';
+    }
+    if (totals.single_services_total_inr > 0 && price >= totals.single_services_total_inr) {
+      barHtml += '<span class="mu-b-warn">Package price is not below the single-services total.</span>';
+    }
+    barHtml += '<div class="mu-b-actions">';
+    barHtml +=
+      '<button type="button" class="btn btn-ghost" id="muBUseSuggested">Use suggested ' +
+      inr(totals.suggested_package_price_inr) +
+      '</button>';
+    if (levelId === 'basic' || levelId === 'standard') {
+      barHtml += '<button type="button" class="btn btn-ghost" id="muBCopyNext">Save &amp; Copy to Next Package Level</button>';
+    }
+    barHtml += '<button type="button" class="btn btn-mu" id="muBPublish">Publish package</button></div>';
+  } else {
+    barHtml += '<button type="button" class="btn btn-mu" id="muBPublish" style="width:100%">Publish package</button>';
+  }
+  bar.innerHTML = barHtml;
+  bindPackageBuilderUi();
+}
+
+function muSyncBuilderNameAndPrice() {
+  const d = muPkgBuilder.draft;
+  const level = muActivePackageLevel(d);
+  if (el('muBPackageName')) level.package_name = el('muBPackageName').value;
+  if (el('muBPackagePrice')) level.package_price_inr = Math.round(+el('muBPackagePrice').value || 0);
+}
+
+function muClearBuilderErrors() {
+  muPkgBuilder.errors = {};
+}
+
+function bindPackageBuilderUi() {
+  const d = muPkgBuilder.draft;
+  const body = el('muPkgBuilderBody');
+  body.querySelectorAll('[data-mu-section]').forEach(function (btn) {
+    btn.onclick = function () {
+      muClearBuilderErrors();
+      muSyncBuilderNameAndPrice();
+      const next = btn.getAttribute('data-mu-section');
+      if (d.section === next) return;
+      const prev = d.section;
+      d.section = next;
+      if (prev === 'wedding_related' && next === 'beauty_grooming') {
+        d.events_covered = [];
+        muStripMakeupServices(d);
+        muRecalcEnabledPackageLevels(d);
+      }
+      muPkgBuilder.openCategoryId = null;
+      renderPackageBuilder();
+    };
+  });
+  body.querySelectorAll('[data-mu-gender]').forEach(function (btn) {
+    btn.onclick = function () {
+      muClearBuilderErrors();
+      muSyncBuilderNameAndPrice();
+      const next = btn.getAttribute('data-mu-gender');
+      if (d.gender === next) return;
+      if (d.gender && muPackageLevelHasWork(d)) {
+        if (!confirm('Switching gender will reset selected events and services. Continue?')) return;
+        d.events_covered = [];
+        muResetPackageLevels(d);
+      }
+      d.gender = next;
+      muPkgBuilder.openCategoryId = null;
+      renderPackageBuilder();
+    };
+  });
+  body.querySelectorAll('[data-mu-event]').forEach(function (btn) {
+    btn.onclick = function () {
+      muClearBuilderErrors();
+      muSyncBuilderNameAndPrice();
+      const id = btn.getAttribute('data-mu-event');
+      const i = d.events_covered.indexOf(id);
+      if (i >= 0) d.events_covered.splice(i, 1);
+      else d.events_covered.push(id);
+      renderPackageBuilder();
+    };
+  });
+  body.querySelectorAll('[data-mu-level]').forEach(function (btn) {
+    btn.onclick = function () {
+      muClearBuilderErrors();
+      muSyncBuilderNameAndPrice();
+      d.active_package_level = btn.getAttribute('data-mu-level');
+      renderPackageBuilder();
+    };
+  });
+  const en = el('muBLevelEnabled');
+  if (en) {
+    en.onchange = function () {
+      muClearBuilderErrors();
+      muSyncBuilderNameAndPrice();
+      const level = muActivePackageLevel(d);
+      level.enabled = !!en.checked;
+      if (level.enabled) muInitPackageLevel(d, d.active_package_level);
+      renderPackageBuilder();
+    };
+  }
+  if (el('muBPackageName')) {
+    el('muBPackageName').oninput = function () {
+      muClearBuilderErrors();
+      muActivePackageLevel(d).package_name = el('muBPackageName').value;
+    };
+  }
+  body.querySelectorAll('details.mu-b-acc').forEach(function (det) {
+    det.addEventListener('toggle', function () {
+      if (det.open) muPkgBuilder.openCategoryId = det.getAttribute('data-mu-cat');
+    });
+  });
+  body.querySelectorAll('[data-mu-svc]').forEach(function (box) {
+    box.onchange = function () {
+      muClearBuilderErrors();
+      muSyncBuilderNameAndPrice();
+      const level = muActivePackageLevel(d);
+      const id = box.getAttribute('data-mu-svc');
+      const i = level.included_service_ids.indexOf(id);
+      if (box.checked && i < 0) level.included_service_ids.push(id);
+      if (!box.checked && i >= 0) level.included_service_ids.splice(i, 1);
+      muApplySuggestedFlags(level);
+      muRecalcPackageLevelPrice(d, d.active_package_level, true);
+      renderPackageBuilder();
+    };
+  });
+  body.querySelectorAll('[data-mu-custom-open]').forEach(function (btn) {
+    btn.onclick = function () {
+      muSyncBuilderNameAndPrice();
+      muPkgBuilder.customFormCategoryId = btn.getAttribute('data-mu-custom-open');
+      muPkgBuilder.openCategoryId = muPkgBuilder.customFormCategoryId;
+      renderPackageBuilder();
+    };
+  });
+  if (el('muBCustomAdd')) {
+    el('muBCustomAdd').onclick = function () {
+      muSyncBuilderNameAndPrice();
+      const label = (el('muBCustomLabel').value || '').trim();
+      const price = Math.round(+el('muBCustomPrice').value || 0);
+      if (label.length < 2 || !(price > 0)) {
+        toast('Enter a custom service name and one price.');
+        return;
+      }
+      muActivePackageLevel(d).custom_services.push({
+        id: uid('csvc'),
+        category_id: el('muBCustomAdd').getAttribute('data-mu-custom-cat'),
+        label: label,
+        price_inr: price,
+      });
+      muPkgBuilder.customFormCategoryId = null;
+      muRecalcPackageLevelPrice(d, d.active_package_level, true);
+      renderPackageBuilder();
+    };
+  }
+  body.querySelectorAll('[data-mu-del-custom]').forEach(function (btn) {
+    btn.onclick = function () {
+      muSyncBuilderNameAndPrice();
+      const id = btn.getAttribute('data-mu-del-custom');
+      const level = muActivePackageLevel(d);
+      level.custom_services = level.custom_services.filter(function (c) {
+        return c.id !== id;
+      });
+      muRecalcPackageLevelPrice(d, d.active_package_level, true);
+      renderPackageBuilder();
+    };
+  });
+  body.querySelectorAll('[data-mu-flag]').forEach(function (btn) {
+    btn.onclick = function () {
+      muSyncBuilderNameAndPrice();
+      const level = muActivePackageLevel(d);
+      const id = btn.getAttribute('data-mu-flag');
+      const i = level.addon_flags.indexOf(id);
+      if (i >= 0) level.addon_flags.splice(i, 1);
+      else level.addon_flags.push(id);
+      renderPackageBuilder();
+    };
+  });
+  if (el('muBPackagePrice')) {
+    el('muBPackagePrice').oninput = function () {
+      muClearBuilderErrors();
+      muActivePackageLevel(d).package_price_inr = Math.round(+el('muBPackagePrice').value || 0);
+    };
+    el('muBPackagePrice').onchange = function () {
+      renderPackageBuilder();
+    };
+  }
+  if (el('muBUseSuggested')) {
+    el('muBUseSuggested').onclick = function () {
+      muSyncBuilderNameAndPrice();
+      muRecalcPackageLevelPrice(d, d.active_package_level, true);
+      renderPackageBuilder();
+    };
+  }
+  if (el('muBCopyNext')) {
+    el('muBCopyNext').onclick = function () {
+      muSyncBuilderNameAndPrice();
+      const currentId = d.active_package_level;
+      const levelErrors = muValidatePackageLevel(
+        Object.assign({}, d, {
+          package_levels: d.package_levels,
+        }),
+        currentId
+      );
+      const level = d.package_levels[currentId];
+      if (!level.enabled) {
+        toast('Turn on this Package Level before copying.');
+        return;
+      }
+      if (Object.keys(levelErrors).length) {
+        muPkgBuilder.errors = {};
+        muPkgBuilder.errors[currentId] = levelErrors;
+        renderPackageBuilder();
+        const errNode = el('muBName') || el('muBServicesErr');
+        if (errNode) errNode.scrollIntoView({ block: 'center' });
+        return;
+      }
+      const nextId = currentId === 'basic' ? 'standard' : 'premium';
+      const next = d.package_levels[nextId];
+      const preset = muBuilderPreset(d, nextId);
+      const merged = [];
+      (level.included_service_ids || []).concat((preset && preset.service_ids) || []).forEach(function (id) {
+        if (merged.indexOf(id) < 0) merged.push(id);
+      });
+      next.enabled = true;
+      next.initialized = true;
+      next.included_service_ids = merged;
+      next.custom_services = JSON.parse(JSON.stringify(level.custom_services || []));
+      next.addon_flags = (level.addon_flags || []).slice();
+      if (!String(next.package_name || '').trim()) {
+        next.package_name = (preset && preset.default_name) || level.package_name;
+      }
+      muApplySuggestedFlags(next);
+      d.active_package_level = nextId;
+      muRecalcPackageLevelPrice(d, nextId, true);
+      muPkgBuilder.errors = {};
+      renderPackageBuilder();
+      toast('Copied to ' + MU_PACKAGE_LEVEL_LABELS[nextId]);
+    };
+  }
+  if (el('muBPublish')) el('muBPublish').onclick = publishPackageBuilder;
+}
+
+function publishPackageBuilder() {
+  const d = muPkgBuilder.draft;
+  muSyncBuilderNameAndPrice();
+  if (d.section === 'beauty_grooming') d.events_covered = [];
+  const result = muValidatePackageGroup(d);
+  muPkgBuilder.errors = result.errors;
+  if (!result.ok) {
+    if (result.firstFail) d.active_package_level = result.firstFail;
+    renderPackageBuilder();
+    const target =
+      (result.errors.section && el('muBSection')) ||
+      (result.errors.gender && el('muBGender')) ||
+      (result.errors.events_covered && el('muBEvents')) ||
+      (result.errors.package_levels && el('muBLevels')) ||
+      el('muBName') ||
+      el('muBServicesErr');
+    if (target && target.scrollIntoView) target.scrollIntoView({ block: 'center' });
+    toast('Check the highlighted fields.');
+    return;
+  }
+  const payload = muBuildPackageGroupPayload(d);
+  const saved = JSON.parse(JSON.stringify(d));
+  saved.payload = payload;
+  saved.status = 'live';
+  if (!saved.id) saved.id = uid('pgrp');
+  if (!store.makeupMenu.packageGroups) store.makeupMenu.packageGroups = [];
+  const i = store.makeupMenu.packageGroups.findIndex(function (g) {
+    return g.id === saved.id;
+  });
+  if (i >= 0) store.makeupMenu.packageGroups[i] = saved;
+  else store.makeupMenu.packageGroups.unshift(saved);
+  saveStore();
+  const method = muPkgBuilder.editId ? 'PUT' : 'POST';
+  const path = muPkgBuilder.editId
+    ? '/api/salons/' + payload.salon_id + '/package-groups/' + saved.id
+    : '/api/salons/' + payload.salon_id + '/package-groups';
+  el('muSuccessCard').innerHTML =
+    '<b>' +
+    esc(muGroupTitle(saved)) +
+    '</b><p class="sub">' +
+    esc(muGroupEnabledSummary(saved)) +
+    '</p><p class="sub" style="margin-top:8px">' +
+    esc(method + ' ' + path) +
+    '</p><pre style="white-space:pre-wrap;font-size:10px;margin:8px 0 0">' +
+    esc(JSON.stringify(payload, null, 2)) +
+    '</pre>';
+  show('muPkgSuccess');
+}
+
+function bindMakeupPackageUi() {
+  bindClick('muAddPackageBtn', function () {
+    startDecorPackageWizard(null);
+  });
+  bindClick('muTabPackages', function () {
+    store.makeupMenu.hubTab = 'packages';
+    renderMakeupHub();
+  });
+  bindClick('muTabServices', function () {
+    store.makeupMenu.hubTab = 'services';
+    renderMakeupHub();
+  });
+  bindClick('muPkgBuilderBack', function () {
+    makeupMenuOpenHub();
+  });
+  bindClick('muPkgSuccessDone', function () {
+    makeupMenuOpenHub();
+  });
+  bindClick('muHubBack', function () {
+    show('photoDash');
+  });
+}

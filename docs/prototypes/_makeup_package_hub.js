@@ -7,6 +7,7 @@ let muItemPickCtx = { moduleId: null, configuringId: null, customName: '' };
 function ensureMakeupStore() {
   if (!store.makeupMenu) store.makeupMenu = defaultMakeupStore();
   if (!store.makeupMenu.catPackages) store.makeupMenu.catPackages = [];
+  if (!store.makeupMenu.packageGroups) store.makeupMenu.packageGroups = [];
   if (!store.makeupMenu.individualServices) store.makeupMenu.individualServices = [];
   if (!store.makeupMenu.pkgCategoryFilter) store.makeupMenu.pkgCategoryFilter = 'all';
   store.makeupMenu.catPackages.forEach(function (p) {

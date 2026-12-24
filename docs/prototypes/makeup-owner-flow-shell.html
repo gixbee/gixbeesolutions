@@ -271,11 +271,42 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-preview-price{font-size:20px;font-weight:900;margin:8px 0 12px;color:var(--mu-navy);display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .mu-sec-h{font-size:13px;font-weight:800;margin:14px 0 8px;color:var(--mu-navy)}
 .mu-success{text-align:center;padding:28px 16px 24px}.mu-success .ok{width:64px;height:64px;border-radius:50%;background:#DCFCE7;color:#166534;display:grid;place-items:center;font-size:32px;margin:0 auto 12px;font-weight:900}
-.mu-success #muSuccessCard{margin:16px auto;padding:14px;border:1px solid var(--line);border-radius:14px;max-width:280px;text-align:left}
+.mu-success #muSuccessCard{margin:16px auto;padding:14px;border:1px solid var(--line);border-radius:14px;max-width:340px;text-align:left}
 .mu-design-card{border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px;background:#F8FAFC}
 .mu-svc-progress{display:flex;gap:6px;justify-content:center;padding:8px 16px 4px}.mu-svc-progress i{width:40px;height:4px;border-radius:99px;background:#E5E7EB;display:block}
 .mu-svc-progress i.on{background:var(--mu2)}.mu-svc-progress i.done{background:#A78BFA}
 .mu-svc-step{text-align:center;font-size:12px;font-weight:800;color:var(--mut);margin:0 0 10px}
+.mu-b-sec{padding:14px 16px 4px}
+.mu-b-h{font-size:12px;font-weight:900;letter-spacing:.03em;text-transform:uppercase;color:var(--mu-navy);margin:0 0 8px}
+.mu-b-toggle{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mu-b-toggle button,.mu-b-chip{border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:10px 8px;font:inherit;font-weight:800;font-size:13px;color:var(--mu-navy);cursor:pointer}
+.mu-b-toggle button.on,.mu-b-chip.on{border-color:#BE185D;background:#FFF1F5;color:#9D174D}
+.mu-b-chips{display:flex;flex-wrap:wrap;gap:8px}
+.mu-b-chip{font-size:12px;padding:8px 10px}
+.mu-b-levels{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.mu-b-level{border:1.5px solid var(--line);border-radius:14px;padding:8px;background:#fff;text-align:left;cursor:pointer}
+.mu-b-level.on{border-color:#7C3AED;box-shadow:0 0 0 2px rgba(124,58,237,.15)}
+.mu-b-level b{display:block;font-size:13px}
+.mu-b-level small{display:block;font-size:11px;font-weight:800;color:var(--mut);margin-top:4px}
+.mu-b-level small.on{color:#047857}
+.mu-b-switch{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;font-size:12px;font-weight:800}
+.mu-b-acc{border:1px solid var(--line);border-radius:14px;margin:0 16px 8px;overflow:hidden;background:#fff}
+.mu-b-acc summary{list-style:none;cursor:pointer;padding:12px;font-weight:800;display:flex;justify-content:space-between;gap:8px}
+.mu-b-acc summary::-webkit-details-marker{display:none}
+.mu-b-svc{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-top:1px solid #F1F5F9}
+.mu-b-svc b{display:block;font-size:13px}
+.mu-b-svc small{color:var(--mut);font-weight:700}
+.mu-b-est{display:inline-block;margin-left:4px;font-size:10px;font-weight:800;color:#92400E;background:#FEF3C7;border-radius:99px;padding:1px 6px}
+.mu-b-custom{padding:8px 12px 12px;border-top:1px dashed var(--line)}
+.mu-b-custom .row{display:grid;grid-template-columns:1fr 88px;gap:8px;margin-top:8px}
+.mu-b-err{color:#B91C1C;font-size:12px;font-weight:800;margin:6px 0 0}
+.mu-b-warn{display:inline-block;margin-top:6px;background:#FEF3C7;color:#92400E;border-radius:99px;padding:4px 8px;font-size:11px;font-weight:800}
+.mu-b-bar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:10px 16px 14px;box-shadow:0 -8px 20px rgba(15,23,42,.06)}
+.mu-b-bar .tot{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:800}
+.mu-b-bar input{width:100%;margin-top:8px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit;font-weight:800}
+.mu-b-actions{display:grid;gap:8px;margin-top:8px}
+#muPkgBuilder{padding-bottom:0}
+.mu-b-body{padding-bottom:12px}
 .mu-skip-link{display:block;width:calc(100% - 32px);margin:0 16px 8px;border:0;background:none;color:var(--mu);font-weight:800;font-size:13px;cursor:pointer;text-align:center;padding:8px}
 .toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1E1B4B;color:#fff;padding:10px 16px;border-radius:12px;font-size:13px;font-weight:700;display:none;z-index:99;max-width:90%}
 .stub{padding:24px 16px;text-align:center}
@@ -783,7 +814,7 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <p class="sub" id="muBuildStamp" hidden aria-hidden="true"></p>
   <div id="muHubPkgPanel">
     <div class="search mu-hub-search"><span>🔍</span><input type="search" id="muPkgSearch" placeholder="Search bridal &amp; event packages" autocomplete="off"></div>
-    <p class="mu-hub-sec-label">Package level</p>
+    <p class="mu-hub-sec-label">Package Level</p>
     <div class="mu-filters" id="muPkgFilters"></div>
     <p class="mu-hub-sec-label">Package category</p>
     <div id="muPkgCategoryFilters" aria-label="Package category filters"></div>
@@ -798,153 +829,10 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   </div>
 </section>
 
-<section class="scr" id="muPkgStep1">
-  <div class="top gx-top"><button type="button" class="back" id="muPkgStep1Back">←</button><h1><em>Gixbee</em><span>|</span>Create Package</h1><span class="hub-more">⋮</span></div>
-  <div class="dec-progress"><i class="on"></i><i></i><i></i><i></i><i></i></div>
-  <p class="mu-wiz-step" id="muWizStepLabel">Step 1 of 5</p>
-  <p class="dec-lvl-head pad" style="margin-bottom:4px"><span aria-hidden="true">📋</span> Select package category<span class="req">*</span></p>
-  <p class="sub pad" style="margin-top:0;padding-top:0">Choose the category that best describes this package.</p>
-  <div class="mu-pkg-ev-grid" id="muPkgCatGrid"></div>
-  <div class="cat-wiz-foot"><button type="button" class="btn btn-mu" id="muPkgStep1Next">Next →</button></div>
-</section>
-
-<section class="scr" id="muPkgStep2">
-  <div class="top gx-top"><button type="button" class="back" id="muPkgStep2Back">←</button><h1><em>Gixbee</em><span>|</span>Package Details</h1><span class="hub-more">⋮</span></div>
-  <div class="dec-progress"><i class="done"></i><i class="on"></i><i></i><i></i><i></i></div>
-  <p class="mu-wiz-step">Step 2 of 5</p>
-  <div class="mu-ban"><span class="mu-ban-ico" aria-hidden="true">💄</span><b id="muPkgCatBanner">—</b><button type="button" class="mu-wiz-edit-btn" id="muPkgChangeCategory"><span aria-hidden="true">✎</span> Edit category</button></div>
-  <div class="pad">
-  <p class="sub" id="muPkgCategoryHint" style="margin:0 0 12px">Event category is from step 1 — set events, level, and name before inclusions.</p>
-  <div id="muWeddingEventsBlock" hidden>
-  <p class="dec-lvl-head"><span aria-hidden="true">💒</span> Events covered<span class="req">*</span></p>
-  <p class="sub" id="muWeddingEventsHint" style="margin:0 0 10px">Tap one event, or several for a combo package.</p>
-  <div class="dec-chip-wrap mu-wev-chips" id="muWeddingEventChips"></div>
-  </div>
-  <div id="muBeautyServiceBlock" hidden>
-    <p class="dec-lvl-head" style="margin-top:4px"><span aria-hidden="true">💇</span> What is this package for?<span class="req">*</span></p>
-    <p class="sub" style="margin:0 0 10px">Pick one. Step 3 will show only matching salon services.</p>
-    <div class="dec-chip-wrap dec-comm-single" id="muBeautyServiceChips"></div>
-    <div class="fld" id="muBeautyServiceOtherWrap" hidden>
-      <label>Specify service type *</label>
-      <input type="text" id="muBeautyServiceOther" placeholder="e.g. Threading combo, Spa day" autocomplete="off" maxlength="80">
-    </div>
-  </div>
-  <p class="dec-lvl-head"><span aria-hidden="true">📋</span> Package level<span class="req">*</span></p>
-  <div class="mu-pkg-type-seg" id="muPkgTypeSeg"></div>
-  <div class="fld"><label>Package name *</label><input id="muPkgName" placeholder="Bridal Makeup Package"></div>
-  <p class="sub" id="muPkgTitlePreview">Your package name</p>
-  <div class="fld"><label>Description (optional)</label><textarea id="muPkgDesc" rows="2" placeholder="Short note for customers"></textarea></div>
-  <div class="fld mu-pkg-cover-zone"><label>Package images</label>
-  <p class="sub" style="margin:0 0 10px">Cover photo first — customers see this on search and booking. Add more portfolio shots (optional).</p>
-  <button type="button" class="svc-cover-upload" id="muPkgCoverUpload">
-    <span class="svc-cover-upload-ico" aria-hidden="true">📷</span>
-    <span class="svc-cover-upload-txt"><b id="muPkgCoverTitle">Upload cover photo</b><span class="sub" id="muPkgCoverSub">JPG or PNG · shown on your shop listing</span></span>
-  </button>
-  <div class="cover-row" id="muPkgImageRow" style="margin-top:10px;flex-wrap:wrap"></div>
-  <button type="button" class="btn btn-ghost" id="muPkgAddImage" style="width:100%;margin-top:8px">+ Add another photo</button></div></div>
-  <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="muPkgStep2Back2">← Back</button><button type="button" class="btn btn-mu" id="muPkgStep2Next">Next →</button></div>
-</section>
-
-<section class="scr" id="muPkgStep3">
-  <div class="top gx-top"><button type="button" class="back" id="muPkgStep3Back">←</button><h1><em>Gixbee</em><span>|</span>Add Items</h1><span class="hub-more">⋮</span></div>
-  <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="on"></i><i></i><i></i></div>
-  <p class="mu-wiz-step">Step 3 of 5</p>
-  <div class="mu-pkg-step3-banner" id="muPkgStep3Banner"></div>
-  <div class="mu-items-tabseg" id="muItemsTabSeg" role="tablist" aria-label="Included or extra items"></div>
-  <p class="sub pad" id="muItemsTabHint" style="margin-top:0">These items are part of your package price.</p>
-  <p class="sub pad" id="muPkgCatalogHint" style="margin:0;padding-top:0">Catalogue lists inclusions that match the events you chose in step 2.</p>
-  <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muModSearch" placeholder="Search categories" autocomplete="off"></form>
-  <div class="dec-mod-list" id="muModList"></div>
-  <button type="button" class="mu-add-custom-btn" id="muOpenCustomItem">＋ Add custom item</button>
-  <div class="pad dec-pkg-sel-wrap" id="muSelectedItemsCompact" hidden></div>
-  <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="muPkgStep3BackFoot">← Back</button><button type="button" class="btn btn-mu" id="muPkgStep3Next">Next: Set pricing →</button></div>
-</section>
-
-<div class="overlay" id="muCustomItemOverlay" aria-hidden="true">
-  <div class="sheet dec-custom-sheet">
-    <div class="sheet-head"><h2>Add Custom Item</h2><button type="button" class="sheet-close" id="muCustomClose" aria-label="Close">×</button></div>
-    <p class="sub" style="margin-top:0">Add a requirement not in the catalogue (arch, stands, coolers, car makeup, etc.).</p>
-    <div class="fld"><label>Item name *</label><input id="muCustomSheetName" placeholder="e.g. Lash extensions" autocomplete="off"></div>
-    <div class="fld"><label>Category</label><select id="muCustomSheetCategory"></select></div>
-    <div class="fld"><label>When / notes</label><input id="muCustomSheetLocation" placeholder="e.g. Morning ceremony" autocomplete="off"></div>
-    <div class="fld"><label>Quantity</label><input type="number" id="muCustomSheetQty" min="1" value="1" inputmode="numeric"></div>
-    <div class="fld"><label>Unit</label><select id="muCustomSheetUnit"></select></div>
-    <p class="lbl" style="margin:8px 0 6px">Add to package as</p>
-    <div class="dec-custom-type">
-      <label><input type="radio" name="muCustomCharge" id="muCustomSheetInc" checked> Included in package</label>
-      <label><input type="radio" name="muCustomCharge" id="muCustomSheetExtra"> Extra add-on</label>
-    </div>
-    <div class="fld" id="muCustomExtraWrap" hidden><label>Extra price (₹) *</label><input type="number" id="muCustomSheetExtraPrice" min="0" inputmode="numeric" placeholder="1,500"></div>
-    <div class="fld"><label>Additional instructions (optional)</label><textarea id="muCustomSheetNote" rows="2" maxlength="250" placeholder="Colours, size, timing…"></textarea></div>
-    <button type="button" class="btn btn-mu" id="muCustomSave" style="width:100%">Add item</button>
-  </div>
-</div>
-
-<section class="scr" id="muModPick">
-  <div class="top gx-top"><button type="button" class="back" id="muModPickBack">←</button><h1 id="muPickModTitle">Category</h1><span class="hub-more">⋮</span></div>
-  <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="on"></i><i></i><i></i></div>
-  <p class="mu-wiz-step">Step 3 of 5</p>
-  <div class="mu-items-tabseg" id="muPickItemsTabSeg" role="tablist" aria-label="Included or extra items"></div>
-  <p class="sub pad" id="muPickItemsTabHint" style="margin-top:0">These items are part of your package price.</p>
-  <p class="sub pad" id="muPickModCount" style="margin:0 0 8px">0 selected</p>
-  <form class="search" onsubmit="return false"><span>🔍</span><input type="search" id="muPickModSearch" placeholder="Search items in this category" autocomplete="off"></form>
-  <div class="dec-mod-items-list" id="muPickModList"></div>
-  <button type="button" class="mu-add-custom-btn" id="muPickOpenCustom">＋ Add custom item</button>
-  <div class="hub-cta-sticky"><button type="button" class="btn btn-mu" id="muModPickDone">Done</button></div>
-</section>
-
-<section class="scr" id="muItemConfig">
-  <div class="top gx-top"><button type="button" class="back" id="muItemCfgBack">←</button><h1 id="muItemCfgTitle">Configure item</h1><span class="hub-more">⋮</span></div>
-  <div class="pad">
-    <p class="lbl">HOW IS THIS CHARGED?</p>
-    <div class="dec-radio">
-    <label><input type="radio" name="muInc" id="muIncIncluded" checked><span><b>Included</b><small>In package price</small></span></label>
-    <label><input type="radio" name="muInc" id="muIncExtra"><span><b>Extra</b><small>Add-on — enter price below</small></span></label></div>
-    <div id="muExtraPriceWrap" hidden>
-    <div class="fld"><label id="muItemPriceLabel">Extra price (₹) *</label><input type="number" id="muItemExtraPrice" min="0" inputmode="numeric"></div>
-    <div class="fld"><label>Pricing unit</label><select id="muItemUnit"></select></div>
-    <p id="muItemCustomerHint" class="sub" style="margin:0 0 12px;display:none" aria-live="polite"></p></div>
-    <div class="fld"><label id="muItemQtyLabel">Quantity</label><input type="number" id="muItemQty" min="1" value="1"></div>
-    <div class="fld"><label>Description (optional)</label><textarea id="muItemNote" rows="2"></textarea></div>
-  </div>
-  <div class="cat-wiz-foot"><button type="button" class="btn btn-mu" id="muItemCfgSave">Save item</button></div>
-</section>
-
-<section class="scr" id="muPkgStep4">
-  <div class="top gx-top"><button type="button" class="back" id="muPkgStep4Back">←</button><h1><em>Gixbee</em><span>|</span>Package Price</h1><span class="hub-more">⋮</span></div>
-  <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="on"></i><i></i></div>
-  <p class="mu-wiz-step">Step 4 of 5</p>
-  <p class="pad sub" id="muPkgPriceIntro">One price for this package level — create separate packages for Basic, Standard and Premium.</p>
-  <div class="pad">
-    <div class="fld"><label id="muPkgPriceLabel">Package amount (₹) *</label><input type="number" id="muPkgListPrice" min="0" placeholder="40,000" inputmode="numeric"></div>
-  </div>
-  <div class="pad dec-offer"><label><input type="checkbox" id="muOfferOn"> Offer / discount for customers</label>
-  <div id="muOfferFields" hidden>
-    <label class="sub" for="muOfferPct" style="display:block;margin:10px 0 6px;font-weight:800">Discount % (1–90)</label>
-    <input type="number" id="muOfferPct" min="1" max="90" placeholder="e.g. 10" inputmode="numeric">
-    <div id="muOfferLivePreview" class="dec-offer-preview" hidden aria-live="polite"></div>
-  </div></div>
-  <div class="pad">
-    <div id="muPkgGstBlock" class="mu-svc-gst-block" style="margin-top:0;padding-top:0;border-top:none">
-      <label class="mu-svc-gst-check"><input type="checkbox" id="muPkgGstIncluded" checked> GST included in price</label>
-      <div id="muPkgGstExtraOpts" hidden>
-        <p class="sub" style="margin:8px 0 6px;font-weight:800">How GST shows for customers</p>
-        <label class="mu-svc-gst-radio"><input type="radio" name="muPkgGstMode" value="Additional" checked> GST additional (as applicable)</label>
-        <label class="mu-svc-gst-radio"><input type="radio" name="muPkgGstMode" value="Not Applicable"> GST not applicable</label>
-      </div>
-      <div id="muPkgGstLivePreview" class="dec-offer-preview" style="margin-top:10px" aria-live="polite"></div>
-    </div>
-  </div>
-  <div class="pad" id="muTierPreview"></div>
-  <div class="cat-wiz-foot"><button type="button" class="btn btn-ghost" id="muPkgStep4Back2">← Back</button><button type="button" class="btn btn-mu" id="muPkgStep4Next">Preview →</button></div>
-</section>
-
-<section class="scr" id="muPkgStep5">
-  <div class="top gx-top"><button type="button" class="back" id="muPkgStep5Back">←</button><h1><em>Gixbee</em><span>|</span>Preview</h1><span class="hub-more">⋮</span></div>
-  <div class="dec-progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i class="on"></i></div>
-  <p class="mu-wiz-step">Step 5 of 5</p>
-  <div class="pad" id="muPkgPreviewBody"></div>
-  <div class="cat-wiz-foot" style="flex-direction:column;gap:8px"><button type="button" class="btn btn-mu" id="muPkgPublish">Publish Package</button><button type="button" class="btn btn-ghost" id="muPkgSaveDraft">Save as Draft</button></div>
+<section class="scr" id="muPkgBuilder">
+  <div class="top gx-top"><button type="button" class="back" id="muPkgBuilderBack">←</button><h1><em>Gixbee</em><span>|</span><span id="muPkgBuilderTitle">Create Package</span></h1><span class="hub-more">⋮</span></div>
+  <div class="mu-b-body" id="muPkgBuilderBody"></div>
+  <div class="mu-b-bar" id="muPkgBuilderBar"></div>
 </section>
 
 <section class="scr" id="muPkgSuccess">

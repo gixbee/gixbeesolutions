@@ -1122,6 +1122,7 @@ function defaultMakeupStore() {
     pkgSort: 'name',
     pkgSearch: '',
     catPackages: [],
+    packageGroups: [],
     individualServices: [],
   };
 }
