@@ -680,6 +680,57 @@ function renderDecorPackageList() {
   });
 }
 
+function muApplyPackageSection(next) {
+  const d = muPkgBuilder.draft;
+  if (!d || d.section === next) return;
+  const prev = d.section;
+  d.section = next;
+  if (prev === 'wedding_related' && next === 'beauty_grooming') {
+    d.events_covered = [];
+    muStripMakeupServices(d);
+    muRecalcEnabledPackageLevels(d);
+  }
+  if (next === 'beauty_grooming') d.events_covered = [];
+  muPkgBuilder.openCategoryId = null;
+}
+
+function renderPackageCategoryPick() {
+  const d = muPkgBuilder.draft;
+  const grid = el('muPkgCatPickGrid');
+  if (!grid || !d) return;
+  const cards = [
+    { id: 'wedding_related', icon: '💍', title: 'Wedding & Related', sub: 'Bride / groom · wedding, engagement, reception' },
+    { id: 'beauty_grooming', icon: '💇', title: 'Beauty & Grooming', sub: 'Hair, skin, beard, waxing and salon packages' },
+  ];
+  grid.innerHTML = cards
+    .map(function (card) {
+      const on = d.section === card.id;
+      return (
+        '<button type="button" class="mu-pkg-ev-card' +
+        (on ? ' on' : '') +
+        '" data-mu-cat-pick="' +
+        card.id +
+        '"><span class="mu-pkg-ev-chk" aria-hidden="true">' +
+        (on ? '✓' : '') +
+        '</span><span class="mu-pkg-ev-ico" aria-hidden="true">' +
+        card.icon +
+        '</span><b>' +
+        esc(card.title) +
+        '</b><small>' +
+        esc(card.sub) +
+        '</small></button>'
+      );
+    })
+    .join('');
+  grid.querySelectorAll('[data-mu-cat-pick]').forEach(function (btn) {
+    btn.onclick = function () {
+      muApplyPackageSection(btn.getAttribute('data-mu-cat-pick'));
+      if (el('muPkgCatPickErr')) el('muPkgCatPickErr').hidden = true;
+      renderPackageCategoryPick();
+    };
+  });
+}
+
 function startDecorPackageWizard(editId) {
   muPkgBuilder.editId = editId || null;
   muPkgBuilder.openCategoryId = null;
@@ -688,8 +739,13 @@ function startDecorPackageWizard(editId) {
   const src = editId ? muFindPackageGroup(editId) : null;
   muPkgBuilder.draft = src ? JSON.parse(JSON.stringify(src)) : muNewPackageGroupDraft();
   if (el('muPkgBuilderTitle')) el('muPkgBuilderTitle').textContent = editId ? 'Edit Package' : 'Create Package';
-  renderPackageBuilder();
-  show('muPkgBuilder');
+  if (editId) {
+    renderPackageBuilder();
+    show('muPkgBuilder');
+    return;
+  }
+  renderPackageCategoryPick();
+  show('muPkgCatPick');
 }
 
 function muBuilderMaybeInitActive() {
@@ -712,18 +768,15 @@ function renderPackageBuilder() {
   const cats = muBuilderVisibleCategories(d);
   if (!muPkgBuilder.openCategoryId && cats[0]) muPkgBuilder.openCategoryId = cats[0].id;
 
+  const sectionLabel = d.section === 'beauty_grooming' ? 'Beauty & Grooming' : 'Wedding & Related';
   let html = '';
-  html += '<div class="mu-b-sec" id="muBSection"><p class="mu-b-h">Section</p><div class="mu-b-toggle">';
   html +=
-    '<button type="button" data-mu-section="wedding_related"' +
-    (d.section === 'wedding_related' ? ' class="on"' : '') +
-    '>Wedding &amp; Related</button>';
-  html +=
-    '<button type="button" data-mu-section="beauty_grooming"' +
-    (d.section === 'beauty_grooming' ? ' class="on"' : '') +
-    '>Beauty &amp; Grooming</button></div>';
-  if (errors.section) html += '<p class="mu-b-err">' + esc(errors.section) + '</p>';
-  html += '</div>';
+    '<div class="mu-ban" id="muBSection"><span class="mu-ban-ico" aria-hidden="true">' +
+    (d.section === 'beauty_grooming' ? '💇' : '💍') +
+    '</span><b>' +
+    esc(d.section ? sectionLabel : 'Choose category') +
+    '</b><button type="button" class="mu-wiz-edit-btn" id="muBChangeSection"><span aria-hidden="true">✎</span> Edit category</button></div>';
+  if (errors.section) html += '<p class="mu-b-err pad">' + esc(errors.section) + '</p>';
 
   html += '<div class="mu-b-sec" id="muBGender"><p class="mu-b-h">Gender</p><div class="mu-b-toggle">';
   html +=
@@ -902,23 +955,14 @@ function muClearBuilderErrors() {
 function bindPackageBuilderUi() {
   const d = muPkgBuilder.draft;
   const body = el('muPkgBuilderBody');
-  body.querySelectorAll('[data-mu-section]').forEach(function (btn) {
-    btn.onclick = function () {
+  if (el('muBChangeSection')) {
+    el('muBChangeSection').onclick = function () {
       muClearBuilderErrors();
       muSyncBuilderNameAndPrice();
-      const next = btn.getAttribute('data-mu-section');
-      if (d.section === next) return;
-      const prev = d.section;
-      d.section = next;
-      if (prev === 'wedding_related' && next === 'beauty_grooming') {
-        d.events_covered = [];
-        muStripMakeupServices(d);
-        muRecalcEnabledPackageLevels(d);
-      }
-      muPkgBuilder.openCategoryId = null;
-      renderPackageBuilder();
+      renderPackageCategoryPick();
+      show('muPkgCatPick');
     };
-  });
+  }
   body.querySelectorAll('[data-mu-gender]').forEach(function (btn) {
     btn.onclick = function () {
       muClearBuilderErrors();
@@ -1119,6 +1163,13 @@ function publishPackageBuilder() {
     if (result.firstFail) d.active_package_level = result.firstFail;
     renderPackageBuilder();
     const levelErrors = (result.firstFail && result.errors[result.firstFail]) || {};
+    if (result.errors.section) {
+      renderPackageCategoryPick();
+      if (el('muPkgCatPickErr')) el('muPkgCatPickErr').hidden = false;
+      show('muPkgCatPick');
+      toast('Check the highlighted fields.');
+      return;
+    }
     const target =
       (result.errors.section && el('muBSection')) ||
       (result.errors.gender && el('muBGender')) ||
@@ -1161,8 +1212,24 @@ function bindMakeupPackageUi() {
     store.makeupMenu.hubTab = 'services';
     renderMakeupHub();
   });
-  bindClick('muPkgBuilderBack', function () {
+  bindClick('muPkgCatPickBack', function () {
     makeupMenuOpenHub();
+  });
+  bindClick('muPkgCatPickNext', function () {
+    const d = muPkgBuilder.draft;
+    if (!d || (d.section !== 'wedding_related' && d.section !== 'beauty_grooming')) {
+      if (el('muPkgCatPickErr')) el('muPkgCatPickErr').hidden = false;
+      return;
+    }
+    if (el('muPkgBuilderTitle')) {
+      el('muPkgBuilderTitle').textContent = muPkgBuilder.editId ? 'Edit Package' : 'Create Package';
+    }
+    renderPackageBuilder();
+    show('muPkgBuilder');
+  });
+  bindClick('muPkgBuilderBack', function () {
+    renderPackageCategoryPick();
+    show('muPkgCatPick');
   });
   bindClick('muPkgSuccessDone', function () {
     makeupMenuOpenHub();
