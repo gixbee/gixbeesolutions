@@ -309,7 +309,9 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-b-actions{display:grid;gap:8px;margin-top:8px}
 .mu-addon-price{display:flex;align-items:center;gap:8px;padding:0 12px 10px 42px}
 .mu-addon-price input{width:120px;padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;font:inherit;font-weight:800}
-#muPkgAddons{padding-bottom:0}
+#muPkgAddons,#muPkgPrice,#muPkgPreview{padding-bottom:0}
+.mu-pkg-gender{font-weight:900;color:var(--mu-navy);font-size:13px;margin:4px 0}
+.mu-pkg-events{font-size:12px;font-weight:700;color:#475569;line-height:1.4;margin:0 0 6px}
 #muPkgBuilder{padding-bottom:0}
 .mu-b-body{padding-bottom:12px}
 .mu-skip-link{display:block;width:calc(100% - 32px);margin:0 16px 8px;border:0;background:none;color:var(--mu);font-weight:800;font-size:13px;cursor:pointer;text-align:center;padding:8px}
@@ -853,6 +855,18 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="top gx-top"><button type="button" class="back" id="muPkgAddonsBack">←</button><h1><em>Gixbee</em><span>|</span>Extra add-ons</h1><span class="hub-more">⋮</span></div>
   <div class="mu-b-body" id="muPkgAddonsBody"></div>
   <div class="mu-b-bar" id="muPkgAddonsBar"></div>
+</section>
+
+<section class="scr" id="muPkgPrice">
+  <div class="top gx-top"><button type="button" class="back" id="muPkgPriceBack">←</button><h1><em>Gixbee</em><span>|</span>Package price</h1><span class="hub-more">⋮</span></div>
+  <div class="mu-b-body" id="muPkgPriceBody"></div>
+  <div class="mu-b-bar" id="muPkgPriceBar"></div>
+</section>
+
+<section class="scr" id="muPkgPreview">
+  <div class="top gx-top"><button type="button" class="back" id="muPkgPreviewBack">←</button><h1><em>Gixbee</em><span>|</span>Preview</h1><span class="hub-more">⋮</span></div>
+  <div class="mu-b-body pad" id="muPkgPreviewBody"></div>
+  <div class="mu-b-bar" id="muPkgPreviewBar"></div>
 </section>
 
 <section class="scr" id="muPkgSuccess">
