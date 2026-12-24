@@ -701,7 +701,11 @@ function renderDecorPackageList() {
         esc(eventText) +
         '</p><p class="sub">' +
         esc(muGroupEnabledSummary(g) || 'No Package Level on') +
-        '</p><div class="mu-pkg-meta"><span class="mu-pill live">Live</span></div><div class="mu-card-actions"><button type="button" data-dec-edit="' +
+        '</p><div class="mu-pkg-meta"><span class="mu-pill ' +
+        (g.status === 'draft' ? 'draft' : 'live') +
+        '">' +
+        (g.status === 'draft' ? 'Draft' : 'Live') +
+        '</span></div><div class="mu-card-actions"><button type="button" data-dec-edit="' +
         esc(g.id) +
         '">Edit</button><button type="button" data-dec-del="' +
         esc(g.id) +
@@ -1464,6 +1468,78 @@ function muSyncPackagePriceUi() {
   }
 }
 
+function muPackageCategoryEmoji(categoryId) {
+  const map = {
+    makeup_draping: '💄',
+    hair_styling: '💇‍♀️',
+    beard_shave: '✂️',
+    skin_facial: '✨',
+    hair_removal: '🕯️',
+    hands_feet_massage: '💅',
+    priced_extras: '➕',
+  };
+  return map[categoryId] || '✨';
+}
+
+function muPackagePreviewSummary(draft, levelId) {
+  const section = draft.section === 'beauty_grooming' ? 'Beauty & Grooming' : 'Wedding & Related';
+  const parts = [MU_PACKAGE_LEVEL_LABELS[levelId], section];
+  if (draft.section === 'wedding_related') {
+    const options = MU_PACKAGE_BUILDER_CATALOG.events_by_gender[draft.gender] || [];
+    (draft.events_covered || []).forEach(function (id) {
+      const hit = options.find(function (ev) {
+        return ev.id === id;
+      });
+      parts.push(hit ? hit.label : id);
+    });
+  }
+  return parts.join(' · ');
+}
+
+function muPaintPackagePriceSummary() {
+  const d = muPkgBuilder.draft;
+  const level = muActivePackageLevel(d);
+  const host = el('muPriceSummary');
+  const live = el('muPriceOfferLive');
+  if (!host) return;
+  const priced = muLevelOfferPrice(level);
+  if (live) {
+    if (!level.offerEnabled) {
+      live.hidden = true;
+      live.innerHTML = '';
+    } else if (!priced.base) {
+      live.hidden = false;
+      live.innerHTML = '<p class="sub" style="margin:0">Enter the package amount above first.</p>';
+    } else if (!priced.pct) {
+      live.hidden = false;
+      live.innerHTML = '<p class="sub" style="margin:0">Type discount % — original and offer price will show here.</p>';
+    } else {
+      live.hidden = false;
+      live.innerHTML =
+        '<p class="lbl">Customer sees</p><div class="mu-offer-price"><s>' +
+        inr(priced.base) +
+        '</s><b>' +
+        inr(priced.offer) +
+        '</b><span class="mu-off">-' +
+        priced.pct +
+        '%</span></div>';
+    }
+  }
+  if (!priced.base) {
+    host.innerHTML = '<p class="sub">Enter the package amount above.</p>';
+    return;
+  }
+  host.innerHTML =
+    '<p class="lbl" style="margin:0 0 8px">Summary</p><div class="mu-tier-row"><span>' +
+    esc(MU_PACKAGE_LEVEL_LABELS[d.active_package_level]) +
+    ' package</span><span class="mu-offer-price">' +
+    (priced.pct
+      ? '<s>' + inr(priced.base) + '</s> <b>' + inr(priced.offer) + '</b> <span class="mu-off">-' + priced.pct + '%</span>'
+      : '<b>' + inr(priced.base) + '</b>') +
+    '</span></div>' +
+    (typeof muGstListingHtml === 'function' ? muGstListingHtml(level.gstTreatment) : '');
+}
+
 function renderPackagePrice() {
   const d = muPkgBuilder.draft;
   const body = el('muPkgPriceBody');
@@ -1473,7 +1549,11 @@ function renderPackagePrice() {
   const level = muActivePackageLevel(d);
   if (!level.gstTreatment) level.gstTreatment = 'Included';
   const errors = (muPkgBuilder.errors && muPkgBuilder.errors[levelId]) || {};
-  let html = '<div class="mu-b-sec"><p class="mu-b-h">Package Level</p><div class="mu-b-levels">';
+  const levelLabel = MU_PACKAGE_LEVEL_LABELS[levelId];
+  let html = '<p class="sub pad" style="margin:12px 0 8px">Price for this ' +
+    esc(levelLabel) +
+    ' package. Add a separate package card for each level (Basic, Standard, Premium).</p>';
+  html += '<div class="mu-b-sec" style="padding-top:0"><div class="mu-b-levels">';
   MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
     const lv = d.package_levels[id];
     html +=
@@ -1486,32 +1566,47 @@ function renderPackagePrice() {
       '</b><small class="' +
       (lv.enabled ? 'on' : '') +
       '">' +
-      (lv.enabled ? esc(inr(lv.package_price_inr)) : 'Off') +
+      (lv.enabled ? esc(lv.package_price_inr ? inr(lv.package_price_inr) : 'Set price') : 'Off') +
       '</small></button>';
   });
   html += '</div></div>';
   if (!level.enabled) {
     html += '<p class="sub pad">Turn on this Package Level on the services page before setting its price.</p>';
   } else {
-    const priced = muLevelOfferPrice(level);
-    html += '<div class="mu-b-sec"><p class="mu-b-h">' + esc(level.package_name || MU_PACKAGE_LEVEL_LABELS[levelId]) + '</p>';
-    html += '<div class="fld"><label>Package price (₹) *</label><input type="number" id="muPriceAmount" min="0" inputmode="numeric" value="' + (level.package_price_inr || '') + '"></div>';
+    html += '<div class="pad">';
+    html +=
+      '<div class="fld"><label>' +
+      esc(levelLabel) +
+      ' package amount (₹) *</label><input type="number" id="muPriceAmount" min="0" inputmode="numeric" placeholder="40,000" value="' +
+      (level.package_price_inr || '') +
+      '"></div>';
     if (errors.package_price_inr) html += '<p class="mu-b-err">' + esc(errors.package_price_inr) + '</p>';
-    html += '<label class="mu-b-switch"><span>Discount for customers</span><input type="checkbox" id="muPriceOfferOn"' + (level.offerEnabled ? ' checked' : '') + '></label>';
+    html +=
+      '<div class="mu-offer" style="margin-top:12px"><label><input type="checkbox" id="muPriceOfferOn"' +
+      (level.offerEnabled ? ' checked' : '') +
+      '> Offer / discount for customers</label>';
     if (level.offerEnabled) {
-      html += '<div class="fld" style="margin-top:8px"><label>Discount %</label><input type="number" id="muPriceOfferPct" min="1" max="90" inputmode="numeric" value="' + esc(level.discountPercent || '') + '"></div>';
+      html +=
+        '<input type="number" id="muPriceOfferPct" min="1" max="90" inputmode="numeric" placeholder="e.g. 10" value="' +
+        esc(level.discountPercent || '') +
+        '">';
       if (errors.discountPercent) html += '<p class="mu-b-err">' + esc(errors.discountPercent) + '</p>';
-      if (priced.pct) html += '<p class="sub">Customer pays ' + inr(priced.offer) + ' after ' + priced.pct + '% off.</p>';
     }
-    html += '<label class="mu-svc-gst-check" style="margin-top:12px"><input type="checkbox" id="muPriceGstIncluded"' + (level.gstTreatment === 'Included' ? ' checked' : '') + '> GST included in price</label>';
+    html += '<div id="muPriceOfferLive" class="mu-offer-preview" hidden></div></div>';
+    html +=
+      '<div class="mu-svc-gst-block" style="margin-top:12px"><label class="mu-svc-gst-check"><input type="checkbox" id="muPriceGstIncluded"' +
+      (level.gstTreatment === 'Included' ? ' checked' : '') +
+      '> GST included in price</label>';
     if (level.gstTreatment !== 'Included') {
-      html += '<label class="mu-svc-gst-radio"><input type="radio" name="muPriceGstMode" value="Additional"' + (level.gstTreatment !== 'Not Applicable' ? ' checked' : '') + '> GST additional</label>';
-      html += '<label class="mu-svc-gst-radio"><input type="radio" name="muPriceGstMode" value="Not Applicable"' + (level.gstTreatment === 'Not Applicable' ? ' checked' : '') + '> GST not applicable</label>';
+      html += '<div style="margin-top:8px"><label class="mu-svc-gst-radio"><input type="radio" name="muPriceGstMode" value="Additional"' + (level.gstTreatment !== 'Not Applicable' ? ' checked' : '') + '> GST additional (as applicable)</label>';
+      html += '<label class="mu-svc-gst-radio"><input type="radio" name="muPriceGstMode" value="Not Applicable"' + (level.gstTreatment === 'Not Applicable' ? ' checked' : '') + '> GST not applicable</label></div>';
     }
-    html += '</div>';
+    html += '</div><div id="muPriceSummary" style="margin-top:12px"></div></div>';
   }
   body.innerHTML = html;
-  bar.innerHTML = '<button type="button" class="btn btn-mu" id="muPricePreview" style="width:100%">Preview →</button>';
+  bar.innerHTML =
+    '<div style="display:flex;gap:10px"><button type="button" class="btn btn-ghost" id="muPriceBackFoot" style="flex:1">← Back</button><button type="button" class="btn btn-mu" id="muPricePreview" style="flex:1">Preview →</button></div>';
+  muPaintPackagePriceSummary();
   body.querySelectorAll('[data-mu-price-level]').forEach(function (btn) {
     btn.onclick = function () {
       muSyncPackagePriceUi();
@@ -1519,10 +1614,22 @@ function renderPackagePrice() {
       renderPackagePrice();
     };
   });
+  if (el('muPriceAmount')) {
+    el('muPriceAmount').oninput = function () {
+      muSyncPackagePriceUi();
+      muPaintPackagePriceSummary();
+    };
+  }
   if (el('muPriceOfferOn')) {
     el('muPriceOfferOn').onchange = function () {
       muSyncPackagePriceUi();
       renderPackagePrice();
+    };
+  }
+  if (el('muPriceOfferPct')) {
+    el('muPriceOfferPct').oninput = function () {
+      muSyncPackagePriceUi();
+      muPaintPackagePriceSummary();
     };
   }
   if (el('muPriceGstIncluded')) {
@@ -1534,8 +1641,16 @@ function renderPackagePrice() {
   document.querySelectorAll('input[name="muPriceGstMode"]').forEach(function (r) {
     r.onchange = function () {
       muSyncPackagePriceUi();
+      muPaintPackagePriceSummary();
     };
   });
+  if (el('muPriceBackFoot')) {
+    el('muPriceBackFoot').onclick = function () {
+      muSyncPackagePriceUi();
+      renderPackageAddons();
+      show('muPkgAddons');
+    };
+  }
   if (el('muPricePreview')) {
     el('muPricePreview').onclick = function () {
       muSyncPackagePriceUi();
@@ -1551,7 +1666,7 @@ function renderPackagePrice() {
             return;
           }
         }
-        publishPackageBuilder();
+        publishPackageBuilder('live');
         return;
       }
       renderPackagePreview();
@@ -1560,47 +1675,120 @@ function renderPackagePrice() {
   }
 }
 
+function muPreviewIncludedGroups(level) {
+  const groups = [];
+  const byCat = {};
+  (level.included_service_ids || []).forEach(function (sid) {
+    const hit = muFindBuilderService(sid);
+    const catId = hit ? hit.category.id : 'other';
+    if (!byCat[catId]) {
+      byCat[catId] = {
+        id: catId,
+        title: hit ? hit.category.label : 'Included',
+        emoji: muPackageCategoryEmoji(catId),
+        items: [],
+      };
+      groups.push(byCat[catId]);
+    }
+    byCat[catId].items.push(hit ? hit.service.label : sid);
+  });
+  (level.custom_services || []).forEach(function (c) {
+    const catId = c.category_id || 'other';
+    if (!byCat[catId]) {
+      const cat = MU_PACKAGE_BUILDER_CATALOG.categories.find(function (row) {
+        return row.id === catId;
+      });
+      byCat[catId] = {
+        id: catId,
+        title: cat ? cat.label : 'Custom',
+        emoji: muPackageCategoryEmoji(catId),
+        items: [],
+      };
+      groups.push(byCat[catId]);
+    }
+    byCat[catId].items.push(c.label);
+  });
+  return groups;
+}
+
 function renderPackagePreview() {
   const d = muPkgBuilder.draft;
   const body = el('muPkgPreviewBody');
   const bar = el('muPkgPreviewBar');
   if (!d || !body || !bar) return;
-  const genderLabel = d.gender === 'male' ? 'Men' : 'Women';
-  let html = '<p class="mu-pkg-gender">' + esc(genderLabel) + '</p>';
-  html += '<p class="mu-pkg-events">' + esc(muPackageEventsText(d)) + '</p>';
+  let html = '';
   MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
     const level = d.package_levels[id];
     if (!level.enabled) return;
     const priced = muLevelOfferPrice(level);
-    html += '<div class="mu-b-sec" style="padding-left:0;padding-right:0"><p class="mu-b-h">' + esc(MU_PACKAGE_LEVEL_LABELS[id]) + '</p>';
-    html += '<b>' + esc(level.package_name) + '</b>';
-    html += '<p class="sub" style="margin-top:4px">' + (priced.pct ? '<s>' + inr(priced.base) + '</s> ' + inr(priced.offer) + ' · ' + priced.pct + '% off' : inr(priced.base)) + '</p>';
-    html += '<p class="sub">Included</p><ul class="mu-ul">';
-    (level.included_service_ids || []).forEach(function (sid) {
-      const hit = muFindBuilderService(sid);
-      html += '<li>' + esc(hit ? hit.service.label : sid) + '</li>';
-    });
-    (level.custom_services || []).forEach(function (c) {
-      html += '<li>' + esc(c.label) + '</li>';
-    });
-    html += '</ul>';
-    if ((level.extra_addons || []).length) {
-      html += '<p class="sub">Extra add-ons</p><ul class="mu-ul">';
-      level.extra_addons.forEach(function (item) {
-        html += '<li>' + esc(item.label) + ' · ' + inr(item.price_inr) + '</li>';
+    const includedCount = (level.included_service_ids || []).length + (level.custom_services || []).length;
+    const extras = level.extra_addons || [];
+    html += '<div class="mu-preview-hero">🎀</div>';
+    html += '<h2 style="margin:8px 0;font-size:18px;color:var(--mu-navy)">' + esc(level.package_name || 'Package') + '</h2>';
+    html +=
+      '<div class="mu-pkg-chips" style="margin:8px 0"><span class="mu-pkg-level ' +
+      id +
+      '">' +
+      esc(MU_PACKAGE_LEVEL_LABELS[id]) +
+      '</span></div>';
+    html += '<p class="sub">' + esc(muPackagePreviewSummary(d, id)) + '</p>';
+    html +=
+      '<div class="mu-preview-price">' +
+      (priced.pct
+        ? '<s>' + inr(priced.base) + '</s> <b>' + inr(priced.offer) + '</b> <span class="mu-off">-' + priced.pct + '%</span>'
+        : '<b>' + inr(priced.base) + '</b>') +
+      '</div>';
+    if (typeof muGstListingHtml === 'function') html += muGstListingHtml(level.gstTreatment);
+    html +=
+      '<p class="mu-sec-h">Package price</p><div class="mu-tier-row"><span>' +
+      esc(MU_PACKAGE_LEVEL_LABELS[id]) +
+      '</span><span class="mu-offer-price">' +
+      (priced.pct
+        ? '<s>' + inr(priced.base) + '</s> <b>' + inr(priced.offer) + '</b> <span class="mu-off">-' + priced.pct + '%</span>'
+        : '<b>' + inr(priced.base) + '</b>') +
+      '</span></div>';
+    html += '<p class="mu-sec-h">Included in package (' + includedCount + ')</p>';
+    const groups = muPreviewIncludedGroups(level);
+    if (!groups.length) html += '<p class="sub" style="margin:0 0 12px">No included items yet.</p>';
+    groups.forEach(function (grp) {
+      html +=
+        '<div class="mu-preview-cat"><p class="mu-preview-cat-h"><span aria-hidden="true">' +
+        grp.emoji +
+        '</span> ' +
+        esc(grp.title) +
+        '</p><ul class="mu-ul">';
+      grp.items.forEach(function (label) {
+        html += '<li>' + esc(label) + '</li>';
       });
-      html += '</ul>';
+      html += '</ul></div>';
+    });
+    html += '<p class="mu-sec-h">Optional add-ons (' + extras.length + ')</p>';
+    if (!extras.length) {
+      html += '<p class="sub" style="margin:0 0 16px">No extra add-ons.</p>';
+    } else {
+      html += '<div class="mu-preview-cat"><ul class="mu-ul">';
+      extras.forEach(function (item) {
+        html += '<li>' + esc(item.label) + ' — ' + inr(item.price_inr) + '</li>';
+      });
+      html += '</ul></div>';
     }
-    html += '</div>';
   });
   body.innerHTML = html;
-  bar.innerHTML = '<button type="button" class="btn btn-mu" id="muPreviewPublish" style="width:100%">Publish package</button>';
-  if (el('muPreviewPublish')) el('muPreviewPublish').onclick = publishPackageBuilder;
+  bar.innerHTML =
+    '<div style="display:flex;flex-direction:column;gap:8px"><button type="button" class="btn btn-mu" id="muPreviewPublish">Publish Package</button><button type="button" class="btn btn-ghost" id="muPreviewDraft">Save as Draft</button></div>';
+  if (el('muPreviewPublish')) el('muPreviewPublish').onclick = function () {
+    publishPackageBuilder('live');
+  };
+  if (el('muPreviewDraft')) el('muPreviewDraft').onclick = function () {
+    publishPackageBuilder('draft');
+  };
 }
 
-function publishPackageBuilder() {
+function publishPackageBuilder(status) {
   const d = muPkgBuilder.draft;
+  const saveStatus = status === 'draft' ? 'draft' : 'live';
   muSyncBuilderNameAndPrice();
+  if (el('muPkgPrice') && el('muPkgPrice').classList.contains('on')) muSyncPackagePriceUi();
   if (el('muPkgAddons') && el('muPkgAddons').classList.contains('on')) muSyncAddonPrices();
   const badAddon = MU_PACKAGE_LEVEL_IDS.some(function (id) {
     const level = d.package_levels[id];
@@ -1620,7 +1808,7 @@ function publishPackageBuilder() {
   if (d.section === 'beauty_grooming') d.events_covered = [];
   const result = muValidatePackageGroup(d);
   muPkgBuilder.errors = result.errors;
-  if (!result.ok) {
+  if (saveStatus !== 'draft' && !result.ok) {
     if (result.firstFail) d.active_package_level = result.firstFail;
     renderPackageBuilder();
     show('muPkgBuilder');
@@ -1656,7 +1844,7 @@ function publishPackageBuilder() {
   const payload = muBuildPackageGroupPayload(d);
   const saved = JSON.parse(JSON.stringify(d));
   saved.payload = payload;
-  saved.status = 'live';
+  saved.status = saveStatus;
   if (!saved.id) saved.id = uid('pgrp');
   if (!store.makeupMenu.packageGroups) store.makeupMenu.packageGroups = [];
   const i = store.makeupMenu.packageGroups.findIndex(function (g) {
@@ -1666,7 +1854,7 @@ function publishPackageBuilder() {
   else store.makeupMenu.packageGroups.unshift(saved);
   saveStore();
   makeupMenuOpenHub();
-  toast(muPkgBuilder.editId ? 'Package updated' : 'Package published');
+  toast(saveStatus === 'draft' ? 'Draft saved' : muPkgBuilder.editId ? 'Package updated' : 'Package published');
 }
 
 function bindMakeupPackageUi() {
