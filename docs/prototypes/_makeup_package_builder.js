@@ -217,6 +217,7 @@ function muEmptyPackageLevel() {
     package_name: '',
     included_service_ids: [],
     custom_services: [],
+    extra_addons: [],
     addon_flags: [],
     package_price_inr: 0,
   };
@@ -395,6 +396,9 @@ function muStripMakeupServices(draft) {
     level.custom_services = (level.custom_services || []).filter(function (c) {
       return c.category_id !== 'makeup_draping';
     });
+    level.extra_addons = (level.extra_addons || []).filter(function (item) {
+      return String(item.service_id || '').indexOf('mk_') !== 0 && item.category_id !== 'makeup_draping';
+    });
   });
 }
 
@@ -418,6 +422,15 @@ function muBuildPackageGroupPayload(draft) {
           category_id: c.category_id,
           label: c.label,
           price_inr: Math.round(+c.price_inr || 0),
+        };
+      }),
+      extra_addons: (level.extra_addons || []).map(function (item) {
+        return {
+          id: item.id,
+          service_id: item.service_id || '',
+          category_id: item.category_id,
+          label: item.label,
+          price_inr: Math.round(+item.price_inr || 0),
         };
       }),
       addon_flags: (level.addon_flags || []).slice(),
@@ -738,6 +751,10 @@ function startDecorPackageWizard(editId) {
   muPkgBuilder.errors = {};
   const src = editId ? muFindPackageGroup(editId) : null;
   muPkgBuilder.draft = src ? JSON.parse(JSON.stringify(src)) : muNewPackageGroupDraft();
+  MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
+    const level = muPkgBuilder.draft.package_levels[id];
+    if (level && !level.extra_addons) level.extra_addons = [];
+  });
   if (el('muPkgBuilderTitle')) el('muPkgBuilderTitle').textContent = editId ? 'Edit Package' : 'Create Package';
   if (editId) {
     renderPackageBuilder();
@@ -900,19 +917,6 @@ function renderPackageBuilder() {
       html += '<p class="mu-b-err pad" id="muBServicesErr">' + esc(errors[levelId].services) + '</p>';
     }
 
-    html += '<div class="mu-b-sec" id="muBFlags"><p class="mu-b-h">Extra charges</p><div class="mu-b-chips">';
-    MU_PACKAGE_BUILDER_CATALOG.addon_flags.forEach(function (flag) {
-      const on = (level.addon_flags || []).indexOf(flag.id) >= 0;
-      html +=
-        '<button type="button" class="mu-b-chip' +
-        (on ? ' on' : '') +
-        '" data-mu-flag="' +
-        esc(flag.id) +
-        '">' +
-        esc(flag.label) +
-        '</button>';
-    });
-    html += '</div></div>';
   } else {
     html += '<p class="sub pad" style="margin:12px 0">Choose a section and gender to load Package Level presets and services.</p>';
   }
@@ -933,9 +937,9 @@ function renderPackageBuilder() {
     if (levelId === 'basic' || levelId === 'standard') {
       barHtml += '<button type="button" class="btn btn-ghost" id="muBCopyNext">Save &amp; Copy to Next Package Level</button>';
     }
-    barHtml += '<button type="button" class="btn btn-mu" id="muBPublish">Publish package</button></div>';
+    barHtml += '<button type="button" class="btn btn-mu" id="muBNextAddons">Next: Extra add-ons →</button></div>';
   } else {
-    barHtml += '<button type="button" class="btn btn-mu" id="muBPublish" style="width:100%">Publish package</button>';
+    barHtml += '<button type="button" class="btn btn-mu" id="muBNextAddons" style="width:100%">Next: Extra add-ons →</button>';
   }
   bar.innerHTML = barHtml;
   bindPackageBuilderUi();
@@ -1029,6 +1033,11 @@ function bindPackageBuilderUi() {
       const i = level.included_service_ids.indexOf(id);
       if (box.checked && i < 0) level.included_service_ids.push(id);
       if (!box.checked && i >= 0) level.included_service_ids.splice(i, 1);
+      if (box.checked) {
+        level.extra_addons = (level.extra_addons || []).filter(function (item) {
+          return item.service_id !== id;
+        });
+      }
       muApplySuggestedFlags(level);
       muRecalcPackageLevelPrice(d, d.active_package_level, false);
       renderPackageBuilder();
@@ -1070,17 +1079,6 @@ function bindPackageBuilderUi() {
         return c.id !== id;
       });
       muRecalcPackageLevelPrice(d, d.active_package_level, false);
-      renderPackageBuilder();
-    };
-  });
-  body.querySelectorAll('[data-mu-flag]').forEach(function (btn) {
-    btn.onclick = function () {
-      muSyncBuilderNameAndPrice();
-      const level = muActivePackageLevel(d);
-      const id = btn.getAttribute('data-mu-flag');
-      const i = level.addon_flags.indexOf(id);
-      if (i >= 0) level.addon_flags.splice(i, 1);
-      else level.addon_flags.push(id);
       renderPackageBuilder();
     };
   });
@@ -1138,6 +1136,16 @@ function bindPackageBuilderUi() {
       next.initialized = true;
       next.included_service_ids = merged;
       next.custom_services = customMerged;
+      const addonMerged = (next.extra_addons || []).slice();
+      (level.extra_addons || []).forEach(function (item) {
+        const exists = addonMerged.some(function (row) {
+          return (item.service_id && row.service_id === item.service_id) || (!item.service_id && row.label === item.label);
+        });
+        if (!exists) addonMerged.push(JSON.parse(JSON.stringify(item)));
+      });
+      next.extra_addons = addonMerged.filter(function (item) {
+        return !item.service_id || merged.indexOf(item.service_id) < 0;
+      });
       next.addon_flags = flagMerged;
       if (!String(next.package_name || '').trim()) {
         next.package_name = (preset && preset.default_name) || level.package_name;
@@ -1150,18 +1158,232 @@ function bindPackageBuilderUi() {
       toast('Copied to ' + MU_PACKAGE_LEVEL_LABELS[nextId]);
     };
   }
-  if (el('muBPublish')) el('muBPublish').onclick = publishPackageBuilder;
+  if (el('muBNextAddons')) {
+    el('muBNextAddons').onclick = function () {
+      muSyncBuilderNameAndPrice();
+      if (!d.section || !d.gender) {
+        toast('Choose gender before extra add-ons.');
+        return;
+      }
+      renderPackageAddons();
+      show('muPkgAddons');
+    };
+  }
+}
+
+function muFindExtraAddon(level, serviceId) {
+  return (level.extra_addons || []).find(function (item) {
+    return item.service_id === serviceId;
+  });
+}
+
+function renderPackageAddons() {
+  const d = muPkgBuilder.draft;
+  const body = el('muPkgAddonsBody');
+  const bar = el('muPkgAddonsBar');
+  if (!d || !body || !bar) return;
+  const level = muActivePackageLevel(d);
+  if (!level.extra_addons) level.extra_addons = [];
+  const cats = muBuilderVisibleCategories(d);
+  let html = '<p class="sub pad" style="margin:12px 0 4px">Optional extras for ' +
+    esc(MU_PACKAGE_LEVEL_LABELS[d.active_package_level]) +
+    '. These are not inside the package price. Set one price for each extra.</p>';
+  cats.forEach(function (cat) {
+    const services = muBuilderVisibleServices(cat, d.gender).filter(function (svc) {
+      return (level.included_service_ids || []).indexOf(svc.id) < 0;
+    });
+    const custom = level.extra_addons.filter(function (item) {
+      return !item.service_id && item.category_id === cat.id;
+    });
+    const selected =
+      services.filter(function (svc) {
+        return !!muFindExtraAddon(level, svc.id);
+      }).length + custom.length;
+    html += '<details class="mu-b-acc" open><summary><span>' + esc(cat.label) + '</span><span>' + selected + ' selected</span></summary>';
+    services.forEach(function (svc) {
+      const extra = muFindExtraAddon(level, svc.id);
+      html +=
+        '<label class="mu-b-svc"><input type="checkbox" data-mu-addon="' +
+        esc(svc.id) +
+        '"' +
+        (extra ? ' checked' : '') +
+        '><span><b>' +
+        esc(svc.label) +
+        '</b></span></label>';
+      if (extra) {
+        html +=
+          '<div class="mu-addon-price"><span class="sub">Extra price ₹</span><input type="number" min="0" inputmode="numeric" data-mu-addon-price="' +
+          esc(svc.id) +
+          '" value="' +
+          (extra.price_inr || '') +
+          '"></div>';
+      }
+    });
+    custom.forEach(function (item) {
+      html +=
+        '<div class="mu-b-svc"><span></span><span style="flex:1"><b>' +
+        esc(item.label) +
+        '</b></span><button type="button" class="mu-link" data-mu-del-addon="' +
+        esc(item.id) +
+        '">Remove</button></div>';
+      html +=
+        '<div class="mu-addon-price"><span class="sub">Extra price ₹</span><input type="number" min="0" inputmode="numeric" data-mu-addon-price-id="' +
+        esc(item.id) +
+        '" value="' +
+        (item.price_inr || '') +
+        '"></div>';
+    });
+    html +=
+      '<div class="mu-b-custom"><button type="button" class="mu-link" data-mu-addon-custom="' +
+      esc(cat.id) +
+      '">+ Add custom add-on</button></div></details>';
+  });
+  if (muPkgBuilder.addonCustomCategoryId) {
+    html +=
+      '<div class="mu-b-sec"><p class="mu-b-h">Custom add-on</p><input id="muAddonCustomLabel" placeholder="Add-on name" style="width:100%;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit"><input id="muAddonCustomPrice" type="number" min="0" inputmode="numeric" placeholder="Extra price ₹" style="width:100%;margin-top:8px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit"><button type="button" class="btn btn-mu" id="muAddonCustomAdd" style="width:100%;margin-top:8px">Add</button></div>';
+  }
+  html += '<div class="mu-b-sec" id="muBFlags"><p class="mu-b-h">Extra charges</p><div class="mu-b-chips">';
+  MU_PACKAGE_BUILDER_CATALOG.addon_flags.forEach(function (flag) {
+    const on = (level.addon_flags || []).indexOf(flag.id) >= 0;
+    html +=
+      '<button type="button" class="mu-b-chip' +
+      (on ? ' on' : '') +
+      '" data-mu-flag="' +
+      esc(flag.id) +
+      '">' +
+      esc(flag.label) +
+      '</button>';
+  });
+  html += '</div></div>';
+  if (muPkgBuilder.addonError) html += '<p class="mu-b-err pad" id="muAddonErr">' + esc(muPkgBuilder.addonError) + '</p>';
+  body.innerHTML = html;
+  bar.innerHTML = '<button type="button" class="btn btn-mu" id="muAddonPublish" style="width:100%">Publish package</button>';
+  bindPackageAddonsUi();
+}
+
+function muSyncAddonPrices() {
+  const level = muActivePackageLevel(muPkgBuilder.draft);
+  document.querySelectorAll('[data-mu-addon-price]').forEach(function (input) {
+    const extra = muFindExtraAddon(level, input.getAttribute('data-mu-addon-price'));
+    if (extra) extra.price_inr = Math.round(+input.value || 0);
+  });
+  document.querySelectorAll('[data-mu-addon-price-id]').forEach(function (input) {
+    const extra = (level.extra_addons || []).find(function (item) {
+      return item.id === input.getAttribute('data-mu-addon-price-id');
+    });
+    if (extra) extra.price_inr = Math.round(+input.value || 0);
+  });
+}
+
+function bindPackageAddonsUi() {
+  const d = muPkgBuilder.draft;
+  const level = muActivePackageLevel(d);
+  const body = el('muPkgAddonsBody');
+  body.querySelectorAll('[data-mu-addon]').forEach(function (box) {
+    box.onchange = function () {
+      muSyncAddonPrices();
+      const id = box.getAttribute('data-mu-addon');
+      const hit = muFindBuilderService(id);
+      if (box.checked) {
+        if (!muFindExtraAddon(level, id)) {
+          const unit = hit ? muBuilderUnitPrice(hit.service, d.gender).amount : 0;
+          level.extra_addons.push({
+            id: uid('addon'),
+            service_id: id,
+            category_id: hit ? hit.category.id : '',
+            label: hit ? hit.service.label : id,
+            price_inr: unit,
+          });
+        }
+      } else {
+        level.extra_addons = level.extra_addons.filter(function (item) {
+          return item.service_id !== id;
+        });
+      }
+      muPkgBuilder.addonError = '';
+      renderPackageAddons();
+    };
+  });
+  body.querySelectorAll('[data-mu-addon-price], [data-mu-addon-price-id]').forEach(function (input) {
+    input.oninput = function () {
+      muSyncAddonPrices();
+    };
+  });
+  body.querySelectorAll('[data-mu-addon-custom]').forEach(function (btn) {
+    btn.onclick = function () {
+      muSyncAddonPrices();
+      muPkgBuilder.addonCustomCategoryId = btn.getAttribute('data-mu-addon-custom');
+      renderPackageAddons();
+    };
+  });
+  if (el('muAddonCustomAdd')) {
+    el('muAddonCustomAdd').onclick = function () {
+      const label = (el('muAddonCustomLabel').value || '').trim();
+      const price = Math.round(+el('muAddonCustomPrice').value || 0);
+      if (label.length < 2 || !(price > 0)) {
+        toast('Enter an add-on name and one price.');
+        return;
+      }
+      level.extra_addons.push({
+        id: uid('addon'),
+        service_id: '',
+        category_id: muPkgBuilder.addonCustomCategoryId,
+        label: label,
+        price_inr: price,
+      });
+      muPkgBuilder.addonCustomCategoryId = null;
+      renderPackageAddons();
+    };
+  }
+  body.querySelectorAll('[data-mu-del-addon]').forEach(function (btn) {
+    btn.onclick = function () {
+      muSyncAddonPrices();
+      const id = btn.getAttribute('data-mu-del-addon');
+      level.extra_addons = level.extra_addons.filter(function (item) {
+        return item.id !== id;
+      });
+      renderPackageAddons();
+    };
+  });
+  body.querySelectorAll('[data-mu-flag]').forEach(function (btn) {
+    btn.onclick = function () {
+      muSyncAddonPrices();
+      const id = btn.getAttribute('data-mu-flag');
+      const i = level.addon_flags.indexOf(id);
+      if (i >= 0) level.addon_flags.splice(i, 1);
+      else level.addon_flags.push(id);
+      renderPackageAddons();
+    };
+  });
+  if (el('muAddonPublish')) el('muAddonPublish').onclick = publishPackageBuilder;
 }
 
 function publishPackageBuilder() {
   const d = muPkgBuilder.draft;
   muSyncBuilderNameAndPrice();
+  if (el('muPkgAddons') && el('muPkgAddons').classList.contains('on')) muSyncAddonPrices();
+  const badAddon = MU_PACKAGE_LEVEL_IDS.some(function (id) {
+    const level = d.package_levels[id];
+    if (!level.enabled) return false;
+    return (level.extra_addons || []).some(function (item) {
+      return !(Math.round(+item.price_inr || 0) > 0);
+    });
+  });
+  if (badAddon) {
+    muPkgBuilder.addonError = 'Enter one price for each extra add-on.';
+    renderPackageAddons();
+    show('muPkgAddons');
+    toast('Check the highlighted fields.');
+    return;
+  }
+  muPkgBuilder.addonError = '';
   if (d.section === 'beauty_grooming') d.events_covered = [];
   const result = muValidatePackageGroup(d);
   muPkgBuilder.errors = result.errors;
   if (!result.ok) {
     if (result.firstFail) d.active_package_level = result.firstFail;
     renderPackageBuilder();
+    show('muPkgBuilder');
     const levelErrors = (result.firstFail && result.errors[result.firstFail]) || {};
     if (result.errors.section) {
       renderPackageCategoryPick();
@@ -1230,6 +1452,11 @@ function bindMakeupPackageUi() {
   bindClick('muPkgBuilderBack', function () {
     renderPackageCategoryPick();
     show('muPkgCatPick');
+  });
+  bindClick('muPkgAddonsBack', function () {
+    muSyncAddonPrices();
+    renderPackageBuilder();
+    show('muPkgBuilder');
   });
   bindClick('muPkgSuccessDone', function () {
     makeupMenuOpenHub();
