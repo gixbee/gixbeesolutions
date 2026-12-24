@@ -824,7 +824,6 @@ function renderPackageBuilder() {
   const errors = muPkgBuilder.errors || {};
   const levelId = d.active_package_level;
   const level = muActivePackageLevel(d);
-  const price = Math.round(+level.package_price_inr || 0);
   const events = d.gender ? MU_PACKAGE_BUILDER_CATALOG.events_by_gender[d.gender] : [];
   const cats = muBuilderVisibleCategories(d);
   if (!muPkgBuilder.openCategoryId && cats[0]) muPkgBuilder.openCategoryId = cats[0].id;
@@ -864,34 +863,29 @@ function renderPackageBuilder() {
     html += '</div>';
   }
 
-  html += '<div class="mu-b-sec" id="muBLevels"><p class="mu-b-h">Package Level</p><div class="mu-b-levels">';
+  html += '<div class="mu-b-sec" id="muBLevels"><p class="mu-b-h">Package Level</p><div class="mu-b-level-toggles">';
   MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
     const lv = d.package_levels[id];
-    const badge = lv.enabled ? 'Enabled ' + inr(lv.package_price_inr) : 'Off';
     html +=
-      '<button type="button" class="mu-b-level' +
-      (levelId === id ? ' on' : '') +
-      '" data-mu-level="' +
+      '<div class="mu-b-level-row' +
+      (levelId === id && lv.enabled ? ' on' : '') +
+      '"><button type="button" class="mu-b-level-name" data-mu-level="' +
       id +
-      '"><b>' +
+      '">' +
       MU_PACKAGE_LEVEL_LABELS[id] +
-      '</b><small class="' +
-      (lv.enabled ? 'on' : '') +
-      '"><i class="mu-b-dot" aria-hidden="true"></i>' +
-      esc(badge) +
-      '</small></button>';
+      '</button><label class="mu-b-sw"><input type="checkbox" data-mu-level-toggle="' +
+      id +
+      '"' +
+      (lv.enabled ? ' checked' : '') +
+      ' aria-label="' +
+      MU_PACKAGE_LEVEL_LABELS[id] +
+      '"><span></span></label></div>';
   });
   html += '</div>';
-  html +=
-    '<label class="mu-b-switch"><span>Enable ' +
-    MU_PACKAGE_LEVEL_LABELS[levelId] +
-    '</span><input type="checkbox" id="muBLevelEnabled"' +
-    (level.enabled ? ' checked' : '') +
-    '></label>';
   if (errors.package_levels) html += '<p class="mu-b-err">' + esc(errors.package_levels) + '</p>';
   html += '</div>';
 
-  if (d.section && d.gender) {
+  if (d.section && d.gender && level.enabled) {
     const levelErrors = errors[levelId] || {};
     html += '<div class="mu-b-sec" id="muBName"><p class="mu-b-h">Package name</p>';
     html +=
@@ -961,18 +955,18 @@ function renderPackageBuilder() {
       html += '<p class="mu-b-err pad" id="muBServicesErr">' + esc(errors[levelId].services) + '</p>';
     }
 
-  } else {
+  } else if (!d.section || !d.gender) {
     html += '<p class="sub pad" style="margin:12px 0">Choose a section and gender to load Package Level presets and services.</p>';
+  } else {
+    html += '<p class="sub pad" style="margin:12px 0">Turn on at least one Package Level to choose services.</p>';
   }
 
   body.innerHTML = html;
 
   let barHtml = '';
-  if (d.section && d.gender && level.enabled) {
+  if (d.section && d.gender && level.enabled && (levelId === 'basic' || levelId === 'standard')) {
     barHtml += '<div class="mu-b-actions">';
-    if (levelId === 'basic' || levelId === 'standard') {
-      barHtml += '<button type="button" class="btn btn-ghost" id="muBCopyNext">Save &amp; Copy to Next Package Level</button>';
-    }
+    barHtml += '<button type="button" class="btn btn-ghost" id="muBCopyNext">Save &amp; Copy to Next Package Level</button>';
     barHtml += '<button type="button" class="btn btn-mu" id="muBNextAddons">Next: Extra add-ons →</button></div>';
   } else {
     barHtml += '<button type="button" class="btn btn-mu" id="muBNextAddons" style="width:100%">Next: Extra add-ons →</button>';
@@ -1034,21 +1028,30 @@ function bindPackageBuilderUi() {
     btn.onclick = function () {
       muClearBuilderErrors();
       muSyncBuilderNameAndPrice();
-      d.active_package_level = btn.getAttribute('data-mu-level');
+      const id = btn.getAttribute('data-mu-level');
+      d.active_package_level = id;
       renderPackageBuilder();
     };
   });
-  const en = el('muBLevelEnabled');
-  if (en) {
-    en.onchange = function () {
+  body.querySelectorAll('[data-mu-level-toggle]').forEach(function (input) {
+    input.onchange = function () {
       muClearBuilderErrors();
       muSyncBuilderNameAndPrice();
-      const level = muActivePackageLevel(d);
-      level.enabled = !!en.checked;
-      if (level.enabled) muInitPackageLevel(d, d.active_package_level);
+      const id = input.getAttribute('data-mu-level-toggle');
+      const lv = d.package_levels[id];
+      lv.enabled = !!input.checked;
+      if (lv.enabled) {
+        d.active_package_level = id;
+        muInitPackageLevel(d, id);
+      } else if (d.active_package_level === id) {
+        const nextOn = MU_PACKAGE_LEVEL_IDS.find(function (other) {
+          return d.package_levels[other] && d.package_levels[other].enabled;
+        });
+        if (nextOn) d.active_package_level = nextOn;
+      }
       renderPackageBuilder();
     };
-  }
+  });
   if (el('muBPackageName')) {
     el('muBPackageName').oninput = function () {
       muClearBuilderErrors();
@@ -1202,6 +1205,16 @@ function bindPackageBuilderUi() {
         toast('Choose gender before extra add-ons.');
         return;
       }
+      const enabled = MU_PACKAGE_LEVEL_IDS.filter(function (id) {
+        return d.package_levels[id] && d.package_levels[id].enabled;
+      });
+      if (!enabled.length) {
+        muPkgBuilder.errors = { package_levels: 'Select at least one Package Level.' };
+        renderPackageBuilder();
+        toast('Select at least one Package Level.');
+        return;
+      }
+      if (enabled.indexOf(d.active_package_level) < 0) d.active_package_level = enabled[0];
       renderPackageAddons();
       show('muPkgAddons');
     };
