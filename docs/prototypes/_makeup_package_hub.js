@@ -493,7 +493,7 @@ const MAKEUP_EVENT_CAT_UI = {
   beauty: {
     icon: '💇',
     title: 'Beauty & Grooming',
-    sub: 'Facial, haircut, salon, party makeup',
+    sub: 'Hair, skin, men’s grooming, waxing & nails, party makeup',
   },
 };
 
@@ -758,8 +758,7 @@ function renderDecorPkgStep2() {
     }).join('');
     const fnOtherWrap = el('muBeautyServiceOtherWrap');
     const fnOtherInp = el('muBeautyServiceOther');
-    const fnIsOther = bKey === 'other';
-    if (fnOtherWrap) fnOtherWrap.hidden = !fnIsOther;
+    if (fnOtherWrap) fnOtherWrap.hidden = true;
     if (fnOtherInp) {
       fnOtherInp.value = d.beautyServiceOtherText || d.otherFunctionOtherText || '';
       fnOtherInp.oninput = function () {
@@ -773,10 +772,8 @@ function renderDecorPkgStep2() {
         if (muBeautyServiceKey(muPkgWizard.draft) === val) return;
         muPkgWizard.draft.beautyServiceType = val;
         muPkgWizard.draft.otherFunctionType = val;
-        if (val !== 'other') {
-          muPkgWizard.draft.beautyServiceOtherText = '';
-          muPkgWizard.draft.otherFunctionOtherText = '';
-        }
+        muPkgWizard.draft.beautyServiceOtherText = '';
+        muPkgWizard.draft.otherFunctionOtherText = '';
         renderDecorPkgStep2();
       };
     });
@@ -2130,14 +2127,8 @@ function validateDecorPkgStep(step) {
       }
       d.beautyServiceType = bKey;
       d.otherFunctionType = bKey;
-      if (bKey === 'other' && !(d.beautyServiceOtherText || '').trim()) {
-        toast('Specify grooming service type');
-        return false;
-      }
-      if (bKey !== 'other') {
-        d.beautyServiceOtherText = '';
-        d.otherFunctionOtherText = '';
-      }
+      d.beautyServiceOtherText = '';
+      d.otherFunctionOtherText = '';
     }
     if (!(d.name || '').trim()) {
       toast('Package name is required');

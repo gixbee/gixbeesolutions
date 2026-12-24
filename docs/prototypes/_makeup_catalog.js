@@ -3,7 +3,6 @@ const MAKEUP_PACKAGE_MODULE_IDS = [
   "wb01", "wb02", "wb03", "wb04", "wb05",
   "w01", "w02", "w04", "w07",
   "g01", "g02", "g03", "g04", "g05",
-  "o01", "o02", "o03", "o04", "o05",
 ];
 
 /** Bride-side wedding package modules (no religion / community split). */
@@ -112,7 +111,7 @@ const MAKEUP_PKG_LEVEL_HINTS = {
 };
 const MAKEUP_EVENT_CATEGORIES = [
   { id: 'wedding', label: 'Wedding & Related', hint: 'Bride / groom — wedding, engagement, reception' },
-  { id: 'beauty', label: 'Beauty & Grooming', hint: 'Salon, facial, haircut, party makeup, men\'s grooming' },
+  { id: 'beauty', label: 'Beauty & Grooming', hint: 'Hair, skin, men\'s grooming, waxing & nails, party makeup' },
 ];
 const MAKEUP_WEDDING_EVENT_CHIPS = [
   { id: 'bride_wedding', label: 'Bride — Wedding', short: 'Bride Wedding', role: 'bride' },
@@ -125,12 +124,16 @@ const MAKEUP_WEDDING_EVENT_CHIPS = [
 const MAKEUP_EVENT_TYPES = { wedding: ['Wedding & related'], beauty: ['Beauty & grooming'] };
 const MAKEUP_TRADITIONS = ['Hindu', 'Muslim', 'Christian', 'Others'];
 const MAKEUP_BEAUTY_SERVICE_TYPES = [
-  { id: 'facial', label: 'Facial & Skin Care' },
-  { id: 'haircut', label: 'Haircut & Styling' },
-  { id: 'mens_grooming', label: "Men's Grooming" },
-  { id: 'party', label: 'Party / Event Makeup' },
-  { id: 'other', label: 'Other grooming' },
+  { id: 'hair', label: 'Hair care' },
+  { id: 'facial', label: 'Skin & facial' },
+  { id: 'mens_grooming', label: "Men's grooming" },
+  { id: 'body', label: 'Waxing & nails' },
+  { id: 'party', label: 'Party makeup' },
 ];
+const MU_BEAUTY_SERVICE_LEGACY_MAP = {
+  haircut: 'hair',
+  other: 'body',
+};
 /** @deprecated use MAKEUP_BEAUTY_SERVICE_TYPES — kept for older stored drafts */
 const MAKEUP_OTHER_FUNCTION_TYPES = MAKEUP_BEAUTY_SERVICE_TYPES;
 const MAKEUP_STYLES = ['Traditional','HD / Airbrush','Natural','Glam','Minimal','Theme Based','Custom'];
@@ -236,25 +239,25 @@ const MAKEUP_CATALOG_DEFS = [
   },
   {
     "id": "g01",
-    "name": "Facial & Skin Care",
+    "name": "Skin & facial",
     "emoji": "\u2728",
     "scope": "function",
     "traditions": [],
     "functionTypes": ["facial"],
-    "items": ["Classic facial", "De-tan / clean-up", "Pre-bridal skin prep", "Glow treatment"]
+    "items": ["Classic facial", "De-tan / clean-up", "Glow treatment", "Face cleanup"]
   },
   {
     "id": "g02",
-    "name": "Haircut & Styling",
+    "name": "Hair care",
     "emoji": "\ud83d\udc87\u200d\u2640\ufe0f",
     "scope": "function",
     "traditions": [],
-    "functionTypes": ["haircut"],
-    "items": ["Haircut & blow dry", "Colour / highlights", "Spa hair treatment", "Event updo"]
+    "functionTypes": ["hair"],
+    "items": ["Haircut & blow dry", "Hair styling", "Colour / highlights", "Spa hair treatment", "Event updo"]
   },
   {
     "id": "g03",
-    "name": "Men's Salon Grooming",
+    "name": "Men's grooming",
     "emoji": "\ud83e\udd35",
     "scope": "function",
     "traditions": [],
@@ -263,7 +266,7 @@ const MAKEUP_CATALOG_DEFS = [
   },
   {
     "id": "g04",
-    "name": "Party & Event Glam",
+    "name": "Party makeup",
     "emoji": "\ud83c\udf89",
     "scope": "function",
     "traditions": [],
@@ -272,12 +275,12 @@ const MAKEUP_CATALOG_DEFS = [
   },
   {
     "id": "g05",
-    "name": "Salon & Other Grooming",
+    "name": "Waxing & nails",
     "emoji": "\ud83d\udc85",
     "scope": "function",
     "traditions": [],
-    "functionTypes": ["other", "all"],
-    "items": ["Threading / waxing bundle", "Manicure & pedicure", "Custom salon package"]
+    "functionTypes": ["body"],
+    "items": ["Threading", "Waxing", "Manicure", "Pedicure"]
   },
   {
     "id": "o01",
@@ -460,6 +463,11 @@ function muCatalogItemBlurb(name) {
     'hair styling': 'Blow dry, curls, or bun styling.',
     'saree drape assist': 'Help draping saree for the event.',
     'kids light makeup': 'Very light makeup for children if needed.',
+    'threading': 'Eyebrow and facial threading.',
+    'waxing': 'Face or body waxing as offered in this package.',
+    'manicure': 'Hand and nail care.',
+    'pedicure': 'Foot and nail care.',
+    'face cleanup': 'Quick cleanup for fresh, even skin.',
     'threading / waxing bundle': 'Threading or waxing as a bundle.',
     'custom salon package': 'Describe your custom salon offer in notes.',
     'party glam': 'Full party makeup with lashes and setting.',
@@ -636,16 +644,20 @@ function muBeautyServiceMeta(id) {
   })[0];
 }
 
+function muNormalizeBeautyServiceKey(id) {
+  const key = String(id || '').toLowerCase();
+  if (MU_BEAUTY_SERVICE_LEGACY_MAP[key]) return MU_BEAUTY_SERVICE_LEGACY_MAP[key];
+  if (muBeautyServiceMeta(key)) return key;
+  return '';
+}
+
 function muBeautyServiceKey(d) {
   if (!d) return '';
-  return String(d.beautyServiceType || d.otherFunctionType || '').toLowerCase();
+  return muNormalizeBeautyServiceKey(d.beautyServiceType || d.otherFunctionType || '');
 }
 
 function muBeautyServiceSummary(d) {
   if (!d || muNormalizePackageCategory(d.packageCategory) !== 'beauty') return '';
-  if (muBeautyServiceKey(d) === 'other' && (d.beautyServiceOtherText || d.otherFunctionOtherText || '').trim()) {
-    return (d.beautyServiceOtherText || d.otherFunctionOtherText || '').trim();
-  }
   const hit = muBeautyServiceMeta(muBeautyServiceKey(d));
   return hit ? hit.label : '';
 }
@@ -660,7 +672,7 @@ function muCatalogContextFromDraft(draft) {
   return {
     packageCategory: cat,
     traditionTags: [],
-    otherFunctionType: cat === 'beauty' ? muBeautyServiceKey(d) : d.otherFunctionType || '',
+    otherFunctionType: cat === 'beauty' ? muBeautyServiceKey(d) : muNormalizeBeautyServiceKey(d.otherFunctionType) || d.otherFunctionType || '',
     weddingEventChips: muNormalizeWeddingEventChips(d),
   };
 }
@@ -688,7 +700,7 @@ function muModuleVisibleForPackage(mod, ctx) {
   const pkgCat = ctx.packageCategory || 'wedding';
   const scope = mod.moduleScope || 'common';
   if (scope === 'common') {
-    if (pkgCat !== 'wedding' && pkgCat !== 'beauty') return false;
+    if (pkgCat !== 'wedding') return false;
     if (muShouldSuppressCommonModule(mod, ctx)) return false;
     if (!muModuleMatchesWeddingEvents(mod, ctx)) return false;
     return true;
@@ -696,10 +708,10 @@ function muModuleVisibleForPackage(mod, ctx) {
   if (scope === 'function') {
     if (pkgCat !== 'beauty') return false;
     if (muShouldSuppressFunctionModule(mod, ctx)) return false;
-    const ft = muOtherFunctionKey(ctx);
+    const ft = muNormalizeBeautyServiceKey(muOtherFunctionKey(ctx)) || muOtherFunctionKey(ctx);
     if (!ft) return false;
     const types = mod.functionTypes || [];
-    if (!types.length || types.indexOf('all') >= 0) return true;
+    if (!types.length) return false;
     return types.indexOf(ft) >= 0;
   }
   if (pkgCat !== 'wedding') return false;
