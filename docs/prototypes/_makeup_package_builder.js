@@ -863,23 +863,17 @@ function renderPackageBuilder() {
     html += '</div>';
   }
 
-  html += '<div class="mu-b-sec" id="muBLevels"><p class="mu-b-h">Package Level</p><div class="mu-b-level-toggles">';
+  html += '<div class="mu-b-sec" id="muBLevels"><p class="mu-b-h">Package Level</p><div class="mu-b-levels">';
   MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
     const lv = d.package_levels[id];
     html +=
-      '<div class="mu-b-level-row' +
-      (levelId === id && lv.enabled ? ' on' : '') +
-      '"><button type="button" class="mu-b-level-name" data-mu-level="' +
+      '<button type="button" class="mu-b-level' +
+      (lv.enabled ? ' on' : '') +
+      '" data-mu-level="' +
       id +
       '">' +
       MU_PACKAGE_LEVEL_LABELS[id] +
-      '</button><label class="mu-b-sw"><input type="checkbox" data-mu-level-toggle="' +
-      id +
-      '"' +
-      (lv.enabled ? ' checked' : '') +
-      ' aria-label="' +
-      MU_PACKAGE_LEVEL_LABELS[id] +
-      '"><span></span></label></div>';
+      '</button>';
   });
   html += '</div>';
   if (errors.package_levels) html += '<p class="mu-b-err">' + esc(errors.package_levels) + '</p>';
@@ -963,14 +957,7 @@ function renderPackageBuilder() {
 
   body.innerHTML = html;
 
-  let barHtml = '';
-  if (d.section && d.gender && level.enabled && (levelId === 'basic' || levelId === 'standard')) {
-    barHtml += '<div class="mu-b-actions">';
-    barHtml += '<button type="button" class="btn btn-ghost" id="muBCopyNext">Save &amp; Copy to Next Package Level</button>';
-    barHtml += '<button type="button" class="btn btn-mu" id="muBNextAddons">Next: Extra add-ons →</button></div>';
-  } else {
-    barHtml += '<button type="button" class="btn btn-mu" id="muBNextAddons" style="width:100%">Next: Extra add-ons →</button>';
-  }
+  const barHtml = '<button type="button" class="btn btn-mu" id="muBNextAddons" style="width:100%">Next: Extra add-ons →</button>';
   bar.innerHTML = barHtml;
   bindPackageBuilderUi();
 }
@@ -1029,17 +1016,13 @@ function bindPackageBuilderUi() {
       muClearBuilderErrors();
       muSyncBuilderNameAndPrice();
       const id = btn.getAttribute('data-mu-level');
-      d.active_package_level = id;
-      renderPackageBuilder();
-    };
-  });
-  body.querySelectorAll('[data-mu-level-toggle]').forEach(function (input) {
-    input.onchange = function () {
-      muClearBuilderErrors();
-      muSyncBuilderNameAndPrice();
-      const id = input.getAttribute('data-mu-level-toggle');
       const lv = d.package_levels[id];
-      lv.enabled = !!input.checked;
+      if (lv.enabled && d.active_package_level !== id) {
+        d.active_package_level = id;
+        renderPackageBuilder();
+        return;
+      }
+      lv.enabled = !lv.enabled;
       if (lv.enabled) {
         d.active_package_level = id;
         muInitPackageLevel(d, id);
@@ -1125,77 +1108,6 @@ function bindPackageBuilderUi() {
     el('muBPackagePrice').oninput = function () {
       muClearBuilderErrors();
       muActivePackageLevel(d).package_price_inr = Math.round(+el('muBPackagePrice').value || 0);
-    };
-  }
-  if (el('muBCopyNext')) {
-    el('muBCopyNext').onclick = function () {
-      muSyncBuilderNameAndPrice();
-      const currentId = d.active_package_level;
-      const levelErrors = muValidatePackageLevel(
-        Object.assign({}, d, {
-          package_levels: d.package_levels,
-        }),
-        currentId,
-        { requirePrice: false }
-      );
-      const level = d.package_levels[currentId];
-      if (!level.enabled) {
-        toast('Turn on this Package Level before copying.');
-        return;
-      }
-      if (Object.keys(levelErrors).length) {
-        muPkgBuilder.errors = {};
-        muPkgBuilder.errors[currentId] = levelErrors;
-        renderPackageBuilder();
-        const errNode = el('muBName') || el('muBServicesErr');
-        if (errNode) errNode.scrollIntoView({ block: 'center' });
-        return;
-      }
-      const nextId = currentId === 'basic' ? 'standard' : 'premium';
-      const next = d.package_levels[nextId];
-      const preset = muBuilderPreset(d, nextId);
-      const merged = [];
-      (level.included_service_ids || [])
-        .concat(next.included_service_ids || [])
-        .concat((preset && preset.service_ids) || [])
-        .forEach(function (id) {
-          if (merged.indexOf(id) < 0) merged.push(id);
-        });
-      const customMerged = [];
-      (next.custom_services || []).concat(level.custom_services || []).forEach(function (item) {
-        const exists = customMerged.some(function (c) {
-          return c.id === item.id || (c.category_id === item.category_id && c.label === item.label);
-        });
-        if (!exists) customMerged.push(JSON.parse(JSON.stringify(item)));
-      });
-      const flagMerged = (next.addon_flags || []).slice();
-      (level.addon_flags || []).forEach(function (flag) {
-        if (flagMerged.indexOf(flag) < 0) flagMerged.push(flag);
-      });
-      next.enabled = true;
-      next.initialized = true;
-      next.included_service_ids = merged;
-      next.custom_services = customMerged;
-      const addonMerged = (next.extra_addons || []).slice();
-      (level.extra_addons || []).forEach(function (item) {
-        const exists = addonMerged.some(function (row) {
-          return (item.service_id && row.service_id === item.service_id) || (!item.service_id && row.label === item.label);
-        });
-        if (!exists) addonMerged.push(JSON.parse(JSON.stringify(item)));
-      });
-      next.extra_addons = addonMerged.filter(function (item) {
-        return !item.service_id || merged.indexOf(item.service_id) < 0;
-      });
-      next.addon_flags = flagMerged;
-      if (!String(next.package_name || '').trim()) {
-        next.package_name = (preset && preset.default_name) || level.package_name;
-      }
-      muApplySuggestedFlags(next);
-      d.active_package_level = nextId;
-      muRecalcPackageLevelPrice(d, nextId, true);
-      muPkgBuilder.errors = {};
-      renderPackageBuilder();
-      toast('Copied to ' + MU_PACKAGE_LEVEL_LABELS[nextId]);
     };
   }
   if (el('muBNextAddons')) {
