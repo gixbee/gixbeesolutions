@@ -69,7 +69,7 @@ function muSvcDefaultPriceUnit(categoryId) {
 }
 
 function newDecorServiceDraft() {
-  const cat = muNormalizeIndividualCategoryId('ind_facial');
+  const cat = muNormalizeIndividualCategoryId('ind_w_haircut');
   const em = muSvcDefaultSlotEmoji(cat);
   const unit = muSvcDefaultPriceUnit(cat);
   return {
@@ -206,7 +206,9 @@ function muSvcCatSection(title, defs, selectedId) {
           d.emoji +
           '</span><span style="flex:1;min-width:0"><b>' +
           esc(d.name) +
-          '</b></span></button>'
+          '</b>' +
+          (d.blurb ? '<small>' + esc(d.blurb) + '</small>' : '') +
+          '</span></button>'
         );
       })
       .join('')
@@ -233,13 +235,7 @@ function renderDecorSvcStep1() {
   const men = all.filter(function (d) {
     return d.audience === 'men';
   });
-  const unisex = all.filter(function (d) {
-    return d.audience === 'unisex';
-  });
-  host.innerHTML =
-    muSvcCatSection('Women', women, sel) +
-    muSvcCatSection('Men', men, sel) +
-    muSvcCatSection('Women & men', unisex, sel);
+  host.innerHTML = muSvcCatSection('Women', women, sel) + muSvcCatSection('Men', men, sel);
   if (!all.length) {
     host.innerHTML =
       '<p class="mu-items-empty" style="margin:12px 16px">No service matches your search.</p>';
@@ -252,6 +248,10 @@ function renderDecorSvcStep1() {
       d.categoryId = next;
       if (was !== next) {
         d.priceUnit = muSvcDefaultPriceUnit(next);
+        const nextDef = findIndividualServiceDef(next);
+        if (nextDef && nextDef.blurb && !(d.description || '').trim()) {
+          d.description = nextDef.blurb;
+        }
         const em = muSvcDefaultSlotEmoji(next);
         if (!muSvcUploadedCount(d)) {
           d.images = [em, em, em];

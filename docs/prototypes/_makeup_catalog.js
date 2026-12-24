@@ -862,42 +862,186 @@ function findMakeupModule(moduleId) {
   });
 }
 
-/** Standalone salon services — main names only (men + women), not wedding package modules. */
+/** Standalone salon services — Women and Men lists with a short description. */
 const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
-  { id: 'ind_facial', name: 'Facial & cleanup', emoji: '✨', audience: 'unisex' },
-  { id: 'ind_detan', name: 'De-tan', emoji: '🌿', audience: 'unisex' },
-  { id: 'ind_haircut_w', name: 'Haircut (women)', emoji: '💇‍♀️', audience: 'women' },
-  { id: 'ind_hair_styling', name: 'Hair styling', emoji: '💨', audience: 'women' },
-  { id: 'ind_hair_colour', name: 'Hair colour', emoji: '🎨', audience: 'women' },
-  { id: 'ind_hair_spa', name: 'Hair spa', emoji: '🧴', audience: 'women' },
-  { id: 'ind_hair_treatment', name: 'Hair treatment', emoji: '💫', audience: 'women' },
-  { id: 'ind_threading', name: 'Threading & waxing', emoji: '🪷', audience: 'women' },
-  { id: 'ind_manicure', name: 'Manicure & pedicure', emoji: '💅', audience: 'women' },
-  { id: 'ind_body_massage', name: 'Body massage', emoji: '🛀', audience: 'unisex' },
-  { id: 'ind_party_makeup', name: 'Party makeup', emoji: '💄', audience: 'women' },
-  { id: 'ind_bridal_makeup', name: 'Bridal makeup', emoji: '👰', audience: 'women' },
-  { id: 'ind_saree_draping', name: 'Saree draping', emoji: '🥻', audience: 'women' },
-  { id: 'ind_mehendi', name: 'Mehendi', emoji: '🌺', audience: 'women' },
-  { id: 'ind_haircut_m', name: 'Haircut (men)', emoji: '💇‍♂️', audience: 'men' },
-  { id: 'ind_mens_grooming', name: "Men's grooming", emoji: '🧔', audience: 'men' },
-  { id: 'ind_beard', name: 'Beard trim', emoji: '✂️', audience: 'men' },
-  { id: 'ind_shave', name: 'Shave', emoji: '🪒', audience: 'men' },
-  { id: 'ind_mens_facial', name: "Men's facial", emoji: '🧖‍♂️', audience: 'men' },
-  { id: 'ind_head_massage', name: 'Head massage', emoji: '💆', audience: 'unisex' },
+  {
+    id: 'ind_w_haircut',
+    name: 'Haircut or trim',
+    blurb: 'Basic shaping, layering, or split-end cleanup.',
+    emoji: '💇‍♀️',
+    audience: 'women',
+  },
+  {
+    id: 'ind_w_wash',
+    name: 'Hair wash and blow-dry',
+    blurb: 'Shampoo, conditioning, and simple heat styling.',
+    emoji: '💨',
+    audience: 'women',
+  },
+  {
+    id: 'ind_w_spa',
+    name: 'Hair spa',
+    blurb: 'Deep-conditioning mask and steam for dry or frizzy hair.',
+    emoji: '🧴',
+    audience: 'women',
+  },
+  {
+    id: 'ind_w_colour',
+    name: 'Hair colouring or root touch-up',
+    blurb: 'Grey coverage or a single-tone global colour.',
+    emoji: '🎨',
+    audience: 'women',
+  },
+  {
+    id: 'ind_w_threading',
+    name: 'Eyebrow or upper-lip threading',
+    blurb: 'Quick hair removal and brow shaping.',
+    emoji: '🪷',
+    audience: 'women',
+  },
+  {
+    id: 'ind_w_facial',
+    name: 'Facial or cleanup',
+    blurb: 'Deep cleansing, exfoliation, and glow mask for the face.',
+    emoji: '✨',
+    audience: 'women',
+  },
+  {
+    id: 'ind_w_detan',
+    name: 'Bleach or de-tan (face and neck)',
+    blurb: 'Quick brightening treatment for sun tan.',
+    emoji: '🌿',
+    audience: 'women',
+  },
+  {
+    id: 'ind_w_wax',
+    name: 'Waxing (single zone)',
+    blurb: 'Underarms, half/full arms, or half/full legs.',
+    emoji: '🕯️',
+    audience: 'women',
+  },
+  {
+    id: 'ind_w_mani',
+    name: 'Manicure or pedicure',
+    blurb: 'Nail shaping, cuticle care, scrub, and polish.',
+    emoji: '💅',
+    audience: 'women',
+  },
+  {
+    id: 'ind_w_massage',
+    name: 'Head massage (oil champi)',
+    blurb: 'Standalone scalp massage with warm oil.',
+    emoji: '💆',
+    audience: 'women',
+  },
+  {
+    id: 'ind_m_haircut',
+    name: 'Haircut',
+    blurb: 'Scissor cut, fade, or regular trim.',
+    emoji: '💇‍♂️',
+    audience: 'men',
+  },
+  {
+    id: 'ind_m_beard',
+    name: 'Beard trim or shaping',
+    blurb: 'Line-up, fading, or length cleanup.',
+    emoji: '✂️',
+    audience: 'men',
+  },
+  {
+    id: 'ind_m_shave',
+    name: 'Clean shave',
+    blurb: 'Traditional razor shave with hot towel and aftershave.',
+    emoji: '🪒',
+    audience: 'men',
+  },
+  {
+    id: 'ind_m_wash',
+    name: 'Hair wash and styling',
+    blurb: 'Shampoo, blow-dry, and gel or wax set.',
+    emoji: '💈',
+    audience: 'men',
+  },
+  {
+    id: 'ind_m_colour',
+    name: 'Hair or beard colouring',
+    blurb: 'Grey coverage or natural black/brown dye.',
+    emoji: '🎨',
+    audience: 'men',
+  },
+  {
+    id: 'ind_m_spa',
+    name: 'Hair spa',
+    blurb: 'Scalp cleansing and conditioning treatment.',
+    emoji: '🧴',
+    audience: 'men',
+  },
+  {
+    id: 'ind_m_facial',
+    name: 'Facial or cleanup',
+    blurb: 'Oil control, blackhead removal, and basic hydration.',
+    emoji: '🧖‍♂️',
+    audience: 'men',
+  },
+  {
+    id: 'ind_m_detan',
+    name: 'De-tan (face and neck)',
+    blurb: 'Tan removal pack after sun exposure.',
+    emoji: '🌿',
+    audience: 'men',
+  },
+  {
+    id: 'ind_m_massage',
+    name: 'Head massage (oil champi)',
+    blurb: 'Relaxing oil massage for scalp and shoulders.',
+    emoji: '💆',
+    audience: 'men',
+  },
+  {
+    id: 'ind_m_mani',
+    name: 'Manicure or pedicure',
+    blurb: 'Basic nail trim, buffing, and heel/hand cleanup.',
+    emoji: '💅',
+    audience: 'men',
+  },
+];
+
+/** Older saved services keep their original names if they are not on the new list. */
+const MAKEUP_INDIVIDUAL_LEGACY_DEFS = [
+  { id: 'ind_party_makeup', name: 'Party makeup', emoji: '💄', audience: 'women', blurb: '' },
+  { id: 'ind_bridal_makeup', name: 'Bridal makeup', emoji: '👰', audience: 'women', blurb: '' },
+  { id: 'ind_saree_draping', name: 'Saree draping', emoji: '🥻', audience: 'women', blurb: '' },
+  { id: 'ind_mehendi', name: 'Mehendi', emoji: '🌺', audience: 'women', blurb: '' },
+  { id: 'ind_hair_treatment', name: 'Hair treatment', emoji: '💫', audience: 'women', blurb: '' },
+  { id: 'ind_body_massage', name: 'Body massage', emoji: '🛀', audience: 'unisex', blurb: '' },
+  { id: 'ind_mens_grooming', name: "Men's grooming", emoji: '🧔', audience: 'men', blurb: '' },
 ];
 
 const MU_INDIVIDUAL_LEGACY_CATEGORY_MAP = {
+  ind_facial: 'ind_w_facial',
+  ind_detan: 'ind_w_detan',
+  ind_haircut_w: 'ind_w_haircut',
+  ind_hair_styling: 'ind_w_wash',
+  ind_hair_colour: 'ind_w_colour',
+  ind_hair_spa: 'ind_w_spa',
+  ind_threading: 'ind_w_threading',
+  ind_manicure: 'ind_w_mani',
+  ind_head_massage: 'ind_w_massage',
+  ind_haircut_m: 'ind_m_haircut',
+  ind_beard: 'ind_m_beard',
+  ind_shave: 'ind_m_shave',
+  ind_mens_facial: 'ind_m_facial',
   w06: 'ind_bridal_makeup',
   o01: 'ind_party_makeup',
-  w01: 'ind_mens_grooming',
+  w01: 'ind_m_haircut',
   w03: 'ind_party_makeup',
   o03: 'ind_party_makeup',
   w04: 'ind_party_makeup',
-  w11: 'ind_hair_styling',
+  w11: 'ind_w_wash',
   w08: 'ind_bridal_makeup',
-  g01: 'ind_facial',
-  g02: 'ind_haircut_w',
-  g03: 'ind_mens_grooming',
+  g01: 'ind_w_facial',
+  g02: 'ind_w_haircut',
+  g03: 'ind_m_haircut',
 };
 
 function findIndividualServiceDef(id) {
@@ -906,16 +1050,27 @@ function findIndividualServiceDef(id) {
     return d.id === key;
   })[0];
   if (direct) return direct;
+  const legacy = MAKEUP_INDIVIDUAL_LEGACY_DEFS.filter(function (d) {
+    return d.id === key;
+  })[0];
+  if (legacy) return legacy;
   const mapped = MU_INDIVIDUAL_LEGACY_CATEGORY_MAP[key];
   if (mapped) return findIndividualServiceDef(mapped);
   return null;
+}
+
+function muIndividualServiceIsCurrent(id) {
+  return MAKEUP_INDIVIDUAL_SERVICE_DEFS.some(function (d) {
+    return d.id === id;
+  });
 }
 
 function muIndividualServiceDefs(searchQ) {
   const q = (searchQ || '').trim().toLowerCase();
   return MAKEUP_INDIVIDUAL_SERVICE_DEFS.filter(function (d) {
     if (!q) return true;
-    return d.name.toLowerCase().indexOf(q) >= 0;
+    const hay = (d.name + ' ' + (d.blurb || '')).toLowerCase();
+    return hay.indexOf(q) >= 0;
   });
 }
 
@@ -931,7 +1086,10 @@ function muIndividualServiceSubtitle() {
 }
 
 function muNormalizeIndividualCategoryId(id) {
-  const def = findIndividualServiceDef(id);
+  const mapped = MU_INDIVIDUAL_LEGACY_CATEGORY_MAP[id];
+  const key = mapped || id;
+  if (muIndividualServiceIsCurrent(key)) return key;
+  const def = findIndividualServiceDef(key);
   if (def) return def.id;
   return MAKEUP_INDIVIDUAL_SERVICE_DEFS[0].id;
 }
