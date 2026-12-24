@@ -489,7 +489,7 @@ function muValidatePackageGroup(draft) {
   const enabled = MU_PACKAGE_LEVEL_IDS.filter(function (id) {
     return draft.package_levels[id].enabled;
   });
-  if (!enabled.length) errors.package_levels = 'Turn on at least one Package Level.';
+  if (enabled.length !== 1) errors.package_levels = 'Select one Package Level.';
   let firstFail = null;
   enabled.forEach(function (id) {
     const levelErrors = muValidatePackageLevel(draft, id);
@@ -799,6 +799,21 @@ function startDecorPackageWizard(editId) {
     if (level && !level.extra_addons) level.extra_addons = [];
     if (editId && level && Math.round(+level.package_price_inr || 0) > 0) level.priceTyped = true;
   });
+  if (editId) {
+    const enabled = MU_PACKAGE_LEVEL_IDS.filter(function (id) {
+      return muPkgBuilder.draft.package_levels[id] && muPkgBuilder.draft.package_levels[id].enabled;
+    });
+    const keep =
+      enabled.indexOf(muPkgBuilder.draft.active_package_level) >= 0
+        ? muPkgBuilder.draft.active_package_level
+        : enabled[0];
+    if (keep) {
+      MU_PACKAGE_LEVEL_IDS.forEach(function (id) {
+        muPkgBuilder.draft.package_levels[id].enabled = id === keep;
+      });
+      muPkgBuilder.draft.active_package_level = keep;
+    }
+  }
   if (el('muPkgBuilderTitle')) el('muPkgBuilderTitle').textContent = editId ? 'Edit Package' : 'Create Package';
   if (editId) {
     renderPackageBuilder();
@@ -952,7 +967,7 @@ function renderPackageBuilder() {
   } else if (!d.section || !d.gender) {
     html += '<p class="sub pad" style="margin:12px 0">Choose a section and gender to load Package Level presets and services.</p>';
   } else {
-    html += '<p class="sub pad" style="margin:12px 0">Turn on at least one Package Level to choose services.</p>';
+    html += '<p class="sub pad" style="margin:12px 0">Select one Package Level to choose services.</p>';
   }
 
   body.innerHTML = html;
@@ -1016,22 +1031,11 @@ function bindPackageBuilderUi() {
       muClearBuilderErrors();
       muSyncBuilderNameAndPrice();
       const id = btn.getAttribute('data-mu-level');
-      const lv = d.package_levels[id];
-      if (lv.enabled && d.active_package_level !== id) {
-        d.active_package_level = id;
-        renderPackageBuilder();
-        return;
-      }
-      lv.enabled = !lv.enabled;
-      if (lv.enabled) {
-        d.active_package_level = id;
-        muInitPackageLevel(d, id);
-      } else if (d.active_package_level === id) {
-        const nextOn = MU_PACKAGE_LEVEL_IDS.find(function (other) {
-          return d.package_levels[other] && d.package_levels[other].enabled;
-        });
-        if (nextOn) d.active_package_level = nextOn;
-      }
+      MU_PACKAGE_LEVEL_IDS.forEach(function (other) {
+        d.package_levels[other].enabled = other === id;
+      });
+      d.active_package_level = id;
+      muInitPackageLevel(d, id);
       renderPackageBuilder();
     };
   });
@@ -1120,10 +1124,10 @@ function bindPackageBuilderUi() {
       const enabled = MU_PACKAGE_LEVEL_IDS.filter(function (id) {
         return d.package_levels[id] && d.package_levels[id].enabled;
       });
-      if (!enabled.length) {
-        muPkgBuilder.errors = { package_levels: 'Select at least one Package Level.' };
+      if (enabled.length !== 1) {
+        muPkgBuilder.errors = { package_levels: 'Select one Package Level.' };
         renderPackageBuilder();
-        toast('Select at least one Package Level.');
+        toast('Select one Package Level.');
         return;
       }
       if (enabled.indexOf(d.active_package_level) < 0) d.active_package_level = enabled[0];
