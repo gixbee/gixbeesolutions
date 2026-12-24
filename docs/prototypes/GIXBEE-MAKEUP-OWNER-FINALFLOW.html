@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3n. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3o. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -2273,6 +2273,65 @@ const MU_MODULE_WEDDING_EVENTS = {
   ],
   w07: ['bride_wedding', 'bride_engagement'],
 };
+
+const MU_BRIDE_ALL = ['bride_wedding', 'bride_engagement', 'bride_reception'];
+const MU_GROOM_ALL = ['groom_wedding', 'groom_engagement', 'groom_reception'];
+const MU_ALL_WEDDING_CHIPS = MU_BRIDE_ALL.concat(MU_GROOM_ALL);
+
+/**
+ * Item-level event gates. Module ids alone are not enough:
+ * Bridal makeup shows for wedding + engagement + reception, but
+ * "Engagement makeup" must appear only when an engagement chip is on.
+ */
+const MU_ITEM_WEDDING_EVENTS = {
+  'wb01::HD / airbrush bridal base': ['bride_wedding', 'bride_reception'],
+  'wb01::Classic bridal look': ['bride_wedding', 'bride_reception'],
+  'wb01::Engagement makeup': ['bride_engagement'],
+  'wb01::Reception touch-up': ['bride_reception'],
+  'wb01::Eye & lip focus': ['bride_wedding', 'bride_reception'],
+  'wb01::Long-wear setting': MU_BRIDE_ALL,
+
+  'wb02::Open hair with flowers': ['bride_wedding', 'bride_reception'],
+  'wb02::Braid & floral': ['bride_wedding', 'bride_engagement'],
+  'wb02::Bun / updo': MU_BRIDE_ALL,
+  'wb02::Veil placement': ['bride_wedding'],
+  'wb02::Reception hairstyle': ['bride_reception'],
+  'wb02::Hair spa / deep conditioning': ['bride_wedding', 'bride_engagement'],
+
+  'wb03::Saree drape': MU_BRIDE_ALL,
+  'wb03::Mundu assist': ['bride_wedding', 'bride_reception'],
+  'wb03::Pleating & pinning': MU_BRIDE_ALL,
+
+  'wb04::Mehndi day makeup touch-up': ['bride_engagement'],
+  'wb04::Light party hair & makeup': ['bride_engagement'],
+
+  'wb05::Evening bold look': ['bride_reception'],
+  'wb05::Smoky eye option': ['bride_reception'],
+  'wb05::Lip / look change': ['bride_reception'],
+
+  'w01::Facial & cleanup': MU_GROOM_ALL,
+  'w01::Hair cut / styling': MU_GROOM_ALL,
+  'w01::Beard groom': MU_GROOM_ALL,
+  'w01::Groom makeup (light HD)': ['groom_wedding', 'groom_engagement', 'groom_reception'],
+  'w01::Reception touch-up (groom)': ['groom_reception'],
+
+  'w02::Bridal trial session': MU_BRIDE_ALL,
+  'w02::Look approval photos': MU_BRIDE_ALL,
+  'w02::Product allergy check': MU_BRIDE_ALL,
+
+  'w04::Close family makeup (bride or groom side)': MU_ALL_WEDDING_CHIPS,
+  'w04::Wedding party look (bridesmaids / groomsmen)': MU_ALL_WEDDING_CHIPS,
+
+  'w07::Pre-bridal facial': ['bride_wedding', 'bride_engagement'],
+  'w07::De-tan': ['bride_wedding', 'bride_engagement'],
+  'w07::Glow treatment': ['bride_wedding', 'bride_engagement'],
+  'w07::Hair spa (pre-bridal)': ['bride_wedding', 'bride_engagement'],
+  'w07::Manicure & pedicure': ['bride_wedding', 'bride_engagement'],
+};
+
+function muItemWeddingEventKey(moduleId, name) {
+  return String(moduleId || '') + '::' + String(name || '');
+}
 const MAKEUP_PKG_LEVELS = ['Basic', 'Standard', 'Premium'];
 const MAKEUP_PKG_LEVEL_HINTS = {
   Basic: 'Essential bridal or event look',
@@ -2544,65 +2603,79 @@ function muCatalogItemBlurb(name) {
   const raw = String(name || '').trim();
   const key = raw.toLowerCase();
   const EXACT = {
-    'hd / airbrush bridal base': 'Camera-ready base that lasts through ceremony and photos.',
-    'engagement makeup': 'Makeup for engagement or ring ceremony.',
-    'hd airbrush base': 'Camera-ready base that lasts through ceremony and photos.',
-    'traditional bridal look': 'Classic bridal makeup suited to your ceremony style.',
-    'reception touch-up': 'Quick refresh after the ceremony before reception photos.',
-    'open hair with flowers': 'Styled open hair with fresh or artificial flowers.',
-    'bun / updo': 'Neat bun or updo for ceremony or reception.',
-    'reception hairstyle': 'Evening hairstyle with long-wear setting.',
-    'saree drape': 'Saree draping with secure pleats and pins.',
-    'lip / look change': 'Quick look or lip change before reception.',
-    'light party hair & makeup': 'Soft hair and makeup for mehndi or pre-wedding.',
-    'hair spa / deep conditioning': 'Deep-conditioning spa for healthier event-day hair.',
-    'hair spa (pre-bridal)': 'Pre-wedding hair spa before the main functions.',
-    'groom makeup (light hd)': 'Light HD makeup so groom photographs well.',
-    'reception touch-up (groom)': 'Quick groom refresh before reception.',
-    'open hair with jasmine': 'Fresh flowers woven into open bridal hair.',
-    'braid & floral': 'Traditional braid finished with floral accents.',
-    'bun for reception': 'Neat updo styled for evening reception.',
-    'kerala saree drape': 'Neat pleats and pins for Kerala saree.',
-    'mundu assist': 'Help draping mundu for groom or family.',
-    'pleating & pinning': 'Secure pleats so the look stays in place.',
-    'mehndi day makeup touch-up': 'Light makeup for mehndi or pre-wedding function.',
-    'hair for mehndi': 'Simple hairstyling for mehndi day.',
-    'light party look': 'Soft glam for close family functions.',
-    'ceremony makeup': 'Makeup tuned for the main wedding ceremony.',
-    'natural church look': 'Soft, natural makeup for church weddings.',
-    'veil setting assist': 'Help placing veil and final touch-ups.',
-    'soft curls': 'Soft curled hair for ceremony or photos.',
-    'veil placement': 'Veil set and secured with pins.',
-    'reception updo': 'Evening updo with long-wear setting.',
-    'evening bold look': 'Stronger makeup for reception lighting.',
-    'smoky eye option': 'Optional smoky eye for reception.',
-    'lip change for reception': 'Lip colour change between ceremony and reception.',
-    'soft hd base': 'HD base with even tone for Nikah and photos.',
-    'eye definition': 'Defined eyes that photograph well.',
-    'reception look': 'Reception-ready makeup and setting spray.',
-    'under-scarf styling': 'Volume and shape under hijab or scarf.',
-    'volume & pins': 'Secure volume with pins that stay comfortable.',
-    'jewellery framing': 'Hair styled to frame jewellery and face.',
-    'facial & cleanup': 'Cleanup and facial before grooming or event.',
-    'hair cut / styling': 'Haircut or styling for the groom.',
-    'beard groom': 'Beard trim, shape, and finish.',
-    'bridal trial session': 'Trial to finalise look before the wedding.',
-    'look approval photos': 'Reference photos after trial approval.',
-    'product allergy check': 'Patch test or allergy check on request.',
-    'ring ceremony look': 'Makeup and hair for engagement / ring ceremony.',
-    'hair & makeup': 'Coordinated hair and makeup for the function.',
-    'quick touch-up kit': 'Mini kit for small touch-ups on the day.',
+    'hd / airbrush bridal base':
+      'Long-wear HD or airbrush base for the wedding day — camera-ready through the ceremony and photos.',
+    'classic bridal look':
+      'Full bridal makeup for the wedding day, finished for photos and the main ceremony.',
+    'engagement makeup':
+      'Lighter engagement or ring-ceremony makeup. Shows only when Bride — Engagement is selected.',
+    'reception touch-up':
+      'Refresh makeup between the ceremony and reception so the look stays camera-ready.',
+    'eye & lip focus':
+      'Detailed eye and lip work so the bridal look photographs well from close-up.',
+    'long-wear setting':
+      'Setting spray and lock-in so makeup holds through heat, tears, and a long event.',
+    'open hair with flowers':
+      'Open bridal hair with fresh flowers — wedding day or reception styling.',
+    'braid & floral':
+      'Braided hair finished with florals, popular for wedding and engagement looks.',
+    'bun / updo':
+      'Neat bun or updo that stays secure through the function and photos.',
+    'veil placement':
+      'Veil fitted and pinned for the wedding ceremony. Shows only when Bride — Wedding is selected.',
+    'reception hairstyle':
+      'Evening restyle or updo for reception lighting and photos.',
+    'hair spa / deep conditioning':
+      'Pre-event hair spa so bridal hair looks smoother on the function day.',
+    'saree drape':
+      'Saree draping with neat pleats and pins that stay in place through the event.',
+    'mundu assist':
+      'Help draping and securing mundu for the wedding or reception look.',
+    'pleating & pinning':
+      'Final pleats and pins so the drape holds while sitting, walking, and photos.',
+    'mehndi day makeup touch-up':
+      'Light makeup for mehndi or the engagement-day function. Engagement events only.',
+    'light party hair & makeup':
+      'Soft hair and makeup for mehndi / engagement — lighter than the wedding look.',
+    'evening bold look':
+      'Stronger reception makeup that holds under evening lights and photos.',
+    'smoky eye option':
+      'Optional smoky eye for reception glam.',
+    'lip / look change':
+      'Lip colour or look change when the bride moves from ceremony to reception.',
+    'facial & cleanup':
+      'Groom cleanup and facial so the skin looks even for photos.',
+    'hair cut / styling':
+      'Haircut or wedding-day styling for the groom.',
+    'beard groom':
+      'Beard trim, shape, and finish for the groom’s event look.',
+    'groom makeup (light hd)':
+      'Light HD makeup so the groom photographs well without a heavy look.',
+    'reception touch-up (groom)':
+      'Quick groom refresh before reception photos. Reception events only.',
+    'bridal trial session':
+      'Trial sitting to lock the look, shades, and timing before the event.',
+    'look approval photos':
+      'Photos of the trial look so the bride can approve before the event day.',
+    'product allergy check':
+      'Patch test on request if the bride has sensitive skin or product concerns.',
     'close family makeup (bride or groom side)':
-      'Included: how many people are in the package price. Add-on: enter price per person (₹) on the next screen.',
+      'Makeup for mother, sister, or close family. Included = people covered in the package; add-on = price per person.',
     'wedding party look (bridesmaids / groomsmen)':
-      'Bridesmaids, groomsmen, or friends. Included = head count covered; Add-on = price per person (₹).',
-    'mother / sister makeup': 'Makeup for close family members.',
-    'bridesmaid look': 'Makeup for bridesmaids or squad.',
-    'per-person pricing': 'Use quantity for head count; Per Person unit for per-head pricing.',
+      'Look for bridesmaids, groomsmen, or friends. Included = head count covered; add-on = price per person.',
+    'pre-bridal facial':
+      'Facial in the weeks before the wedding or engagement for a smoother base.',
+    'de-tan':
+      'De-tan so the wedding or engagement look sits evenly on face and neck.',
+    'glow treatment':
+      'Skin glow treatment before the function so makeup sits better on photos.',
+    'hair spa (pre-bridal)':
+      'Pre-bridal hair spa for softer, healthier hair on the event day.',
+    'manicure & pedicure':
+      'Hands and feet grooming before the wedding or engagement.',
     'classic facial': 'Salon facial for glow and hydration.',
     'de-tan / clean-up': 'De-tan or cleanup for even skin tone.',
     'pre-bridal skin prep': 'Skin prep sessions before the wedding.',
-    'glow treatment': 'Treatment for brighter, event-ready skin.',
     'haircut & blow dry': 'Cut with blow dry finish.',
     'colour / highlights': 'Hair colour or highlight service.',
     'spa hair treatment': 'Deep conditioning or spa hair care.',
@@ -2616,46 +2689,34 @@ function muCatalogItemBlurb(name) {
     'saree drape assist': 'Help draping saree for the event.',
     'kids light makeup': 'Very light makeup for children if needed.',
     'threading / waxing bundle': 'Threading or waxing as a bundle.',
-    'manicure & pedicure': 'Hands and feet grooming.',
     'custom salon package': 'Describe your custom salon offer in notes.',
     'party glam': 'Full party makeup with lashes and setting.',
     'kids party light makeup': 'Minimal makeup suitable for kids.',
-    'hd bridal makeup only': 'Bridal HD makeup without hair bundle.',
-    'eye & lip focus': 'Detailed eye and lip work.',
-    'long-wear setting': 'Setting spray for long-wear hold.',
-    'pre-bridal facial': 'Facial scheduled before wedding week.',
-    'de-tan': 'De-tan treatment for brighter skin.',
   };
   if (EXACT[key]) return EXACT[key];
   const n = key;
   if (/makeup|hd|airbrush|glam|lip|eye|base/.test(n)) {
-    return 'Professional makeup service included in this package.';
+    return 'Makeup service you can include in this package or sell as an add-on.';
   }
-  if (/hair|curl|updo|braid|bun|blow|colour|highlight|jasmine/.test(n)) {
-    return 'Hair styling or care included in this package.';
+  if (/hair|curl|updo|braid|bun|blow|colour|highlight/.test(n)) {
+    return 'Hair styling or hair-care service for this package.';
   }
   if (/saree|drape|mundu|pleat|veil/.test(n)) {
-    return 'Draping or veil assistance on the event day.';
+    return 'Draping or veil help on the event day.';
   }
   if (/facial|cleanup|de-tan|glow|skin|threading|wax|manicure|pedicure|massage/.test(n)) {
-    return 'Skin or salon grooming included in this package.';
+    return 'Skin or salon grooming for this package.';
   }
   if (/groom|beard|haircut|men/.test(n)) {
-    return "Grooming service for men's wedding or event look.";
+    return 'Grooming for the groom or men’s event look.';
   }
   if (/trial|allergy|patch/.test(n)) {
-    return 'Pre-event consultation or safety check.';
+    return 'Pre-event trial or safety check.';
   }
-  if (/family|mother|sister|bridesmaid|per-person|squad/.test(n)) {
-    return 'Per-person service — set quantity when you configure the item.';
+  if (/family|bridesmaid|groomsmen|party/.test(n)) {
+    return 'Per-person look — set how many people when you configure this item.';
   }
-  if (/touch-up|kit/.test(n)) {
-    return 'Touch-up support on the event day.';
-  }
-  if (/engagement|ring|mehndi|party|reception|wedding|bridal|nikah|church/.test(n)) {
-    return 'Matched to the wedding or function you selected.';
-  }
-  return 'Beauty service you can include or offer as a paid add-on.';
+  return 'Include in the package price, or offer as a paid add-on.';
 }
 
 function muNormalizePackageCategory(cat) {
@@ -2710,23 +2771,9 @@ function muIntersectWeddingEvents(selected, allowed) {
 }
 
 function inferMuItemWeddingEvents(name, moduleId, moduleEvents) {
-  const n = String(name || '').toLowerCase();
+  const mapped = MU_ITEM_WEDDING_EVENTS[muItemWeddingEventKey(moduleId, name)];
+  if (mapped && mapped.length) return mapped.slice();
   const base = (moduleEvents && moduleEvents.length ? moduleEvents : MU_MODULE_WEDDING_EVENTS[moduleId] || []).slice();
-  if (/reception touch-up|reception look|reception updo|evening bold|smoky eye|lip change for reception|bun for reception/.test(n)) {
-    return ['bride_reception'];
-  }
-  if (/mehndi/.test(n)) return ['bride_engagement'];
-  if (/ring ceremony/.test(n)) return ['bride_engagement', 'groom_engagement'];
-  if (/engagement/.test(n) && moduleId === 'w03') return ['bride_engagement', 'groom_engagement'];
-  if (/veil|church|ceremony makeup|altar|nikah|traditional bridal|hd airbrush base|kerala saree|mundu|jasmine|braid/.test(n)) {
-    if (base.indexOf('bride_wedding') < 0) base.push('bride_wedding');
-    return base;
-  }
-  if (/trial|pre-bridal|allergy/.test(n)) return ['bride_wedding', 'bride_engagement', 'bride_reception'];
-  if (/mother|sister|bridesmaid|per-person|family/.test(n)) return muAllWeddingEventIds();
-  if (/facial|cleanup|beard|hair cut|haircut|styling/.test(n) && (moduleId === 'w01' || moduleId === 'g03')) {
-    return ['groom_wedding', 'groom_engagement', 'groom_reception'];
-  }
   if (base.length) return base;
   return muAllWeddingEventIds();
 }
@@ -4129,13 +4176,13 @@ function paintMuPkgCatalogHint() {
         n += r.visibleCount;
       });
       hint.textContent =
-        'General bridal & groom services (no religion-specific lists). For ' +
+        'Showing items for ' +
         chips
           .map(function (id) {
             return muWeddingEventChipLabel(id, false);
           })
           .join(' + ') +
-        ' — tap a category, then tick Included or Add-on for each item (' +
+        ' only. Engagement makeup, veil, and reception glam appear when those events are selected. Tap a category, then tick Included or Add-on (' +
         rows.length +
         ' categories, ' +
         n +
@@ -6639,7 +6686,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3n';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3o';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {

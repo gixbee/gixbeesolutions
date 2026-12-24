@@ -1010,13 +1010,13 @@ function paintMuPkgCatalogHint() {
         n += r.visibleCount;
       });
       hint.textContent =
-        'General bridal & groom services (no religion-specific lists). For ' +
+        'Showing items for ' +
         chips
           .map(function (id) {
             return muWeddingEventChipLabel(id, false);
           })
           .join(' + ') +
-        ' — tap a category, then tick Included or Add-on for each item (' +
+        ' only. Engagement makeup, veil, and reception glam appear when those events are selected. Tap a category, then tick Included or Add-on (' +
         rows.length +
         ' categories, ' +
         n +
