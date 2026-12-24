@@ -314,9 +314,12 @@ function muBuilderLevelTotals(draft, levelId) {
 function muRecalcPackageLevelPrice(draft, levelId, forceSuggested) {
   const level = draft.package_levels[levelId];
   const totals = muBuilderLevelTotals(draft, levelId);
-  if (forceSuggested || !(+level.package_price_inr > 0)) {
+  const price = Math.round(+level.package_price_inr || 0);
+  const untouched = !price || price === level._last_suggested;
+  if (forceSuggested || untouched) {
     level.package_price_inr = totals.suggested_package_price_inr;
   }
+  level._last_suggested = totals.suggested_package_price_inr;
   return totals;
 }
 
@@ -630,7 +633,21 @@ function renderDecorPackageList() {
         esc(sectionLabel) +
         '</span><span class="mu-pkg-ev-chip">' +
         esc(genderLabel) +
-        '</span></div><b>' +
+        '</span>' +
+        MU_PACKAGE_LEVEL_IDS.filter(function (id) {
+          return g.package_levels[id] && g.package_levels[id].enabled;
+        })
+          .map(function (id) {
+            return (
+              '<span class="mu-pkg-level ' +
+              id +
+              '">' +
+              esc(MU_PACKAGE_LEVEL_LABELS[id] + ' ' + inr(g.package_levels[id].package_price_inr)) +
+              '</span>'
+            );
+          })
+          .join('') +
+        '</div><b>' +
         esc(muGroupTitle(g)) +
         '</b><p class="sub">' +
         esc(muGroupEnabledSummary(g) || 'No Package Level on') +
@@ -750,7 +767,7 @@ function renderPackageBuilder() {
       MU_PACKAGE_LEVEL_LABELS[id] +
       '</b><small class="' +
       (lv.enabled ? 'on' : '') +
-      '">' +
+      '"><i class="mu-b-dot" aria-hidden="true"></i>' +
       esc(badge) +
       '</small></button>';
   });
@@ -871,12 +888,14 @@ function renderPackageBuilder() {
     if ((errors[levelId] || {}).package_price_inr) {
       barHtml += '<p class="mu-b-err">' + esc(errors[levelId].package_price_inr) + '</p>';
     }
+    barHtml += '<div id="muBSavings">';
     if (totals.single_services_total_inr > 0 && price < totals.single_services_total_inr) {
       barHtml += '<p class="sub" style="margin-top:6px">Save ' + inr(saveAmt) + ' (' + savePct + '%)</p>';
     }
     if (totals.single_services_total_inr > 0 && price >= totals.single_services_total_inr) {
-      barHtml += '<span class="mu-b-warn">Package price is not below the single-services total.</span>';
+      barHtml += '<span class="mu-b-warn">Package price isn\'t lower than single services</span>';
     }
+    barHtml += '</div>';
     barHtml += '<div class="mu-b-actions">';
     barHtml +=
       '<button type="button" class="btn btn-ghost" id="muBUseSuggested">Use suggested ' +
@@ -891,6 +910,24 @@ function renderPackageBuilder() {
   }
   bar.innerHTML = barHtml;
   bindPackageBuilderUi();
+}
+
+function muPaintBuilderSavings(d) {
+  const host = el('muBSavings');
+  if (!host) return;
+  const levelId = d.active_package_level;
+  const totals = muBuilderLevelTotals(d, levelId);
+  const price = Math.round(+muActivePackageLevel(d).package_price_inr || 0);
+  const saveAmt = Math.max(0, totals.single_services_total_inr - price);
+  const savePct =
+    totals.single_services_total_inr > 0 ? Math.round((saveAmt / totals.single_services_total_inr) * 100) : 0;
+  if (totals.single_services_total_inr > 0 && price >= totals.single_services_total_inr) {
+    host.innerHTML = '<span class="mu-b-warn">Package price isn\'t lower than single services</span>';
+  } else if (totals.single_services_total_inr > 0 && price > 0 && price < totals.single_services_total_inr) {
+    host.innerHTML = '<p class="sub" style="margin-top:6px">Save ' + inr(saveAmt) + ' (' + savePct + '%)</p>';
+  } else {
+    host.innerHTML = '';
+  }
 }
 
 function muSyncBuilderNameAndPrice() {
@@ -991,7 +1028,7 @@ function bindPackageBuilderUi() {
       if (box.checked && i < 0) level.included_service_ids.push(id);
       if (!box.checked && i >= 0) level.included_service_ids.splice(i, 1);
       muApplySuggestedFlags(level);
-      muRecalcPackageLevelPrice(d, d.active_package_level, true);
+      muRecalcPackageLevelPrice(d, d.active_package_level, false);
       renderPackageBuilder();
     };
   });
@@ -1019,7 +1056,7 @@ function bindPackageBuilderUi() {
         price_inr: price,
       });
       muPkgBuilder.customFormCategoryId = null;
-      muRecalcPackageLevelPrice(d, d.active_package_level, true);
+      muRecalcPackageLevelPrice(d, d.active_package_level, false);
       renderPackageBuilder();
     };
   }
@@ -1031,7 +1068,7 @@ function bindPackageBuilderUi() {
       level.custom_services = level.custom_services.filter(function (c) {
         return c.id !== id;
       });
-      muRecalcPackageLevelPrice(d, d.active_package_level, true);
+      muRecalcPackageLevelPrice(d, d.active_package_level, false);
       renderPackageBuilder();
     };
   });
@@ -1050,9 +1087,7 @@ function bindPackageBuilderUi() {
     el('muBPackagePrice').oninput = function () {
       muClearBuilderErrors();
       muActivePackageLevel(d).package_price_inr = Math.round(+el('muBPackagePrice').value || 0);
-    };
-    el('muBPackagePrice').onchange = function () {
-      renderPackageBuilder();
+      muPaintBuilderSavings(d);
     };
   }
   if (el('muBUseSuggested')) {
@@ -1089,14 +1124,28 @@ function bindPackageBuilderUi() {
       const next = d.package_levels[nextId];
       const preset = muBuilderPreset(d, nextId);
       const merged = [];
-      (level.included_service_ids || []).concat((preset && preset.service_ids) || []).forEach(function (id) {
-        if (merged.indexOf(id) < 0) merged.push(id);
+      (level.included_service_ids || [])
+        .concat(next.included_service_ids || [])
+        .concat((preset && preset.service_ids) || [])
+        .forEach(function (id) {
+          if (merged.indexOf(id) < 0) merged.push(id);
+        });
+      const customMerged = [];
+      (next.custom_services || []).concat(level.custom_services || []).forEach(function (item) {
+        const exists = customMerged.some(function (c) {
+          return c.id === item.id || (c.category_id === item.category_id && c.label === item.label);
+        });
+        if (!exists) customMerged.push(JSON.parse(JSON.stringify(item)));
+      });
+      const flagMerged = (next.addon_flags || []).slice();
+      (level.addon_flags || []).forEach(function (flag) {
+        if (flagMerged.indexOf(flag) < 0) flagMerged.push(flag);
       });
       next.enabled = true;
       next.initialized = true;
       next.included_service_ids = merged;
-      next.custom_services = JSON.parse(JSON.stringify(level.custom_services || []));
-      next.addon_flags = (level.addon_flags || []).slice();
+      next.custom_services = customMerged;
+      next.addon_flags = flagMerged;
       if (!String(next.package_name || '').trim()) {
         next.package_name = (preset && preset.default_name) || level.package_name;
       }
@@ -1120,11 +1169,15 @@ function publishPackageBuilder() {
   if (!result.ok) {
     if (result.firstFail) d.active_package_level = result.firstFail;
     renderPackageBuilder();
+    const levelErrors = (result.firstFail && result.errors[result.firstFail]) || {};
     const target =
       (result.errors.section && el('muBSection')) ||
       (result.errors.gender && el('muBGender')) ||
       (result.errors.events_covered && el('muBEvents')) ||
       (result.errors.package_levels && el('muBLevels')) ||
+      (levelErrors.package_name && el('muBName')) ||
+      (levelErrors.services && el('muBServicesErr')) ||
+      (levelErrors.package_price_inr && el('muBPackagePrice')) ||
       el('muBName') ||
       el('muBServicesErr');
     if (target && target.scrollIntoView) target.scrollIntoView({ block: 'center' });
@@ -1143,21 +1196,8 @@ function publishPackageBuilder() {
   if (i >= 0) store.makeupMenu.packageGroups[i] = saved;
   else store.makeupMenu.packageGroups.unshift(saved);
   saveStore();
-  const method = muPkgBuilder.editId ? 'PUT' : 'POST';
-  const path = muPkgBuilder.editId
-    ? '/api/salons/' + payload.salon_id + '/package-groups/' + saved.id
-    : '/api/salons/' + payload.salon_id + '/package-groups';
-  el('muSuccessCard').innerHTML =
-    '<b>' +
-    esc(muGroupTitle(saved)) +
-    '</b><p class="sub">' +
-    esc(muGroupEnabledSummary(saved)) +
-    '</p><p class="sub" style="margin-top:8px">' +
-    esc(method + ' ' + path) +
-    '</p><pre style="white-space:pre-wrap;font-size:10px;margin:8px 0 0">' +
-    esc(JSON.stringify(payload, null, 2)) +
-    '</pre>';
-  show('muPkgSuccess');
+  makeupMenuOpenHub();
+  toast(muPkgBuilder.editId ? 'Package updated' : 'Package published');
 }
 
 function bindMakeupPackageUi() {

@@ -287,8 +287,10 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
 .mu-b-level{border:1.5px solid var(--line);border-radius:14px;padding:8px;background:#fff;text-align:left;cursor:pointer}
 .mu-b-level.on{border-color:#7C3AED;box-shadow:0 0 0 2px rgba(124,58,237,.15)}
 .mu-b-level b{display:block;font-size:13px}
-.mu-b-level small{display:block;font-size:11px;font-weight:800;color:var(--mut);margin-top:4px}
+.mu-b-level small{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:800;color:var(--mut);margin-top:4px}
 .mu-b-level small.on{color:#047857}
+.mu-b-dot{width:7px;height:7px;border-radius:50%;background:#CBD5E1;display:inline-block}
+.mu-b-level small.on .mu-b-dot{background:#12B76A}
 .mu-b-switch{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;font-size:12px;font-weight:800}
 .mu-b-acc{border:1px solid var(--line);border-radius:14px;margin:0 16px 8px;overflow:hidden;background:#fff}
 .mu-b-acc summary{list-style:none;cursor:pointer;padding:12px;font-weight:800;display:flex;justify-content:space-between;gap:8px}
