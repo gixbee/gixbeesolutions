@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3r. Regenerate with _gen_makeup_prototypes.py. -->
+<!-- GIXBEE MAKEUP OWNER — bundled demo. Open GIXBEE-MAKEUP-OWNER-FINALFLOW5.html (not this shell). Build: makeup-owner-flow-v3s. Regenerate with _gen_makeup_prototypes.py. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -977,8 +977,9 @@ body{margin:0;background:#E8EDF5;font-family:Inter,system-ui,sans-serif;color:#1
   <div class="mu-svc-wiz-block"><p class="mu-sec-h">2 · Photos</p>
   <p class="sub" style="margin:0 0 10px">Add 3 sample photos for this category (tap each slot).</p>
   <div class="mu-svc-photo-grid" id="muSvcPhotoGrid"></div></div>
-  <div class="mu-svc-wiz-block"><p class="mu-sec-h" id="muSvcPriceSecTitle">3 · Price for this service</p>
-  <div class="fld"><label>Amount (₹) *</label><input type="number" id="muSvcPrice" min="0" placeholder="e.g. 8000" inputmode="numeric"></div>
+  <div class="mu-svc-wiz-block"><p class="mu-sec-h" id="muSvcPriceSecTitle">3 · Your price for this service</p>
+  <p class="sub" id="muSvcPriceHint" style="margin:0 0 10px">Enter one price customers will pay. Do not enter a range.</p>
+  <div class="fld"><label>Price (₹) *</label><input type="number" id="muSvcPrice" min="0" placeholder="e.g. 500" inputmode="numeric"></div>
   <div class="fld"><label>Price unit</label><select id="muSvcPriceUnit"></select></div>
   <div class="dec-offer" style="margin-top:4px"><label><input type="checkbox" id="muSvcOfferOn"> Discount for customers</label>
   <div id="muSvcOfferFields" hidden style="margin-top:8px"><label class="sub">Discount % (1–90)</label><input type="number" id="muSvcOfferPct" min="1" max="90" placeholder="e.g. 10" inputmode="numeric" style="width:100%;margin-top:6px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font:inherit"></div></div>
@@ -3098,6 +3099,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Basic shaping, layering, or split-end cleanup.',
     emoji: '💇‍♀️',
     audience: 'women',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_w_wash',
@@ -3105,6 +3107,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Shampoo, conditioning, and simple heat styling.',
     emoji: '💨',
     audience: 'women',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_w_spa',
@@ -3112,6 +3115,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Deep-conditioning mask and steam for dry or frizzy hair.',
     emoji: '🧴',
     audience: 'women',
+    suggestedPrice: 1100,
   },
   {
     id: 'ind_w_colour',
@@ -3119,6 +3123,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Grey coverage or a single-tone global colour.',
     emoji: '🎨',
     audience: 'women',
+    suggestedPrice: 1200,
   },
   {
     id: 'ind_w_threading',
@@ -3126,6 +3131,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Quick hair removal and brow shaping.',
     emoji: '🪷',
     audience: 'women',
+    suggestedPrice: 50,
   },
   {
     id: 'ind_w_facial',
@@ -3133,6 +3139,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Deep cleansing, exfoliation, and glow mask for the face.',
     emoji: '✨',
     audience: 'women',
+    suggestedPrice: 600,
   },
   {
     id: 'ind_w_detan',
@@ -3140,6 +3147,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Quick brightening treatment for sun tan.',
     emoji: '🌿',
     audience: 'women',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_w_wax',
@@ -3147,6 +3155,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Underarms, half/full arms, or half/full legs.',
     emoji: '🕯️',
     audience: 'women',
+    suggestedPrice: 250,
   },
   {
     id: 'ind_w_mani',
@@ -3154,6 +3163,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Nail shaping, cuticle care, scrub, and polish.',
     emoji: '💅',
     audience: 'women',
+    suggestedPrice: 900,
   },
   {
     id: 'ind_w_massage',
@@ -3161,6 +3171,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Standalone scalp massage with warm oil.',
     emoji: '💆',
     audience: 'women',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_m_haircut',
@@ -3168,6 +3179,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Scissor cut, fade, or regular trim.',
     emoji: '💇‍♂️',
     audience: 'men',
+    suggestedPrice: 300,
   },
   {
     id: 'ind_m_beard',
@@ -3175,6 +3187,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Line-up, fading, or length cleanup.',
     emoji: '✂️',
     audience: 'men',
+    suggestedPrice: 180,
   },
   {
     id: 'ind_m_shave',
@@ -3182,6 +3195,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Traditional razor shave with hot towel and aftershave.',
     emoji: '🪒',
     audience: 'men',
+    suggestedPrice: 150,
   },
   {
     id: 'ind_m_wash',
@@ -3189,6 +3203,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Shampoo, blow-dry, and gel or wax set.',
     emoji: '💈',
     audience: 'men',
+    suggestedPrice: 350,
   },
   {
     id: 'ind_m_colour',
@@ -3196,6 +3211,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Grey coverage or natural black/brown dye.',
     emoji: '🎨',
     audience: 'men',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_m_spa',
@@ -3203,6 +3219,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Scalp cleansing and conditioning treatment.',
     emoji: '🧴',
     audience: 'men',
+    suggestedPrice: 850,
   },
   {
     id: 'ind_m_facial',
@@ -3210,6 +3227,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Oil control, blackhead removal, and basic hydration.',
     emoji: '🧖‍♂️',
     audience: 'men',
+    suggestedPrice: 600,
   },
   {
     id: 'ind_m_detan',
@@ -3217,6 +3235,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Tan removal pack after sun exposure.',
     emoji: '🌿',
     audience: 'men',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_m_massage',
@@ -3224,6 +3243,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Relaxing oil massage for scalp and shoulders.',
     emoji: '💆',
     audience: 'men',
+    suggestedPrice: 400,
   },
   {
     id: 'ind_m_mani',
@@ -3231,6 +3251,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Basic nail trim, buffing, and heel/hand cleanup.',
     emoji: '💅',
     audience: 'men',
+    suggestedPrice: 800,
   },
 ];
 
@@ -5779,6 +5800,20 @@ function muSvcUploadedCount(d) {
   return n;
 }
 
+function muSvcSuggestedPrice(categoryId) {
+  const def = findIndividualServiceDef(categoryId);
+  const n = def && def.suggestedPrice != null ? Math.round(+def.suggestedPrice) : 0;
+  return n > 0 ? n : '';
+}
+
+function muSvcApplySuggestedPrice(d, previousCategoryId) {
+  if (!d) return;
+  const prev = muSvcSuggestedPrice(previousCategoryId);
+  const next = muSvcSuggestedPrice(d.categoryId);
+  const cur = d.price === '' || d.price == null ? '' : Math.round(+d.price);
+  if (cur === '' || (prev !== '' && cur === prev)) d.price = next;
+}
+
 function muSvcDefaultPriceUnit(categoryId) {
   const def = findIndividualServiceDef(categoryId);
   if (!def) return 'Per Session';
@@ -5803,7 +5838,7 @@ function newDecorServiceDraft() {
     description: '',
     images: [em, em, em],
     imageUploaded: [false, false, false],
-    price: '',
+    price: muSvcSuggestedPrice(cat),
     priceUnit: unit,
     offerEnabled: false,
     discountPercent: '',
@@ -5973,6 +6008,7 @@ function renderDecorSvcStep1() {
       d.categoryId = next;
       if (was !== next) {
         d.priceUnit = muSvcDefaultPriceUnit(next);
+        muSvcApplySuggestedPrice(d, was);
         const nextDef = findIndividualServiceDef(next);
         if (nextDef && nextDef.blurb && !(d.description || '').trim()) {
           d.description = nextDef.blurb;
@@ -6040,7 +6076,17 @@ function renderDecorSvcStep2() {
   const label = def ? def.name : mod ? mod.name : '—';
   el('muSvcCatBanner').textContent = label;
   const priceSec = el('muSvcPriceSecTitle');
-  if (priceSec) priceSec.textContent = '3 · Price — ' + (label !== '—' ? label : 'this service');
+  if (priceSec) priceSec.textContent = '3 · Your price — ' + (label !== '—' ? label : 'this service');
+  const priceHint = el('muSvcPriceHint');
+  if (priceHint) {
+    const sug = muSvcSuggestedPrice(d.categoryId);
+    priceHint.textContent = sug
+      ? 'Enter one price customers will pay, for example ₹' + sug + '. You can change this. Do not enter a range.'
+      : 'Enter one price customers will pay. Do not enter a range.';
+  }
+  if ((d.price === '' || d.price == null) && muSvcSuggestedPrice(d.categoryId)) {
+    d.price = muSvcSuggestedPrice(d.categoryId);
+  }
   const banIco = document.querySelector('#muSvcStep2 .dec-ban span');
   if (banIco) banIco.textContent = mod ? mod.emoji : '✨';
   muSvcSyncNameFromCategory(d);
@@ -6926,7 +6972,7 @@ function bindMakeupPlatform() {
 
 
 /** Makeup & beauty owner app — dashboard/platform parity with catering + makeup hub. */
-const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3r';
+const MAKEUP_OWNER_BUILD = 'makeup-owner-flow-v3s';
 const STORAGE_KEY = 'GIXBEE_MAKEUP_OWNER_V1';
 
 function defaultStore() {

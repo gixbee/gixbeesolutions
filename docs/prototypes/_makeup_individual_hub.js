@@ -54,6 +54,20 @@ function muSvcUploadedCount(d) {
   return n;
 }
 
+function muSvcSuggestedPrice(categoryId) {
+  const def = findIndividualServiceDef(categoryId);
+  const n = def && def.suggestedPrice != null ? Math.round(+def.suggestedPrice) : 0;
+  return n > 0 ? n : '';
+}
+
+function muSvcApplySuggestedPrice(d, previousCategoryId) {
+  if (!d) return;
+  const prev = muSvcSuggestedPrice(previousCategoryId);
+  const next = muSvcSuggestedPrice(d.categoryId);
+  const cur = d.price === '' || d.price == null ? '' : Math.round(+d.price);
+  if (cur === '' || (prev !== '' && cur === prev)) d.price = next;
+}
+
 function muSvcDefaultPriceUnit(categoryId) {
   const def = findIndividualServiceDef(categoryId);
   if (!def) return 'Per Session';
@@ -78,7 +92,7 @@ function newDecorServiceDraft() {
     description: '',
     images: [em, em, em],
     imageUploaded: [false, false, false],
-    price: '',
+    price: muSvcSuggestedPrice(cat),
     priceUnit: unit,
     offerEnabled: false,
     discountPercent: '',
@@ -248,6 +262,7 @@ function renderDecorSvcStep1() {
       d.categoryId = next;
       if (was !== next) {
         d.priceUnit = muSvcDefaultPriceUnit(next);
+        muSvcApplySuggestedPrice(d, was);
         const nextDef = findIndividualServiceDef(next);
         if (nextDef && nextDef.blurb && !(d.description || '').trim()) {
           d.description = nextDef.blurb;
@@ -315,7 +330,17 @@ function renderDecorSvcStep2() {
   const label = def ? def.name : mod ? mod.name : '—';
   el('muSvcCatBanner').textContent = label;
   const priceSec = el('muSvcPriceSecTitle');
-  if (priceSec) priceSec.textContent = '3 · Price — ' + (label !== '—' ? label : 'this service');
+  if (priceSec) priceSec.textContent = '3 · Your price — ' + (label !== '—' ? label : 'this service');
+  const priceHint = el('muSvcPriceHint');
+  if (priceHint) {
+    const sug = muSvcSuggestedPrice(d.categoryId);
+    priceHint.textContent = sug
+      ? 'Enter one price customers will pay, for example ₹' + sug + '. You can change this. Do not enter a range.'
+      : 'Enter one price customers will pay. Do not enter a range.';
+  }
+  if ((d.price === '' || d.price == null) && muSvcSuggestedPrice(d.categoryId)) {
+    d.price = muSvcSuggestedPrice(d.categoryId);
+  }
   const banIco = document.querySelector('#muSvcStep2 .dec-ban span');
   if (banIco) banIco.textContent = mod ? mod.emoji : '✨';
   muSvcSyncNameFromCategory(d);

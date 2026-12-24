@@ -870,6 +870,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Basic shaping, layering, or split-end cleanup.',
     emoji: '💇‍♀️',
     audience: 'women',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_w_wash',
@@ -877,6 +878,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Shampoo, conditioning, and simple heat styling.',
     emoji: '💨',
     audience: 'women',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_w_spa',
@@ -884,6 +886,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Deep-conditioning mask and steam for dry or frizzy hair.',
     emoji: '🧴',
     audience: 'women',
+    suggestedPrice: 1100,
   },
   {
     id: 'ind_w_colour',
@@ -891,6 +894,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Grey coverage or a single-tone global colour.',
     emoji: '🎨',
     audience: 'women',
+    suggestedPrice: 1200,
   },
   {
     id: 'ind_w_threading',
@@ -898,6 +902,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Quick hair removal and brow shaping.',
     emoji: '🪷',
     audience: 'women',
+    suggestedPrice: 50,
   },
   {
     id: 'ind_w_facial',
@@ -905,6 +910,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Deep cleansing, exfoliation, and glow mask for the face.',
     emoji: '✨',
     audience: 'women',
+    suggestedPrice: 600,
   },
   {
     id: 'ind_w_detan',
@@ -912,6 +918,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Quick brightening treatment for sun tan.',
     emoji: '🌿',
     audience: 'women',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_w_wax',
@@ -919,6 +926,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Underarms, half/full arms, or half/full legs.',
     emoji: '🕯️',
     audience: 'women',
+    suggestedPrice: 250,
   },
   {
     id: 'ind_w_mani',
@@ -926,6 +934,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Nail shaping, cuticle care, scrub, and polish.',
     emoji: '💅',
     audience: 'women',
+    suggestedPrice: 900,
   },
   {
     id: 'ind_w_massage',
@@ -933,6 +942,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Standalone scalp massage with warm oil.',
     emoji: '💆',
     audience: 'women',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_m_haircut',
@@ -940,6 +950,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Scissor cut, fade, or regular trim.',
     emoji: '💇‍♂️',
     audience: 'men',
+    suggestedPrice: 300,
   },
   {
     id: 'ind_m_beard',
@@ -947,6 +958,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Line-up, fading, or length cleanup.',
     emoji: '✂️',
     audience: 'men',
+    suggestedPrice: 180,
   },
   {
     id: 'ind_m_shave',
@@ -954,6 +966,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Traditional razor shave with hot towel and aftershave.',
     emoji: '🪒',
     audience: 'men',
+    suggestedPrice: 150,
   },
   {
     id: 'ind_m_wash',
@@ -961,6 +974,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Shampoo, blow-dry, and gel or wax set.',
     emoji: '💈',
     audience: 'men',
+    suggestedPrice: 350,
   },
   {
     id: 'ind_m_colour',
@@ -968,6 +982,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Grey coverage or natural black/brown dye.',
     emoji: '🎨',
     audience: 'men',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_m_spa',
@@ -975,6 +990,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Scalp cleansing and conditioning treatment.',
     emoji: '🧴',
     audience: 'men',
+    suggestedPrice: 850,
   },
   {
     id: 'ind_m_facial',
@@ -982,6 +998,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Oil control, blackhead removal, and basic hydration.',
     emoji: '🧖‍♂️',
     audience: 'men',
+    suggestedPrice: 600,
   },
   {
     id: 'ind_m_detan',
@@ -989,6 +1006,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Tan removal pack after sun exposure.',
     emoji: '🌿',
     audience: 'men',
+    suggestedPrice: 500,
   },
   {
     id: 'ind_m_massage',
@@ -996,6 +1014,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Relaxing oil massage for scalp and shoulders.',
     emoji: '💆',
     audience: 'men',
+    suggestedPrice: 400,
   },
   {
     id: 'ind_m_mani',
@@ -1003,6 +1022,7 @@ const MAKEUP_INDIVIDUAL_SERVICE_DEFS = [
     blurb: 'Basic nail trim, buffing, and heel/hand cleanup.',
     emoji: '💅',
     audience: 'men',
+    suggestedPrice: 800,
   },
 ];
 
