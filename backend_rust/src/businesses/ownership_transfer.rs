@@ -423,7 +423,7 @@ async fn complete(
             let (sql, key) = match kind.as_str() {
                 "SERVICE" => (
                     r#"SELECT COUNT(*)+1 FROM businesses WHERE "ownerId"=$1
-                     AND type='SERVICE' AND status<>'REJECTED'"#,
+                     AND type='SERVICE' AND status<>'REJECTED' AND "deletedAt" IS NULL"#,
                     to,
                 ),
                 "RENTAL" => (

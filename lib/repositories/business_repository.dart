@@ -46,6 +46,19 @@ class BusinessRepository {
 
   BusinessRepository(this._dio);
 
+  Future<List<Map<String, dynamic>>> deletedBusinesses() async {
+    final response = await _dio.get('/businesses/deleted');
+    return List<Map<String, dynamic>>.from(response.data as List);
+  }
+
+  Future<void> archiveBusiness(String id) async {
+    await _dio.post('/businesses/$id/archive');
+  }
+
+  Future<void> restoreBusiness(String id) async {
+    await _dio.post('/businesses/$id/restore');
+  }
+
   Future<Business> updateBusiness(String id, Map<String, dynamic> data) async {
     if (data.containsKey('hiringProfile') &&
         HiringEmployerKind.fromProfile(data['hiringProfile'])?.enabled != true) {

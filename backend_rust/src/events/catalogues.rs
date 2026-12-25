@@ -2,6 +2,7 @@ use super::*;
 use sqlx::PgConnection;
 
 mod decoration;
+mod makeup;
 
 // Package choices are shared across caterers. They are never independently
 // priced items in a vendor's catalogue. Keep published dish IDs stable.
@@ -41,11 +42,14 @@ struct Save {
 }
 
 pub(super) fn validate_service(service: &str) -> AppResult<()> {
-    if matches!(service, "PHOTOGRAPHY" | "CATERING" | "DECORATION") {
+    if matches!(
+        service,
+        "PHOTOGRAPHY" | "CATERING" | "DECORATION" | "MAKEUP"
+    ) {
         return Ok(());
     }
     Err(AppError::BadRequest(
-        "Choose photography, catering or decoration".into(),
+        "Choose photography, catering, decoration or makeup".into(),
     ))
 }
 
@@ -56,7 +60,9 @@ async fn discover(
 ) -> AppResult<Json<Vec<Value>>> {
     validate_service(&query.service_type)?;
     let decoration = query.service_type == "DECORATION";
-    let day = query.day.filter(|_| decoration);
+    let day = query
+        .day
+        .filter(|_| decoration || query.service_type == "MAKEUP");
     let minimum = query.min_price.unwrap_or(0);
     if minimum < 0 || query.max_price.is_some_and(|max| max < minimum) {
         return Err(AppError::BadRequest("Check the package budget".into()));
@@ -69,13 +75,14 @@ async fn discover(
         r#"
         SELECT jsonb_build_object('businessId', b.id, 'name', b.name,
                'location', b.location, 'catalogue',
-               CASE WHEN $1 = 'DECORATION' THEN jsonb_set(c.catalogue,'{items}',
+               CASE WHEN $1 IN ('DECORATION','MAKEUP') THEN jsonb_set(c.catalogue,'{items}',
                   (SELECT jsonb_agg(item ORDER BY ord)
                    FROM jsonb_array_elements(c.catalogue->'items') WITH ORDINALITY AS t(item,ord)
                    WHERE item->'active' IS DISTINCT FROM 'false'::jsonb))
                ELSE c.catalogue END)
            FROM covered c JOIN businesses b ON b.id=c.id
-           WHERE ($1 <> 'DECORATION' OR b."ownerId" <> $4)
+           CROSS JOIN (SELECT $3::date AS day) requested
+           WHERE ($1 NOT IN ('DECORATION','MAKEUP') OR b."ownerId" <> $4)
            AND ($5::uuid IS NULL OR b.id = $5)
            AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.catalogue->'items') item
                          WHERE item->'active' IS DISTINCT FROM 'false'::jsonb
@@ -83,7 +90,7 @@ async fn discover(
         include_str!("decoration_matches.sql"),
         r#"))
            AND ($3::date IS NULL OR "#,
-        include_str!("decoration_available.sql"),
+        include_str!("vendor_available.sql"),
         r#")
            ORDER BY COALESCE((SELECT MAX(CASE g.tier WHEN 'PRO' THEN 2 ELSE 1 END)
                     FROM platform_plan_grants g WHERE g.user_id=b."ownerId"
@@ -112,9 +119,9 @@ async fn get_catalogue(
     Path((business, service)): Path<(Uuid, String)>,
 ) -> AppResult<Json<Value>> {
     validate_service(&service)?;
-    let (status, catering, hall, decoration, mut value): (String, bool, bool, bool, Value) =
+    let (status, catering, hall, decor_or_makeup, mut value): (String, bool, bool, bool, Value) =
         sqlx::query_as(&format!(
-            r#"SELECT b.status::text, {OFFERS_CATERING}, {OFFERS_HALL}, {OFFERS_DECORATION},
+            r#"SELECT b.status::text, {OFFERS_CATERING}, {OFFERS_HALL}, {OFFERS_DECORATION_OR_MAKEUP},
                jsonb_build_object('revision', COALESCE(c.revision,0),
                  'catalogue', COALESCE(c.catalogue, '{{"items":[],"photos":[]}}'::jsonb))
            FROM businesses b LEFT JOIN event_service_catalogues c
@@ -128,9 +135,12 @@ async fn get_catalogue(
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
-    require_service_verification(&status, catering, hall, decoration)?;
+    require_service_verification(&status, catering, hall, decor_or_makeup)?;
     if service == "CATERING" {
         value["packageDishes"] = PACKAGE_DISHES.clone();
+    } else if service == "MAKEUP" {
+        value["registeredArea"] = makeup::registered_area(&state.db, business).await?;
+        makeup::ensure_registered_area(&mut value, false)?;
     }
     Ok(Json(value))
 }
@@ -150,9 +160,9 @@ async fn save_catalogue(
         }
     }
     let mut tx = state.db.begin().await?;
-    let (status, catering, hall, decoration): (String, bool, bool, bool) =
+    let (status, catering, hall, decor_or_makeup): (String, bool, bool, bool) =
         sqlx::query_as(&format!(
-            r#"SELECT status::text, {OFFERS_CATERING}, {OFFERS_HALL}, {OFFERS_DECORATION}
+            r#"SELECT status::text, {OFFERS_CATERING}, {OFFERS_HALL}, {OFFERS_DECORATION_OR_MAKEUP}
            FROM businesses b WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'
            AND ("serviceType"::text=$3 OR "eventServices" ? $3) FOR UPDATE"#,
         ))
@@ -162,7 +172,7 @@ async fn save_catalogue(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
-    require_service_verification(&status, catering, hall, decoration)?;
+    require_service_verification(&status, catering, hall, decor_or_makeup)?;
     let revision: i32 = sqlx::query_scalar(
         r#"SELECT revision FROM event_service_catalogues WHERE "businessId"=$1 AND "serviceType"=$2"#,
     )
@@ -195,7 +205,13 @@ async fn save_catalogue(
             "Choose active, distinct service areas".into(),
         ));
     }
-    let area_ids = service_area_ids(&input.catalogue)?;
+    let mut value = json!({});
+    value["catalogue"] = input.catalogue;
+    if service == "MAKEUP" {
+        value["registeredArea"] = makeup::registered_area(&mut *tx, business).await?;
+        makeup::ensure_registered_area(&mut value, true)?;
+    }
+    let area_ids = service_area_ids(&value["catalogue"])?;
     if !area_ids.is_empty() {
         let valid_areas: i64 = sqlx::query_scalar(
             r#"SELECT count(*) FROM hiring_locations
@@ -219,13 +235,12 @@ async fn save_catalogue(
     )
     .bind(business)
     .bind(service)
-    .bind(&input.catalogue)
+    .bind(&value["catalogue"])
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(
-        json!({"revision": revision, "catalogue": input.catalogue}),
-    ))
+    value["revision"] = json!(revision);
+    Ok(Json(value))
 }
 
 fn service_area_ids(catalogue: &Value) -> AppResult<Vec<String>> {
@@ -294,13 +309,12 @@ fn validate_catalogue(catalogue: &Value, service: &str) -> AppResult<()> {
                 n < 0 || n > 365 || n > catalogue["maxAdvanceDays"].as_i64().unwrap_or(730)
             })
         })
-        || photos.iter().any(|photo| {
-            !photo.as_str().is_some_and(|url| {
-                url.len() <= 600 && (url.starts_with("/uploads/") || url.starts_with("https://"))
-            })
-        })
+        || photos.iter().any(|photo| !valid_photo(photo))
     {
         return Err(invalid());
+    }
+    if service == "MAKEUP" {
+        makeup::validate_settings(catalogue)?;
     }
     for item in items {
         let id = item["id"]
@@ -335,7 +349,9 @@ fn validate_catalogue(catalogue: &Value, service: &str) -> AppResult<()> {
         {
             return Err(invalid());
         }
-        if service == "PHOTOGRAPHY" || service == "DECORATION" {
+        if service == "MAKEUP" {
+            makeup::validate(item)?;
+        } else if service == "PHOTOGRAPHY" || service == "DECORATION" {
             if service == "PHOTOGRAPHY" {
                 validate_photography_metadata(item)?;
             } else {
@@ -368,15 +384,13 @@ fn validate_catalogue(catalogue: &Value, service: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// Decoration uses a fixed event price (never a client-supplied amount).
-/// Discounts are recomputed in integer rupees, matching Flutter's preview.
-fn validate_decoration_metadata(item: &Value) -> AppResult<()> {
-    let invalid = || AppError::BadRequest("Check decoration items, pricing and add-ons".into());
-    if item.get("addon").is_some_and(|v| !v.is_boolean())
-        || (item["kind"] == "PACKAGE" && item["addon"] == true)
-    {
-        return Err(invalid());
-    }
+fn valid_photo(photo: &Value) -> bool {
+    photo.as_str().is_some_and(|url| {
+        url.len() <= 600 && (url.starts_with("/uploads/") || url.starts_with("https://"))
+    })
+}
+
+fn validate_discount(item: &Value, invalid: fn() -> AppError) -> AppResult<()> {
     match (item.get("listPrice"), item.get("discountPct")) {
         (None, None) => {}
         (Some(list), Some(pct)) => {
@@ -392,6 +406,19 @@ fn validate_decoration_metadata(item: &Value) -> AppResult<()> {
         }
         _ => return Err(invalid()),
     }
+    Ok(())
+}
+
+/// Decoration uses a fixed event price (never a client-supplied amount).
+/// Discounts are recomputed in integer rupees, matching Flutter's preview.
+fn validate_decoration_metadata(item: &Value) -> AppResult<()> {
+    let invalid = || AppError::BadRequest("Check decoration items, pricing and add-ons".into());
+    if item.get("addon").is_some_and(|v| !v.is_boolean())
+        || (item["kind"] == "PACKAGE" && item["addon"] == true)
+    {
+        return Err(invalid());
+    }
+    validate_discount(item, invalid)?;
     // Earlier listings have no structured fields or version. Keep those
     // editable and require a complete contract for the new wizard format.
     if item.get("decorationVersion").is_some()
@@ -411,21 +438,7 @@ fn validate_photography_metadata(item: &Value) -> AppResult<()> {
     // Customer-facing amount must equal the published list price minus the
     // owner-entered percentage. The event quote selects the saved 'price',
     // never client-supplied discounts or list prices.
-    match (item.get("listPrice"), item.get("discountPct")) {
-        (None, None) => {}
-        (Some(list), Some(pct)) => {
-            let list = list.as_i64().ok_or_else(invalid)?;
-            let pct = pct.as_i64().ok_or_else(invalid)?;
-            let offered = item["price"].as_i64().ok_or_else(invalid)?;
-            if !valid_price(Some(list))
-                || !(0..=90).contains(&pct)
-                || offered != (list * (100 - pct) + 50) / 100
-            {
-                return Err(invalid());
-            }
-        }
-        _ => return Err(invalid()),
-    }
+    validate_discount(item, invalid)?;
     for key in [
         "coverageNotes",
         "photographerTeam",
@@ -686,6 +699,7 @@ pub(super) async fn selection(
     service: &str,
     guests: i32,
     start: DateTime<Utc>,
+    end: DateTime<Utc>,
     requested: &Value,
 ) -> AppResult<Value> {
     validate_service(service)?;
@@ -699,16 +713,19 @@ pub(super) async fn selection(
     }
     // Recheck availability while the targeted provider row is locked. A day
     // may have filled up between viewing a listing and sending an interest.
+    if service == "MAKEUP" {
+        check_makeup_availability(tx, business, start, end).await?;
+    }
     let catalogue: Value = sqlx::query_scalar(concat!(
-        r#"SELECT c.catalogue FROM event_service_catalogues c
+        r#"SELECT c.catalogue FROM event_service_catalogues c CROSS JOIN (SELECT $3::date AS day) requested
            WHERE c."businessId"=$1 AND c."serviceType"=$2
              AND ($3::date IS NULL OR "#,
-        include_str!("decoration_available.sql"),
+        include_str!("vendor_available.sql"),
         ")",
     ))
     .bind(business)
     .bind(service)
-    .bind((service == "DECORATION").then(|| india_day(start)))
+    .bind((service=="DECORATION").then(|| india_day(start)))
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| {
@@ -818,6 +835,39 @@ fn india_day(instant: DateTime<Utc>) -> chrono::NaiveDate {
     instant
         .with_timezone(&chrono::FixedOffset::east_opt(19800).unwrap())
         .date_naive()
+}
+
+pub(super) async fn check_makeup_availability(
+    conn: &mut PgConnection,
+    business: Uuid,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> AppResult<()> {
+    super::calendar::check_makeup_overlap(conn, business, start, end).await?;
+    // Enforce the window, closures and capacity on every day, even for
+    // a generic city enquiry without a previously saved catalogue.
+    let available: bool = sqlx::query_scalar(concat!(
+        r#"WITH c AS (SELECT $1::uuid AS "businessId", 'MAKEUP' AS "serviceType",
+                  (SELECT catalogue FROM event_service_catalogues
+                   WHERE "businessId"=$1 AND "serviceType"='MAKEUP') AS catalogue)
+               SELECT bool_and("#,
+        include_str!("vendor_available.sql"),
+        r#") FROM c CROSS JOIN (
+                 SELECT $2::date + n AS day FROM generate_series(0, $3::date - $2::date) n
+               ) requested"#,
+    ))
+    .bind(business)
+    .bind(india_day(start))
+    .bind(india_day(end - chrono::Duration::microseconds(1)))
+    .fetch_one(conn)
+    .await?;
+    if available {
+        Ok(())
+    } else {
+        Err(AppError::Conflict(
+            "This makeup service is unavailable on an event day".into(),
+        ))
+    }
 }
 
 pub(super) async fn check_daily_limit(

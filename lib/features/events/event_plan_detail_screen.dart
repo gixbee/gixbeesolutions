@@ -99,14 +99,8 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
       {Map<Object?, Object?>? hallEnquiry}) async {
     final business = widget.business;
     if (_busy || business == null) return;
-    final result = await Navigator.push<Map<String, dynamic>>(
-        context,
-        ModuleRoute.business(
-            builder: (_) => BusinessWorkspace(
-                  builder: (_) => _QuoteForm(
-                    service: service, request: _plan?['serviceRequest'] as Map?,
-                  ),
-                )));
+    final result = await composeEventQuote(
+        context, service, _plan?['serviceRequest'] as Map?);
     if (result == null || !mounted) return;
     await _mutate(
         () => ref.read(eventsRepositoryProvider).offer(widget.planId, {
@@ -502,6 +496,15 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
     );
   }
 }
+
+Future<Map<String, dynamic>?> composeEventQuote(
+    BuildContext context, String service, Map? request) =>
+    Navigator.push<Map<String, dynamic>>(
+        context,
+        ModuleRoute.business(
+            builder: (_) => BusinessWorkspace(
+                  builder: (_) => _QuoteForm(service: service, request: request),
+                )));
 
 class _QuoteForm extends StatefulWidget {
   const _QuoteForm({required this.service, this.request});

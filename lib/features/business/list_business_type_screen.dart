@@ -10,6 +10,7 @@ import '../../theme.dart';
 import '../home/offer_categories.dart';
 import 'business_listing_page.dart';
 import 'business_transfer_screen.dart';
+import 'deleted_businesses_screen.dart';
 import 'hiring_employer_type_screen.dart';
 import 'list_business_details_screen.dart';
 import 'shop_category_icon.dart';
@@ -89,6 +90,12 @@ class _ListBusinessTypeScreenState
                     context,
                     ModuleRoute.business(
                         builder: (_) => const BusinessTransferScreen())),
+              ),
+              TextButton.icon(
+                icon: const Icon(Icons.restore_from_trash_outlined),
+                label: const Text('Deleted businesses'),
+                onPressed: () => Navigator.push(context, ModuleRoute.business(
+                    builder: (_) => const DeletedBusinessesScreen())),
               ),
           ],
         ),

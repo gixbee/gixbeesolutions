@@ -30,6 +30,8 @@ mod instant_skills;
 mod job_seekers;
 mod jobs_feed;
 mod journeys;
+mod makeup;
+mod makeup_calendar;
 mod operator_access;
 mod operator_hiring;
 mod operator_rentals;

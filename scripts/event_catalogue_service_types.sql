@@ -7,8 +7,7 @@ CREATE TABLE IF NOT EXISTS event_service_catalogues (
   PRIMARY KEY ("businessId", "serviceType")
 );
 
--- Decoration catalogues use the same table as photography and catering.
--- The original check allowed only those two and rejected every decoration save.
+-- All event services with a menu share this table.
 -- The first name keeps its mixed case; an unquoted name is folded to lowercase.
 ALTER TABLE event_service_catalogues
   DROP CONSTRAINT IF EXISTS "event_service_catalogues_serviceType_check";
@@ -17,4 +16,16 @@ ALTER TABLE event_service_catalogues
 
 ALTER TABLE event_service_catalogues
   ADD CONSTRAINT event_service_catalogues_servicetype_check
-  CHECK ("serviceType" IN ('PHOTOGRAPHY', 'CATERING', 'DECORATION'));
+  CHECK ("serviceType" IN ('PHOTOGRAPHY', 'CATERING', 'DECORATION', 'MAKEUP'));
+
+-- A vendor declining a request must not decline it for other providers.
+CREATE TABLE IF NOT EXISTS event_makeup_declines (
+  "businessId" uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  "planId" uuid NOT NULL REFERENCES event_plans(id) ON DELETE CASCADE,
+  "actorId" uuid REFERENCES users(id) ON DELETE SET NULL,
+  "createdAt" timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY ("businessId","planId")
+);
+
+ALTER TYPE businesses_status_enum ADD VALUE IF NOT EXISTS 'ARCHIVED';
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS "deletedAt" timestamptz;

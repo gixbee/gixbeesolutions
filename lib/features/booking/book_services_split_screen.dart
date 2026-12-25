@@ -127,7 +127,7 @@ class _BookServicesSplitScreenState extends State<BookServicesSplitScreen> {
       context,
       MaterialPageRoute(
         builder: (_) =>
-            const ['HALL', 'PHOTOGRAPHY', 'CATERING', 'DECORATION']
+            const ['HALL', 'PHOTOGRAPHY', 'CATERING', 'DECORATION', 'MAKEUP']
                 .contains(service)
                 ? EventServiceBrowser(
                     service: service!,

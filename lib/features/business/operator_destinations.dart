@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/business_repository.dart';
+import '../../shared/models/business.dart';
+import '../events/makeup_calendar_screen.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/module_route.dart';
@@ -78,6 +80,21 @@ class _OperatorDestination extends ConsumerWidget {
             if (scopes.length == 1) {
               final hall = scopes.single;
               final grant = available[hall]!;
+              if (hall == null && grant['canManageSchedule'] == true &&
+                  (grant['eventServices'] as List? ?? []).contains('MAKEUP')) {
+                return MakeupCalendarScreen(
+                  business: Business(
+                    id: businessId,
+                    name: name,
+                    type: 'SERVICE',
+                    status: 'VERIFIED',
+                    ownerId: '',
+                    eventServices: const ['MAKEUP'],
+                  ),
+                  isOperator: true,
+                  initialTab: bookings ? 1 : 0,
+                );
+              }
               return hall == null
                   ? OperatorScheduleScreen(
                       businessId: businessId,

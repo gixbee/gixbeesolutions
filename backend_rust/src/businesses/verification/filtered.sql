@@ -6,7 +6,7 @@ WITH matching AS (
     LEFT JOIN business_verification_assignments a ON a.business_id = b.id
     LEFT JOIN verification_city_places city ON $1::text IS NOT NULL
          AND b."locationId" IS NULL AND city.city_id = b."cityId"
-    WHERE ($1::text IS NULL OR EXISTS (
+    WHERE b."deletedAt" IS NULL AND ($1::text IS NULL OR EXISTS (
         SELECT FROM verification_places p
         WHERE p.place_id = coalesce(b."locationId", city.place_id) AND p.state_id = $1
           AND ($2::text IS NULL OR p.district_id = $2)

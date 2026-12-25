@@ -45,6 +45,7 @@ class _EventServiceCatalogueScreenState
   final _perDay = TextEditingController(text: '1');
   Set<String> _serviceCities = {};
   Set<String> _serviceAreas = {};
+  Map<String, dynamic> _savedCatalogue = {};
   List<Map<String, dynamic>> _items = [];
   List<Map<String, dynamic>> _packageDishes = [];
   List<String> _photos = [];
@@ -89,6 +90,7 @@ class _EventServiceCatalogueScreenState
       final catalogue = result['catalogue'] as Map;
       setState(() {
         _revision = result['revision'] as int;
+        _savedCatalogue = Map<String, dynamic>.from(catalogue);
         _packageDishes = (result['packageDishes'] as List? ?? const [])
             .whereType<Map>()
             .map((dish) => Map<String, dynamic>.from(dish))
@@ -142,16 +144,18 @@ class _EventServiceCatalogueScreenState
         widget.business.id,
         widget.service,
         _revision,
-        {
-          'about': _about.text.trim(),
-          'items': entries ?? _items,
-          'photos': _photos,
-          'minNoticeDays': notice,
-          'maxAdvanceDays': advance,
-          'maxBookingsPerDay': limit,
-          'serviceCityIds': _serviceCities.toList(),
-          'serviceAreaIds': _serviceAreas.toList(),
-        },
+        widget.galleryOnly && widget.service == 'MAKEUP'
+            ? {..._savedCatalogue, 'photos': _photos}
+            : {
+                'about': _about.text.trim(),
+                'items': entries ?? _items,
+                'photos': _photos,
+                'minNoticeDays': notice,
+                'maxAdvanceDays': advance,
+                'maxBookingsPerDay': limit,
+                'serviceCityIds': _serviceCities.toList(),
+                'serviceAreaIds': _serviceAreas.toList(),
+              },
       );
       if (!mounted) return false;
       final canonical = saved['catalogue'] as Map?;

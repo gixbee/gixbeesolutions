@@ -4,10 +4,14 @@ use sqlx::PgConnection;
 
 use super::calendar_history;
 
+#[path = "calendar_makeup.rs"]
+mod makeup;
+
 pub(super) const UNAVAILABLE_TITLE: &str = "Unavailable";
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
+        .merge(makeup::routes())
         .route("/vendor/calendar/{business}", get(entries).post(add))
         .route("/vendor/calendar/{business}/overview", get(overview))
         .route(
@@ -83,14 +87,31 @@ async fn overview(
     super::catalogues::validate_service(service)?;
     let mut conn = state.db.acquire().await?;
     require_outside_calendar(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
+    Ok(Json(schedule(&mut conn, business, service, None).await?))
+}
+
+/// A month request is bounded by IST dates. Never drop early bookings from a
+/// busy month because of the default rolling overview limit.
+async fn schedule(
+    conn: &mut PgConnection,
+    business: Uuid,
+    service: &str,
+    range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+) -> AppResult<Vec<Value>> {
+    let (from, until) = range.unzip();
+    let limit = range.is_none().then_some(500_i64);
     let mut rows: Vec<Value> = sqlx::query_scalar(
         r#"SELECT to_jsonb(e) || jsonb_build_object('source','offline')
            FROM event_vendor_calendar e
            WHERE e."businessId"=$1 AND e."cancelledAt" IS NULL
-             AND e.title <> 'Unavailable'
-           ORDER BY e."startAt" DESC LIMIT 500"#,
+             AND (e.title <> 'Unavailable' OR $2::timestamptz IS NOT NULL)
+             AND ($2::timestamptz IS NULL OR (e."endAt">$2 AND e."startAt"<$3))
+           ORDER BY e."startAt" DESC LIMIT $4"#,
     )
     .bind(business)
+    .bind(from)
+    .bind(until)
+    .bind(limit)
     .fetch_all(&mut *conn)
     .await?;
     let booked: Vec<Value> = sqlx::query_scalar(
@@ -107,14 +128,19 @@ async fn overview(
           WHERE q."businessId"=$1 AND q."serviceType"=$2
             AND q.status IN ('CONFIRMED','CANCEL_REQUESTED','COMPLETED')
             AND p."cancelledAt" IS NULL
-          ORDER BY p."startTime" DESC LIMIT 500"#,
+            AND ($3::timestamptz IS NULL OR (COALESCE(q."intervalEnd",p."endTime")>$3
+                 AND COALESCE(q."intervalStart",p."startTime")<$4))
+          ORDER BY p."startTime" DESC LIMIT $5"#,
     )
     .bind(business)
     .bind(service)
+    .bind(from)
+    .bind(until)
+    .bind(limit)
     .fetch_all(&mut *conn)
     .await?;
     rows.extend(booked);
-    Ok(Json(rows))
+    Ok(rows)
 }
 
 async fn add(
@@ -198,10 +224,23 @@ async fn edit(
     let actor = Uuid::parse_str(&user.user_id)?;
     require_outside_calendar(&mut tx, business, actor, true).await?;
     let previous = outside_booking_for_update(&mut tx, business, entry).await?;
+    if previous["details"]["service"] == "MAKEUP" {
+        return Err(AppError::BadRequest(
+            "Edit this booking in the makeup calendar".into(),
+        ));
+    }
     if !previous["cancelledAt"].is_null() {
         return Err(AppError::NotFound("Outside booking not found".into()));
     }
-    check_overlap_except(&mut tx, business, input.start_at, input.end_at, Some(entry)).await?;
+    check_overlap_except(
+        &mut tx,
+        business,
+        input.start_at,
+        input.end_at,
+        Some(entry),
+        false,
+    )
+    .await?;
     let confirmed: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM event_quotes q JOIN event_plans p
              ON p.id=q."planId"
@@ -295,7 +334,36 @@ pub(super) async fn check_overlap(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> AppResult<()> {
-    check_overlap_except(conn, business, start, end, None).await
+    check_overlap_except(conn, business, start, end, None, false).await
+}
+
+/// Makeup uses a daily team limit. A booking for a different service or a
+/// business-wide closure still blocks the requested interval.
+pub(super) async fn check_makeup_overlap(
+    conn: &mut PgConnection,
+    business: Uuid,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> AppResult<()> {
+    check_overlap_except(conn, business, start, end, None, true).await?;
+    let other_service: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS (SELECT 1 FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
+           WHERE q."businessId"=$1 AND q."serviceType" NOT IN ('MAKEUP','HALL')
+             AND q.status IN ('CONFIRMED','CANCEL_REQUESTED') AND p."cancelledAt" IS NULL
+             AND COALESCE(q."intervalStart",p."startTime")<$3
+             AND COALESCE(q."intervalEnd",p."endTime")>$2)"#,
+    )
+    .bind(business)
+    .bind(start)
+    .bind(end)
+    .fetch_one(conn)
+    .await?;
+    if other_service {
+        return Err(AppError::Conflict(
+            "Another service is booked during this time".into(),
+        ));
+    }
+    Ok(())
 }
 
 async fn check_overlap_except(
@@ -304,16 +372,19 @@ async fn check_overlap_except(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
     exclude: Option<Uuid>,
+    makeup: bool,
 ) -> AppResult<()> {
     let conflict: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM event_vendor_calendar WHERE "businessId"=$1
            AND "cancelledAt" IS NULL AND "startAt"<$3 AND "endAt">$2
-           AND ($4::uuid IS NULL OR id<>$4))"#,
+           AND ($4::uuid IS NULL OR id<>$4)
+           AND (NOT $5 OR details->>'service' IS DISTINCT FROM 'MAKEUP'))"#,
     )
     .bind(business)
     .bind(start)
     .bind(end)
     .bind(exclude)
+    .bind(makeup)
     .fetch_one(conn)
     .await?;
     if conflict {

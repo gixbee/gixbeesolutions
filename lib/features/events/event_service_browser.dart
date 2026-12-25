@@ -16,6 +16,7 @@ import 'catering_customer_search_screen.dart';
 import 'photography_customer_search_screen.dart';
 import 'decoration_customer_screen.dart';
 import 'hall_customer_search_screen.dart';
+import 'makeup_package_catalog.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_empty.dart';
 
@@ -90,8 +91,10 @@ class _EventServiceBrowserState extends ConsumerState<EventServiceBrowser> {
 
   void _load(String city) {
     _city = city;
-    _vendors =
-        ref.read(eventsRepositoryProvider).discover(widget.service, city);
+    _vendors = ref.read(eventsRepositoryProvider).discover(widget.service, city,
+        day: widget.service == 'MAKEUP'
+            ? widget.date.toIso8601String().split('T').first
+            : null);
   }
 
   @override
@@ -129,6 +132,7 @@ class _EventServiceBrowserState extends ConsumerState<EventServiceBrowser> {
       'CATERING' => 'Find a caterer',
       'PHOTOGRAPHY' => 'Find a photographer',
       'DECORATION' => 'Find a decorator',
+      'MAKEUP' => 'Find Makeup & Beauty services',
       _ => 'Find event services',
     };
     return Scaffold(
@@ -388,6 +392,7 @@ class _ProviderDetailState extends ConsumerState<_ProviderDetail> {
   bool get _isHall => widget.service == 'HALL';
   bool get _isCatering => widget.service == 'CATERING';
   bool get _isDecoration => widget.service == 'DECORATION';
+  bool get _isMakeup => widget.service == 'MAKEUP';
   Map get _catalogue => widget.vendor['catalogue'] as Map? ?? {};
 
   String _categoryLabel(String value) {
@@ -450,6 +455,18 @@ class _ProviderDetailState extends ConsumerState<_ProviderDetail> {
   }
 
   void _review(EventServiceSelection selection, {Map<String, dynamic>? hall}) {
+    if (_isMakeup) {
+      Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => EventPlanCreateScreen(
+          eventType: widget.eventType,
+          date: _day,
+          guests: _guests,
+          services: [widget.service],
+          selection: selection,
+        ),
+      ));
+      return;
+    }
     Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => _isHall && hall != null
           ? HallBookingReviewScreen(
@@ -583,6 +600,25 @@ class _ProviderDetailState extends ConsumerState<_ProviderDetail> {
     ];
   }
 
+  Iterable<String> _makeupDetails(Map item) sync* {
+    if (item['level'] != null) yield item['level'];
+    yield item['gender'] == 'male' || item['audience'] == 'men' ? 'Men' : 'Women';
+    final events = MakeupPackageCatalog.events[item['gender']] ?? {};
+    for (final id in item['eventsCovered'] ?? []) {
+      if (events[id] case final String label) yield label;
+    }
+    if (item['priceUnit'] != null) yield item['priceUnit'];
+    if (item['gstTreatment'] == 'Additional') yield 'GST additional';
+    if (item['setupIncluded'] != null) yield 'Setup · ${item['setupIncluded']}';
+    if (item['transport'] != null) yield 'Transport · ${item['transport']}';
+    for (final flag in item['addonFlags'] ?? []) {
+      if (MakeupPackageCatalog.flags[flag] case final String label) yield label;
+    }
+    for (final extra in item['extraAddons'] ?? []) {
+      yield 'Optional · ${extra["label"]} +${eventMoney(extra["price"])}';
+    }
+  }
+
   List<Widget> _catalogueBody() {
     final all = (_catalogue['items'] as List? ?? [])
         .whereType<Map>()
@@ -699,6 +735,7 @@ class _ProviderDetailState extends ConsumerState<_ProviderDetail> {
                 ? 'Package'
                 : item['addon'] == true ? 'Add-on'
                 : (_isCatering ? 'Dish' : 'Service'),
+            if (_isMakeup) ..._makeupDetails(item),
             if (item['menuItems'] case final List dishes when dishes.isNotEmpty)
               dishes.join(' · '),
             if (_price(item) case final price?)
@@ -728,6 +765,10 @@ class _ProviderDetailState extends ConsumerState<_ProviderDetail> {
               if (_detailText(item[key]).isNotEmpty)
                 '${key.replaceAll(RegExp(r'([A-Z])'), r' $1')}: ${_detailText(item[key])}',
           ].join('\n')),
+          secondary: _isMakeup
+              ? eventPhoto((item['photos'] as List?)?.firstOrNull,
+                  width: 48, height: 48)
+              : null,
           onChanged: _price(item) == null
               ? null
               : (selected) => setState(() {
@@ -745,7 +786,7 @@ class _ProviderDetailState extends ConsumerState<_ProviderDetail> {
                         _selected.removeWhere((_, selectedItem) =>
                           selectedItem['kind'] == 'PACKAGE');
                       }
-                    } else if (!_isCatering ||
+                    } else if ((!_isCatering && !_isMakeup) ||
                         item['kind'] == 'PACKAGE' ||
                         _selected.values.any((e) => e['kind'] == 'PACKAGE')) {
                       _selected.clear();
@@ -810,6 +851,7 @@ class _ProviderDetailState extends ConsumerState<_ProviderDetail> {
                 'PHOTOGRAPHY' => 'Coverage, albums, video and delivery',
                 'CATERING' => 'Menu changes, dietary needs and serving style',
                  'DECORATION' => 'Event theme, colors, setup and accessories',
+                'MAKEUP' => 'Preferred look, timing and optional extras',
                 _ => 'Setup, catering and access',
               },
             ),

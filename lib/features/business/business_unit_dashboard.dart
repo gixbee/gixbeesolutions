@@ -22,6 +22,9 @@ import '../jobs/post_job_screen.dart';
 import '../billing/platform_plans_screen.dart';
 import '../rentals/owner_rentals_screen.dart';
 import '../events/decoration_dashboard.dart';
+import '../events/makeup_dashboard.dart';
+import '../events/makeup_calendar_screen.dart';
+import '../events/makeup_requests.dart';
 import '../events/event_plans_screen.dart';
 import '../events/event_service_catalogue_screen.dart';
 import '../events/photography_owner_calendar_screen.dart';
@@ -398,7 +401,7 @@ class _BusinessCard extends ConsumerWidget {
   bool get _hallLocked => business.offersHall && !_verified;
   bool get _serviceLocked =>
       business.type == 'SERVICE' &&
-      (_offers('CATERING') || _offers('DECORATION')) &&
+      (_offers('CATERING') || _offers('DECORATION') || _offers('MAKEUP')) &&
       !_verified;
   bool _offers(String service) =>
       business.serviceType == service ||
@@ -416,6 +419,8 @@ class _BusinessCard extends ConsumerWidget {
         (_, 'CATERING') => (Icons.restaurant_outlined, 'Catering Service'),
         (_, 'PHOTOGRAPHY') => (Icons.camera_alt_outlined, 'Photography Studio'),
         (_, 'DECORATION') => (Icons.celebration_outlined, 'Decoration Service'),
+        ('SERVICE', _) when _offers('MAKEUP') =>
+          (Icons.brush_outlined, 'Makeup & Beauty Service'),
         _ => (Icons.event_available_outlined, 'Event Service'),
       };
 
@@ -684,8 +689,13 @@ class _BusinessCard extends ConsumerWidget {
     ];
     final primaryDecoration = business.type == 'SERVICE' &&
         business.serviceType == 'DECORATION';
+    final primaryMakeup = business.type == 'SERVICE' &&
+        (business.serviceType == null || business.serviceType == 'MAKEUP') &&
+        _offers('MAKEUP') && !business.offersHall;
     final manage = _action(Icons.settings_outlined, 'Manage', () {
-      if (primaryDecoration) {
+      if (primaryMakeup) {
+        open(MakeupDashboard(business: business));
+      } else if (primaryDecoration) {
         open(DecorationDashboard(business: business));
       } else {
         _showMenu(context, menu);
@@ -797,6 +807,9 @@ class _BusinessCard extends ConsumerWidget {
             () =>
                 open(EventPlansScreen(business: business, bookingsOnly: true))),
       ],
+      if (_offers('MAKEUP') && !primaryMakeup)
+        _action(Icons.brush_outlined, 'Makeup & Beauty dashboard',
+            () => open(MakeupDashboard(business: business))),
       for (final service in const ['CATERING', 'PHOTOGRAPHY', 'DECORATION'])
         if (_offers(service)) ...[
           _action(
@@ -841,7 +854,9 @@ class _BusinessCard extends ConsumerWidget {
         _action(Icons.calendar_month_outlined, 'Calendar',
             () => _openServiceCalendar(context, ref)),
         _action(Icons.inbox_outlined, 'Requests',
-            () => open(EventPlansScreen(business: business)),
+            () => open(primaryMakeup
+                ? MakeupRequests(business: business)
+                : EventPlansScreen(business: business)),
             count: pending),
         manage,
       ],
@@ -915,6 +930,7 @@ class _BusinessCard extends ConsumerWidget {
       if (_offers('CATERING')) 'CATERING',
       if (_offers('PHOTOGRAPHY')) 'PHOTOGRAPHY',
       if (_offers('DECORATION')) 'DECORATION',
+      if (_offers('MAKEUP')) 'MAKEUP',
     ];
     if (services.isEmpty) {
       await _manageOfflineDays(context, ref, business);
@@ -931,12 +947,17 @@ class _BusinessCard extends ConsumerWidget {
                     title: Text(switch (entry) {
                       'CATERING' => 'Catering calendar',
                       'DECORATION' => 'Decoration calendar',
+                      'MAKEUP' => 'Makeup & Beauty calendar',
                       _ => 'Photography calendar',
                     }),
                     onTap: () => Navigator.pop(context, entry)),
             ]),
           );
     if (!context.mounted || service == null) return;
+    if (service == 'MAKEUP') {
+      await _open(context, ref, MakeupCalendarScreen(business: business));
+      return;
+    }
     await _open(
         context,
         ref,

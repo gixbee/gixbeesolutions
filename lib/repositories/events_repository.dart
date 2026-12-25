@@ -22,6 +22,15 @@ class EventsRepository {
   EventsRepository(this._dio);
   final Dio _dio;
 
+  Future<List<Map<String, dynamic>>> makeupRequests(String businessId) async {
+    final response = await _dio.get('/events/vendor/makeup/$businessId/requests');
+    return List<Map<String, dynamic>>.from(response.data as List);
+  }
+
+  Future<void> declineMakeupRequest(String businessId, String planId) async {
+    await _dio.post('/events/vendor/makeup/$businessId/requests/$planId/decline');
+  }
+
   Future<List<Map<String, dynamic>>> plans({String? businessId}) async {
     final response = await _dio.get(
       businessId == null ? '/events' : '/events/vendor/inbox',
@@ -62,7 +71,7 @@ class EventsRepository {
       service == 'HALL' ? '/halls/discover' : '/events/catalogues',
       queryParameters: {
         'cityId': cityId,
-        if ((service == 'HALL' || service == 'DECORATION') && day != null)
+        if (day != null && const {'HALL', 'DECORATION', 'MAKEUP'}.contains(service))
           'day': day,
         if (service != 'HALL') 'serviceType': service,
         if (vendorId != null) 'vendorId': vendorId,
@@ -131,6 +140,27 @@ class EventsRepository {
     return (response.data as List)
         .map((row) => Map<String, dynamic>.from(row as Map))
         .toList();
+  }
+
+  Future<Map<String, dynamic>> makeupCalendar(String businessId, String month) async {
+    final response = await _dio.get('/events/vendor/calendar/$businessId/makeup',
+        queryParameters: {'month': month});
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  Future<void> saveMakeupDay(String businessId, String date, String status, String note) async {
+    await _dio.put('/events/vendor/calendar/$businessId/makeup',
+        data: {'date': date, 'status': status, 'note': note});
+  }
+
+  Future<void> saveMakeupBooking(String businessId, Map<String, dynamic> booking,
+      {String? entryId}) async {
+    final path = '/events/vendor/calendar/$businessId/makeup';
+    if (entryId == null) {
+      await _dio.post(path, data: booking);
+    } else {
+      await _dio.put('$path/$entryId', data: booking);
+    }
   }
 
   Future<List<Map<String, dynamic>>> vendorCalendar(String businessId) async {

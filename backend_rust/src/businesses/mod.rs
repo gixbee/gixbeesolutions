@@ -14,6 +14,7 @@ use crate::hiring::ELIGIBLE_EMPLOYERS;
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
+mod archive;
 mod hiring_admin;
 mod operator_hiring;
 mod operator_rentals;
@@ -75,9 +76,9 @@ pub(crate) const OFFERS_CATERING: &str = r#"(b.type='SERVICE'
     AND (COALESCE(b."serviceType"::text='CATERING',false)
     OR COALESCE(b."eventServices" ? 'CATERING',false)))"#;
 
-pub(crate) const OFFERS_DECORATION: &str = r#"(b.type='SERVICE'
+pub(crate) const OFFERS_DECORATION_OR_MAKEUP: &str = r#"(b.type='SERVICE'
     AND (COALESCE(b."serviceType"::text='DECORATION',false)
-    OR COALESCE(b."eventServices" ? 'DECORATION',false)))"#;
+    OR COALESCE(b."eventServices" ?| ARRAY['DECORATION','MAKEUP'],false)))"#;
 
 // Legacy listings may only have serviceType. A hall can also be one of
 // several services, even when another category is the primary label.
@@ -98,7 +99,7 @@ pub(crate) fn require_service_verification(
     status: &str,
     offers_catering: bool,
     offers_hall: bool,
-    offers_decoration: bool,
+    offers_decoration_or_makeup: bool,
 ) -> AppResult<()> {
     if offers_hall {
         crate::halls::require_hall_verification(status)?;
@@ -108,9 +109,9 @@ pub(crate) fn require_service_verification(
             "Catering management is available after business verification".into(),
         ));
     }
-    if offers_decoration && status != "VERIFIED" {
+    if offers_decoration_or_makeup && status != "VERIFIED" {
         return Err(AppError::Forbidden(
-            "Decoration management is available after business verification".into(),
+            "Service management is available after business verification".into(),
         ));
     }
     Ok(())
@@ -124,6 +125,9 @@ pub fn routes() -> Router<AppState> {
         .merge(verification::routes())
         .route("/", post(create))
         .route("/my", get(list))
+        .route("/deleted", get(archive::list))
+        .route("/{id}/archive", post(archive::archive))
+        .route("/{id}/restore", post(archive::restore))
         .route("/{id}/admin-hiring", get(hiring_admin::list))
         .route("/my-operator-access", get(operators::my_access))
         .route("/shop-directory", get(shop_directory))
@@ -212,13 +216,17 @@ async fn list(
                WHERE p."targetBusinessId" = businesses.id AND p."customerId" <> $1
                  AND p."cancelledAt" IS NULL AND p."startTime" > NOW()
                  AND NOT EXISTS (
+                   SELECT 1 FROM event_makeup_declines d
+                   WHERE d."planId"=p.id AND d."businessId"=businesses.id
+                 )
+                 AND NOT EXISTS (
                    SELECT 1 FROM event_quotes q
                    WHERE q."planId" = p.id AND q."businessId" = businesses.id
                  )
              )
              ELSE 0
            END AS "pendingActionCount"
-           FROM businesses WHERE "ownerId" = $1 ORDER BY "createdAt" DESC"#
+           FROM businesses WHERE "ownerId" = $1 AND "deletedAt" IS NULL ORDER BY "createdAt" DESC"#
     ))
     .bind(uid)
     .bind(options.include_pending_actions)
@@ -246,7 +254,7 @@ async fn check_service_capacity(db: &mut sqlx::PgConnection, uid: Uuid) -> AppRe
     };
     let count: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM businesses WHERE "ownerId"=$1 AND type='SERVICE'
-           AND status <> 'REJECTED'"#,
+           AND status <> 'REJECTED' AND "deletedAt" IS NULL"#,
     )
     .bind(uid)
     .fetch_one(db)
@@ -379,7 +387,7 @@ async fn get_one(
 ) -> AppResult<Json<Value>> {
     let bid = Uuid::parse_str(&id)?;
     let row = sqlx::query(&format!(
-        r#"SELECT {BUSINESS_COLS} FROM businesses WHERE id = $1"#
+        r#"SELECT {BUSINESS_COLS} FROM businesses WHERE id = $1 AND "deletedAt" IS NULL"#
     ))
     .bind(bid)
     .fetch_optional(&state.db)
@@ -421,16 +429,17 @@ async fn update(
     let bid = Uuid::parse_str(&id)?;
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    let hall_resubmission = body["resubmitVerification"] == true;
-    if hall_resubmission {
+    let service_resubmission = body["resubmitVerification"] == true;
+    if service_resubmission {
         crate::plans::lock_account(&mut tx, uid).await?;
     }
     let owned = sqlx::query(&format!(
         r#"SELECT name, type::text AS type, status::text AS status, "hiringProfile",
         location, "pinLat" IS NOT NULL AS pinned,
         "serviceType"::text AS primary_service, {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall,
-        {OFFERS_DECORATION} AS decoration
-        FROM businesses b WHERE id = $1 AND "ownerId" = $2 FOR UPDATE"#
+        {OFFERS_DECORATION_OR_MAKEUP} AS decor_or_makeup,
+        COALESCE("eventServices" ? 'MAKEUP', false) AS makeup
+        FROM businesses b WHERE id = $1 AND "ownerId" = $2 AND "deletedAt" IS NULL FOR UPDATE"#
     ))
     .bind(bid)
     .bind(uid)
@@ -446,8 +455,10 @@ async fn update(
         &body,
     )?;
     let hall = owned.get::<bool, _>("hall");
-    if hall_resubmission {
-        if !hall || !matches!(current_status.as_str(), "REJECTED" | "NEEDS_CHANGES") {
+    if service_resubmission {
+        if !(hall || (biz_type == "SERVICE" && owned.get::<bool, _>("makeup")))
+            || !matches!(current_status.as_str(), "REJECTED" | "NEEDS_CHANGES")
+        {
             return Err(AppError::Forbidden(
                 "This registration is not awaiting corrections".into(),
             ));
@@ -473,12 +484,12 @@ async fn update(
         if current_status == "REJECTED" {
             check_service_capacity(&mut tx, uid).await?;
         }
-    } else if hall || body.get("eventServices").is_some() {
+    } else if hall || owned.get::<bool, _>("makeup") || body.get("eventServices").is_some() {
         require_service_verification(
             &current_status,
             owned.get("catering"),
             hall,
-            owned.get("decoration"),
+            owned.get("decor_or_makeup"),
         )?;
     }
     // A pinned address and its coordinates must be replaced together. An
@@ -616,7 +627,7 @@ async fn update(
             .await?;
         resubmit = true;
     }
-    if hall_resubmission || (resubmit && current_status == "NEEDS_CHANGES") {
+    if service_resubmission || (resubmit && current_status == "NEEDS_CHANGES") {
         sqlx::query(
             r#"UPDATE businesses SET status='PENDING'::businesses_status_enum,
                "hiringProfile" = COALESCE("hiringProfile", '{}'::jsonb) - 'reviewNote'
@@ -643,7 +654,7 @@ async fn remove(
     let owner = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
     let draft = sqlx::query(
-        r#"SELECT id FROM businesses WHERE id = $1 AND "ownerId" = $2 AND status::text != 'VERIFIED' FOR UPDATE"#,
+        r#"SELECT id FROM businesses WHERE id = $1 AND "ownerId" = $2 AND "deletedAt" IS NULL AND status::text != 'VERIFIED' FOR UPDATE"#,
     )
     .bind(bid)
     .bind(owner)
@@ -689,7 +700,7 @@ async fn admin_list(
     }
     let rows=sqlx::query(&format!(r#"SELECT {BUSINESS_COLS},
         (SELECT jsonb_build_object('id',u.id,'name',u.name,'phoneNumber',u."phoneNumber") FROM users u WHERE u.id=businesses."ownerId") AS owner
-        FROM businesses WHERE ($1::text IS NULL OR status::text=$1)
+        FROM businesses WHERE "deletedAt" IS NULL AND ($1::text IS NULL OR status::text=$1)
           AND ($2 = '' OR strpos(lower(name), lower($2)) > 0 OR id::text = lower($2))
         ORDER BY "createdAt" DESC, id DESC LIMIT 500"#))
         .bind(q.status).bind(search).fetch_all(&state.db).await?;
@@ -748,7 +759,7 @@ async fn admin_status(
     let mut tx = state.db.begin().await?;
     let row = sqlx::query(&format!(
         r#"SELECT "ownerId", name, type::text AS type, "serviceType"::text AS service, "hiringProfile",
-                  status::text AS status, {OFFERS_HALL} AS hall FROM businesses b WHERE id=$1 FOR UPDATE"#,
+                  status::text AS status, {OFFERS_HALL} AS hall FROM businesses b WHERE id=$1 AND b."deletedAt" IS NULL FOR UPDATE"#,
     ))
     .bind(bid)
     .fetch_optional(&mut *tx)
@@ -1026,7 +1037,7 @@ async fn overlay_offline_days<'e>(
     let rows = sqlx::query(&format!(
         r#"WITH calendars AS (
              SELECT b.id, {venue_calendar} AS venue FROM businesses b WHERE b.id=ANY($1)
-               AND (b.status='VERIFIED' OR NOT ({OFFERS_HALL} OR {OFFERS_DECORATION}))
+               AND (b.status='VERIFIED' OR NOT ({OFFERS_HALL} OR {OFFERS_DECORATION_OR_MAKEUP}))
            )
            SELECT "businessId", day FROM (
              SELECT e."businessId",

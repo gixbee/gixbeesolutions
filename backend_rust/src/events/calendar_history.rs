@@ -18,6 +18,7 @@ pub(super) async fn record(
             "title": row["title"],
             "startAt": row["startAt"],
             "endAt": row["endAt"],
+            "details": row["details"],
             "cancelledAt": row["cancelledAt"],
         })
     };

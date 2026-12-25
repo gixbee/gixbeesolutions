@@ -15,6 +15,7 @@ void main() {
     final sql =
         File('scripts/event_catalogue_service_types.sql').readAsStringSync();
     expect(sql, contains("'DECORATION'"));
+    expect(sql, contains("'MAKEUP'"));
     expect(sql, contains("'PHOTOGRAPHY'"));
     expect(sql, contains("'CATERING'"));
     expect(sql, contains('event_service_catalogues_serviceType_check'));

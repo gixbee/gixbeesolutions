@@ -81,7 +81,10 @@ pub(super) async fn offer(
     .bind(input.business_id)
     .fetch_one(&mut *tx)
     .await?;
-    if business.get::<Uuid, _>("ownerId") != uid {
+    let owner: Uuid = business.get("ownerId");
+    if owner != uid && input.service_type == "MAKEUP" {
+        crate::businesses::require_schedule_access(&mut tx, input.business_id, uid, false).await?;
+    } else if owner != uid {
         return Err(AppError::NotFound(
             "Business not found on your account".into(),
         ));
@@ -104,7 +107,7 @@ pub(super) async fn offer(
         ));
     }
     let customer: Uuid = plan.get("customerId");
-    if customer == uid {
+    if customer == uid || customer == owner {
         return Err(AppError::BadRequest(
             "You cannot quote for your own event".into(),
         ));
@@ -141,6 +144,22 @@ pub(super) async fn offer(
         return Err(AppError::Conflict(
             "A vendor has already been selected for this service".into(),
         ));
+    }
+
+    if input.service_type == "MAKEUP" {
+        let declined: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS (SELECT FROM event_makeup_declines WHERE "planId"=$1 AND "businessId"=$2)"#,
+        ).bind(plan_id).bind(input.business_id).fetch_one(&mut *tx).await?;
+        if declined {
+            return Err(AppError::Conflict("This request was declined".into()));
+        }
+        super::catalogues::check_makeup_availability(
+            &mut tx,
+            input.business_id,
+            plan.get("startTime"),
+            plan.get("endTime"),
+        )
+        .await?;
     }
 
     let is_hall = if input.service_type == "HALL" {
@@ -484,7 +503,7 @@ pub(super) async fn action(
     }
     let business = sqlx::query(&format!(
         r#"SELECT id,"ownerId",status::text AS status, {OFFERS_HALL} AS offers_hall,
-              {OFFERS_DECORATION} AS offers_decoration
+              {OFFERS_DECORATION_OR_MAKEUP} AS offers_decoration_or_makeup
            FROM businesses b WHERE id=$1"#,
     ))
     .bind(business_id)
@@ -530,7 +549,8 @@ pub(super) async fn action(
             business.get("status"),
             false,
             hall_id.is_some() || service_type == "HALL" || business.get("offers_hall"),
-            service_type == "DECORATION" || business.get("offers_decoration"),
+            matches!(service_type.as_str(), "DECORATION" | "MAKEUP")
+                || business.get("offers_decoration_or_makeup"),
         )?;
     }
     if (hall_id.is_some() || service_type == "HALL") && hall_id != preview_hall {
@@ -601,6 +621,8 @@ pub(super) async fn action(
             if hall_id.is_some() || service_type == "HALL" {
                 // Venue and halls were locked before this quote row.
                 availability_check(&mut *tx, biz_id, hall_id, interval, hold_id).await?;
+            } else if service_type == "MAKEUP" {
+                super::catalogues::check_makeup_availability(&mut tx, biz_id, start, end).await?;
             } else {
                 // Legacy path (non-hall).
                 super::calendar::check_overlap(&mut tx, biz_id, start, end).await?;

@@ -1,5 +1,7 @@
 use crate::{
-    businesses::{require_service_verification, OFFERS_CATERING, OFFERS_DECORATION, OFFERS_HALL},
+    businesses::{
+        require_service_verification, OFFERS_CATERING, OFFERS_DECORATION_OR_MAKEUP, OFFERS_HALL,
+    },
     error::{AppError, AppResult},
     middleware::auth::AuthUser,
     state::AppState,
@@ -21,6 +23,7 @@ mod calendar_history;
 mod catalogues;
 mod commerce_common;
 mod deliveries;
+mod makeup_requests;
 mod milestones;
 mod payment_evidence;
 pub(crate) mod photography_discussion;
@@ -53,6 +56,14 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(my_plans).post(create_plan))
         .route("/vendor/inbox", get(vendor_inbox))
+        .route(
+            "/vendor/makeup/{business}/requests",
+            get(makeup_requests::list),
+        )
+        .route(
+            "/vendor/makeup/{business}/requests/{plan}/decline",
+            post(makeup_requests::decline),
+        )
         .route(
             "/photography/discussion/{business}",
             get(photography_discussion::vendor),
@@ -247,6 +258,7 @@ async fn create_plan(
                 service,
                 input.guest_count,
                 start,
+                end,
                 request,
             )
             .await?
@@ -343,7 +355,7 @@ async fn vendor_inbox(
     let uid = Uuid::parse_str(&user.user_id)?;
     let business = sqlx::query(&format!(
         r#"SELECT "serviceType"::text AS service,"eventServices","cityId",status::text AS status,
-               {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall, {OFFERS_DECORATION} AS decoration
+               {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall, {OFFERS_DECORATION_OR_MAKEUP} AS decor_or_makeup
         FROM businesses b WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'"#,
     ))
     .bind(q.business_id)
@@ -356,7 +368,7 @@ async fn vendor_inbox(
         &status,
         business.get("catering"),
         business.get("hall"),
-        business.get("decoration"),
+        business.get("decor_or_makeup"),
     )?;
     let mut services = business
         .get::<Value, _>("eventServices")
@@ -376,6 +388,8 @@ async fn vendor_inbox(
          ORDER BY q."updatedAt" DESC LIMIT 1)) AS data
         FROM event_plans p JOIN businesses b ON b.id=$2 AND b."ownerId"=$1 WHERE p."customerId"<>$1
         AND (p."targetBusinessId" IS NULL OR p."targetBusinessId"=$2)
+        AND NOT (p.services='["MAKEUP"]'::jsonb AND EXISTS (
+          SELECT FROM event_makeup_declines d WHERE d."planId"=p.id AND d."businessId"=$2))
         AND (EXISTS(SELECT 1 FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=$2 AND {vendor_visible})
         OR (b.status='VERIFIED' AND p."cancelledAt" IS NULL AND p."startTime">NOW()
           AND (p."cityId" IS NULL OR p."cityId"=$3 OR p."targetBusinessId"=$2) AND p.services ?| $4))
@@ -395,8 +409,8 @@ async fn vendor_inbox(
 /// Vendor checks also cover quotes for services removed after booking.
 pub(crate) fn vendor_quote_visible_sql() -> String {
     format!(
-        r#"(b.status='VERIFIED' OR (NOT {OFFERS_HALL} AND NOT {OFFERS_DECORATION}
-            AND q."serviceType" NOT IN ('HALL','DECORATION') AND q."hallId" IS NULL))"#
+        r#"(b.status='VERIFIED' OR (NOT {OFFERS_HALL} AND NOT {OFFERS_DECORATION_OR_MAKEUP}
+            AND q."serviceType" NOT IN ('HALL','DECORATION','MAKEUP') AND q."hallId" IS NULL))"#
     )
 }
 

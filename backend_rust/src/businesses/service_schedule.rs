@@ -1,7 +1,7 @@
 use super::operators::{schedule_permissions, Permission};
 use super::{
     overlay_offline_days, require_service_verification, AppError, AppResult, AppState, AuthUser,
-    Json, Path, Row, State, Uuid, OFFERS_CATERING, OFFERS_DECORATION, OFFERS_HALL,
+    Json, Path, Row, State, Uuid, OFFERS_CATERING, OFFERS_DECORATION_OR_MAKEUP, OFFERS_HALL,
 };
 use serde_json::{json, Value};
 use sqlx::PgConnection;
@@ -34,10 +34,10 @@ async fn schedule_access(
     // before reading membership so revocation and calendar changes are ordered.
     let query = format!(
         r#"SELECT "ownerId",status::text AS status,{OFFERS_CATERING} AS catering,
-                  {OFFERS_HALL} AS offers_hall, {OFFERS_DECORATION} AS decoration,
+                  {OFFERS_HALL} AS offers_hall, {OFFERS_DECORATION_OR_MAKEUP} AS decor_or_makeup,
                   {venue_calendar} AS hall,
-                  (COALESCE("serviceType"::text IN ('PHOTOGRAPHY','CATERING','DECORATION'),false)
-                    OR COALESCE("eventServices" ?| ARRAY['PHOTOGRAPHY','CATERING','DECORATION'],false)) AS outside
+                  (COALESCE("serviceType"::text IN ('PHOTOGRAPHY','CATERING','DECORATION','MAKEUP'),false)
+                    OR COALESCE("eventServices" ?| ARRAY['PHOTOGRAPHY','CATERING','DECORATION','MAKEUP'],false)) AS outside
            FROM businesses b WHERE id=$1 AND type='SERVICE' {}"#,
         if lock { "FOR UPDATE" } else { "" },
         venue_calendar = super::venue_calendar_sql(),
@@ -62,7 +62,7 @@ async fn schedule_access(
         &status,
         row.get("catering"),
         row.get("offers_hall"),
-        row.get("decoration"),
+        row.get("decor_or_makeup"),
     )?;
     Ok(ScheduleAccess {
         is_hall: row.get("hall"),

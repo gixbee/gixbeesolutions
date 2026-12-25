@@ -191,7 +191,7 @@ async fn hiring(
     Ok(())
 }
 
-async fn check_bookings(
+pub(super) async fn check_bookings(
     tx: &mut Transaction<'_, Postgres>,
     business: Uuid,
     recipient: Uuid,
@@ -223,7 +223,7 @@ async fn check_bookings(
     }
     if busy {
         return Err(AppError::Conflict(
-            "Resolve service bookings, hall holds and cancellation refunds before transferring."
+            "Resolve service bookings, hall holds and cancellation refunds before continuing."
                 .into(),
         ));
     }

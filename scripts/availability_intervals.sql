@@ -35,6 +35,18 @@ CREATE INDEX IF NOT EXISTS event_vendor_calendar_active_range
   ON event_vendor_calendar ("businessId", "startAt", "endAt")
   WHERE "cancelledAt" IS NULL;
 
+-- Structured outside booking details are private to the business calendar.
+ALTER TABLE event_vendor_calendar ADD COLUMN IF NOT EXISTS details jsonb;
+
+-- Makeup day flags control online availability without consuming a booking.
+CREATE TABLE IF NOT EXISTS event_makeup_days (
+  "businessId" uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  day date NOT NULL,
+  status text NOT NULL CHECK (status IN ('OPEN','FULL','UNAVAILABLE')),
+  note text NOT NULL DEFAULT '',
+  PRIMARY KEY ("businessId", day)
+);
+
 CREATE TABLE IF NOT EXISTS event_vendor_calendar_history (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   "entryId" uuid NOT NULL REFERENCES event_vendor_calendar(id) ON DELETE CASCADE,

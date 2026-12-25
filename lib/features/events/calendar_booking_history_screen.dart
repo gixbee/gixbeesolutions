@@ -38,6 +38,8 @@ class _CalendarBookingHistoryScreenState
   Widget _change(Map<String, dynamic> entry) {
     final previous = entry['previous'] as Map?;
     final current = entry['current'] as Map;
+    final previousDetails = previous?['details'] as Map?;
+    final details = current['details'] as Map?;
     final action = switch (entry['action']) {
       'CREATED' => 'Created',
       'UPDATED' => 'Updated',
@@ -65,6 +67,23 @@ class _CalendarBookingHistoryScreenState
                       ? '$label · ${_value(key, current[key])}'
                       : '$label · ${_value(key, previous[key])} → ${_value(key, current[key])}'),
                 ),
+            if (details?['service'] == 'MAKEUP')
+              for (final (key, label) in const [
+                ('client', 'Client'),
+                ('phone', 'Phone'),
+                ('event', 'Event'),
+                ('operatorName', 'Operator'),
+                ('source', 'Source'),
+                ('notes', 'Notes'),
+              ])
+                if (previousDetails?[key] != details?[key] &&
+                    (previousDetails != null || details?[key] != ''))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(previousDetails == null
+                        ? '$label · ${details?[key]}'
+                        : '$label · ${previousDetails[key]} → ${details?[key]}'),
+                  ),
           ],
         ),
       ),
@@ -84,7 +103,9 @@ class _CalendarBookingHistoryScreenState
               return GxNetworkError(
                 error: snapshot.error,
                 title: 'Could not load change history',
-                onRetry: () => setState(() => _history = _load()),
+                onRetry: () => setState(() {
+                  _history = _load();
+                }),
               );
             }
             final history = snapshot.data ?? const [];
