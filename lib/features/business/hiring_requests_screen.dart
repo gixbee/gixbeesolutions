@@ -340,7 +340,7 @@ class _HiringRequestDetailScreenState
                     if (d['minimumMarksBps'] case final int marks) ...[
                       const SizedBox(height: 8),
                       Text(
-                        '${d['qualificationCourseStatus'] == 'PURSUING' ? 'Latest year marks (minimum)' : 'Minimum marks'}: ${formatQualificationMarks(marks)}%',
+                        '${usesLatestYearMarks(d['qualificationCourseStatus']) ? 'Latest year marks (minimum)' : 'Minimum marks'}: ${formatQualificationMarks(marks)}%',
                         style: TextStyle(color: context.gxMutedInk),
                       ),
                       if (qualificationCourseStatuses[d['qualificationCourseStatus']]

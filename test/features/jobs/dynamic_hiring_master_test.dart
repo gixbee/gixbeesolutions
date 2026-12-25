@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/business/hire_employee_screen.dart';
 import 'package:gixbee/features/business/hiring_location_pay.dart';
+import 'package:gixbee/features/jobs/course_status_field.dart';
 import 'package:gixbee/features/jobs/driving_preferences.dart';
 import 'package:gixbee/features/jobs/hiring_catalog.dart';
 import 'package:gixbee/features/jobs/hiring_master_picker.dart';
@@ -67,7 +68,8 @@ class _Catalogue extends MatchingRepository {
     return {
       'cacheVersion': version,
       'employmentTypes': [
-        {'code': 'FT', 'label': 'Full time'}
+        {'code': 'FT', 'label': 'Full time'},
+        {'code': 'INTERN', 'label': 'Internship'},
       ],
       'sectors': [
         {
@@ -81,7 +83,9 @@ class _Catalogue extends MatchingRepository {
       ],
       'qualifications': [
         {'id': 'below-class-10', 'label': 'Below Class 10'},
+        {'id': 'iti-diploma', 'label': 'ITI / Diploma'},
         {'id': 'graduate', 'label': 'Graduate'},
+        {'id': 'postgraduate', 'label': 'Postgraduate'},
       ],
       'salaryPeriods': [
         {'code': 'MONTHLY', 'label': 'Monthly'}
@@ -199,6 +203,16 @@ Future<void> _selectGraduate(WidgetTester tester) async {
   await tester.tap(field);
   await tester.pumpAndSettle();
   await _tap(tester, 'Graduate');
+}
+
+Future<void> _openInternshipQualifications(
+    WidgetTester tester, _Catalogue repo, Widget form) async {
+  await _open(tester, repo, form);
+  await _tap(tester, 'Internship');
+  await _tap(tester, 'Ocean services');
+  await _tap(tester, 'Continue');
+  await _tap(tester, 'Dive planner');
+  await _tap(tester, 'Continue');
 }
 
 Future<void> _resume(WidgetTester tester) async {
@@ -497,6 +511,127 @@ void main() {
     expect(repo.saved!['locationId'], 'place-1');
     expect(terms['workSchedules'], unorderedEquals(['NIGHT', 'SHIFT']));
     expect(terms['workSchedule'], terms['workSchedules'].first);
+  });
+
+  testWidgets('the compact status picker only reports a changed selection',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final changes = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: CourseStatusField(value: 'FINAL_YEAR', onChanged: changes.add),
+      ),
+    ));
+    await _tap(tester, 'Final Year / Awaiting Results');
+    expect(find.text('Completed').hitTestable(), findsOneWidget);
+    await _tap(tester, 'Final Year / Awaiting Results');
+    expect(changes, isEmpty);
+    await _tap(tester, 'Final Year / Awaiting Results');
+    await _tap(tester, 'Completed');
+    expect(changes, ['COMPLETED']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('internships use the same three statuses for every qualification',
+      (tester) async {
+    await _openInternshipQualifications(
+        tester, _Catalogue(), const SeekerProfileWizard());
+    var current = 'Select qualification';
+    for (final qualification in [
+      'Below Class 10',
+      'ITI / Diploma',
+      'Graduate',
+      'Postgraduate',
+    ]) {
+      await _tap(tester, current);
+      await _tap(tester, qualification);
+      current = qualification;
+      await _tap(tester, 'Select course status');
+      final options = find.descendant(
+          of: find.byType(BottomSheet), matching: find.byType(Text));
+      expect(tester.widgetList<Text>(options).map((t) => t.data), [
+        'Select course status',
+        'Currently Studying',
+        'Final Year / Awaiting Results',
+        'Completed',
+      ]);
+      await _tap(tester, 'Currently Studying');
+      expect(find.text('Currently Studying'), findsOneWidget);
+    }
+  });
+
+  testWidgets('internship status and marks survive creation, edits and reopen',
+      (tester) async {
+    final repo = _Catalogue();
+    await _openInternshipQualifications(
+        tester, repo, const SeekerProfileWizard());
+    await _tap(tester, 'Select qualification');
+    await _tap(tester, 'ITI / Diploma');
+
+    var current = 'Select course status';
+    for (final (label, code) in [
+      ('Final Year / Awaiting Results', 'FINAL_YEAR'),
+      ('Currently Studying', 'PURSUING'),
+      ('Completed', 'COMPLETED'),
+    ]) {
+      await _tap(tester, current);
+      await _tap(tester, label);
+      final marks = find.widgetWithText(
+          TextField,
+          code == 'COMPLETED'
+              ? 'Qualification marks (%)'
+              : 'Latest year marks (%)');
+      await tester.enterText(marks, '72.5');
+      await _tap(tester, 'Continue');
+      if (repo.saved == null) {
+        await _tap(tester, 'Remote');
+        await _tap(tester, 'Onsite');
+        await _tap(tester, 'Unpaid');
+      }
+      await _tap(tester, 'Continue');
+      expect(find.text(label), findsOneWidget);
+      await _tap(tester, 'Save profile');
+      final saved = repo.saved!;
+      expect(saved['seekerDetails']['qualificationCourseStatus'], code);
+      expect(saved['seekerDetails']['qualificationMarksBps'], 7250);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _open(tester, repo,
+          SeekerProfileWizard(existing: {...saved, 'id': 'intern-profile'}));
+      await _tap(tester, 'Continue');
+      await _tap(tester, 'Continue');
+      expect(find.text(label), findsOneWidget);
+      expect(tester.widget<TextField>(marks).controller!.text, '72.5');
+      current = label;
+    }
+  });
+
+  testWidgets('employers estimate and publish the same final year requirement',
+      (tester) async {
+    Map<String, dynamic>? query;
+    final repo = _Catalogue(onEstimate: (params) => query = params);
+    await _openInternshipQualifications(
+        tester, repo, const HireEmployeeScreen());
+    await _selectGraduate(tester);
+    await _tap(tester, 'Select course status');
+    await _tap(tester, 'Final Year / Awaiting Results');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Latest year marks (minimum %)'), '65');
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Remote');
+    await _tap(tester, 'Onsite');
+    await _tap(tester, 'Unpaid');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(query?['qualificationCourseStatus'], 'FINAL_YEAR');
+    await _tap(tester, 'Continue');
+    expect(find.text('Final Year / Awaiting Results'), findsOneWidget);
+    await _tap(tester, 'Choose package');
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Start matching (use coins)');
+    expect(repo.saved?['qualificationCourseStatus'], 'FINAL_YEAR');
   });
 
   testWidgets('profile creation records views, form progress and save retry',

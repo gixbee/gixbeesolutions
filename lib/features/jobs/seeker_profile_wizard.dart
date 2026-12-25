@@ -15,6 +15,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../business/hiring_employment_cards.dart';
 import '../business/hiring_location_pay.dart';
 import '../business/hiring_sector_grid.dart';
+import 'course_status_field.dart';
 import 'driving_preferences.dart';
 import 'hiring_master_picker.dart';
 import 'job_matching_details_screen.dart';
@@ -154,18 +155,6 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
   String? get _savedCourseStatus => _isIntern
       ? _qualificationCourseStatus
       : (_needsMarks ? 'COMPLETED' : null);
-
-  Map<String, String> get _courseStatuses => switch (_qualification) {
-        'below-class-10' || 'class-10' || 'class-12' => const {
-            'PURSUING': 'Level in progress',
-            'COMPLETED': 'Level completed',
-          },
-        'iti-diploma' => const {
-            'PURSUING': 'Course in progress',
-            'COMPLETED': 'Course completed',
-          },
-        _ => qualificationCourseStatuses,
-      };
 
   @override
   void initState() {
@@ -411,7 +400,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
       }
       if (_qualification == null) return 'Choose your qualification.';
       if (_isIntern && _qualificationCourseStatus == null) {
-        return 'Choose whether you are studying or have completed this qualification.';
+        return 'Select your course status.';
       }
       if (_needsMarks && parseQualificationMarks(_marks.text) == null) {
         return qualificationMarksHelp;
@@ -877,18 +866,12 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
         }),
         if (_qualification != null && _isIntern) ...[
           const SizedBox(height: 12),
-          _select(
-            'Course status (required)',
-            {'': 'Select course status', ..._courseStatuses},
-            _qualificationCourseStatus ?? '',
-            (value) {
-              final status = _text(value);
-              if (_qualificationCourseStatus == status) return;
-              setState(() {
-                _qualificationCourseStatus = status;
-                _marks.clear();
-              });
-            },
+          CourseStatusField(
+            value: _qualificationCourseStatus,
+            onChanged: (status) => setState(() {
+              _qualificationCourseStatus = status;
+              _marks.clear();
+            }),
           ),
         ],
         if (_needsMarks &&
@@ -898,10 +881,10 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
             controller: _marks,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
-              labelText: _qualificationCourseStatus == 'PURSUING'
+              labelText: usesLatestYearMarks(_qualificationCourseStatus)
                   ? 'Latest year marks (%)'
                   : 'Qualification marks (%)',
-              helperText: _qualificationCourseStatus == 'PURSUING'
+              helperText: usesLatestYearMarks(_qualificationCourseStatus)
                   ? 'Use the last completed year or semester.'
                   : qualificationMarksHelp,
               helperMaxLines: 2,
@@ -1151,10 +1134,10 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
                 _qualification!
               ])}'),
         if (_isIntern && _qualificationCourseStatus != null)
-          Text(_courseStatuses[_qualificationCourseStatus]!),
+          Text(qualificationCourseStatuses[_qualificationCourseStatus]!),
         if (parseQualificationMarks(_marks.text) case final marks?)
           Text(
-              '${_qualificationCourseStatus == 'PURSUING' ? 'Latest year marks' : 'Qualification marks'}: ${formatQualificationMarks(marks)}%'),
+              '${usesLatestYearMarks(_qualificationCourseStatus) ? 'Latest year marks' : 'Qualification marks'}: ${formatQualificationMarks(marks)}%'),
         Text('Experience: ${_experience.text} years'),
         if (_skillIds.isNotEmpty)
           Text(

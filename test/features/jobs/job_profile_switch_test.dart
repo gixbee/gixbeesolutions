@@ -128,6 +128,33 @@ Future<void> _openProfiles(
 }
 
 void main() {
+  testWidgets('internship details show the saved course status on small screens',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = ProfileMatchingRepository();
+    repository.profiles.first.addAll({
+      'employmentType': 'INTERN',
+      'qualificationLabel': 'Diploma',
+      'seekerDetails': {
+        'qualificationCourseStatus': 'FINAL_YEAR',
+        'qualificationMarksBps': 6250,
+      },
+    });
+    await _openProfiles(tester, repository);
+    final view = find.descendant(
+        of: _profileCard('developer'), matching: find.text('View Details'));
+    await tester.ensureVisible(view);
+    await tester.pumpAndSettle();
+    await tester.tap(view);
+    await tester.pumpAndSettle();
+    expect(find.text('Job Profile Details'), findsOneWidget);
+    expect(find.text('Course status'), findsOneWidget);
+    expect(find.text('Final Year / Awaiting Results'), findsOneWidget);
+    expect(find.text('62.5%'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('details belong to the selected card and share its summary',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 1560));

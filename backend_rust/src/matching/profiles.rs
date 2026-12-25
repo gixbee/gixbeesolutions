@@ -376,24 +376,23 @@ impl Preference {
                 .qualification_id
                 .as_deref()
                 .filter(|id| !id.trim().is_empty());
+            let valid_status = if internship {
+                super::valid_intern_course_status(status)
+            } else if !details.account_matching {
+                // Legacy profiles also allowed PURSUING outside internships.
+                matches!(status, Some("PURSUING" | "COMPLETED"))
+            } else if qualification == Some("below-class-10") {
+                status.is_none()
+            } else {
+                status == Some("COMPLETED")
+            };
             if details.account_matching {
-                let valid_qualification = match qualification {
-                    Some("below-class-10") => {
-                        marks.is_none()
-                            && if internship {
-                                matches!(status, Some("PURSUING" | "COMPLETED"))
-                            } else {
-                                status.is_none()
-                            }
-                    }
-                    Some(_) => {
-                        marks.is_some_and(super::valid_marks)
-                            && (status == Some("COMPLETED")
-                                || (internship && status == Some("PURSUING")))
-                    }
+                let valid_marks = match qualification {
+                    Some("below-class-10") => marks.is_none(),
+                    Some(_) => marks.is_some_and(super::valid_marks),
                     None => false,
                 };
-                if !valid_qualification {
+                if !valid_status || !valid_marks {
                     return Err(AppError::BadRequest(
                         "Choose a qualification and enter the applicable course status and marks"
                             .into(),
@@ -415,19 +414,16 @@ impl Preference {
                 }
                 details.accept_unpaid_internships = unpaid;
             }
-            if !details.account_matching && (marks.is_some() || status.is_some()) {
-                if input
-                    .qualification_id
-                    .as_deref()
-                    .is_none_or(|id| id.trim().is_empty())
-                    || !matches!(status, Some("PURSUING" | "COMPLETED"))
-                    || !marks.is_some_and(super::valid_marks)
-                {
-                    return Err(AppError::BadRequest(
-                        "Choose a qualification and course status and enter marks from 0 to 100%"
-                            .into(),
-                    ));
-                }
+            if !details.account_matching
+                && (marks.is_some() || status.is_some())
+                && (qualification.is_none()
+                    || !valid_status
+                    || !marks.is_some_and(super::valid_marks))
+            {
+                return Err(AppError::BadRequest(
+                    "Choose a qualification and course status and enter marks from 0 to 100%"
+                        .into(),
+                ));
             }
             if input.sector_id.as_deref().unwrap_or("").trim().is_empty()
                 || input.position_id.as_deref().unwrap_or("").trim().is_empty()
@@ -955,6 +951,48 @@ mod tests {
             "seekerDetails":{"profileName":"Cook", "locations":[{"id":"1","label":"Kochi"}],
                 "workMode":"REMOTE", "workSchedule":"NIGHT"}
         })
+    }
+
+    #[test]
+    fn internship_course_status_round_trips_across_qualifications() {
+        let mut body = profile();
+        body["employmentType"] = json!("INTERN");
+        body["seekerDetails"]["internshipPay"] = json!("PAID");
+        for (qualification, account_matching) in [
+            ("diploma", true),
+            ("iti", true),
+            ("below-class-10", true),
+            ("degree", false),
+        ] {
+            body["qualificationId"] = json!(qualification);
+            body["seekerDetails"]["accountMatching"] = json!(account_matching);
+            body["seekerDetails"]["qualificationMarksBps"] =
+                json!((qualification != "below-class-10").then_some(7200));
+            for status in ["PURSUING", "FINAL_YEAR", "COMPLETED"] {
+                body["seekerDetails"]["qualificationCourseStatus"] = json!(status);
+                let created = Preference::parse(&body, true).unwrap();
+                body["seekerDetails"] = json!(created.seeker_details);
+                let edited = Preference::parse_saved(&body, true).unwrap();
+                let saved = edited.seeker_details.unwrap().qualification_course_status;
+                assert_eq!(saved.as_deref(), Some(status));
+            }
+            for invalid in [Value::Null, json!("UNKNOWN")] {
+                body["seekerDetails"]["qualificationCourseStatus"] = invalid;
+                assert!(Preference::parse(&body, true).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn final_year_is_only_for_internships() {
+        let mut body = profile();
+        body["qualificationId"] = json!("diploma");
+        body["seekerDetails"]["qualificationMarksBps"] = json!(7200);
+        body["seekerDetails"]["qualificationCourseStatus"] = json!("FINAL_YEAR");
+        for account_matching in [true, false] {
+            body["seekerDetails"]["accountMatching"] = json!(account_matching);
+            assert!(Preference::parse(&body, true).is_err());
+        }
     }
 
     #[test]

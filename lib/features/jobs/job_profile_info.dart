@@ -112,6 +112,10 @@ class JobProfileInfo {
 
   String get qualification =>
       _text(profile['qualificationLabel'] ?? profile['qualification']);
+  String? get courseStatus => profile['employmentType'] == 'INTERN'
+      ? qualificationCourseStatuses[details['qualificationCourseStatus']]
+      : null;
+
   String get marks {
     final bps = int.tryParse('${details['qualificationMarksBps']}');
     if (bps == null || bps < 0 || bps > 10000) return '';

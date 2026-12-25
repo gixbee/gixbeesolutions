@@ -14,6 +14,7 @@ import '../../repositories/auth_repository.dart';
 import '../../providers/hiring_catalogue_provider.dart';
 import '../../repositories/matching_repository.dart';
 import '../../services/journey_tracker.dart';
+import '../jobs/course_status_field.dart';
 import '../jobs/driving_preferences.dart';
 import '../jobs/hiring_catalog.dart';
 import '../jobs/hiring_master_picker.dart';
@@ -246,7 +247,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   String get _resolvedJobType => _positionLabel?.trim() ?? '';
 
   bool get _isIntern => _employmentType == 'INTERN';
-  bool get _isPursuing => _isIntern && _qualificationCourseStatus == 'PURSUING';
+  bool get _isPursuing =>
+      _isIntern && usesLatestYearMarks(_qualificationCourseStatus);
   int? get _minimumMarks => parseQualificationMarks(_minimumMarksCtrl.text);
   bool get _requirementsReady =>
       (!_drivingPreferencesEnabled || _drivingPreferences.isNotEmpty) &&
@@ -1217,22 +1219,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         ),
         if (_qualificationId != null && _isIntern) ...[
           const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            key: ValueKey(('course status', _qualificationId)),
-            initialValue: _qualificationCourseStatus,
-            decoration:
-                const InputDecoration(labelText: 'Course status (required)'),
-            items: [
-              for (final option in qualificationCourseStatuses.entries)
-                DropdownMenuItem(value: option.key, child: Text(option.value)),
-            ],
-            onChanged: (value) {
-              if (value == _qualificationCourseStatus) return;
-              setState(() {
-                _qualificationCourseStatus = value;
-                _minimumMarksCtrl.clear();
-              });
-            },
+          CourseStatusField(
+            value: _qualificationCourseStatus,
+            onChanged: (status) => setState(() {
+              _qualificationCourseStatus = status;
+              _minimumMarksCtrl.clear();
+            }),
           ),
         ],
         if (_qualificationId != null &&

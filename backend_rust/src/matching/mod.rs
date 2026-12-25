@@ -1213,6 +1213,10 @@ pub(super) fn valid_marks(marks: i32) -> bool {
     (0..=10000).contains(&marks)
 }
 
+fn valid_intern_course_status(status: Option<&str>) -> bool {
+    matches!(status, Some("PURSUING" | "FINAL_YEAR" | "COMPLETED"))
+}
+
 fn validate_marks_requirement(
     qualification_id: Option<&str>,
     employment_type: Option<&str>,
@@ -1232,7 +1236,7 @@ fn validate_marks_requirement(
         ));
     }
     match (employment_type, course_status) {
-        (Some("INTERN"), Some("PURSUING" | "COMPLETED")) => Ok(()),
+        (Some("INTERN"), status) if valid_intern_course_status(status) => Ok(()),
         (Some("INTERN"), _) => Err(AppError::BadRequest(
             "Choose the intern's course status".into(),
         )),
@@ -2052,6 +2056,25 @@ pub async fn create_preference_from_payment(
 ) -> AppResult<()> {
     profiles::create(state, user_id, meta, true, Some(payment_id)).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod marks_requirement_tests {
+    use super::validate_marks_requirement;
+
+    #[test]
+    fn hiring_requests_require_a_valid_course_status_only_for_internships() {
+        let criteria = |employment, status| {
+            validate_marks_requirement(Some("diploma"), Some(employment), Some(7000), status, true)
+        };
+        for status in ["PURSUING", "FINAL_YEAR", "COMPLETED"] {
+            assert!(criteria("INTERN", Some(status)).is_ok());
+            assert!(criteria("FT", Some(status)).is_err());
+        }
+        assert!(criteria("INTERN", Some("UNKNOWN")).is_err());
+        assert!(criteria("INTERN", None).is_err());
+        assert!(criteria("FT", None).is_ok());
+    }
 }
 
 #[cfg(test)]

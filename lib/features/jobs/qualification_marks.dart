@@ -1,7 +1,11 @@
 const qualificationCourseStatuses = {
-  'PURSUING': 'Degree in progress',
-  'COMPLETED': 'Degree completed',
+  'PURSUING': 'Currently Studying',
+  'FINAL_YEAR': 'Final Year / Awaiting Results',
+  'COMPLETED': 'Completed',
 };
+
+bool usesLatestYearMarks(String? courseStatus) =>
+    courseStatus == 'PURSUING' || courseStatus == 'FINAL_YEAR';
 
 const qualificationMarksHelp = 'Enter 0–100 with up to two decimal places.';
 

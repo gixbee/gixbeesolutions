@@ -292,7 +292,23 @@ ALTER TABLE hiring_interests
 -- Percentages are stored in hundredths of a percent. NULL preserves old requests.
 ALTER TABLE hiring_requests
   ADD COLUMN IF NOT EXISTS "minimumMarksBps" int CHECK ("minimumMarksBps" BETWEEN 0 AND 10000),
-  ADD COLUMN IF NOT EXISTS "qualificationCourseStatus" text CHECK ("qualificationCourseStatus" IN ('PURSUING', 'COMPLETED'));
+  ADD COLUMN IF NOT EXISTS "qualificationCourseStatus" text;
+
+-- Upgrade the original inline check once, including on existing installations.
+DO $course_status$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conrelid = 'hiring_requests'::regclass
+      AND conname = 'hiring_requests_course_status_check'
+  ) THEN
+    ALTER TABLE hiring_requests
+      DROP CONSTRAINT IF EXISTS "hiring_requests_qualificationCourseStatus_check",
+      ADD CONSTRAINT hiring_requests_course_status_check
+        CHECK ("qualificationCourseStatus" IN ('PURSUING', 'FINAL_YEAR', 'COMPLETED')) NOT VALID;
+  END IF;
+END
+$course_status$;
+ALTER TABLE hiring_requests VALIDATE CONSTRAINT hiring_requests_course_status_check;
 
 ALTER TABLE hiring_requests
   ADD COLUMN IF NOT EXISTS "hiringTerms" jsonb,

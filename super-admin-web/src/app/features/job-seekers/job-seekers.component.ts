@@ -188,6 +188,8 @@ export class JobSeekersComponent implements OnInit {
     if (value === 'FT') return 'Full time';
     if (value === 'PT') return 'Part time';
     if (value === 'INTERN') return 'Internship';
+    if (value === 'PURSUING') return 'Currently Studying';
+    if (value === 'FINAL_YEAR') return 'Final Year / Awaiting Results';
     if (value.startsWith('DAYS_')) return value.slice(5) + ' days';
     return value.charAt(0) + value.slice(1).toLowerCase().replaceAll('_', ' ');
   }

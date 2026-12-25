@@ -114,9 +114,14 @@ class _Overview extends StatelessWidget {
             child: Text(info.specializations.join(', ')),
           ),
         ]),
-      if (education.isNotEmpty || info.skills.isNotEmpty || bio.isNotEmpty)
+      if (education.isNotEmpty ||
+          info.courseStatus != null ||
+          info.skills.isNotEmpty ||
+          bio.isNotEmpty)
         _section(context, Icons.school_outlined, 'Qualifications & Skills', [
           if (education.isNotEmpty) _facts(context, education),
+          if (info.courseStatus case final status?)
+            _field(context, 'Course status', [Text(status)]),
           if (info.skills.isNotEmpty)
             _field(context, 'Skills', [
               for (final skill in info.skills) ProfileChip(skill),
