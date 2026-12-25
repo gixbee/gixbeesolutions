@@ -1,1361 +1,725 @@
-import '../../shared/widgets/module_route.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
-import '../../core/config/app_config.dart';
-import '../../repositories/auth_repository.dart'; // currentUserProvider
+
+import '../../repositories/auth_repository.dart';
 import '../../repositories/talent_repository.dart';
 import '../../repositories/worker_repository.dart';
 import '../../services/journey_tracker.dart';
-import '../../shared/widgets/dribbble_background.dart';
-import '../../shared/widgets/gx_pressable.dart';
-import '../../shared/widgets/gx_button.dart';
-import '../../shared/widgets/gx_snackbar.dart';
-import '../../shared/widgets/gx_skeleton.dart';
-import '../../shared/widgets/gx_text_field.dart';
-import '../../theme.dart';
-import '../worker/go_live_screen.dart';
 import '../../shared/media/profile_photo.dart';
+import '../../shared/utils/api_error_message.dart';
+import '../../shared/widgets/gx_snackbar.dart';
+import '../../theme.dart';
+import '../auth/login_screen.dart';
+import '../home/home_location_picker_screen.dart';
+import '../worker/go_live_screen.dart';
+import '../worker/worker_instant_eligibility.dart';
+import 'pro_job_steps.dart';
+import 'pro_registration_ui.dart';
 import 'pro_skill_provider.dart';
 import 'pro_skill_taxonomy.dart';
+import 'pro_verification.dart';
 
-/// "Register as Pro" / Earn Hourly — full multi-step onboarding wizard.
-///
-/// Step 1 Profile  — photo upload + short bio
-/// Step 2 Skills   — trade categories with sub-skill checkboxes + base rate
-/// Step 3 Verify   — professional review status + certificate upload
-/// Step 4 Review   — summary → submit → Go Live
-///
-/// Gixbee 2026 design: neutral header, progress dots, glass cards, bento
-/// trade cards, surgical orange (single gradient = the final CTA).
-/// Public constructor unchanged — `const RegisterProScreen()` is used by
-/// home_screen, profile_screen and talent_profile_screen.
+enum _Page {
+  landing(0, 'Earn Hourly'),
+  profile(1, 'Your Profile'),
+  picker(2, 'Select Job'),
+  editor(2, 'Set Skills & Rate'),
+  jobs(3, 'Jobs & Rates'),
+  verify(4, 'Verification'),
+  review(0, 'Application Status'),
+  live(0, 'Go Live');
+
+  const _Page(this.step, this.title);
+  final int step;
+  final String title;
+}
+
 class RegisterProScreen extends ConsumerStatefulWidget {
-  final int initialStep;
-  final bool isEditingSkills;
-
-  const RegisterProScreen({
-    super.key,
-    this.initialStep = 0,
-    this.isEditingSkills = false,
-  });
+  const RegisterProScreen({super.key, this.editJobs = false});
+  final bool editJobs;
 
   @override
   ConsumerState<RegisterProScreen> createState() => _RegisterProScreenState();
 }
 
-class _RegisterProScreenState extends ConsumerState<RegisterProScreen> {
-  bool _detailsStarted = false;
-
-  void _startDetails() {
-    if (_detailsStarted) return;
-    _detailsStarted = true;
-    ref.read(journeyTrackerProvider).track('earn_hourly', 'details_started');
-  }
-
-  int _step = 0;
-  bool _isLoading = true;
-  bool _isSubmitting = false;
-  bool _uploadingPhoto = false;
-  bool _uploadingCert = false;
-
-  String? _professionalStatus;
-  String? _photoUrl;
-  final List<String> _certificates = [];
-  bool _profileLoadFailed = false;
-
-  final _bioCtrl = TextEditingController();
-
-  /// trade name -> specific hourly rate override
-  final Map<String, TextEditingController> _tradeRateCtrls = {};
-
-  /// Master IDs are independent of the current display label. A present key
-  /// with an empty map opts into general requests for an unmapped trade.
-  final Map<String, Map<String, ProSkill>> _selected = {};
-  final Set<String> _unmappedTrades = {};
-
-  /// trade name -> is expanded
-  final Set<String> _expandedTrades = {};
-
-  /// trade name -> skill ID (for previously saved skills so we can delete them)
-  final Map<String, String> _savedSkillIds = {};
+class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
+    with WidgetsBindingObserver {
+  final _name = TextEditingController();
+  final _bio = TextEditingController();
+  final _jobs = <ProJob>[];
+  final _identities = <String, ProDocument>{};
+  _Page _page = _Page.landing;
+  bool _loading = true;
+  bool _busy = false;
+  bool _started = false;
+  bool _showErrors = false;
+  bool _submitted = false;
+  bool _aadhaarVerified = false;
+  bool _aadhaar = true;
+  String _status = '';
+  String _location = '';
+  String? _error, _photo, _alternative, _reason;
+  ProTrade? _choice;
+  ProJob? _draft;
+  String? get _method => _aadhaar ? 'AADHAAR' : _alternative;
+  bool get _validIdentity =>
+      (_aadhaar && _aadhaarVerified) || _identities.containsKey(_method);
+  bool get _validProfile =>
+      _name.text.trim().isNotEmpty &&
+      _name.text.trim().runes.length <= 100 &&
+      _location.isNotEmpty &&
+      _location.runes.length <= 500 &&
+      _bio.text.trim().isNotEmpty &&
+      _bio.text.trim().runes.length <= 250;
 
   @override
   void initState() {
     super.initState();
-    _step = widget.initialStep;
-    // Home / Edit Profile already store the photo on the user. Show it
-    // immediately so step 1 does not look like a blank "upload again".
-    _photoUrl = firstNonEmptyPhoto([
-      ref.read(currentUserProvider).value?.avatar,
-    ]);
-    _fetchProfile();
+    WidgetsBinding.instance.addObserver(this);
+    _track('registration_viewed');
+    _load(edit: widget.editJobs);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _page == _Page.review &&
+        !_loading &&
+        !_busy) {
+      _load();
+    }
   }
 
   @override
   void dispose() {
-    _bioCtrl.dispose();
-    for (final ctrl in _tradeRateCtrls.values) {
-      ctrl.dispose();
-    }
+    WidgetsBinding.instance.removeObserver(this);
+    _name.dispose();
+    _bio.dispose();
     super.dispose();
   }
 
-  String _fullUrl(String path) =>
-      path.startsWith('http') ? path : '${AppConfig.baseUrl}$path';
+  void _track(String event, {String? selection, bool failed = false}) {
+    ref
+        .read(journeyTrackerProvider)
+        .track('earn_hourly', event, selection: selection, failed: failed);
+  }
 
-  Future<void> _fetchProfile() async {
-    final tracker = ref.read(journeyTrackerProvider);
-    tracker.track('earn_hourly', 'registration_viewed');
+  void _changed() {
+    if (!_started) {
+      _started = true;
+      _track('details_started');
+    }
+    if (_showErrors) setState(() {});
+  }
+
+  void _message(String text) =>
+      showGxSnack(context, text, type: GxSnackType.error);
+
+  Future<void> _load({bool edit = false}) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
-      final profile = await ref.read(talentRepositoryProvider).getProfile();
+      final data =
+          await ref.read(talentRepositoryProvider).getProRegistration();
       if (!mounted) return;
-      final trades = await ref.refresh(proTradesProvider.future);
-      if (!mounted) return;
-      final activeNames = trades.map((trade) => trade.name).toSet();
-      final saved = (profile['professionalSkills'] as List? ?? const [])
-          .whereType<Map>()
-          .where((entry) => activeNames.contains(entry['name']));
-      // Restore only active mappings, in parallel and only for saved trades.
-      final restored = await Future.wait(saved.map((entry) async {
-        final name = entry['name'] as String;
-        final options = await ref.refresh(subSkillsProvider(name).future);
-        final general = options.isEmpty &&
-            (entry['subSkillIds'] as List? ?? const []).isEmpty;
-        return (
-          name: name,
-          entry: entry,
-          data: restoreProSkills(entry, options),
-          general: general
-        );
-      }));
-      if (!mounted) return;
-
-      final userMap = profile['user'];
-      final nestedAvatar = userMap is Map
-          ? (userMap['profileImageUrl'] ?? userMap['avatar']) as String?
-          : null;
-      setState(() {
-        _photoUrl = firstNonEmptyPhoto([
-          profile['photoUrl'] as String?,
-          nestedAvatar,
-          _photoUrl,
-          ref.read(currentUserProvider).value?.avatar,
-        ]);
-        _certificates
-          ..clear()
-          ..addAll((profile['certificates'] as List? ?? []).cast<String>());
-        for (final item in restored) {
-          final name = item.name;
-          if (item.entry['id'] != null) {
-            _savedSkillIds[name] = item.entry['id'].toString();
-          }
-          final skills = item.data.skills;
-          if (skills.isEmpty && !item.general) {
-            _unmappedTrades.add(name);
-          } else {
-            _selected[name] = {for (final skill in skills) skill.id: skill};
-          }
-          _expandedTrades.add(name);
-          _tradeRateCtrls[name] = TextEditingController(
-              text: item.entry['hourlyRate']?.toString() ?? '');
-          if (_bioCtrl.text.isEmpty) _bioCtrl.text = item.data.bio;
+      _status = data['professionalStatus'] as String? ?? 'NOT_STARTED';
+      _submitted = data['submitted'] == true;
+      _reason = data['rejectionReason'] as String?;
+      final saved =
+          (data['professionalSkills'] as List? ?? []).whereType<Map>().toList();
+      // A pending shell created by the worker dashboard is not an application.
+      if (!edit && _status == 'VERIFIED') {
+        _name.text = (data['fullName'] as String? ?? '').trim();
+        _photo = data['photoUrl'] as String?;
+        ref.invalidate(goLiveDashboardProvider);
+        ref.invalidate(workerShellDashboardProvider);
+        _page = _Page.live;
+      } else if (!edit &&
+          (_submitted ||
+              _status == 'REJECTED' ||
+              (_status == 'PENDING' && saved.isNotEmpty))) {
+        _page = _Page.review;
+      } else {
+        final user = ref.read(currentUserProvider).value;
+        _name.text = (data['fullName'] as String? ?? user?.name ?? '').trim();
+        _location = (data['location'] as String? ??
+                ref.read(selectedLocationProvider)?.address ??
+                '')
+            .trim();
+        _bio.text = (data['bio'] as String? ?? '').trim();
+        _photo =
+            firstNonEmptyPhoto([data['photoUrl'] as String?, user?.avatar]);
+        _aadhaarVerified = data['aadhaarVerified'] == true;
+        final type = data['identityType'] as String?;
+        _alternative = alternativeProIds.containsKey(type) ? type : null;
+        _aadhaar = _alternative == null;
+        _identities.clear();
+        final id = data['identityDocumentId'] as String?;
+        if (type != null && id != null) {
+          _identities[type] = ProDocument(id: id, name: 'Saved ID proof');
         }
-        _isLoading = false;
-      });
-      final status =
-          await ref.read(talentRepositoryProvider).getVerificationStatus();
+        _jobs.clear();
+        if (saved.isNotEmpty) {
+          await _restoreJobs(saved);
+          if (!mounted) return;
+        }
+        _page = edit
+            ? _jobs.isNotEmpty && _validProfile
+                ? _Page.jobs
+                : _Page.profile
+            : _Page.landing;
+      }
+    } catch (e) {
       if (!mounted) return;
-      // Older APIs called the professional status "status". Neither field
-      // represents an independent identity verification.
-      setState(() {
-        _professionalStatus =
-            (status['professionalStatus'] ?? status['status']) as String?;
-      });
-    } catch (_) {
-      // Do not let a failed read turn an edit into a blank profile.
-      // The independent verification lookup may fail after loading succeeds.
-      if (!mounted || !_isLoading) return;
-      tracker.track('earn_hourly', 'registration_viewed', failed: true);
-      setState(() {
-        _profileLoadFailed = true;
-        _isLoading = false;
-      });
+      _track('registration_viewed', failed: true);
+      _error = apiErrorMessage(e,
+          fallback: 'Could not load your professional profile. Please retry.');
+      _retryEdit = edit;
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
-  bool get _isVerified => _professionalStatus == 'VERIFIED';
+  bool _retryEdit = false;
 
-  bool get _hasSkillSelection => _selected.isNotEmpty;
-
-  /// Trades with selected tasks but no valid hourly rate (> 0) — the rate is
-  /// MANDATORY per selected trade. (Client bug: a Carpenter with tasks ticked
-  /// and ₹0 rate sailed through to review; the profile then advertised ₹0/hr
-  /// and the customer-side "Suggested ₹X" averaged zeros.)
-  List<String> get _tradesMissingRate => _selected.keys.where((t) {
-        final txt = _tradeRateCtrls[t]?.text.trim() ?? '';
-        final rate = double.tryParse(txt) ?? 0;
-        return !rate.isFinite || rate <= 0;
-      }).toList();
-
-  bool get _canAdvance {
-    switch (_step) {
-      case 1:
-        return _hasSkillSelection;
-      default:
-        return true;
+  Future<void> _restoreJobs(List<Map> saved) async {
+    final trades = await ref.refresh(proTradesProvider.future);
+    if (!mounted) return;
+    final active = {for (final trade in trades) trade.name: trade};
+    final restored = await Future.wait(saved.map((entry) async {
+      final name = entry['name'] as String;
+      final trade = active[name];
+      final options = trade == null
+          ? <ProSkill>[]
+          : await ref.refresh(subSkillsProvider(name).future);
+      final data = restoreProSkills(entry, options);
+      final ids = (entry['documentIds'] as List? ?? []).whereType<String>();
+      final rate = num.tryParse('${entry['hourlyRate']}') ?? 0;
+      return (
+        bio: data.bio,
+        job: ProJob(
+          trade: trade ?? ProTrade(name, Icons.warning_amber_rounded),
+          hourlyRate: rate.toInt(),
+          skills: data.skills,
+          general: trade != null &&
+              options.isEmpty &&
+              (entry['subSkillIds'] as List? ?? []).isEmpty,
+          documents: [
+            for (final (i, id) in ids.indexed)
+              ProDocument(id: id, name: 'Saved document ${i + 1}'),
+          ],
+        )
+      );
+    }));
+    if (!mounted) return;
+    for (final item in restored) {
+      if (_bio.text.isEmpty) _bio.text = item.bio;
+      _jobs.add(item.job);
     }
   }
 
-  // ── Photo + certificate uploads (image_picker → /uploads/image) ──────────
-  Future<void> _pickPhoto() async {
-    final messenger = ScaffoldMessenger.of(context);
+  void _go(_Page next) {
+    FocusScope.of(context).unfocus();
+    setState(() => _page = next);
+  }
+
+  _Page? get _previous => switch (_page) {
+        _Page.profile => _submitted || widget.editJobs ? null : _Page.landing,
+        _Page.picker => _jobs.isEmpty ? _Page.profile : _Page.jobs,
+        _Page.editor => _jobs.any((j) => j.trade.name == _draft!.trade.name)
+            ? _Page.jobs
+            : _Page.picker,
+        _Page.jobs => _Page.profile,
+        _Page.verify => _Page.jobs,
+        _ => null,
+      };
+
+  void _back() {
+    final previous = _previous;
+    if (previous != null) {
+      _go(previous);
+    } else {
+      Navigator.maybePop(context);
+    }
+  }
+
+  Future<void> _selectLocation() async {
+    final picked = await Navigator.push<HomePickedLocation>(context,
+        MaterialPageRoute(builder: (_) => const HomeLocationPickerScreen()));
+    if (!mounted || picked == null) return;
+    _changed();
+    setState(() => _location = picked.address.trim());
+  }
+
+  Future<void> _photoPicker() async {
     try {
-      final jpeg = await pickWhatsAppProfilePhoto(context);
-      if (!mounted || jpeg == null) return;
-      _startDetails();
-      setState(() => _uploadingPhoto = true);
+      final bytes = await pickWhatsAppProfilePhoto(context);
+      if (bytes == null || !mounted) return;
+      setState(() => _busy = true);
       final url = await ref
           .read(talentRepositoryProvider)
-          .uploadImage(jpeg, 'profile.jpg');
-      if (!mounted) return;
-      setState(() {
-        _photoUrl = url;
-        _uploadingPhoto = false;
-      });
+          .uploadImage(bytes, 'profile.jpg');
+      if (mounted) {
+        _changed();
+        setState(() => _photo = url);
+      }
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _uploadingPhoto = false);
-      messenger.showSnackBar(
-          gxSnackBar('Photo upload failed: $e', type: GxSnackType.error));
+      if (mounted) {
+        _message(
+            apiErrorMessage(e, fallback: 'Photo upload failed. Please retry.'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _addCertificate() async {
-    final messenger = ScaffoldMessenger.of(context);
+  Future<ProDocument?> _upload() async {
+    if (_busy) return null;
+    setState(() => _busy = true);
     try {
-      final x = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1600,
-        imageQuality: 85,
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
+        withData: true,
       );
-      if (!mounted || x == null) return;
-      _startDetails();
-      setState(() => _uploadingCert = true);
-      final bytes = await x.readAsBytes();
-      final url =
-          await ref.read(talentRepositoryProvider).uploadImage(bytes, x.name);
-      if (!mounted) return;
-      setState(() {
-        _certificates.add(url);
-        _uploadingCert = false;
-      });
+      if (result == null || !mounted) return null;
+      final file = result.files.single;
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty || bytes.length > 5 * 1024 * 1024) {
+        _message('Choose a readable document up to 5 MB.');
+        return null;
+      }
+      final id = await ref
+          .read(talentRepositoryProvider)
+          .uploadProDocument(bytes, file.name);
+      return ProDocument(id: id, name: file.name);
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _uploadingCert = false);
-      messenger.showSnackBar(
-          gxSnackBar('Certificate upload failed: $e', type: GxSnackType.error));
+      if (mounted) {
+        _message(apiErrorMessage(e,
+            fallback: 'Could not upload the document. Try again.'));
+      }
+      return null;
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  void _toggleSub(String trade, ProSkill sub) {
-    if (_isSubmitting) return;
-    setState(() {
-      final skills = _selected.putIfAbsent(trade, () => {});
-      if (skills.containsKey(sub.id)) {
-        skills.remove(sub.id);
-      } else if (skills.length < maxProSkills) {
-        skills[sub.id] = sub;
-        _unmappedTrades.remove(trade);
-        ref
-            .read(journeyTrackerProvider)
-            .track('earn_hourly', 'skill_added', selection: sub.id);
-      }
-      if (skills.isEmpty) _selected.remove(trade);
-    });
+  Future<void> _uploadId() async {
+    final type = _method;
+    if (type == null) return;
+    final document = await _upload();
+    if (mounted && document != null) {
+      setState(() => _identities[type] = document);
+    }
   }
 
-  void _toggleGeneral(String trade, bool selected) {
-    if (_isSubmitting) return;
-    setState(() {
-      if (selected) {
-        _selected[trade] = {};
-        _unmappedTrades.remove(trade);
-        ref
-            .read(journeyTrackerProvider)
-            .track('earn_hourly', 'skill_added', selection: trade);
-      } else {
-        _selected.remove(trade);
+  void _updateDraft(ProJob job) {
+    final before = _draft!;
+    for (final skill in job.skills) {
+      if (!before.skills.any((s) => s.id == skill.id)) {
+        _track('skill_added', selection: skill.id);
       }
-    });
+    }
+    if (job.general && !before.general) {
+      _track('skill_added', selection: job.trade.name);
+    }
+    _changed();
+    setState(() => _draft = job);
   }
 
-  /// Check every selection before writing any part of a multi-trade profile.
-  /// A remap must never silently switch a worker to category-wide matching.
+  void _saveJob() {
+    final job = _draft!;
+    final options = ref.read(subSkillsProvider(job.trade.name)).asData?.value;
+    if (options == null || !job.valid || !job.matches(options)) {
+      _message(!job.rateValid
+          ? 'Choose a rate from ₹100 to ₹500.'
+          : 'Select a current service skill or accept general requests for this job.');
+      return;
+    }
+    final index = _jobs.indexWhere((j) => j.trade.name == job.trade.name);
+    if (index < 0) {
+      _jobs.add(job);
+    } else {
+      _jobs[index] = job;
+    }
+    _go(_Page.jobs);
+  }
+
+  // Catalogue labels can change while an application is open. Never replace
+  // a selected master ID with a similarly named task or a general request.
   Future<bool> _checkMappings() async {
     final trades = await ref.refresh(proTradesProvider.future);
     if (!mounted) return false;
-    final activeNames = trades.map((trade) => trade.name).toSet();
-    final retired = _selected.keys.toSet().difference(activeNames);
-    if (retired.isNotEmpty) {
-      setState(() {
-        _step = 1;
-        for (final name in retired) {
-          _selected.remove(name);
-          // Keep the historical professional skill. An admin retiring a
-          // trade is different from the worker explicitly removing it.
-          _savedSkillIds.remove(name);
-        }
-      });
-      ScaffoldMessenger.of(context).showSnackBar(gxSnackBar(
-        '${retired.map(tradeDisplayName).join(', ')} no longer available. Review your trades.',
-        type: GxSnackType.error,
-      ));
+    final active = trades.map((trade) => trade.name).toSet();
+    for (final job in _jobs) {
+      if (!active.contains(job.trade.name)) {
+        _go(_Page.jobs);
+        _message(
+            '${job.trade.displayName} is no longer available. Remove it before submitting.');
+        return false;
+      }
+    }
+    final results = await Future.wait(_jobs
+        .map((job) => ref.refresh(subSkillsProvider(job.trade.name).future)));
+    if (!mounted) return false;
+    for (final (i, job) in _jobs.indexed) {
+      final options = results[i];
+      if (job.valid && job.matches(options)) continue;
+      final ids = job.skills.map((s) => s.id).toSet();
+      _draft = job.copyWith(
+        skills: options.where((s) => ids.contains(s.id)).toList(),
+        general: job.general && options.isEmpty,
+      );
+      _go(_Page.editor);
+      _message('Review the skills and rate for ${job.trade.displayName}.');
       return false;
     }
-    final changes = <String, Map<String, ProSkill>>{};
-    await Future.wait(_selected.entries.map((entry) async {
-      final current = await ref.refresh(subSkillsProvider(entry.key).future);
-      final valid = {
-        for (final skill in current)
-          if (entry.value.containsKey(skill.id)) skill.id: skill,
-      };
-      final changed = entry.value.isEmpty
-          ? current.isNotEmpty
-          : entry.value.values.any((s) => valid[s.id]?.label != s.label);
-      if (changed) changes[entry.key] = valid;
-    }));
-    if (!mounted) return false;
-    if (changes.isEmpty) return true;
-    setState(() {
-      _step = 1;
-      for (final entry in changes.entries) {
-        _expandedTrades.add(entry.key);
-        if (entry.value.isEmpty) {
-          _selected.remove(entry.key);
-          if (_savedSkillIds.containsKey(entry.key)) {
-            _unmappedTrades.add(entry.key);
-          }
-        } else {
-          _selected[entry.key] = entry.value;
-        }
-      }
-    });
-    ScaffoldMessenger.of(context).showSnackBar(gxSnackBar(
-      'Skills changed for ${changes.keys.map(tradeDisplayName).join(', ')}. Review your selection.',
-      type: GxSnackType.error,
-    ));
-    return false;
-  }
-
-  /// Advance / submit with rate validation. Leaving the skills step (or
-  /// saving in edit mode) requires every selected trade to carry a rate —
-  /// missing ones are auto-expanded and named so the fix is one glance away.
-  void _advanceOrSubmit(bool isLast) {
-    if (_step == 1 || widget.isEditingSkills) {
-      if (_unmappedTrades.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(gxSnackBar(
-          'Choose current skills or remove ${_unmappedTrades.map(tradeDisplayName).join(', ')}.',
-          type: GxSnackType.error,
-        ));
-        return;
-      }
-      final missing = _tradesMissingRate;
-      if (missing.isNotEmpty) {
-        setState(() => _expandedTrades.addAll(missing));
-        ScaffoldMessenger.of(context).showSnackBar(gxSnackBar(
-          'Set an hourly rate for: ${missing.map(tradeDisplayName).join(', ')}',
-          type: GxSnackType.error,
-        ));
-        return;
-      }
-    }
-    if (isLast) {
-      _submit();
-    } else {
-      setState(() => _step++);
-    }
+    return true;
   }
 
   Future<void> _submit() async {
-    if (!_hasSkillSelection || _unmappedTrades.isNotEmpty) {
-      setState(() => _step = 1);
+    if (_busy) return;
+    if (!_validProfile) {
+      _showErrors = true;
+      _go(_Page.profile);
       return;
     }
-    // Defense in depth — the review step can be reached with stale state if
-    // rates were cleared after passing the skills gate.
-    final missing = _tradesMissingRate;
-    if (missing.isNotEmpty) {
-      setState(() {
-        _step = 1;
-        _expandedTrades.addAll(missing);
-      });
-      ScaffoldMessenger.of(context).showSnackBar(gxSnackBar(
-        'Set an hourly rate for: ${missing.map(tradeDisplayName).join(', ')}',
-        type: GxSnackType.error,
-      ));
+    if (_jobs.isEmpty) {
+      _go(_Page.picker);
       return;
     }
-    final messenger = ScaffoldMessenger.of(context);
-    final editingExisting = _savedSkillIds.isNotEmpty ||
-        (ref.read(currentUserProvider).value?.isWorker ?? false);
-    final tracker = ref.read(journeyTrackerProvider);
-    setState(() => _isSubmitting = true);
+    if (!_validIdentity) {
+      _message('Choose your ID and upload a document for review.');
+      return;
+    }
+    setState(() => _busy = true);
     try {
-      if (!await _checkMappings()) {
-        if (mounted) setState(() => _isSubmitting = false);
-        return;
-      }
-      final repo = ref.read(talentRepositoryProvider);
-      await repo.updateProfile({
-        'photoUrl': _photoUrl,
-        'certificates': _certificates,
+      if (!await _checkMappings() || !mounted) return;
+      await ref.read(talentRepositoryProvider).submitProRegistration({
+        'fullName': _name.text.trim(),
+        'location': _location,
+        'bio': _bio.text.trim(),
+        'photoUrl': _photo,
+        'identityType': _method,
+        'identityDocumentId': _identities[_method]?.id,
+        'professionalSkills': _jobs.map((job) => job.toJson()).toList(),
       });
-      final bio = _bioCtrl.text.trim();
-
-      // Save mapped IDs separately so punctuation in a bio or label cannot
-      // change the tasks a professional is eligible for.
-      for (final entry in _selected.entries) {
-        final rate = double.parse(_tradeRateCtrls[entry.key]!.text.trim());
-        await repo.addOrUpdateSkill(
-          entry.key,
-          rate,
-          bio,
-          {},
-          subSkillIds: entry.value.keys.toList(),
-        );
-      }
-      for (final saved in _savedSkillIds.entries) {
-        if (!_selected.containsKey(saved.key)) {
-          await repo.removeSkill(saved.value);
-        }
-      }
-
-      // Go Live activation remains per trade. Dispatch intersects these
-      // active trades with the professional's mapped IDs.
-      final workerRepo = ref.read(workerRepositoryProvider);
-      final tradeSkills = _selected.keys.toList();
-      // Representative profile rate — this was HARDCODED 0.0, so every
-      // wizard-registered pro advertised ₹0/hr on worker cards and dragged
-      // the customer-side "Suggested ₹X" average down to zero. Use the
-      // average of the per-trade rates the pro actually entered.
-      final rates = tradeSkills
-          .map((t) =>
-              double.tryParse(_tradeRateCtrls[t]?.text.trim() ?? '') ?? 0)
-          .where((r) => r > 0)
-          .toList();
-      final profileRate = rates.isEmpty
-          ? 0.0
-          : (rates.reduce((a, b) => a + b) / rates.length).roundToDouble();
-      await workerRepo.registerWorker(
-        skills: tradeSkills,
-        hourlyRate: profileRate,
-        bio: bio,
-      );
-    } catch (e) {
-      tracker.track('earn_hourly', 'registration_submitted', failed: true);
       if (!mounted) return;
-      setState(() => _isSubmitting = false);
-      messenger.showSnackBar(
-          gxSnackBar('Could not save: $e', type: GxSnackType.error));
-      return;
-    }
-    tracker.track('earn_hourly', 'registration_submitted');
-    if (!mounted) return;
-
-    // Refresh both the user and an existing Go Live screen before returning
-    // so the registration prompt cannot reappear with stale profile data.
-    ref.invalidate(currentUserProvider);
-    ref.invalidate(goLiveDashboardProvider);
-    ref.invalidate(talentProfileProvider);
-    try {
-      await ref.read(currentUserProvider.future);
-    } catch (_) {}
-
-    if (!mounted) return;
-    setState(() => _isSubmitting = false);
-    if ((editingExisting || widget.isEditingSkills) &&
-        Navigator.of(context).canPop()) {
-      Navigator.of(context).pop(true);
-    } else {
-      _goLive();
+      _track('registration_submitted');
+      _status = 'PENDING';
+      _submitted = true;
+      _reason = null;
+      clearWorkerAvailabilitySessionStateWidget(ref);
+      ref.invalidate(talentProfileProvider);
+      ref.invalidate(currentUserProvider);
+      _go(_Page.review);
+    } catch (e) {
+      if (!mounted) return;
+      _track('registration_submitted', failed: true);
+      _message(apiErrorMessage(e,
+          fallback:
+              'Could not submit your profile. Your changes are still here. Please retry.'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  void _goLive() {
-    // Replace the wizard so back returns Home, not the just-finished form.
-    Navigator.pushReplacement(
-      context,
-      ModuleRoute.earnHourly(builder: (_) => const GoLiveScreen()),
+  void _advance() {
+    switch (_page) {
+      case _Page.landing:
+        _go(_Page.profile);
+      case _Page.profile:
+        if (!_validProfile) {
+          setState(() => _showErrors = true);
+          return;
+        }
+        _changed();
+        _choice = null;
+        _go(_jobs.isEmpty ? _Page.picker : _Page.jobs);
+      case _Page.picker:
+        if (_choice == null) {
+          _message('Select a job to continue.');
+          return;
+        }
+        _draft = ProJob(trade: _choice!);
+        _go(_Page.editor);
+      case _Page.editor:
+        _saveJob();
+      case _Page.jobs:
+        if (_jobs.isEmpty) {
+          _choice = null;
+          _go(_Page.picker);
+          return;
+        }
+        for (final job in _jobs) {
+          if (!job.valid) {
+            _draft = job;
+            _go(_Page.editor);
+            _message(
+                'Review the skills and hourly rate for ${job.trade.displayName}.');
+            return;
+          }
+        }
+        _go(_Page.verify);
+      case _Page.verify:
+        _submit();
+      case _Page.review:
+        _load(edit: _status == 'REJECTED');
+      case _Page.live:
+        return;
+    }
+  }
+
+  Widget _content() => switch (_page) {
+        _Page.landing => const ProLanding(),
+        _Page.profile => ProProfileDetails(
+            name: _name,
+            bio: _bio,
+            location: _location,
+            photo: _photo,
+            onPhoto: _photoPicker,
+            onLocation: _selectLocation,
+            onChanged: _changed,
+            showErrors: _showErrors,
+          ),
+        _Page.picker => ProJobPicker(
+            existing: _jobs.map((job) => job.trade.name).toSet(),
+            selected: _choice,
+            onSelect: (trade) {
+              _track('add_skill_clicked', selection: trade.name);
+              setState(() => _choice = trade);
+            },
+          ),
+        _Page.editor => ProJobEditor(
+            job: _draft!,
+            onChanged: _updateDraft,
+            onUpload: _upload,
+            uploading: _busy,
+          ),
+        _Page.jobs => ProJobsSummary(
+            jobs: _jobs,
+            onAdd: () {
+              _choice = null;
+              _go(_Page.picker);
+            },
+            onEdit: (job) {
+              _draft = job;
+              _go(_Page.editor);
+            },
+            onDelete: (job) => setState(() {
+              _jobs.remove(job);
+              _choice = null;
+            }),
+          ),
+        _Page.verify => ProVerification(
+            aadhaar: _aadhaar,
+            aadhaarVerified: _aadhaarVerified,
+            alternative: _alternative,
+            document: _identities[_method],
+            onMethod: (value) => setState(() => _aadhaar = value),
+            onAlternative: (value) => setState(() => _alternative = value),
+            onUpload: _uploadId,
+            onRemove: () => setState(() => _identities.remove(_method)),
+            resubmitting: _submitted || _status == 'VERIFIED',
+          ),
+        _Page.review => ProReviewStatus(status: _status, reason: _reason),
+        _Page.live => const SizedBox.shrink(),
+      };
+
+  Widget _header() {
+    final landing = _page == _Page.landing;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 6, 16, 4),
+      child: Row(children: [
+        BackButton(onPressed: _busy ? () {} : _back),
+        if (landing) ...[
+          Text('G',
+              style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: context.gxSuccessInk,
+                  fontSize: 36,
+                  height: 1)),
+          const SizedBox(width: 5),
+          const Expanded(
+              child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text('Gixbee',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 27,
+                          letterSpacing: -.8)))),
+          const SizedBox(width: 8),
+          DecoratedBox(
+            decoration: BoxDecoration(
+                color: context.gxSuccessSurface,
+                borderRadius: BorderRadius.circular(20)),
+            child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                child: Text('Earn Hourly',
+                    style: TextStyle(
+                        color: context.gxSuccessInk,
+                        fontWeight: FontWeight.w800))),
+          ),
+        ] else
+          Expanded(
+              child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Register as Pro',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 21)),
+              Text(
+                  _page.step == 0
+                      ? _page.title
+                      : 'Step ${_page.step} of 4 – ${_page.title}',
+                  style: TextStyle(color: context.gxMutedInk)),
+            ],
+          )),
+      ]),
+    );
+  }
+
+  Widget _footer() {
+    final (label, icon) = switch (_page) {
+      _Page.landing => ('Register as Pro', Icons.arrow_forward_rounded),
+      _Page.editor => ('Save Job', Icons.check_rounded),
+      _Page.verify => ('Verify & Continue', Icons.verified_user_outlined),
+      _Page.review => _status == 'REJECTED'
+          ? ('Update application', Icons.edit_outlined)
+          : ('Refresh status', Icons.refresh),
+      _ => ('Continue', Icons.arrow_forward_rounded),
+    };
+    final showBack =
+        _page == _Page.verify || _page == _Page.editor || _page == _Page.jobs;
+    final wide = MediaQuery.sizeOf(context).width >
+        MediaQuery.textScalerOf(context).scale(360);
+    final green = context.gxSuccessInk;
+    final showLogin = _page == _Page.landing &&
+        ref.watch(currentUserProvider).asData?.value == null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (_busy) const LinearProgressIndicator(),
+        if (_page == _Page.review && _status != 'REJECTED')
+          TextButton(
+              onPressed: () => _load(edit: true),
+              child: const Text('Edit application')),
+        Row(children: [
+          if (showBack && wide) ...[
+            OutlinedButton.icon(
+                onPressed: _busy ? null : _back,
+                style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 50),
+                    foregroundColor: context.gx.ink,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14))),
+                icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                label: const Text('Back')),
+            const SizedBox(width: 10),
+          ],
+          Expanded(
+              child: FilledButton(
+            onPressed: _busy ? null : _advance,
+            style: FilledButton.styleFrom(
+              backgroundColor: green,
+              foregroundColor: context.gx.card,
+              minimumSize: const Size(0, 52),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+            ),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Flexible(
+                  child: Text(label,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 17))),
+              const SizedBox(width: 8),
+              Icon(icon, size: 22),
+            ]),
+          )),
+        ]),
+        if (showLogin)
+          Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.center,
+              children: [
+                const Text('Already have an account?'),
+                TextButton(
+                    onPressed: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => const LoginScreen())),
+                    child: const Text('Login')),
+              ]),
+      ]),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Scaffold(
-      backgroundColor: cs.surface,
-      body: DribbbleBackground(
-        child: SafeArea(
-          child: Column(
-            children: [
-              _header(cs),
-              if (!widget.isEditingSkills) _progress(cs),
-              Expanded(
-                child: _isLoading
-                    ? _skeleton()
-                    : _profileLoadFailed
-                        ? Center(
-                            child: TextButton.icon(
-                              onPressed: () {
-                                setState(() {
-                                  _isLoading = true;
-                                  _profileLoadFailed = false;
-                                });
-                                _fetchProfile();
-                              },
-                              icon: const Icon(Icons.refresh),
-                              label: const Text(
-                                  'Could not load your skills. Retry'),
-                            ),
-                          )
-                        : SingleChildScrollView(
-                            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                            child: _stepBody(cs),
-                          ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      bottomNavigationBar:
-          _isLoading || _profileLoadFailed ? null : _bottomBar(cs),
-    );
-  }
-
-  // ── Header ────────────────────────────────────────────────────────────────
-  Widget _header(ColorScheme cs) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-      child: Row(
-        children: [
-          GxPressable(
-            onTap: () => (_step == 0 || widget.isEditingSkills)
-                ? Navigator.pop(context)
-                : setState(() => _step--),
-            child: Container(
-              padding: const EdgeInsets.all(9),
-              decoration: BoxDecoration(
-                color: context.gx.ink.withValues(alpha: 0.06),
-                shape: BoxShape.circle,
-                border:
-                    Border.all(color: context.gx.ink.withValues(alpha: 0.10)),
-              ),
-              child: Icon(Icons.arrow_back_rounded,
-                  color: context.gx.ink, size: 18),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                    widget.isEditingSkills
-                        ? 'Edit Services & Skills'
-                        : 'Register as Pro',
-                    style: TextStyle(
-                        color: context.gx.ink,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w900)),
-                if (!widget.isEditingSkills)
-                  Text(_stepTitle,
-                      style:
-                          TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
-              ],
-            ),
-          ),
-          if (_isVerified)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: GixbeeTheme.accentGreen.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                    color: GixbeeTheme.accentGreen.withValues(alpha: 0.4)),
-              ),
-              child: Text('PRO APPROVED',
-                  style: TextStyle(
-                      color: GixbeeTheme.accentGreen,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8)),
-            ),
-        ],
-      ),
-    );
-  }
-
-  String get _stepTitle {
-    switch (_step) {
-      case 0:
-        return 'Step 1 of 4 — Your profile';
-      case 1:
-        return 'Step 2 of 4 — Your skills';
-      case 2:
-        return 'Step 3 of 4 — Verification';
-      default:
-        return 'Step 4 of 4 — Review & submit';
+    if (!_loading && _error == null && _page == _Page.live) {
+      return GoLiveScreen(proName: _name.text, proPhoto: _photo);
     }
-  }
-
-  // ── Progress dots ───────────────────────────────────────────────────────
-  Widget _progress(ColorScheme cs) {
-    const labels = ['Profile', 'Skills', 'Verify', 'Go Live'];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-      child: Row(
-        children: List.generate(labels.length, (i) {
-          final done = i < _step;
-          final active = i == _step;
-          return Expanded(
-            child: Row(
-              children: [
-                Column(
-                  children: [
-                    Container(
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: (done || active)
-                            ? GixbeeTheme.accentGold
-                            : context.gx.ink.withValues(alpha: 0.08),
-                      ),
-                      alignment: Alignment.center,
-                      child: done
-                          ? Icon(Icons.check_rounded,
-                              size: 13, color: context.gx.onAccent)
-                          : Text('${i + 1}',
-                              style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: active
-                                      ? context.gx.onAccent
-                                      : cs.onSurfaceVariant)),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(labels[i],
-                        style: TextStyle(
-                            fontSize: 8.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.3,
-                            color: active
-                                ? GixbeeTheme.accentGold
-                                : cs.onSurfaceVariant)),
-                  ],
-                ),
-                if (i < labels.length - 1)
-                  Expanded(
-                    child: Container(
-                      height: 2,
-                      margin:
-                          const EdgeInsets.only(bottom: 16, left: 2, right: 2),
-                      color: done
-                          ? GixbeeTheme.accentGold
-                          : context.gx.ink.withValues(alpha: 0.08),
-                    ),
-                  ),
-              ],
-            ),
-          );
-        }),
+    final isRoot = _previous == null || _loading || _error != null;
+    final compact = MediaQuery.sizeOf(context).height -
+            MediaQuery.viewInsetsOf(context).bottom <
+        380;
+    return PopScope(
+      canPop: !_busy && isRoot,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && !_busy && !isRoot) _back();
+      },
+      child: Scaffold(
+        backgroundColor: context.gx.card,
+        body: SafeArea(
+            child: Center(
+                child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 620),
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+                  ? Center(
+                      child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(children: [
+                            Text(_error!, textAlign: TextAlign.center),
+                            FilledButton(
+                                onPressed: () => _load(edit: _retryEdit),
+                                child: const Text('Retry')),
+                            TextButton(
+                                onPressed: () => Navigator.maybePop(context),
+                                child: const Text('Back')),
+                          ])))
+                  : Column(children: [
+                      if (!compact) _header(),
+                      Expanded(
+                          child: AbsorbPointer(
+                        absorbing: _busy,
+                        child: SingleChildScrollView(
+                          key: ValueKey(_page),
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (compact) _header(),
+                                if (_page.step > 0)
+                                  ProProgress(step: _page.step),
+                                Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        18, 10, 18, 22),
+                                    child: _content()),
+                                if (compact) _footer(),
+                              ]),
+                        ),
+                      )),
+                      if (!compact) _footer(),
+                    ]),
+        ))),
       ),
-    );
-  }
-
-  Widget _stepBody(ColorScheme cs) {
-    switch (_step) {
-      case 0:
-        return _stepProfile(cs);
-      case 1:
-        return _stepSkills(cs);
-      case 2:
-        return _stepVerify(cs);
-      default:
-        return _stepReview(cs);
-    }
-  }
-
-  // ── STEP 1: Profile ───────────────────────────────────────────────────────
-  Widget _stepProfile(ColorScheme cs) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Center(
-          child: GxPressable(
-            onTap: _uploadingPhoto ? null : _pickPhoto,
-            child: Stack(
-              children: [
-                Container(
-                  width: 104,
-                  height: 104,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: GixbeeTheme.accentGold.withValues(alpha: 0.12),
-                    border: Border.all(
-                        color: GixbeeTheme.accentGold.withValues(alpha: 0.4),
-                        width: 2),
-                    image: (_photoUrl != null && _photoUrl!.isNotEmpty)
-                        ? DecorationImage(
-                            image: NetworkImage(_fullUrl(_photoUrl!)),
-                            fit: BoxFit.cover)
-                        : null,
-                  ),
-                  alignment: Alignment.center,
-                  child: _uploadingPhoto
-                      ? const CircularProgressIndicator(
-                          color: GixbeeTheme.accentGold, strokeWidth: 2)
-                      : (_photoUrl == null || _photoUrl!.isEmpty)
-                          ? const Icon(Icons.person_rounded,
-                              size: 48, color: GixbeeTheme.accentGold)
-                          : null,
-                ),
-                Positioned(
-                  bottom: 0,
-                  right: 0,
-                  child: Container(
-                    padding: const EdgeInsets.all(7),
-                    decoration: const BoxDecoration(
-                      color: GixbeeTheme.accentGold,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.camera_alt_rounded,
-                        size: 16, color: Colors.white),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Center(
-          child: Text(registerProPhotoHint(_photoUrl),
-              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
-        ),
-        const SizedBox(height: 24),
-        _label(cs, 'ABOUT YOU'),
-        GxTextField(
-          controller: _bioCtrl,
-          onChanged: (_) => _startDetails(),
-          accent: GixbeeTheme.accentGold,
-          maxLines: 4,
-          hint: 'Tell customers about your experience and what you do best…',
-        ),
-        const SizedBox(height: 8),
-        Text('This appears on your public profile when you apply for jobs.',
-            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
-      ],
-    );
-  }
-
-  // ── STEP 2: Skills ──────────────────────────────────────────────────────
-  Widget _stepSkills(ColorScheme cs) {
-    final selectedFlat = <MapEntry<String, ProSkill>>[];
-    for (final e in _selected.entries) {
-      for (final sub in e.value.values) {
-        selectedFlat.add(MapEntry(e.key, sub));
-      }
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _label(cs, 'SELECT YOUR SKILLS'),
-        Text(
-            'Choose the skills you offer in each trade. You can receive '
-            'requests matching your skills and general requests for that trade.',
-            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
-        // Upsert transparency (client question: "why does registration have
-        // pre-ticked data?") — when an existing profile prefilled the wizard,
-        // say so, instead of letting it look like defaults for a new user.
-        if (_savedSkillIds.isNotEmpty && !widget.isEditingSkills) ...[
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: GixbeeTheme.accentGold.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                  color: GixbeeTheme.accentGold.withValues(alpha: 0.3)),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.history_rounded,
-                    size: 16, color: GixbeeTheme.accentGold),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Your saved skills and rates are pre-filled — submitting '
-                    'updates your existing profile.',
-                    style: TextStyle(
-                        fontSize: 11, height: 1.4, color: cs.onSurfaceVariant),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        if (selectedFlat.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final e in selectedFlat)
-                InputChip(
-                  label: Text('${tradeDisplayName(e.key)}: ${e.value.label}',
-                      style: const TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w600)),
-                  onDeleted: () => _toggleSub(e.key, e.value),
-                  deleteIconColor: GixbeeTheme.accentGold,
-                  backgroundColor:
-                      GixbeeTheme.accentGold.withValues(alpha: 0.10),
-                  side: BorderSide(
-                      color: GixbeeTheme.accentGold.withValues(alpha: 0.35)),
-                ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 12),
-        ref.watch(proTradesProvider).when(
-              data: (trades) => trades.isEmpty
-                  ? const Text('There are no active trades right now.')
-                  : Column(
-                      children: trades.map((t) => _tradeCard(cs, t)).toList(),
-                    ),
-              loading: () => const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(32.0),
-                  child:
-                      CircularProgressIndicator(color: GixbeeTheme.accentGold),
-                ),
-              ),
-              error: (_, __) => TextButton.icon(
-                onPressed: () => ref.invalidate(proTradesProvider),
-                icon: const Icon(Icons.refresh),
-                label: const Text('Could not load trades. Retry'),
-              ),
-            ),
-      ],
-    );
-  }
-
-  Widget _tradeCard(ColorScheme cs, ProTrade trade) {
-    final selected = _selected[trade.name] ?? const <String, ProSkill>{};
-    final count = selected.length;
-    final active = _selected.containsKey(trade.name);
-
-    _tradeRateCtrls.putIfAbsent(trade.name, () => TextEditingController());
-    final rateCtrl = _tradeRateCtrls[trade.name]!;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Material(
-        color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: active
-                ? GixbeeTheme.accentGold.withValues(alpha: 0.4)
-                : cs.outlineVariant.withValues(alpha: 0.2),
-          ),
-        ),
-        child: Theme(
-          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-          child: ExpansionTile(
-            key: ValueKey(trade.name),
-            initiallyExpanded: _expandedTrades.contains(trade.name),
-            onExpansionChanged: (expanded) {
-              if (expanded) {
-                ref.read(journeyTrackerProvider).track(
-                    'earn_hourly', 'add_skill_clicked',
-                    selection: trade.name);
-              }
-              setState(() {
-                if (expanded) {
-                  _expandedTrades.add(trade.name);
-                } else {
-                  _expandedTrades.remove(trade.name);
-                }
-              });
-            },
-            tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-            leading: Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: active
-                    ? GixbeeTheme.accentGold.withValues(alpha: 0.16)
-                    : context.gx.ink.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(trade.icon,
-                  size: 20,
-                  color: active ? GixbeeTheme.accentGold : cs.onSurfaceVariant),
-            ),
-            title: Text(trade.displayName,
-                style:
-                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-            subtitle: Text(
-                !active
-                    ? 'Tap to choose skills'
-                    : count == 0
-                        ? 'General requests only'
-                        : '$count selected',
-                style: TextStyle(
-                    fontSize: 11,
-                    color:
-                        active ? GixbeeTheme.accentGold : cs.onSurfaceVariant)),
-            children: [
-              if (active)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: GxTextField(
-                    controller: rateCtrl,
-                    label: '${trade.displayName} Hourly Rate (₹)',
-                    keyboardType: TextInputType.number,
-                    prefixIcon: Icons.currency_rupee_rounded,
-                    hint: 'e.g. 300',
-                    onChanged: (_) => _startDetails(),
-                  ),
-                ),
-              if (_unmappedTrades.contains(trade.name))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text(
-                      'Your previous skills are no longer available. '
-                      'Select current skills or remove this trade.'),
-                  subtitle: Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed: () =>
-                          setState(() => _unmappedTrades.remove(trade.name)),
-                      child: const Text('Remove trade'),
-                    ),
-                  ),
-                ),
-              if (active || _expandedTrades.contains(trade.name))
-                Consumer(
-                  builder: (context, ref, _) {
-                    ref.listen(subSkillsProvider(trade.name), (_, options) {
-                      if (options.hasError &&
-                          !options.isLoading &&
-                          !_isSubmitting) {
-                        ref.read(journeyTrackerProvider).track(
-                            'earn_hourly', 'add_skill_clicked',
-                            selection: trade.name, failed: true);
-                      }
-                    });
-                    final asyncSubSkills =
-                        ref.watch(subSkillsProvider(trade.name));
-                    return asyncSubSkills.when(
-                      data: (subSkills) {
-                        if (subSkills.isEmpty) {
-                          return CheckboxListTile(
-                            value: active && selected.isEmpty,
-                            onChanged: _isSubmitting
-                                ? null
-                                : (value) =>
-                                    _toggleGeneral(trade.name, value == true),
-                            controlAffinity: ListTileControlAffinity.leading,
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Accept general requests'),
-                            subtitle: const Text(
-                              'This trade has no listed skills. You can receive requests marked “Other” only.',
-                            ),
-                          );
-                        }
-                        return Column(
-                          children: [
-                            for (final skill in subSkills)
-                              CheckboxListTile(
-                                key: ValueKey(skill.id),
-                                value: selected.containsKey(skill.id),
-                                onChanged: _isSubmitting
-                                    ? null
-                                    : (_) => _toggleSub(trade.name, skill),
-                                activeColor: GixbeeTheme.accentGold,
-                                checkColor: context.gx.onAccent,
-                                controlAffinity:
-                                    ListTileControlAffinity.leading,
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(skill.label,
-                                    style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600)),
-                                subtitle: skill.description.isEmpty
-                                    ? null
-                                    : Text(skill.description,
-                                        style: TextStyle(
-                                            fontSize: 12,
-                                            color: cs.onSurfaceVariant)),
-                              ),
-                          ],
-                        );
-                      },
-                      loading: () => const Padding(
-                        padding: EdgeInsets.all(16.0),
-                        child: CircularProgressIndicator(
-                            color: GixbeeTheme.accentGold),
-                      ),
-                      error: (_, __) => TextButton.icon(
-                        onPressed: () =>
-                            ref.invalidate(subSkillsProvider(trade.name)),
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Could not load skills. Retry'),
-                      ),
-                    );
-                  },
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ── STEP 3: Verify ──────────────────────────────────────────────────────
-  Widget _stepVerify(ColorScheme cs) {
-    final (title, detail) = switch (_professionalStatus) {
-      'VERIFIED' => (
-          'Professional profile approved',
-          'Your professional profile has passed manual review.',
-        ),
-      'REJECTED' => (
-          'Professional profile rejected',
-          'Contact support for help with your application.',
-        ),
-      'PENDING' => (
-          'Review in progress',
-          'Gixbee is reviewing your professional profile.',
-        ),
-      'NOT_STARTED' => (
-          'Professional profile review',
-          'Submit your profile for review before going live.',
-        ),
-      _ => (
-          'Review status unavailable',
-          'Check your status in Go Live before accepting work.',
-        ),
-    };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _label(cs, 'PROFESSIONAL REVIEW'),
-        Material(
-          color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
-          borderRadius: BorderRadius.circular(16),
-          child: ListTile(
-            leading: Icon(
-              _isVerified ? Icons.verified_rounded : Icons.fact_check_outlined,
-              color:
-                  _isVerified ? GixbeeTheme.accentGreen : cs.onSurfaceVariant,
-            ),
-            title: Text(title,
-                style:
-                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-            subtitle: Text(detail,
-                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
-          ),
-        ),
-        const SizedBox(height: 24),
-        _label(cs, 'CERTIFICATES & DOCUMENTS'),
-        Text(
-            'Upload certificates or licenses that support your professional profile.',
-            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            ..._certificates.asMap().entries.map((e) => _certThumb(cs, e.key)),
-            _addCertTile(cs),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _certThumb(ColorScheme cs, int index) {
-    final url = _fullUrl(_certificates[index]);
-    return SizedBox(
-      width: 96,
-      height: 96,
-      child: Stack(
-        children: [
-          Container(
-            width: 96,
-            height: 96,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              border:
-                  Border.all(color: cs.outlineVariant.withValues(alpha: 0.3)),
-              image:
-                  DecorationImage(image: NetworkImage(url), fit: BoxFit.cover),
-            ),
-          ),
-          Positioned(
-            top: 2,
-            right: 2,
-            child: GxPressable(
-              onTap: () => setState(() => _certificates.removeAt(index)),
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: const BoxDecoration(
-                    color: Colors.black54, shape: BoxShape.circle),
-                child: const Icon(Icons.close_rounded,
-                    size: 14, color: Colors.white),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _addCertTile(ColorScheme cs) {
-    return GxPressable(
-      onTap: _uploadingCert ? null : _addCertificate,
-      child: Container(
-        width: 96,
-        height: 96,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
-          border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.25)),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _uploadingCert
-                ? const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: GixbeeTheme.accentGold))
-                : Icon(Icons.add_photo_alternate_outlined,
-                    size: 26, color: GixbeeTheme.accentGold),
-            const SizedBox(height: 4),
-            Text(_uploadingCert ? 'Uploading' : 'Add',
-                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 10)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── STEP 4: Review ──────────────────────────────────────────────────────
-  Widget _stepReview(ColorScheme cs) {
-    final selectedTrades = _selected.entries;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: GixbeeTheme.accentGold.withValues(alpha: 0.12),
-                image: (_photoUrl != null && _photoUrl!.isNotEmpty)
-                    ? DecorationImage(
-                        image: NetworkImage(_fullUrl(_photoUrl!)),
-                        fit: BoxFit.cover)
-                    : null,
-              ),
-              alignment: Alignment.center,
-              child: (_photoUrl == null || _photoUrl!.isEmpty)
-                  ? const Icon(Icons.person_rounded,
-                      size: 30, color: GixbeeTheme.accentGold)
-                  : null,
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Custom rates per trade',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w900, fontSize: 16)),
-                  const SizedBox(height: 2),
-                  Text(
-                      '${selectedTrades.length} trade(s) · '
-                      '${_certificates.length} document(s)',
-                      style:
-                          TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
-                ],
-              ),
-            ),
-          ],
-        ),
-        if (_bioCtrl.text.trim().isNotEmpty) ...[
-          const SizedBox(height: 16),
-          _label(cs, 'ABOUT'),
-          Text(_bioCtrl.text.trim(),
-              style: TextStyle(color: cs.onSurface, fontSize: 13, height: 1.5)),
-        ],
-        const SizedBox(height: 18),
-        _label(cs, 'SKILLS'),
-        ...selectedTrades.map((e) => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(tradeDisplayName(e.key),
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w800, fontSize: 13)),
-                  const SizedBox(height: 6),
-                  if (e.value.isEmpty) const Text('General requests only'),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: e.value.values
-                        .map((s) => Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: GixbeeTheme.accentGold
-                                    .withValues(alpha: 0.10),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                    color: GixbeeTheme.accentGold
-                                        .withValues(alpha: 0.3)),
-                              ),
-                              child: Text(s.label,
-                                  style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: GixbeeTheme.accentGold)),
-                            ))
-                        .toList(),
-                  ),
-                ],
-              ),
-            )),
-        const SizedBox(height: 6),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: GixbeeTheme.accentGold.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-                color: GixbeeTheme.accentGold.withValues(alpha: 0.25)),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.info_outline_rounded,
-                  size: 18, color: GixbeeTheme.accentGold),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                    'Submit your profile and skills for review. You can go live '
-                    'once your profile is approved and you meet the Go Live requirements.',
-                    style: TextStyle(
-                        color: cs.onSurfaceVariant, fontSize: 11, height: 1.4)),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ── Bottom bar ──────────────────────────────────────────────────────────
-  Widget _bottomBar(ColorScheme cs) {
-    final isLast = _step == 3 || widget.isEditingSkills;
-    final enabled = _canAdvance && !_isSubmitting;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        border: Border(
-          top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.1)),
-        ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          children: [
-            if (_step > 0 && !widget.isEditingSkills) ...[
-              Expanded(
-                child: GxButton(
-                  label: 'Back',
-                  filled: false,
-                  accent: context.gx.ink,
-                  height: 52,
-                  onTap: _isSubmitting ? null : () => setState(() => _step--),
-                ),
-              ),
-              const SizedBox(width: 12),
-            ],
-            Expanded(
-              flex: 2,
-              child: GxButton(
-                // v106: Earn Hourly uses the gold accent.
-                label: widget.isEditingSkills
-                    ? 'Save & Return'
-                    : isLast
-                        ? (_savedSkillIds.isNotEmpty
-                            ? 'Save skills'
-                            : 'Submit for review')
-                        : 'Continue',
-                icon: (isLast || widget.isEditingSkills)
-                    ? Icons.check_rounded
-                    : Icons.arrow_forward_rounded,
-                gradient: const [GixbeeTheme.accentGold, Color(0xFFB45309)],
-                accent: GixbeeTheme.accentGold,
-                height: 52,
-                loading: _isSubmitting,
-                onTap: enabled ? () => _advanceOrSubmit(isLast) : null,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── Shared bits ────────────────────────────────────────────────────────
-  Widget _label(ColorScheme cs, String text) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 2, bottom: 8),
-      child: Text(text,
-          style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 1.2,
-              color: cs.onSurfaceVariant)),
-    );
-  }
-
-  Widget _skeleton() {
-    return ListView(
-      physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-      children: const [
-        Center(child: GxSkeleton(width: 104, height: 104, radius: 52)),
-        SizedBox(height: 24),
-        GxSkeleton(width: 120, height: 14, radius: 7),
-        SizedBox(height: 10),
-        GxSkeleton(width: double.infinity, height: 96, radius: 14),
-        SizedBox(height: 20),
-        GxSkeleton(width: double.infinity, height: 64, radius: 16),
-        SizedBox(height: 12),
-        GxSkeleton(width: double.infinity, height: 64, radius: 16),
-      ],
     );
   }
 }

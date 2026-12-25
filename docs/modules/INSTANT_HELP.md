@@ -15,15 +15,25 @@ Earn Hourly saves each professional's choices against the category. Go Live stil
 | Operation | Contract |
 | --- | --- |
 | Read options | `GET /master-entries?type=PRO_SUB_SKILL&isActive=true&category=Electrician` returns the ID, label and description in `value`. |
-| Register or edit | `POST /talent/skills` accepts `skillName` and an array of `subSkillIds`. An omitted array preserves the previous mapping. An explicit empty array clears it. |
+| Register or edit | `POST /talent/pro-registration` saves the full application, including `professionalSkills`. Each job has a unique trade `name`, `subSkillIds`, a whole-rupee `hourlyRate` from ₹100 to ₹500 and up to five optional `documentIds`. Only a category without mapped skills accepts an empty skill list. |
 | Preview | `GET /workers/nearby` accepts comma-separated `subSkillIds` alongside the existing trade and coordinates. |
 | Request | `POST /bookings/instant` accepts `skill` and one to six distinct `subSkillIds`, or an empty array with a nonblank `otherIssue`. Older clients that omit both fields keep category-wide matching. |
 
 The server checks submitted IDs against the active category. It records a readable snapshot in the booking description and rechecks the worker's mapped IDs when an offer is accepted. Changes to a skill label do not change its ID or rewrite a past booking.
 
+## Pro registration and review
+
+Use `GET /talent/pro-registration` to load the current professional profile and any legacy jobs. Submit the complete job list with `fullName`, `location`, `bio`, optional `photoUrl`, `identityType` and `identityDocumentId`. Omitting a previously saved job removes it. A successful submission sets the worker offline and all submitted jobs pending review. Existing bookings, credits and legacy certificates are preserved.
+
+Upload proof using the multipart field `file` at `POST /talent/pro-documents`. The response contains a private `id`. Use the returned UUID for identity or supporting documents. PDF, JPEG, PNG and WebP files up to 5 MB are accepted. Unsubmitted uploads expire after 24 hours. Owners can fetch their own documents at `GET /talent/pro-documents/{id}`. Staff with **Verifications** access can fetch only submitted documents.
+
+PAN, driving licence and voter ID submissions require an uploaded document. Aadhaar applicants can use a previously verified Aadhaar record or upload a masked copy for manual review. A professional approval never creates an automated identity verification.
+
+Open **Verifications** to review the latest submission. Decisions must include the current application revision. If the applicant has changed a job or proof, refresh and review the new submission before deciding. Approved workers can use **Go Live** subject to the existing location, language and account checks.
+
 ## Rollout
 
-Run `scripts/instant_skill_mapping.sql` before deploying the Rust API, then update the admin portal and Flutter app. The deployment script and PostgreSQL contract setup both include the migration. Its first run adds the selection columns and updates the default catalogue. Further runs leave admin edits intact.
+Run `scripts/instant_skill_mapping.sql`, `scripts/earn_hourly_directory.sql` and `scripts/pro_registration.sql` in order before deploying the Rust API. Update the admin portal and Flutter app together with the API because the separate skill and worker registration writes have been retired. The deployment script and PostgreSQL contract setup include all three migrations. Further runs leave admin edits intact.
 
 Existing trade keys `Cleaner` and `Appliance Technician` display as Cleaning and Appliance repair in the app. The migration keeps custom skills, retires superseded factory options and deactivates duplicates and entries beyond the six most recently updated for an overfull category. Review the catalogue after upgrading an installation with custom mappings.
 

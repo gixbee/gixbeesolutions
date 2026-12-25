@@ -92,6 +92,7 @@ flutter:
     - assets/sounds/job_accepted.wav
     - assets/images/hiring_coin.jpg
     - assets/images/business_storefront.webp
+    - assets/images/earn_hourly.png
     - assets/job-seeker-position-groups.json
 
 flutter_launcher_icons:

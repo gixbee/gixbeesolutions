@@ -64,10 +64,10 @@ fn rule<'a>(method: &Method, segments: &[&'a str]) -> Rule<'a> {
             Module(BUSINESS)
         }
 
-        ["workers", "me" | "live-toggle" | "register", ..]
+        ["workers", "me" | "live-toggle", ..]
         | ["billing", "credits", ..]
         | ["payments", "period-fee", ..]
-        | ["talent", "skills" | "verification", ..] => Module(EARN),
+        | ["talent", "pro-registration" | "pro-documents" | "verification", ..] => Module(EARN),
         ["workers" | "favourites", ..]
         | ["payments", "late-cancel-compensation", ..]
         | ["bookings"]
@@ -192,7 +192,9 @@ mod tests {
             (Method::POST, "/bookings/instant", Some(INSTANT)),
             (Method::PATCH, "/bookings/abc/accept", Some(EARN)),
             (Method::GET, "/workers/me/dashboard", Some(EARN)),
-            (Method::POST, "/talent/skills", Some(EARN)),
+            (Method::POST, "/talent/pro-registration", Some(EARN)),
+            (Method::POST, "/talent/pro-documents", Some(EARN)),
+            (Method::GET, "/talent/pro-documents/example", Some(EARN)),
             (Method::GET, "/hiring/jobs", Some(FIND)),
             (Method::HEAD, "/hiring/jobs/", Some(FIND)),
             (Method::POST, "/hiring/jobs", Some(HIRE)),

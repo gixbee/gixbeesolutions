@@ -276,16 +276,4 @@ class WorkerRepository {
     return (data['message'] ?? 'Appeal submitted.') as String;
   }
 
-  /// Registers a new worker profile.
-  Future<void> registerWorker({
-    required List<String> skills,
-    required double hourlyRate,
-    String? bio,
-  }) async {
-    await _dio.post('/workers/register', data: {
-      'skills': skills,
-      'hourlyRate': hourlyRate,
-      'bio': bio,
-    });
-  }
 }

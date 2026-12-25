@@ -2,7 +2,21 @@
 use super::{api, fixture, json, sign_access, user, AppState, JwtClaims, Router, Uuid, Value};
 
 const MASTER: &str = "/master-entries";
-const SKILLS: &str = "/talent/skills";
+const REGISTRATION: &str = "/talent/pro-registration";
+
+fn registration(trade: &str, ids: &[Uuid]) -> Value {
+    json!({"fullName":"Test Pro","bio":"Trade specialist","location":"Kochi",
+           "identityType":"AADHAAR",
+           "professionalSkills":[{"name":trade,"hourlyRate":200,"subSkillIds":ids}]})
+}
+
+async fn verified_aadhaar(state: &AppState, uid: Uuid) {
+    sqlx::query("INSERT INTO aadhaar_verifications(user_id, verified_at) VALUES ($1,NOW())")
+        .bind(uid)
+        .execute(&state.db)
+        .await
+        .unwrap();
+}
 const INSTANT: &str = "/bookings/instant";
 
 async fn ok(app: &Router, token: &str, method: &str, path: &str, body: Value) -> Value {
@@ -89,7 +103,8 @@ async fn default_trades_each_offer_six_distinct_described_skills() {
 async fn master_enforces_six_active_skills_even_under_concurrent_edits() {
     let (state, app) = fixture().await;
     let staff = admin(&state);
-    let (_, customer) = user(&state).await;
+    let (customer_id, customer) = user(&state).await;
+    verified_aadhaar(&state, customer_id).await;
     let trade = format!("Trade{}", Uuid::new_v4().simple());
     let mapping = |label: &str| json!({"type":"PRO_SUB_SKILL","category":trade,"label":label,"value":"Installation"});
     assert_eq!(
@@ -148,8 +163,14 @@ async fn master_enforces_six_active_skills_even_under_concurrent_edits() {
     assert_eq!(current.len(), 6);
     assert!(current.iter().all(|e| e["id"] != fan["id"]));
     assert!(current.iter().any(|e| e["label"] == "Inverter"));
-    let stale = json!({"skillName":trade,"rate":200,"subSkillIds":[fan["id"]]});
-    assert_eq!(api(&app, &customer, "POST", SKILLS, stale).await.0, 400);
+    let stale = registration(
+        &trade,
+        &[Uuid::parse_str(fan["id"].as_str().unwrap()).unwrap()],
+    );
+    assert_eq!(
+        api(&app, &customer, "POST", REGISTRATION, stale).await.0,
+        400
+    );
     assert_eq!(
         api(&app, &customer, "POST", INSTANT, request(&trade, &ids))
             .await
@@ -182,19 +203,23 @@ async fn id(app: &Router, trade: &str, label: &str) -> Uuid {
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
-async fn both_flows_reject_foreign_and_duplicate_ids_and_preserve_legacy_edits() {
+async fn both_flows_reject_foreign_and_duplicate_ids_and_preserve_job_ids() {
     let (state, app) = fixture().await;
-    let (_, token) = user(&state).await;
+    let (uid, token) = user(&state).await;
+    verified_aadhaar(&state, uid).await;
     let fan = id(&app, "Electrician", "Fan").await;
     let light = id(&app, "Electrician", "Light").await;
     let leak = id(&app, "Plumber", "Leakage").await;
-    let offer = |ids: &[Uuid]| json!({"skillName":"Electrician","rate":200,"subSkillIds":ids});
-    let saved = ok(&app, &token, "POST", SKILLS, offer(&[light, fan])).await;
+    let offer = |ids: &[Uuid]| registration("Electrician", ids);
+    ok(&app, &token, "POST", REGISTRATION, offer(&[light, fan])).await;
+    let saved = &ok(&app, &token, "GET", REGISTRATION, Value::Null).await["professionalSkills"][0];
     assert_eq!(saved["subSkillIds"], json!([light, fan]));
     assert_eq!(saved["subSkillLabels"], json!(["Light", "Fan"]));
     for invalid in [[fan, leak], [fan, fan], [light, Uuid::new_v4()]] {
         assert_eq!(
-            api(&app, &token, "POST", SKILLS, offer(&invalid)).await.0,
+            api(&app, &token, "POST", REGISTRATION, offer(&invalid))
+                .await
+                .0,
             400
         );
         assert_eq!(
@@ -210,15 +235,18 @@ async fn both_flows_reject_foreign_and_duplicate_ids_and_preserve_legacy_edits()
             400
         );
     }
-    let legacy = json!({"skillName":"Electrician","rate":250,"bio":"Updated rate"});
-    ok(&app, &token, "POST", SKILLS, legacy).await;
+    let mut edit = offer(&[light, fan]);
+    edit["professionalSkills"][0]["hourlyRate"] = json!(250);
+    ok(&app, &token, "POST", REGISTRATION, edit).await;
     let profile = ok(&app, &token, "GET", "/talent/profile", Value::Null).await;
     let skill = &profile["professionalSkills"][0];
     assert_eq!(skill["id"], saved["id"]);
     assert_eq!(skill["subSkillIds"], saved["subSkillIds"]);
     assert_eq!(skill["subSkillLabels"], saved["subSkillLabels"]);
-    let cleared = ok(&app, &token, "POST", SKILLS, offer(&[])).await;
-    assert_eq!(cleared["subSkillIds"], json!([]));
+    assert_eq!(
+        api(&app, &token, "POST", REGISTRATION, offer(&[])).await.0,
+        400
+    );
     for (ids, issue) in [
         (vec![], None),
         (vec![], Some("  ")),
@@ -234,8 +262,13 @@ async fn both_flows_reject_foreign_and_duplicate_ids_and_preserve_legacy_edits()
 
 async fn live_pro(state: &AppState, app: &Router, ids: &[Uuid]) -> (Uuid, String) {
     let (uid, token) = user(state).await;
-    let profile = json!({"skillName":"Electrician","rate":200,"subSkillIds":ids});
-    ok(app, &token, "POST", SKILLS, profile).await;
+    // Existing professionals predate the application process, including
+    // workers with no mapped IDs who still receive trade-wide requests.
+    verified_aadhaar(state, uid).await;
+    sqlx::query(r#"WITH t AS (INSERT INTO talent_profiles ("userId") VALUES ($1) RETURNING id)
+                   INSERT INTO professional_skills ("talentProfileId",name,"hourlyRate",status,"subSkillIds")
+                   SELECT id,'Electrician',200,'APPROVED',$2 FROM t"#)
+        .bind(uid).bind(ids).execute(&state.db).await.unwrap();
     sqlx::query(r#"UPDATE users SET "approvalStatus"='APPROVED' WHERE id=$1"#)
         .bind(uid)
         .execute(&state.db)
@@ -283,8 +316,14 @@ async fn assigned_instant_requests_require_a_match_on_creation_and_acceptance() 
     let pending = ok(&app, &worker, "GET", "/bookings/pending", Value::Null).await;
     assert_eq!(pending[0]["id"], bid);
 
-    let edit = json!({"skillName":"Electrician","rate":200,"subSkillIds":[light]});
-    ok(&app, &worker, "POST", SKILLS, edit).await;
+    ok(
+        &app,
+        &worker,
+        "POST",
+        REGISTRATION,
+        registration("Electrician", &[light]),
+    )
+    .await;
     assert_eq!(
         ok(&app, &worker, "GET", "/bookings/pending", Value::Null).await,
         json!([])
@@ -351,8 +390,14 @@ async fn preview_broadcast_retry_and_accept_require_every_selected_skill() {
     );
 
     // A profile edit after the offer leaves the original recipient row intact.
-    let edit = json!({"skillName":"Electrician","rate":200,"subSkillIds":[fan]});
-    ok(&app, &original, "POST", SKILLS, edit).await;
+    ok(
+        &app,
+        &original,
+        "POST",
+        REGISTRATION,
+        registration("Electrician", &[fan]),
+    )
+    .await;
     let accept = format!("/bookings/{bid}/accept");
     assert_eq!(
         api(&app, &original, "PATCH", &accept, Value::Null).await.0,
@@ -390,4 +435,138 @@ async fn preview_broadcast_retry_and_accept_require_every_selected_skill() {
         .await
         .unwrap();
     assert_eq!(remaining, 5);
+}
+
+async fn upload(app: &Router, token: &str, content: &str) -> (u16, Value) {
+    use super::{to_bytes, Body, Request, ServiceExt};
+    let request = Request::builder().method("POST").uri("/talent/pro-documents")
+      .header("authorization",format!("Bearer {token}"))
+      .header("content-type","multipart/form-data; boundary=gixbee")
+      .body(Body::from(format!("--gixbee\r\nContent-Disposition: form-data; name=\"file\"; filename=\"proof.pdf\"\r\nContent-Type: application/pdf\r\n\r\n{content}\r\n--gixbee--\r\n"))).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn private_multi_job_application_is_atomic_and_approval_is_revision_bound() {
+    let (state, app) = fixture().await;
+    let (uid, token) = user(&state).await;
+    let (_, stranger) = user(&state).await;
+    let staff = admin(&state);
+    let fan = id(&app, "Electrician", "Fan").await;
+    let leak = id(&app, "Plumber", "Leakage").await;
+    let mut application = registration("Electrician", &[fan]);
+    let previous = "https://example.org/existing-photo.jpg";
+    sqlx::query(r#"UPDATE users SET "profileImageUrl"=$2 WHERE id=$1"#)
+        .bind(uid)
+        .bind(previous)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    application["photoUrl"] = json!(previous);
+    assert_eq!(
+        api(&app, &token, "POST", REGISTRATION, application.clone())
+            .await
+            .0,
+        400
+    );
+    assert_eq!(upload(&app, &token, "not a document").await.0, 400);
+    let proof = upload(&app, &token, "%PDF-1.4 ID").await.1["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let certificate = upload(&app, &token, "%PDF-1.4 Training").await.1["id"].clone();
+    let private = format!("/talent/pro-documents/{proof}");
+    assert_eq!(api(&app, &staff, "GET", &private, Value::Null).await.0, 404);
+    application["identityType"] = json!("DRIVING_LICENCE");
+    application["identityDocumentId"] = json!(proof);
+    application["professionalSkills"][0]["documentIds"] = json!([certificate]);
+    application["professionalSkills"][0]["hourlyRate"] = json!(100);
+    application["professionalSkills"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "name":"Plumber","hourlyRate":500,"subSkillIds":[leak]
+        }));
+    assert_eq!(
+        api(&app, &stranger, "POST", REGISTRATION, application.clone())
+            .await
+            .0,
+        400
+    );
+    let result = ok(&app, &token, "POST", REGISTRATION, application.clone()).await;
+    assert_eq!(result["professionalStatus"], "PENDING");
+    assert_eq!(
+        api(&app, &stranger, "GET", &private, Value::Null).await.0,
+        404
+    );
+    assert_eq!(
+        ok(&app, &staff, "GET", &private, Value::Null).await,
+        "%PDF-1.4 ID"
+    );
+    let read = format!("{REGISTRATION}/{uid}");
+    assert_eq!(api(&app, &stranger, "GET", &read, Value::Null).await.0, 403);
+    let pending = ok(&app, &staff, "GET", &read, Value::Null).await;
+    assert_eq!(pending["photoUrl"], previous);
+    assert_eq!(pending["professionalSkills"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        pending["professionalSkills"][0]["documentIds"],
+        json!([certificate])
+    );
+    assert_eq!(pending["professionalSkills"][1]["hourlyRate"], 500.);
+    for rate in [99, 501] {
+        let mut invalid = application.clone();
+        invalid["professionalSkills"][1]["hourlyRate"] = json!(rate);
+        assert_eq!(
+            api(&app, &token, "POST", REGISTRATION, invalid).await.0,
+            400
+        );
+    }
+    let mine = ok(&app, &token, "GET", REGISTRATION, Value::Null).await;
+    assert_eq!(mine, pending);
+    let review = format!("/workers/admin/{uid}/verification");
+    let approve = |revision: &Value| json!({"status":"VERIFIED","revision":revision});
+    assert_eq!(
+        api(&app, &staff, "PATCH", &review, approve(&Value::Null))
+            .await
+            .0,
+        409
+    );
+    ok(&app, &staff, "PATCH", &review, approve(&result["revision"])).await;
+    assert_eq!(
+        ok(&app, &token, "GET", REGISTRATION, Value::Null).await["professionalStatus"],
+        "VERIFIED"
+    );
+    application["professionalSkills"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    application["identityType"] = json!("PAN");
+    let new_photo = format!("/uploads/{}.png", Uuid::new_v4());
+    application["photoUrl"] = json!(new_photo);
+    let changed = ok(&app, &token, "POST", REGISTRATION, application).await;
+    assert_ne!(changed["revision"], result["revision"]);
+    assert_eq!(
+        api(&app, &staff, "PATCH", &review, approve(&result["revision"]))
+            .await
+            .0,
+        409
+    );
+    let updated = ok(&app, &token, "GET", REGISTRATION, Value::Null).await;
+    assert_eq!(updated["photoUrl"], new_photo);
+    assert_eq!(
+        ok(&app, &token, "GET", "/talent/profile", Value::Null).await["photoUrl"],
+        previous
+    );
+    assert_eq!(updated["professionalStatus"], "PENDING");
+    assert_eq!(updated["professionalSkills"].as_array().unwrap().len(), 1);
+    assert_eq!(updated["professionalSkills"][0]["name"], "Plumber");
+    ok(&app,&staff,"PATCH",&review,json!({"status":"REJECTED","revision":changed["revision"],"rejectionReason":"Replace unreadable ID"})).await;
+    assert_eq!(
+        ok(&app, &token, "GET", REGISTRATION, Value::Null).await["rejectionReason"],
+        "Replace unreadable ID"
+    );
 }

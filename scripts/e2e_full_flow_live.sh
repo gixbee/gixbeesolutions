@@ -214,16 +214,14 @@ check 200 "$code" "POST /uploads/resume"
 # ═══════════════════════════════════════════════════════════════════════════
 say "2) INSTANT HELP — full job lifecycle"
 # ═══════════════════════════════════════════════════════════════════════════
-code=$(curl_json POST /workers/register "$WORK_TOK" \
-  "{\"skills\":[\"$SKILL\"],\"hourlyRate\":250,\"bio\":\"E2E pro\",\"title\":\"E2E Electrician\"}" \
-  "$TMPDIR/wreg.json")
-check_ok "$code" "worker register" "$TMPDIR/wreg.json"
+# Exercise dispatch with the legacy worker fixture below. The isolated
+# pro-registration API tests cover private proof uploads and admin review.
+code=$(curl_json GET /workers/me/dashboard "$WORK_TOK" - "$TMPDIR/wreg.json")
+check_ok "$code" "worker dashboard" "$TMPDIR/wreg.json"
 code=$(curl_json PATCH /workers/me/languages "$WORK_TOK" '{"languages":["English","Telugu"]}' "$TMPDIR/wlang.json")
 check_ok "$code" "worker languages" "$TMPDIR/wlang.json"
 code=$(curl_json PATCH /workers/me/service-radius "$WORK_TOK" '{"serviceRadiusKm":15}' "$TMPDIR/wrad.json")
 check_ok "$code" "worker radius" "$TMPDIR/wrad.json"
-code=$(curl_json PATCH /workers/me/active-skills "$WORK_TOK" "{\"skills\":[\"$SKILL\"]}" "$TMPDIR/wsk.json")
-check_ok "$code" "worker active skills" "$TMPDIR/wsk.json"
 
 printf "UPDATE worker_profiles SET \"verificationStatus\"='VERIFIED', \"activeSkills\"='%s', skills='%s', languages='English,Telugu', \"serviceRadiusKm\"=15 WHERE \"userId\"='%s';
 UPDATE users SET \"approvalStatus\"='APPROVED', \"hasWorkerProfile\"=true WHERE id='%s';
@@ -231,6 +229,8 @@ DELETE FROM job_credits WHERE \"userId\"='%s';
 INSERT INTO job_credits (id, \"userId\", balance) VALUES (gen_random_uuid(), '%s', 45);
 " "$SKILL" "$SKILL" "$WORK_ID" "$WORK_ID" "$WORK_ID" "$WORK_ID" | "${PSQL[@]}" >/dev/null
 ok "DB gate: verified worker + 45 credits"
+code=$(curl_json PATCH /workers/me/active-skills "$WORK_TOK" "{\"skills\":[\"$SKILL\"]}" "$TMPDIR/wsk.json")
+check_ok "$code" "worker active skills" "$TMPDIR/wsk.json"
 
 code=$(curl_json GET /billing/credits/balance "$WORK_TOK" - "$TMPDIR/bal.json")
 check 200 "$code" "credits balance"

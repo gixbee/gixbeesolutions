@@ -5,6 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { AdminOpsService, WorkerVerification } from '../../core/services/admin-ops.service';
 import { adminMediaUrl } from '../../core/media/admin-media-url';
 import { ReviewDialogDirective } from '../../core/components/review-dialog.directive';
+import { ProReviewComponent } from './pro-review.component';
 
 /// Worker verification queue: pros register via the Earn Hourly wizard and sit
 /// at PENDING until approved here. Approve also flips the user's verified
@@ -12,7 +13,7 @@ import { ReviewDialogDirective } from '../../core/components/review-dialog.direc
 @Component({
   selector: 'app-verifications',
   standalone: true,
-  imports: [CommonModule, FormsModule, ReviewDialogDirective],
+  imports: [CommonModule, FormsModule, ReviewDialogDirective, ProReviewComponent],
   template: `
     <h1 class="gx-page-title">Worker Verifications</h1>
     <div class="gx-page-sub">Review pro registrations and their uploaded documents.</div>
@@ -62,10 +63,15 @@ import { ReviewDialogDirective } from '../../core/components/review-dialog.direc
                   <div class="text-muted" style="font-size: 12px">{{ w.phone }}</div>
                 </td>
                 <td data-label="Skills">{{ w.skills.join(', ') || '—' }}</td>
-                <td data-label="Rate" class="gx-money">₹{{ w.hourlyRate }}/hr</td>
+                <td data-label="Rate" class="gx-money">
+                  @if (w.revision && w.skills.length > 1) { Per job } @else { ₹{{ w.hourlyRate }}/hr }
+                </td>
                 <td data-label="Languages">{{ w.languages.join(', ') || '—' }}</td>
                 <td data-label="Documents">
                   <div class="d-flex gap-2 flex-wrap">
+                    @if (w.revision) {
+                      <span class="badge text-bg-light align-self-center">ID on file</span>
+                    }
                     @for (doc of w.documents; track doc.label) {
                       @if (doc.url && !failedImages.has(doc.url)) {
                         <button type="button" class="gx-doc-thumb" [attr.aria-label]="'Preview ' + doc.label + ' for ' + w.name"
@@ -77,7 +83,7 @@ import { ReviewDialogDirective } from '../../core/components/review-dialog.direc
                         <span class="text-danger small">{{ doc.label }} unavailable</span>
                       }
                     } @empty {
-                      <span class="text-muted">No documents</span>
+                      @if (!w.revision) { <span class="text-muted">No documents</span> }
                     }
                   </div>
                 </td>
@@ -90,12 +96,15 @@ import { ReviewDialogDirective } from '../../core/components/review-dialog.direc
                 </td>
                 <td class="gx-record-actions text-end">
                   <div class="gx-actions">
-                    @if (w.verificationStatus !== 'VERIFIED') {
+                    @if (w.revision) {
+                      <button class="btn btn-sm btn-primary" [disabled]="loading || failed || saving"
+                              (click)="reviewing = w">Review application</button>
+                    } @else if (w.verificationStatus !== 'VERIFIED') {
                       <button class="btn btn-sm btn-primary" [disabled]="loading || failed || saving" (click)="decide(w, 'VERIFIED')">
                         <i class="bi bi-check-lg me-1"></i>Approve
                       </button>
                     }
-                    @if (w.verificationStatus !== 'REJECTED') {
+                    @if (!w.revision && w.verificationStatus !== 'REJECTED') {
                       <button class="btn btn-sm btn-outline-danger" [disabled]="loading || failed || saving" (click)="decide(w, 'REJECTED')">Reject</button>
                     }
                   </div>
@@ -116,6 +125,10 @@ import { ReviewDialogDirective } from '../../core/components/review-dialog.direc
         </table>
       </div>
     </div>
+
+    @if (reviewing) {
+      <app-pro-review [worker]="reviewing" (closed)="reviewing = null" (saved)="reviewing = null; load()" />
+    }
 
     <!-- Document preview -->
     @if (previewUrl) {
@@ -152,6 +165,7 @@ export class VerificationsComponent implements OnInit, OnDestroy {
 
   queue: (WorkerVerification & { documents: { label: string; url: string | null }[] })[] = [];
   filter = 'PENDING';
+  reviewing: WorkerVerification | null = null;
   previewUrl: string | null = null;
 
   ngOnInit() {

@@ -13,7 +13,7 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
 
-const MAX_IMAGE_UPLOAD_BYTES: usize = 5 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_UPLOAD_BYTES: usize = 5 * 1024 * 1024;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -81,6 +81,26 @@ async fn read_legacy(state: &AppState, name: &str) -> AppResult<Vec<u8>> {
     })
 }
 
+pub(crate) fn verification_mime(bytes: &[u8]) -> AppResult<&'static str> {
+    let mime = if bytes.starts_with(b"%PDF-") {
+        "application/pdf"
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "image/webp"
+    } else {
+        return Err(AppError::BadRequest(
+            "Choose a PDF, JPEG, PNG or WebP file".into(),
+        ));
+    };
+    if bytes.len() > MAX_IMAGE_UPLOAD_BYTES {
+        return Err(AppError::BadRequest("File must be 5MB or smaller".into()));
+    }
+    Ok(mime)
+}
+
 async fn upload_business_document(
     State(state): State<AppState>,
     user: AuthUser,
@@ -98,22 +118,7 @@ async fn upload_business_document(
             .bytes()
             .await
             .map_err(|e| AppError::BadRequest(e.to_string()))?;
-        let mime = if bytes.starts_with(b"%PDF-") {
-            "application/pdf"
-        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-            "image/jpeg"
-        } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            "image/png"
-        } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-            "image/webp"
-        } else {
-            return Err(AppError::BadRequest(
-                "Choose a PDF, JPEG, PNG or WebP file".into(),
-            ));
-        };
-        if bytes.len() > 5 * 1024 * 1024 {
-            return Err(AppError::BadRequest("File must be 5MB or smaller".into()));
-        }
+        let mime = verification_mime(&bytes)?;
         let id = Uuid::new_v4();
         sqlx::query(r#"INSERT INTO business_verification_uploads (id,"ownerId",mime,content) VALUES ($1,$2,$3,$4)"#)
             .bind(id).bind(Uuid::parse_str(&user.user_id)?).bind(mime).bind(bytes.as_ref())
@@ -155,13 +160,12 @@ pub(crate) async fn business_document(
     // Keep ownership and the document reference stable until the assignment check finishes.
     // Transfers and reviewer assignments both take an exclusive lock on the business first.
     let mut tx = state.db.begin().await?;
-    let row = sqlx::query(
-        r#"SELECT "ownerId","documentUrl" FROM businesses WHERE id=$1 FOR SHARE"#,
-    )
-    .bind(business)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Document not found".into()))?;
+    let row =
+        sqlx::query(r#"SELECT "ownerId","documentUrl" FROM businesses WHERE id=$1 FOR SHARE"#)
+            .bind(business)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Document not found".into()))?;
     let owner: Uuid = row.try_get("ownerId")?;
     if owner.to_string() != user.user_id {
         if let Some(staff) = crate::businesses::verification::reviewer(&user)? {

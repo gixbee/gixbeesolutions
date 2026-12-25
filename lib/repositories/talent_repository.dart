@@ -27,37 +27,32 @@ class TalentRepository {
     return response.data;
   }
 
-  Future<Map<String, dynamic>> addOrUpdateSkill(
-    String skillName,
-    double rate,
-    String bio,
-    Map<String, double> rateChart, {
-    required List<String> subSkillIds,
-  }) async {
-    final response = await _dio.post('/talent/skills', data: {
-      'skillName': skillName,
-      'rate': rate,
-      'bio': bio,
-      'rateChart': rateChart,
-      'subSkillIds': subSkillIds,
-    });
-    return response.data;
+  Future<Map<String, dynamic>> getProRegistration() async {
+    final response = await _dio.get('/talent/pro-registration');
+    return Map<String, dynamic>.from(response.data as Map);
   }
 
-  Future<void> removeSkill(String skillId) async {
-    await _dio.post('/talent/skills/remove', data: {'skillId': skillId});
+  Future<void> submitProRegistration(Map<String, dynamic> application) async {
+    final response = await _dio.post('/talent/pro-registration', data: application);
+    if (response.data['professionalStatus'] != 'PENDING') {
+      throw const FormatException('Missing submission confirmation');
+    }
+  }
+
+  // Evidence stays private. Only the opaque document IDs are sent on submit.
+  Future<String> uploadProDocument(List<int> bytes, String filename) async {
+    final response = await _dio.post('/talent/pro-documents',
+        data: FormData.fromMap({
+          'file': MultipartFile.fromBytes(bytes, filename: filename),
+        }),
+        options: Options(sendTimeout: const Duration(seconds: 60)));
+    return response.data['id'] as String;
   }
 
   /// "Later" bookmark in the job-alerts feed (v126 Find a Job). Toggles the
   /// job id in the profile's savedJobIds; backend returns the updated list.
   Future<void> toggleSavedJob(String jobId) async {
     await _dio.post('/talent/saved-jobs/toggle', data: {'jobId': jobId});
-  }
-
-  /// Professional review and independent identity verification status.
-  Future<Map<String, dynamic>> getVerificationStatus() async {
-    final response = await _dio.get('/talent/verification/status');
-    return Map<String, dynamic>.from(response.data as Map);
   }
 
   /// Uploads image bytes to the backend and returns the stored URL

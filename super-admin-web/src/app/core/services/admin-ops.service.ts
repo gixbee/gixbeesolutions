@@ -8,6 +8,7 @@ import { Observable } from 'rxjs';
 
 export interface WorkerVerification {
   userId: string;
+  revision?: string | null;
   name: string;
   phone: string;
   skills: string[];
@@ -17,6 +18,26 @@ export interface WorkerVerification {
   languages: string[];
   photoUrl: string | null;
   certificates: string[];
+}
+
+export interface ProRegistration {
+  revision: string;
+  fullName: string;
+  location: string;
+  photoUrl: string | null;
+  bio: string;
+  identityType: 'AADHAAR' | 'PAN' | 'DRIVING_LICENCE' | 'VOTER_ID';
+  identityDocumentId: string | null;
+  aadhaarVerified: boolean;
+  professionalStatus: WorkerVerification['verificationStatus'];
+  rejectionReason: string | null;
+  professionalSkills: {
+    id: string;
+    name: string;
+    hourlyRate: number;
+    subSkillLabels: string[];
+    documentIds: string[];
+  }[];
 }
 
 export interface AdminBooking {
@@ -123,8 +144,18 @@ export class AdminOpsService {
     return this.http.get<WorkerVerification[]>('/api/workers/admin/verification-queue', { params });
   }
 
-  setWorkerVerification(userId: string, status: 'VERIFIED' | 'REJECTED'): Observable<any> {
-    return this.http.patch(`/api/workers/admin/${userId}/verification`, { status });
+  getProRegistration(userId: string): Observable<ProRegistration> {
+    return this.http.get<ProRegistration>(`/api/talent/pro-registration/${encodeURIComponent(userId)}`);
+  }
+
+  getProDocument(id: string): Observable<Blob> {
+    return this.http.get(`/api/talent/pro-documents/${encodeURIComponent(id)}`, { responseType: 'blob' });
+  }
+
+  setWorkerVerification(userId: string, status: 'VERIFIED' | 'REJECTED', revision?: string, rejectionReason?: string) {
+    return this.http.patch(`/api/workers/admin/${userId}/verification`, {
+      status, ...(revision && { revision }), ...(rejectionReason && { rejectionReason }),
+    });
   }
 
   // ── Bookings monitor ──

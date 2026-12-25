@@ -20,18 +20,13 @@ class _Talent extends TalentRepository {
   Future<Map<String, dynamic>> getProfile() async => {};
 
   @override
-  Future<Map<String, dynamic>> getVerificationStatus() async => status;
+  Future<Map<String, dynamic>> getProRegistration() async => status;
 }
 
 void main() {
   for (final review in [
-    (
-      {'professionalStatus': 'VERIFIED', 'verified': false},
-      'Professional profile approved'
-    ),
-    ({'status': 'VERIFIED', 'verified': true}, 'Professional profile approved'),
-    ({'professionalStatus': 'PENDING'}, 'Review in progress'),
-    ({'professionalStatus': 'REJECTED'}, 'Professional profile rejected'),
+    ({'professionalStatus': 'PENDING', 'submitted': true}, 'Pending Review'),
+    ({'professionalStatus': 'REJECTED', 'submitted': true}, 'Changes required'),
   ]) {
     testWidgets('Register Pro reports manual review only for ${review.$1}',
         (tester) async {
@@ -41,7 +36,7 @@ void main() {
           currentUserProvider.overrideWith((_) async => null),
           proTradesProvider.overrideWith((_) async => []),
         ],
-        child: const MaterialApp(home: RegisterProScreen(initialStep: 2)),
+        child: const MaterialApp(home: RegisterProScreen()),
       ));
       await tester.pumpAndSettle();
       expect(find.text(review.$2), findsOneWidget);

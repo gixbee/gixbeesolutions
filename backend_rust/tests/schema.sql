@@ -48,6 +48,7 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 \ir ../../scripts/business_ownership_transfers.sql
 \ir ../../scripts/instant_skill_mapping.sql
 \ir ../../scripts/earn_hourly_directory.sql
+\ir ../../scripts/pro_registration.sql
 \ir ../../scripts/advertisements.sql
 \ir ../../scripts/business_verification_categories.sql
 \ir ../../scripts/business_verification.sql

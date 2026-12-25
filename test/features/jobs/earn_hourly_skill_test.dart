@@ -1,13 +1,19 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/jobs/pro_skill_provider.dart';
 import 'package:gixbee/features/jobs/pro_skill_taxonomy.dart';
 import 'package:gixbee/features/jobs/register_pro_screen.dart';
+import 'package:gixbee/features/worker/go_live_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/worker_repository.dart';
 import 'package:gixbee/services/journey_tracker.dart';
+import 'package:gixbee/shared/models/user.dart';
+import 'package:gixbee/theme.dart';
 
 import '../../recording_journey_tracker.dart';
 
@@ -41,27 +47,29 @@ Map<String, dynamic> _skill(
       'isActive': active,
     };
 
-Future<RecordingJourneyTracker> _openEditor(
-    WidgetTester tester, Dio dio) async {
+Future<RecordingJourneyTracker> _openEditor(WidgetTester tester, Dio dio,
+    {bool edit = true}) async {
   final journey = RecordingJourneyTracker();
   await tester.pumpWidget(ProviderScope(
     retry: (_, __) => null,
     overrides: [
       dioProvider.overrideWithValue(dio),
       journeyTrackerProvider.overrideWithValue(journey),
-      currentUserProvider.overrideWith((_) async => null),
+      currentUserProvider.overrideWith((_) async => User(
+          id: 'worker',
+          phone: '',
+          name: 'Account name',
+          hasWorkerProfile: true)),
     ],
     child: MaterialApp(
+        theme: ThemeData(extensions: const [GxColors.light]),
         home: Builder(
             builder: (context) => Scaffold(
                   body: TextButton(
                     onPressed: () => Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (_) => const RegisterProScreen(
-                            initialStep: 1,
-                            isEditingSkills: true,
-                          ),
+                          builder: (_) => RegisterProScreen(editJobs: edit),
                         )),
                     child: const Text('Edit'),
                   ),
@@ -71,6 +79,51 @@ Future<RecordingJourneyTracker> _openEditor(
   await tester.pumpAndSettle();
   return journey;
 }
+
+class _Files extends FilePicker {
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = true,
+    int compressionQuality = 30,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async =>
+      FilePickerResult([
+        PlatformFile(
+            name: 'proof.pdf',
+            size: 4,
+            bytes: Uint8List.fromList([37, 80, 68, 70])),
+      ]);
+}
+
+void _screen(WidgetTester tester, Size size) {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _tap(WidgetTester tester, String label) async {
+  final button = find.text(label).last;
+  await tester.ensureVisible(button);
+  await tester.pumpAndSettle();
+  await tester.tap(button);
+  await tester.pumpAndSettle();
+}
+
+const _profile = {
+  'fullName': 'Test Professional',
+  'location': 'Kochi, Kerala',
+  'bio': 'Certified — local, experienced',
+};
 
 void main() {
   test('catalogue scopes active skills by trade and caps unique choices at six',
@@ -133,24 +186,22 @@ void main() {
   });
 
   for (final change in ['unchanged', 'remapped', 'retired', 'offline']) {
-    testWidgets('Empty trade checks the catalogue before saving ($change)',
+    testWidgets('General job rechecks mappings at submission ($change)',
         (tester) async {
-      final posts = <String, dynamic>{};
+      Map? submitted;
       var updated = false;
       final dio = _api((request) {
         if (request.method == 'POST') {
-          posts[request.path] = request.data;
-          return <String, dynamic>{};
+          expect(request.path, '/talent/pro-registration');
+          submitted = request.data;
+          return {'professionalStatus': 'PENDING', 'submitted': true};
         }
-        if (request.path == '/talent/profile') {
+        if (request.path == '/talent/pro-registration') {
           return {
+            ..._profile,
+            'aadhaarVerified': true,
             'professionalSkills': [
-              {
-                'id': 'pro',
-                'name': 'Baker',
-                'subSkillIds': [],
-                'hourlyRate': 225
-              },
+              {'name': 'Baker', 'subSkillIds': [], 'hourlyRate': 225},
             ],
           };
         }
@@ -169,13 +220,14 @@ void main() {
         return <String, dynamic>{};
       });
       final journey = await _openEditor(tester, dio);
-      expect(find.text('General requests only'), findsOneWidget);
+      await _tap(tester, 'Edit');
       expect(
           tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
           isTrue);
+      await _tap(tester, 'Save Job');
+      await _tap(tester, 'Continue');
       updated = true;
-      await tester.tap(find.text('Save & Return'));
-      await tester.pumpAndSettle();
+      await _tap(tester, 'Verify & Continue');
       final submits =
           journey.calls.where((e) => e.event == 'registration_submitted');
       if (change == 'offline' || change == 'unchanged') {
@@ -184,34 +236,196 @@ void main() {
         expect(submits, isEmpty);
       }
       if (change != 'unchanged') {
-        expect(posts, isEmpty);
+        expect(submitted, isNull);
         if (change == 'remapped') expect(find.text('Bread'), findsOneWidget);
-        if (change == 'retired') expect(find.text('Baker'), findsNothing);
+        if (change == 'retired') {
+          expect(find.text('Your Jobs & Rates'), findsOneWidget);
+        }
       } else {
-        expect(posts['/talent/skills']['subSkillIds'], isEmpty);
+        expect(submitted!['professionalSkills'].single['subSkillIds'], isEmpty);
+        expect(find.text('Pending Review'), findsOneWidget);
       }
     });
   }
 
-  testWidgets(
-      'Earn Hourly restores mapped IDs and posts separate skills, rate and bio',
+  testWidgets('pending review unlocks Go Live only after approval on refresh',
       (tester) async {
-    const bio = 'Certified — local, experienced';
-    final posts = <String, dynamic>{};
+    _screen(tester, const Size(320, 480));
+    var approved = false;
+    var dashboardLoads = 0;
+    final dio = _api((request) {
+      if (request.path == '/talent/pro-registration') {
+        return {
+          ..._profile,
+          'submitted': true,
+          'professionalStatus': approved ? 'VERIFIED' : 'PENDING',
+        };
+      }
+      if (request.path == '/workers/me/dashboard') dashboardLoads++;
+      if (request.path.startsWith('/bookings')) return [];
+      return <String, dynamic>{
+        'isActive': false,
+        'verificationStatus': 'VERIFIED',
+        'accountApproved': true,
+        'skills': ['Baker'],
+        'languages': ['Malayalam'],
+        'jobCredits': 1,
+      };
+    });
+    await _openEditor(tester, dio, edit: false);
+    expect(find.text('Pending Review'), findsOneWidget);
+    expect(dashboardLoads, 0);
+    approved = true;
+    await _tap(tester, 'Refresh status');
+    expect(find.byType(GoLiveScreen), findsOneWidget);
+    expect(find.text('Profile approved'), findsOneWidget);
+    expect(find.text('Test Professional'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
+    expect(dashboardLoads, 1);
+    final toggle = tester
+        .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Go Live'));
+    expect(toggle.value, isFalse);
+    expect(toggle.onChanged, isNotNull);
+  });
+
+  testWidgets('retry loads rejection advice and reopens the saved application',
+      (tester) async {
+    _screen(tester, const Size(1280, 760));
+    var failed = true;
+    final dio = _api((request) {
+      if (failed) return null;
+      return {
+        ..._profile,
+        'submitted': true,
+        'professionalStatus': 'REJECTED',
+        'rejectionReason': 'Upload a clearer ID.',
+      };
+    });
+    await _openEditor(tester, dio, edit: false);
+    failed = false;
+    await _tap(tester, 'Retry');
+    expect(find.text('Upload a clearer ID.'), findsOneWidget);
+    expect(find.text('Go Live'), findsNothing);
+    await _tap(tester, 'Update application');
+    expect(find.text(_profile['fullName']!), findsOneWidget);
+    expect(find.text(_profile['bio']!), findsOneWidget);
+    expect(find.text(_profile['location']!), findsOneWidget);
+  });
+
+  testWidgets(
+      'a new application submits two distinct jobs with private evidence and enters review',
+      (tester) async {
+    _screen(tester, const Size(390, 820));
+    FilePicker.platform = _Files();
+    final uploads = <String>[];
+    Map? posted;
+    final dio = _api((request) {
+      if (request.path == '/talent/pro-documents') {
+        expect((request.data as FormData).files.single.key, 'file');
+        uploads.add('doc-${uploads.length}');
+        return {'id': uploads.last};
+      }
+      if (request.path == '/talent/pro-registration') {
+        if (request.method == 'POST') {
+          posted = request.data;
+          return {'professionalStatus': 'PENDING', 'submitted': true};
+        }
+        return {..._profile, 'bio': '', 'submitted': false};
+      }
+      if (request.path == '/master-entries') {
+        if (request.queryParameters['type'] == 'PRO_TRADE') {
+          return [
+            {'id': 'trade1', 'type': 'PRO_TRADE', 'label': 'Baker'},
+            {'id': 'trade2', 'type': 'PRO_TRADE', 'label': 'Plumber'},
+          ];
+        }
+        return request.queryParameters['category'] == 'Baker'
+            ? [_skill('bread', 'Bread'), _skill('cake', 'Cakes')]
+            : [_skill('leaks', 'Leak repairs', trade: 'Plumber')];
+      }
+      return {};
+    });
+    final tracker = await _openEditor(tester, dio, edit: false);
+    await _tap(tester, 'Register as Pro');
+    await _tap(tester, 'Continue');
+    expect(find.text('Add a short introduction.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, _profile['bio']!);
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Baker');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Bread');
+    await _tap(tester, 'Cakes');
+    await _tap(tester, 'Upload File');
+    await _tap(tester, 'Save Job');
+    await _tap(tester, 'Add Job');
+    await _tap(tester, 'Plumber');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Leak repairs');
+    tester.widget<Slider>(find.byType(Slider)).onChanged!(345);
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Save Job');
+    expect(find.text('Selected Jobs (2)'), findsOneWidget);
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Verify & Continue');
+    expect(posted, isNull);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Upload masked Aadhaar');
+    await _tap(tester, 'ID Proof Verification');
+    await _tap(tester, 'Government ID');
+    await _tap(tester, 'Driving Licence');
+    expect(find.text('Upload ID proof'), findsOneWidget);
+    await _tap(tester, 'Upload ID proof');
+    await _tap(tester, 'Verify & Continue');
+    expect(find.text('Pending Review'), findsOneWidget);
+    expect(find.text('Go Live'), findsNothing);
+    expect(posted!['identityType'], 'DRIVING_LICENCE');
+    expect(posted!['identityDocumentId'], 'doc-2');
+    expect(posted!['bio'], _profile['bio']);
+    expect(posted!['professionalSkills'], [
+      {
+        'name': 'Baker',
+        'hourlyRate': 200,
+        'subSkillIds': ['bread', 'cake'],
+        'documentIds': ['doc-0']
+      },
+      {
+        'name': 'Plumber',
+        'hourlyRate': 345,
+        'subSkillIds': ['leaks'],
+        'documentIds': []
+      },
+    ]);
+    expect(
+        tracker.calls
+            .where((e) => e.event == 'skill_added')
+            .map((e) => e.selection),
+        ['bread', 'cake', 'leaks']);
+  });
+
+  testWidgets(
+      'editing preserves mapped skills, job files and the selected ID proof',
+      (tester) async {
+    Map? posted;
     final dio = _api((request) {
       if (request.method == 'POST') {
-        posts[request.path] = request.data;
-        return <String, dynamic>{};
+        expect(request.path, '/talent/pro-registration');
+        posted = request.data;
+        return {'professionalStatus': 'PENDING', 'submitted': true};
       }
-      if (request.path == '/talent/profile') {
+      if (request.path == '/talent/pro-registration') {
         return {
+          ..._profile,
+          'submitted': true,
+          'professionalStatus': 'VERIFIED',
+          'identityType': 'VOTER_ID',
+          'identityDocumentId': 'id-one',
           'professionalSkills': [
             {
-              'id': 'pro',
               'name': 'Baker',
               'subSkillIds': ['bread', 'retired'],
               'hourlyRate': 225,
-              'bio': bio,
+              'documentIds': ['proof-one']
             },
           ],
         };
@@ -219,54 +433,33 @@ void main() {
       if (request.path == '/master-entries') {
         if (request.queryParameters['type'] == 'PRO_TRADE') {
           return [
-            {'id': 'trade', 'type': 'PRO_TRADE', 'label': 'Baker'},
+            {'id': 'trade', 'type': 'PRO_TRADE', 'label': 'Baker'}
           ];
         }
         return [
-          _skill('bread', 'Bread, buns', description: 'Fresh daily'),
+          _skill('bread', 'Bread, buns'),
           _skill('cake', 'Cakes'),
-          _skill('retired', 'Old choice', active: false),
+          _skill('retired', 'Old choice', active: false)
         ];
       }
-      return <String, dynamic>{};
+      return {};
     });
-    final journey = await _openEditor(tester, dio);
-    expect(journey.calls.single.event, 'registration_viewed');
-    expect(find.text('Baker: Bread, buns'), findsOneWidget);
-    expect(find.text('Fresh daily'), findsOneWidget);
+    await _openEditor(tester, dio);
+    await _tap(tester, 'Edit');
     expect(find.text('Old choice'), findsNothing);
-    final cake = find.byKey(const ValueKey('cake'));
-    await tester.ensureVisible(cake);
-    await tester.pumpAndSettle();
-    await tester.tap(cake);
-    await tester.pumpAndSettle();
-    expect(find.text('2 selected'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '22');
-    await tester.enterText(find.byType(TextField), '225');
-    await tester.pump();
-    await tester.tap(find.text('Save & Return'));
-    await tester.pumpAndSettle();
-    expect(journey.calls.every((e) => e.module == 'earn_hourly' && !e.failed),
-        isTrue);
-    expect(journey.calls.map((e) => e.event), [
-      'registration_viewed',
-      'skill_added',
-      'details_started',
-      'registration_submitted',
-    ]);
-    expect(journey.calls.map((e) => e.selection).whereType<String>(), ['cake']);
-    expect(posts['/talent/skills'], {
-      'skillName': 'Baker',
+    expect(find.text('Saved document 1'), findsOneWidget);
+    expect(tester.widget<Slider>(find.byType(Slider)).value, 225);
+    await _tap(tester, 'Cakes');
+    await _tap(tester, 'Save Job');
+    await _tap(tester, 'Continue');
+    expect(find.text('Voter ID'), findsOneWidget);
+    await _tap(tester, 'Verify & Continue');
+    expect(posted!['identityDocumentId'], 'id-one');
+    expect(posted!['professionalSkills'].single, {
+      'name': 'Baker',
       'subSkillIds': ['bread', 'cake'],
-      'bio': bio,
-      'rate': 225,
-      'rateChart': {},
-    });
-    expect(posts['/workers/register'], {
-      'skills': ['Baker'],
       'hourlyRate': 225,
-      'bio': bio,
+      'documentIds': ['proof-one'],
     });
-    expect(find.text('Edit'), findsOneWidget);
   });
 }

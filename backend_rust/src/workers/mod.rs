@@ -45,12 +45,24 @@ impl<'a> From<&'a str> for DispatchSkills<'a> {
 // professional's entry for this trade can cover the full set of requested IDs.
 pub(crate) fn matches_sub_skills(worker_id_sql: &'static str) -> String {
     format!(
-        r#"(cardinality(b."subSkillIds") = 0 OR EXISTS (
+        r#"(CASE
+          WHEN b.skill = '' THEN true
+          WHEN EXISTS (SELECT FROM pro_registrations WHERE user_id={worker_id_sql}) THEN EXISTS (
+            SELECT FROM worker_profiles wp
+            JOIN talent_profiles tp ON tp."userId"=wp."userId"
+            JOIN professional_skills ps ON ps."talentProfileId"=tp.id AND ps.name=b.skill
+            WHERE wp."userId"={worker_id_sql}
+              AND wp."verificationStatus"='VERIFIED' AND wp."isActive"
+              AND (coalesce(wp."activeSkills",'')='' OR b.skill=ANY(string_to_array(wp."activeSkills",',')))
+              AND ps.status='APPROVED' AND ps."subSkillIds" @> b."subSkillIds"
+          )
+          ELSE cardinality(b."subSkillIds") = 0 OR EXISTS (
             SELECT 1 FROM talent_profiles tp
             JOIN professional_skills ps ON ps."talentProfileId"=tp.id
             WHERE tp."userId"={worker_id_sql} AND ps.name=b.skill
               AND ps.status <> 'REJECTED' AND ps."subSkillIds" @> b."subSkillIds"
-        ))"#
+          )
+        END)"#
     )
 }
 
@@ -104,7 +116,6 @@ pub fn routes() -> Router<AppState> {
         .route("/", get(get_all))
         .route("/nearby", get(get_nearby))
         .route("/nearby-counts", get(get_nearby_counts))
-        .route("/register", post(register))
         .route("/live-toggle", post(live_toggle))
         .route("/me/dashboard", get(get_my_dashboard))
         .route("/me", get(get_me))
@@ -271,9 +282,11 @@ async fn get_all(State(state): State<AppState>, user: AuthUser) -> AppResult<Jso
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
         r#"SELECT w.id, w."userId", w.skills, w."hourlyRate", w."isActive", w.rating, w."completedJobs",
-                  w."reviewCount", w.bio, w.title, u.name, u."profileImageUrl"
+                  w."reviewCount", w.bio, w.title, COALESCE(pr.full_name,u.name) AS name,
+                  COALESCE(pr.photo_url,u."profileImageUrl") AS "profileImageUrl"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
+           LEFT JOIN pro_registrations pr ON pr.user_id=w."userId"
            WHERE {ELIGIBLE_WORKER} AND w."userId" <> $2"#,
     ))
     .bind(SUSPENSION_STRIKE_THRESHOLD)
@@ -671,14 +684,23 @@ async fn get_nearby(
         .filter_map(|w| Uuid::parse_str(&w.id).ok())
         .collect();
     let rows = sqlx::query(&format!(
-        r#"SELECT w."userId", w.skills, w."hourlyRate", w."isActive", w.rating, w."completedJobs",
-                  w."reviewCount", w.bio, w.title, u.name, u."profileImageUrl"
+        r#"SELECT w."userId", w.skills,
+                  COALESCE((
+                    SELECT ps."hourlyRate"::numeric FROM professional_skills ps
+                    JOIN talent_profiles tp ON tp.id=ps."talentProfileId"
+                    WHERE tp."userId"=w."userId" AND ps.name=$3 AND ps.status <> 'REJECTED'
+                    ORDER BY ps."updatedAt" DESC LIMIT 1
+                  ), w."hourlyRate") AS "hourlyRate", w."isActive", w.rating, w."completedJobs",
+                  w."reviewCount", w.bio, w.title, COALESCE(pr.full_name,u.name) AS name,
+                  COALESCE(pr.photo_url,u."profileImageUrl") AS "profileImageUrl"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
+           LEFT JOIN pro_registrations pr ON pr.user_id=w."userId"
            WHERE {ELIGIBLE_WORKER} AND w."userId" = ANY($2)"#,
     ))
     .bind(SUSPENSION_STRIKE_THRESHOLD)
     .bind(&ids)
+    .bind(skill)
     .fetch_all(&state.db)
     .await?;
 
@@ -904,62 +926,6 @@ async fn get_me(State(state): State<AppState>, user: AuthUser) -> AppResult<Json
     } else {
         Ok(Json(json!({ "registered": false })))
     }
-}
-
-async fn register(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<Value>,
-) -> AppResult<Json<Value>> {
-    let uid = Uuid::parse_str(&user.user_id)?;
-    let skills: Vec<String> = body
-        .get("skills")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|s| s.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-    let hourly_rate = body
-        .get("hourlyRate")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    let bio = body.get("bio").and_then(|v| v.as_str());
-    let title = body.get("title").and_then(|v| v.as_str());
-
-    let existing = load_profile(&state, uid).await?;
-    if let Some(_) = existing {
-        sqlx::query(
-            r#"UPDATE worker_profiles SET skills = $1, "hourlyRate" = $2, bio = COALESCE($3, bio), title = COALESCE($4, title) WHERE "userId" = $5"#,
-        )
-        .bind(skills_to_db(&skills))
-        .bind(hourly_rate)
-        .bind(bio)
-        .bind(title)
-        .bind(uid)
-        .execute(&state.db)
-        .await?;
-    } else {
-        let id = Uuid::new_v4();
-        sqlx::query(
-            r#"INSERT INTO worker_profiles (id, "userId", skills, "hourlyRate", bio, title, "verificationStatus", "isActive")
-               VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', false)"#,
-        )
-        .bind(id)
-        .bind(uid)
-        .bind(skills_to_db(&skills))
-        .bind(hourly_rate)
-        .bind(bio)
-        .bind(title)
-        .execute(&state.db)
-        .await?;
-    }
-    sqlx::query(r#"UPDATE users SET "hasWorkerProfile" = true WHERE id = $1"#)
-        .bind(uid)
-        .execute(&state.db)
-        .await?;
-    get_me(State(state), user).await
 }
 
 #[derive(Deserialize)]
@@ -1292,12 +1258,15 @@ async fn verification_queue(
         .filter(|s| !s.is_empty());
     let cols = worker_profile_cols("w");
     let rows = sqlx::query(&format!(
-        r#"SELECT {cols}, u.name, u."phoneNumber", tp."photoUrl", tp.certificates
+        r#"SELECT {cols}, COALESCE(pr.full_name, u.name) AS name, u."phoneNumber",
+                  COALESCE(pr.photo_url, tp."photoUrl") AS "photoUrl", tp.certificates,
+                  pr.revision
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
            LEFT JOIN talent_profiles tp ON tp."userId" = w."userId"
+           LEFT JOIN pro_registrations pr ON pr.user_id = w."userId"
            WHERE ($1::text IS NULL OR w."verificationStatus"::text = $1)
-           ORDER BY w.id DESC"#
+           ORDER BY COALESCE(pr.submitted_at,w."createdAt") DESC, w.id DESC"#
     ))
     .bind(status)
     .fetch_all(&state.db)
@@ -1308,6 +1277,56 @@ async fn verification_queue(
 #[derive(Deserialize)]
 struct VerificationBody {
     status: String,
+    revision: Option<Uuid>,
+    #[serde(rename = "rejectionReason")]
+    rejection_reason: Option<String>,
+}
+
+fn validate_review(
+    submitted: Option<Uuid>,
+    reviewed: Option<Uuid>,
+    approved: bool,
+    has_identity: bool,
+) -> AppResult<()> {
+    // A stale queue (including a legacy profile) cannot approve a newer submission.
+    if submitted != reviewed {
+        return Err(AppError::Conflict(
+            "The application changed. Refresh and review the latest submission.".into(),
+        ));
+    }
+    if submitted.is_some() && approved && !has_identity {
+        return Err(AppError::BadRequest(
+            "A verified Aadhaar or a government ID document is required.".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod pro_review_tests {
+    use super::*;
+
+    #[test]
+    fn review_only_applies_to_the_submission_that_was_inspected() {
+        let submitted = Some(Uuid::new_v4());
+        for review in [None, Some(Uuid::new_v4())] {
+            assert!(matches!(
+                validate_review(submitted, review, true, true),
+                Err(AppError::Conflict(_))
+            ));
+        }
+        assert!(validate_review(submitted, submitted, true, true).is_ok());
+        assert!(validate_review(submitted, submitted, true, false).is_err());
+        assert!(validate_review(submitted, submitted, false, false).is_ok());
+        assert!(validate_review(None, None, true, false).is_ok());
+    }
+
+    #[test]
+    fn first_activation_covers_all_jobs_and_later_respects_active_selections() {
+        let jobs = parse_skills(Some("Electrician,Plumber".into()));
+        assert_eq!(dispatchable_skills(&jobs, &[]), jobs);
+        assert_eq!(dispatchable_skills(&jobs, &["Plumber".into()]), ["Plumber"]);
+    }
 }
 
 async fn set_verification(
@@ -1325,6 +1344,16 @@ async fn set_verification(
         ));
     }
     let approved = status == "VERIFIED";
+    let reason = body
+        .rejection_reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if reason.is_some_and(|s| s.chars().count() > 500) {
+        return Err(AppError::BadRequest(
+            "Use at most 500 characters for the review note.".into(),
+        ));
+    }
     let mut tx = state.db.begin().await?;
     // Lock user before profile, matching the accept transaction.
     sqlx::query(
@@ -1336,6 +1365,42 @@ async fn set_verification(
     .bind(uid)
     .execute(&mut *tx)
     .await?;
+    let registration = sqlx::query(
+        r#"SELECT revision, identity_document_id IS NOT NULL OR (
+               identity_type='AADHAAR' AND EXISTS (SELECT FROM verified_aadhaar_ages WHERE user_id=$1)
+           ) AS has_identity
+           FROM pro_registrations WHERE user_id=$1 FOR UPDATE"#,
+    )
+    .bind(uid)
+    .fetch_optional(&mut *tx)
+    .await?;
+    validate_review(
+        registration.as_ref().map(|r| r.get("revision")),
+        body.revision,
+        approved,
+        registration.as_ref().is_some_and(|r| r.get("has_identity")),
+    )?;
+    if registration.is_some() {
+        sqlx::query("UPDATE pro_registrations SET rejection_reason=$2 WHERE user_id=$1")
+            .bind(uid)
+            .bind(if approved { None } else { reason })
+            .execute(&mut *tx)
+            .await?;
+        let jobs = sqlx::query(
+            r#"UPDATE professional_skills ps SET status=$2::text::professional_skills_status_enum,
+                 "updatedAt"=NOW()
+               FROM talent_profiles tp WHERE tp."userId"=$1 AND ps."talentProfileId"=tp.id"#,
+        )
+        .bind(uid)
+        .bind(if approved { "APPROVED" } else { "REJECTED" })
+        .execute(&mut *tx)
+        .await?;
+        if approved && jobs.rows_affected() == 0 {
+            return Err(AppError::BadRequest(
+                "No jobs are available to approve.".into(),
+            ));
+        }
+    }
     let row = sqlx::query(
         r#"UPDATE worker_profiles SET "verificationStatus" = $1::text::worker_profiles_verificationstatus_enum,
              "isActive" = "isActive" AND $3 AND "verificationStatus"='VERIFIED' AND "strikeCount" < $4,
@@ -1369,9 +1434,11 @@ async fn get_by_id(
     let uid = Uuid::parse_str(&id)?;
     let cols = worker_profile_cols("w");
     let row = sqlx::query(&format!(
-        r#"SELECT {cols}, u.name, u."profileImageUrl"
+        r#"SELECT {cols}, COALESCE(pr.full_name,u.name) AS name,
+                  COALESCE(pr.photo_url,u."profileImageUrl") AS "profileImageUrl"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
+           LEFT JOIN pro_registrations pr ON pr.user_id=w."userId"
            WHERE w."userId" = $1 AND w."verificationStatus" = 'VERIFIED'
              AND w."strikeCount" < $2 AND u."approvalStatus" = 'APPROVED'
              AND NOT user_access_blocked(w."userId", 'earn_hourly')"#
@@ -1412,6 +1479,7 @@ fn my_profile_json(row: &sqlx::postgres::PgRow) -> Value {
 
 fn worker_json(row: &sqlx::postgres::PgRow) -> Value {
     json!({
+        "revision": row.get::<Option<Uuid>, _>("revision"),
         "userId": row.try_get::<Uuid, _>("userId").ok().map(|u| u.to_string()),
         "name": row.try_get::<Option<String>, _>("name").ok().flatten(),
         "phone": row.try_get::<Option<String>, _>("phoneNumber").ok().flatten().unwrap_or_default(),

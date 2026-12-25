@@ -16,7 +16,6 @@ import '../../shared/widgets/gx_pressable.dart';
 import 'home_sections.dart';
 import 'todays_offers_screen.dart';
 import '../jobs/register_pro_screen.dart';
-import '../worker/go_live_screen.dart';
 import '../booking/instant_help_screen.dart';
 import '../rentals/rentals_catalog_screen.dart';
 import 'active_booking_card.dart';
@@ -234,23 +233,11 @@ class HomeScreen extends ConsumerWidget {
         tag: 'Local hourly work',
         icon: Icons.schedule_rounded,
         accent: context.gxWarningInk,
-        // Registered pros go straight to the Go Live dashboard; only new
-        // users see the onboarding wizard. Without this, every login forced
-        // the full register + verify flow again (hasWorkerProfile fix pairs
-        // with this on the backend).
         onTap: () {
           if (!allowModuleAccess(context, ref, 'earn_hourly')) return;
           ref.read(journeyTrackerProvider).track('earn_hourly', 'entered');
-          final user = ref.read(currentUserProvider).value;
-          _go(
-            context,
-            AccessGuard(
-              scope: 'earn_hourly',
-              child: (user?.isWorker ?? false)
-                  ? const GoLiveScreen()
-                  : const RegisterProScreen(),
-            ),
-          );
+          _go(context, const AccessGuard(
+              scope: 'earn_hourly', child: RegisterProScreen()));
         },
       ),
       _QuadData(

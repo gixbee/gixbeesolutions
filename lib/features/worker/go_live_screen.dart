@@ -15,6 +15,7 @@ import '../../services/location_service.dart';
 import '../../services/journey_tracker.dart';
 import '../../services/socket_service.dart';
 import '../../theme.dart';
+import '../../shared/media/profile_photo.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_pressable.dart';
@@ -42,7 +43,10 @@ export 'worker_instant_eligibility.dart' show goLiveDashboardProvider;
 /// screen reflects it via [workerLiveStateProvider] and surfaces incoming jobs
 /// from the shared [socketServiceProvider] stream.
 class GoLiveScreen extends ConsumerStatefulWidget {
-  const GoLiveScreen({super.key});
+  const GoLiveScreen({super.key, this.proName, this.proPhoto});
+
+  final String? proName;
+  final String? proPhoto;
 
   @override
   ConsumerState<GoLiveScreen> createState() => _GoLiveScreenState();
@@ -272,12 +276,16 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
 
   Future<void> _onFeePaymentSuccess(PaymentSuccessResponse response) async {
     if (!mounted) return;
-    final confirmed = await ref.read(paymentsRepositoryProvider)
+    final confirmed = await ref
+        .read(paymentsRepositoryProvider)
         .confirmCapturedPayment(response.orderId, response.paymentId);
     if (!mounted) return;
     setState(() => _payingFee = false);
-    _toast(confirmed ? 'Payment received. Your jobs are unlocked.' :
-        'Payment is being confirmed.', error: false);
+    _toast(
+        confirmed
+            ? 'Payment received. Your jobs are unlocked.'
+            : 'Payment is being confirmed.',
+        error: false);
     ref.invalidate(goLiveDashboardProvider);
     if (confirmed) return;
     Future.delayed(const Duration(seconds: 2), () {
@@ -422,32 +430,13 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
         ),
         data: (user) {
           if (user == null) {
-            return GoLiveNotAWorker(scheme: scheme);
+            return const Center(child: Text('Sign in to access Go Live.'));
           }
 
           final dashAsync = ref.watch(goLiveDashboardProvider);
           final dashData = dashAsync.asData?.value;
 
-          // REGISTRATION GATE — server truth over the cached flag.
-          // `user.isWorker` comes from users.hasWorkerProfile, which stayed
-          // false for pros who registered via the talent/Earn Hourly path
-          // (client bug: fully VERIFIED pro shown "Register as Pro"). The
-          // dashboard endpoint resolves the real profile (and lazily creates
-          // it from the talent profile).
-          //
-          // Important: The backend auto-creates an empty PENDING shell and
-          // forces hasWorkerProfile=true just because this endpoint is hit.
-          // So we must ALWAYS do a "ghost profile" check, regardless of the
-          // cached flag.
-          //
-          // While the dashboard is still in flight, a user whose cached flag
-          // says "not a pro" gets the wizard CTA straight away rather than a
-          // spinner — the dashboard result still overrides it a moment later
-          // if the server disagrees (talent-path pros).
           if (dashData == null) {
-            if (!user.isWorker) {
-              return GoLiveNotAWorker(scheme: scheme);
-            }
             if (dashAsync.hasError) {
               return GxNetworkError(
                 error: dashAsync.error,
@@ -458,16 +447,17 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
             return const Center(child: CircularProgressIndicator());
           }
 
-          final hasSkills =
-              ((dashData['skills'] as List?)?.isNotEmpty ?? false);
-          final verStatus =
-              (dashData['verificationStatus'] as String?) ?? 'PENDING';
-
-          // Ghost profile check: if no skills were ever submitted AND the status
-          // is still PENDING, this is an auto-created shell from opening Earn Hourly.
-          // Send them back to the wizard.
-          if (!hasSkills && verStatus == 'PENDING') {
-            return GoLiveNotAWorker(scheme: scheme);
+          if (dashData['verificationStatus'] != 'VERIFIED' &&
+              dashData['isActive'] != true) {
+            return Center(
+              child: FilledButton(
+                onPressed: () => Navigator.pushReplacement(
+                    context,
+                    ModuleRoute.earnHourly(
+                        builder: (_) => const RegisterProScreen())),
+                child: const Text('View professional profile'),
+              ),
+            );
           }
 
           // Server says registered with real skills — refresh the stale
@@ -478,9 +468,10 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
           }
 
           final dash = dashData;
-          return Stack(
+          return Column(
             children: [
-              RefreshIndicator(
+              Expanded(
+                  child: RefreshIndicator(
                 color: context.gx.accent,
                 onRefresh: () async {
                   ref.invalidate(goLiveDashboardProvider);
@@ -494,13 +485,16 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                       : _buildSetupView(
                           scheme, user, dash, dashAsync.isLoading),
                 ),
-              ),
-              // Sticky Go Live / Offline Button
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: _buildStickyFooter(isLive, dash),
+              )),
+              SafeArea(
+                top: false,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * .46),
+                  child: SingleChildScrollView(
+                    child: _buildStickyFooter(isLive, dash),
+                  ),
+                ),
               ),
             ],
           );
@@ -511,9 +505,19 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
 
   Widget _buildSetupView(ColorScheme scheme, dynamic user,
       Map<String, dynamic>? dash, bool isLoading) {
+    final name = widget.proName?.isNotEmpty == true
+        ? widget.proName!
+        : (user.name as String?) ?? 'Professional';
+    final photo = resolveProfileImageUrl(widget.proPhoto ?? user.avatar);
+    final initial = Text(
+      name.isEmpty ? 'P' : name.characters.first.toUpperCase(),
+      style: TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.w900,
+          color: context.gx.onAccent),
+    );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          16, 16, 16, 100), // padding for sticky footer
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -545,20 +549,22 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                     shape: BoxShape.circle,
                   ),
                   alignment: Alignment.center,
-                  child: Text(
-                    user.name.isNotEmpty ? user.name[0].toUpperCase() : 'W',
-                    style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900,
-                        color: context.gx.onAccent),
-                  ),
+                  child: photo == null
+                      ? initial
+                      : ClipOval(
+                          child: Image.network(photo,
+                              width: 52,
+                              height: 52,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => initial),
+                        ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(user.name,
+                      Text(name,
                           style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
@@ -571,11 +577,12 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                           Icon(Icons.location_on,
                               size: 12, color: context.gx.accent),
                           const SizedBox(width: 5),
-                          Text('Auto-updating GPS',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color:
-                                      context.gx.ink.withValues(alpha: 0.55))),
+                          Flexible(
+                              child: Text('Auto-updating GPS',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: context.gx.ink
+                                          .withValues(alpha: 0.55)))),
                         ],
                       ),
                     ],
@@ -632,10 +639,8 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                   await Navigator.push(
                     context,
                     ModuleRoute.earnHourly(
-                        builder: (_) => const RegisterProScreen(
-                              initialStep: 1,
-                              isEditingSkills: true,
-                            )),
+                        builder: (_) =>
+                            const RegisterProScreen(editJobs: true)),
                   );
                   if (!mounted) return;
                   ref.invalidate(goLiveDashboardProvider);
@@ -671,10 +676,8 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                     await Navigator.push(
                       context,
                       ModuleRoute.earnHourly(
-                          builder: (_) => const RegisterProScreen(
-                                initialStep: 1,
-                                isEditingSkills: true,
-                              )),
+                          builder: (_) =>
+                              const RegisterProScreen(editJobs: true)),
                     );
                     if (!mounted) return;
                     ref.invalidate(goLiveDashboardProvider);
@@ -911,7 +914,7 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
           child: _jobFeedSection(scheme),
         ),
 
-        const SizedBox(height: 100), // Sticky footer padding
+        const SizedBox(height: 16),
       ],
     );
   }
@@ -932,7 +935,8 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
       return Material(
         color: context.gx.bg,
         child: ListTile(
-          leading: Icon(Icons.block, color: Theme.of(context).colorScheme.error),
+          leading:
+              Icon(Icons.block, color: Theme.of(context).colorScheme.error),
           title: const Text('Go Live suspended'),
           subtitle: const Text('View your strikes and appeals'),
           trailing: const Icon(Icons.chevron_right),
@@ -1003,7 +1007,8 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                           'Professional review rejected. Contact support for help.',
                         'VERIFIED' =>
                           'Your account needs approval. Contact support for help.',
-                        _ => 'Your profile is under review. You can go live once approved.',
+                        _ =>
+                          'Your profile is under review. You can go live once approved.',
                       },
                       style: const TextStyle(
                           fontSize: 12,
@@ -1028,7 +1033,8 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
               ),
               child: const Row(
                 children: [
-                  Icon(Icons.translate, size: 14, color: GixbeeTheme.accentGold),
+                  Icon(Icons.translate,
+                      size: 14, color: GixbeeTheme.accentGold),
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -1043,65 +1049,25 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
               ),
             ),
           ],
-          GestureDetector(
-            onTap: (toggleBusy || isDisabled) ? null : _toggle,
-            child: Builder(
-              builder: (context) {
-                final offline = Theme.of(context).colorScheme.error;
-                final online = GixbeeTheme.accentGreen;
-                final onlineDark = GixbeeTheme.accentGreenDark;
-                final gradient = isLive
-                    ? [offline, GixbeeTheme.brandRed]
-                    : [onlineDark, online];
-                final glow = (isLive ? offline : online).withValues(alpha: 0.4);
-                return Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: gradient,
-                ),
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: glow,
-                    blurRadius: 20,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              alignment: Alignment.center,
-              foregroundDecoration: isDisabled
-                  ? BoxDecoration(
-                      color: context.gx.bg.withValues(alpha: 0.6),
-                      borderRadius: BorderRadius.circular(16),
-                    )
-                  : null,
-              child: toggleBusy
-                  ? SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(
-                          color: context.gx.onAccent, strokeWidth: 3))
-                  : Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(isLive ? Icons.power_settings_new : Icons.bolt,
-                            color: context.gx.onAccent, size: 20),
-                        const SizedBox(width: 10),
-                        Text(
-                          isLive ? 'Go Offline' : 'Go Online',
-                          style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w900,
-                              color: context.gx.onAccent),
-                        ),
-                      ],
-                    ),
-            );
-              },
+          Material(
+            color: isLive ? context.gxSuccessSurface : context.gx.card,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(
+                  color: isDisabled ? context.gx.border : context.gxSuccessInk),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: SwitchListTile(
+              value: isLive,
+              activeTrackColor: context.gxSuccessInk,
+              onChanged: toggleBusy || isDisabled ? null : (_) => _toggle(),
+              secondary: toggleBusy
+                  ? const SizedBox.square(
+                      dimension: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : Icon(Icons.bolt, color: context.gxSuccessInk),
+              title: const Text('Go Live',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             ),
           ),
         ],

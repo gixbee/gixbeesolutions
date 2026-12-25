@@ -57,10 +57,7 @@ class _TalentProfileScreenState extends ConsumerState<TalentProfileScreen> {
     await Navigator.push(
       context,
       ModuleRoute.earnHourly(
-          builder: (_) => RegisterProScreen(
-                initialStep: isWorker ? 1 : 0,
-                isEditingSkills: isWorker,
-              )),
+          builder: (_) => RegisterProScreen(editJobs: isWorker)),
     );
     _fetchProfile();
   }
