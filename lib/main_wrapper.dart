@@ -42,6 +42,7 @@ import 'repositories/auth_repository.dart';
 import 'repositories/booking_repository.dart';
 import 'repositories/booking_status_provider.dart';
 import 'services/auth_token_service.dart';
+import 'services/hiring_offer_refresh.dart';
 import 'services/notification_service.dart';
 import 'services/socket_service.dart';
 import 'shared/widgets/dribbble_background.dart';
@@ -76,7 +77,7 @@ class MainWrapper extends ConsumerStatefulWidget {
 class _MainWrapperState extends ConsumerState<MainWrapper>
     with WidgetsBindingObserver {
   StreamSubscription? _notifSub; // AUDIT FIX: was leaked (never cancelled)
-  StreamSubscription<bool>? _businessConnectionSub;
+  StreamSubscription<bool>? _accessConnectionSub;
   StreamSubscription? _voiceSub;
   StreamSubscription<String>? _tokenSub;
   StreamSubscription<RemoteMessage>? _foregroundSub;
@@ -86,9 +87,13 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   bool get _hasSession => mounted && !_sessionExitStarted &&
       ref.read(authTokenServiceProvider).session == _session;
 
-  bool _acceptsPush(Object? recipient) =>
-      _hasSession && (recipient == null ||
-          recipient == ref.read(currentUserProvider).value?.id);
+  bool _acceptsPush(Map<String, dynamic> data) {
+    if (!_hasSession) return false;
+    final recipient = data['recipientId'];
+    // Older push types may omit a recipient. A job access notice is personal.
+    if (recipient == null) return data['type'] != 'worker_job_access';
+    return recipient == ref.read(currentUserProvider).value?.id;
+  }
 
   /// One-shot guard for the first-run location prompt (Swiggy pattern).
   bool _locationPromptShown = false;
@@ -186,7 +191,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _notifSub?.cancel();
-    _businessConnectionSub?.cancel();
+    _accessConnectionSub?.cancel();
     _voiceSub?.cancel();
     _tokenSub?.cancel();
     _foregroundSub?.cancel();
@@ -228,12 +233,10 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       },
     );
 
-    // STEP 2 — Sync FCM token with backend on every app start.
-    // If the token was rotated by FCM while the app was killed, this ensures
-    // the backend always has the current token.
+    // STEP 2 — Token registration can retry for several seconds. Register
+    // listeners and handle the launch tap without waiting for the network.
     if (!_hasSession) return;
-    await _syncFcmToken(notifService);
-    if (!_hasSession) return;
+    unawaited(_syncFcmToken(notifService));
 
     // STEP 3 — Listen for token rotation by FCM (happens ~monthly)
     _tokenSub = notifService.onTokenRefresh((newToken) async {
@@ -249,20 +252,25 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     // STEP 4 — Foreground messages (app is open)
     _foregroundSub = notifService.addForegroundListener(
       _handleFcmMessage,
-      accepts: (message) => _acceptsPush(message.data['recipientId']),
+      accepts: (message) =>
+          _acceptsPush(message.data) &&
+          switch (message.data['type']) {
+            'worker_job_access' =>
+              ref.read(userAccessProvider).allows('earn_hourly'),
+            'hiring_offer' => ref.read(userAccessProvider).allows('find_job'),
+            _ => true,
+          },
     );
 
     // STEP 5 — Notification tap (app was in background)
     _clickSub = notifService.addClickListener(_handleNotificationTap);
 
-    // STEP 6 — App was killed and launched via notification tap
-    // Must be called after initialize() to be reliable
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final initialMessage = await notifService.getInitialMessage();
-      if (initialMessage != null && mounted) {
-        _handleNotificationTap(initialMessage);
-      }
-    });
+    // STEP 6 — Already past the first frame. Waiting for another frame
+    // could leave the launch tap unhandled until the user's next gesture.
+    final initialMessage = await notifService.getInitialMessage();
+    if (initialMessage != null && _hasSession) {
+      _handleNotificationTap(initialMessage);
+    }
   }
 
   Future<void> _syncFcmToken(NotificationService notifService) async {
@@ -301,12 +309,24 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
 
     // A revocation or invitation may have arrived while disconnected.
     // Socket.IO can report both reconnect and connect for the same recovery.
-    _businessConnectionSub?.cancel();
-    _businessConnectionSub = socketService.connectionChanges
+    _accessConnectionSub?.cancel();
+    _accessConnectionSub = socketService.connectionChanges
         .distinct()
         .skipWhile((connected) => connected)
         .listen((connected) {
-      if (connected && _hasSession) invalidateBusinessAccess(ref);
+      if (!connected || !mounted || !_hasSession) return;
+      invalidateBusinessAccess(ref);
+      refreshHiringOffers(ref);
+      // Recover restrictions missed while offline without fetching a worker
+      // profile for customers on every reconnect.
+      if (ref.read(workerShellDashboardProvider).value != null ||
+          ref.exists(goLiveDashboardProvider)) {
+        unawaited(handleWorkerJobAccessNotification(
+          context,
+          ref,
+          fromUserGesture: false,
+        ));
+      }
     });
 
     _notifSub?.cancel();
@@ -318,6 +338,16 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       if (event == 'business_status') {
         invalidateBusinessAccess(ref);
         ref.invalidate(notificationsProvider);
+      } else if (event == 'hiring_offer') {
+        if (!ref.read(userAccessProvider).allows('find_job')) return;
+        final closed = data['closed'] == true;
+        refreshHiringOffers(ref,
+            requestId: data['requestId']?.toString(), closed: closed);
+        if (!closed) ref.invalidate(notificationsProvider);
+      } else if (event == 'worker_job_access') {
+        if (!ref.read(userAccessProvider).allows('earn_hourly')) return;
+        ref.invalidate(workerShellDashboardProvider);
+        if (data['enabled'] == true) ref.invalidate(notificationsProvider);
       } else if (event == 'new_booking_request') {
         if (id != null &&
             !_shownBookingIds.contains(id) &&
@@ -424,10 +454,31 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     String? notificationTitle,
     bool fromUserGesture = false,
   }) async {
-    if (!_acceptsPush(data['recipientId'])) return;
+    // A launch tap may arrive during a profile refresh. Wait for the account
+    // before checking the recipient, and reject taps from a previous session.
+    if (fromUserGesture &&
+        data['type'] == 'hiring_offer' &&
+        _hasSession &&
+        ref.read(currentUserProvider).isLoading) {
+      try {
+        await ref.read(currentUserProvider.future);
+      } catch (_) {
+        return;
+      }
+    }
+    if (!mounted || !_acceptsPush(data)) return;
     ref.invalidate(notificationsProvider);
     final type = data['type'];
     final bookingId = data['bookingId'];
+
+    if (type == 'worker_job_access') {
+      await handleWorkerJobAccessNotification(
+        context,
+        ref,
+        fromUserGesture: fromUserGesture,
+      );
+      return;
+    }
 
     if (type == 'business_transfer') {
       await handleBusinessTransferNotification(
@@ -559,7 +610,15 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       }
       return;
     }
-    if (type == 'hiring_offer' || type == 'hiring_status' || type == 'board_invite') {
+    if (type == 'hiring_offer') {
+      if (fromUserGesture) {
+        await openHiringOffer(context, data['requestId']);
+      } else {
+        refreshHiringOffers(ref, requestId: data['requestId']);
+      }
+      return;
+    }
+    if (type == 'hiring_status' || type == 'board_invite') {
       if (fromUserGesture && mounted) {
         await openJobInvites(
           context,
@@ -740,15 +799,11 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         (_, allowed) {
       if (allowed) unawaited(_checkWorkerPendingOnce());
     });
-    ref.listen(workerShellDashboardProvider, (prev, next) {
-      next.whenData((dash) {
-        syncWorkerLiveFromDashboardWidget(ref, dash);
-        if (dash != null && dash['isActive'] == true) {
-          unawaited(ref.read(workerLivePresenceProvider).start());
-        } else if (dash != null) {
-          ref.read(workerLivePresenceProvider).stop();
-        }
-      });
+    ref.listen(workerShellDashboardProvider, (_, next) {
+      // The shared sync checks service eligibility before starting GPS.
+      if (!next.isLoading) {
+        syncWorkerLiveFromDashboardWidget(ref, next.asData?.value);
+      }
     });
     // If worker status is discovered mid-session, reconcile the queue once.
     // Future offers arrive through Socket.IO / FCM.

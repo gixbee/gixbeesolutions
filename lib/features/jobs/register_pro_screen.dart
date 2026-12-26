@@ -13,6 +13,7 @@ import '../../theme.dart';
 import '../auth/login_screen.dart';
 import '../home/home_location_picker_screen.dart';
 import '../worker/go_live_screen.dart';
+import '../worker/go_live_services.dart';
 import '../worker/worker_instant_eligibility.dart';
 import 'pro_job_steps.dart';
 import 'pro_registration_ui.dart';
@@ -36,8 +37,10 @@ enum _Page {
 }
 
 class RegisterProScreen extends ConsumerStatefulWidget {
-  const RegisterProScreen({super.key, this.editJobs = false});
+  const RegisterProScreen(
+      {super.key, this.editJobs = false, this.resubmitJobId});
   final bool editJobs;
+  final String? resubmitJobId;
 
   @override
   ConsumerState<RegisterProScreen> createState() => _RegisterProScreenState();
@@ -60,6 +63,9 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
   String _status = '';
   String _location = '';
   String? _error, _photo, _alternative, _reason;
+  String? _revision;
+  List<GoLiveService> _reviewJobs = const [];
+  bool get _singleJob => widget.resubmitJobId != null;
   ProTrade? _choice;
   ProJob? _draft;
   String? get _method => _aadhaar ? 'AADHAAR' : _alternative;
@@ -70,7 +76,6 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
       _name.text.trim().runes.length <= 100 &&
       _location.isNotEmpty &&
       _location.runes.length <= 500 &&
-      _bio.text.trim().isNotEmpty &&
       _bio.text.trim().runes.length <= 250;
 
   @override
@@ -127,9 +132,27 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
       if (!mounted) return;
       _status = data['professionalStatus'] as String? ?? 'NOT_STARTED';
       _submitted = data['submitted'] == true;
+      _revision = data['revision'] as String?;
       _reason = data['rejectionReason'] as String?;
       final saved =
           (data['professionalSkills'] as List? ?? []).whereType<Map>().toList();
+      _reviewJobs = GoLiveService.fromDashboard({'serviceJobs': saved});
+      if (_singleJob) {
+        final target =
+            saved.where((job) => job['id'] == widget.resubmitJobId).firstOrNull;
+        if (target == null ||
+            target['status'] != 'DOCUMENTS_REQUIRED' ||
+            _revision == null) {
+          _error = 'This request has changed. Go back and refresh your jobs.';
+          return;
+        }
+        _jobs.clear();
+        await _restoreJobs([target]);
+        if (!mounted) return;
+        _draft = _jobs.single;
+        _page = _Page.editor;
+        return;
+      }
       // A pending shell created by the worker dashboard is not an application.
       if (!edit && _status == 'VERIFIED') {
         _name.text = (data['fullName'] as String? ?? '').trim();
@@ -216,7 +239,8 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
     }));
     if (!mounted) return;
     for (final item in restored) {
-      if (_bio.text.isEmpty) _bio.text = item.bio;
+      // Only legacy jobs supply a fallback. A submitted bio may be intentionally blank.
+      if (!_submitted && _bio.text.isEmpty) _bio.text = item.bio;
       _jobs.add(item.job);
     }
   }
@@ -229,6 +253,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
   _Page? get _previous => switch (_page) {
         _Page.profile => _submitted || widget.editJobs ? null : _Page.landing,
         _Page.picker => _jobs.isEmpty ? _Page.profile : _Page.jobs,
+        _Page.editor when _singleJob => null,
         _Page.editor => _jobs.any((j) => j.trade.name == _draft!.trade.name)
             ? _Page.jobs
             : _Page.picker,
@@ -339,6 +364,10 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
           : 'Select a current service skill or accept general requests for this job.');
       return;
     }
+    if (_singleJob) {
+      _resubmit(job);
+      return;
+    }
     final index = _jobs.indexWhere((j) => j.trade.name == job.trade.name);
     if (index < 0) {
       _jobs.add(job);
@@ -346,6 +375,39 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
       _jobs[index] = job;
     }
     _go(_Page.jobs);
+  }
+
+  Future<void> _resubmit(ProJob job) async {
+    if (_busy) return;
+    final original = _jobs.single.documents.map((d) => d.id).toSet();
+    if (!job.documents.any((d) => !original.contains(d.id))) {
+      _message('Upload a new supporting document for this job.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await ref
+          .read(talentRepositoryProvider)
+          .resubmitProJob(widget.resubmitJobId!, _revision!, job.toJson());
+      if (!mounted) return;
+      ref.invalidate(talentProfileProvider);
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        _message(apiErrorMessage(e,
+            fallback: 'Could not resubmit this job. Please retry.'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _editDocuments(String id) async {
+    await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => RegisterProScreen(resubmitJobId: id)));
+    if (mounted) await _load();
   }
 
   // Catalogue labels can change while an application is open. Never replace
@@ -398,7 +460,9 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
     setState(() => _busy = true);
     try {
       if (!await _checkMappings() || !mounted) return;
-      await ref.read(talentRepositoryProvider).submitProRegistration({
+      final status =
+          await ref.read(talentRepositoryProvider).submitProRegistration({
+        if (_revision != null) 'revision': _revision,
         'fullName': _name.text.trim(),
         'location': _location,
         'bio': _bio.text.trim(),
@@ -409,13 +473,23 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
       });
       if (!mounted) return;
       _track('registration_submitted');
-      _status = 'PENDING';
+      ref.invalidate(talentProfileProvider);
+      if (status == 'VERIFIED') {
+        if (widget.editJobs) {
+          Navigator.pop(context, true);
+        } else {
+          await _load();
+        }
+        return;
+      }
+      _status = status;
       _submitted = true;
       _reason = null;
+      _reviewJobs = const [];
       clearWorkerAvailabilitySessionStateWidget(ref);
-      ref.invalidate(talentProfileProvider);
       ref.invalidate(currentUserProvider);
       _go(_Page.review);
+      if (_revision != null) await _load();
     } catch (e) {
       if (!mounted) return;
       _track('registration_submitted', failed: true);
@@ -493,12 +567,25 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
               setState(() => _choice = trade);
             },
           ),
-        _Page.editor => ProJobEditor(
-            job: _draft!,
-            onChanged: _updateDraft,
-            onUpload: _upload,
-            uploading: _busy,
-          ),
+        _Page.editor =>
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (_singleJob) ...[
+              const Text('Additional documents required',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+              const SizedBox(height: 6),
+              Text(_reviewJobs
+                      .singleWhere((j) => j.id == widget.resubmitJobId)
+                      .reviewNote ??
+                  'Upload the requested document for this job.'),
+              const SizedBox(height: 14),
+            ],
+            ProJobEditor(
+              job: _draft!,
+              onChanged: _updateDraft,
+              onUpload: _upload,
+              uploading: _busy,
+            ),
+          ]),
         _Page.jobs => ProJobsSummary(
             jobs: _jobs,
             onAdd: () {
@@ -525,7 +612,17 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
             onRemove: () => setState(() => _identities.remove(_method)),
             resubmitting: _submitted || _status == 'VERIFIED',
           ),
-        _Page.review => ProReviewStatus(status: _status, reason: _reason),
+        _Page.review => Column(children: [
+            ProReviewStatus(status: _status, reason: _reason),
+            const SizedBox(height: 16),
+            for (final job in _reviewJobs)
+              GoLiveServiceCard(
+                job: job,
+                onToggle: null,
+                onResubmit:
+                    job.needsDocuments ? () => _editDocuments(job.id!) : null,
+              ),
+          ]),
         _Page.live => const SizedBox.shrink(),
       };
 
@@ -586,6 +683,7 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
   Widget _footer() {
     final (label, icon) = switch (_page) {
       _Page.landing => ('Register as Pro', Icons.arrow_forward_rounded),
+      _Page.editor when _singleJob => ('Resubmit Documents', Icons.upload_file),
       _Page.editor => ('Save Job', Icons.check_rounded),
       _Page.verify => ('Verify & Continue', Icons.verified_user_outlined),
       _Page.review => _status == 'REJECTED'

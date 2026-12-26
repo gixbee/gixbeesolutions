@@ -23,15 +23,53 @@ The server checks submitted IDs against the active category. It records a readab
 
 ## Pro registration and review
 
-Use `GET /talent/pro-registration` to load the current professional profile and any legacy jobs. Submit the complete job list with `fullName`, `location`, `bio`, optional `photoUrl`, `identityType` and `identityDocumentId`. Omitting a previously saved job removes it. A successful submission sets the worker offline and all submitted jobs pending review. Existing bookings, credits and legacy certificates are preserved.
+Use `GET /talent/pro-registration` to load the current professional profile and any legacy jobs. Submit the complete job list with `fullName`, `location`, `identityType`, the applicable `identityDocumentId` and the current `revision` when editing. Both `photoUrl` and **About You** (`bio`, up to 250 characters) are optional. Omitted or blank descriptions are saved as an empty string.
+
+Omitting a previously saved job removes it. New or changed jobs enter review. Unchanged jobs keep their decisions and activation choices. Changing the shared name or identity proof requires fresh review. Existing bookings, credits and legacy certificates are preserved.
 
 Upload proof using the multipart field `file` at `POST /talent/pro-documents`. The response contains a private `id`. Use the returned UUID for identity or supporting documents. PDF, JPEG, PNG and WebP files up to 5 MB are accepted. Unsubmitted uploads expire after 24 hours. Owners can fetch their own documents at `GET /talent/pro-documents/{id}`. Staff with **Verifications** access can fetch only submitted documents.
 
 PAN, driving licence and voter ID submissions require an uploaded document. Aadhaar applicants can use a previously verified Aadhaar record or upload a masked copy for manual review. A professional approval never creates an automated identity verification.
 
-Open **Verifications** to review the latest submission. Decisions must include the current application revision. If the applicant has changed a job or proof, refresh and review the new submission before deciding. Approved workers can use **Go Live** subject to the existing location, language and account checks.
+In **Operations → Verifications**, open **Review application**. Filters show applications containing a matching job, so a partially approved professional can appear in more than one filter. Each decision at `PATCH /workers/admin/{userId}/verification` includes the latest application `revision`. Refresh after a decision or a revision conflict. Use `jobId` for an individual decision. A document request needs a note explaining what to supply.
+
+| Action | Effect |
+| --- | --- |
+| Approve | Makes the job available to switch on. The professional controls activation. |
+| Request documents | Disables the job and shows the review note on its card. |
+| Reject | Disables the job and shows the rejection note if supplied. |
+| Approve All | Approves pending jobs only. |
+| Reject All | Rejects all remaining jobs after confirmation. Reversing an earlier decision requires `confirmOverride: true`. |
+
+**Edit & Resubmit Documents** posts the application's current revision and a single job's fields to `/talent/pro-registration/jobs/{jobId}/resubmit`. Include a newly uploaded supporting file. This moves that job from `DOCUMENTS_REQUIRED` to `PENDING`. It cannot receive offers until approved and switched on again.
+
+The dashboard exposes each job's `status`, `reviewNote` and independent `active` flag in `serviceJobs`. With at least one approval, the professional can manage services on **Go Live**. With no approvals, the review screen still allows document corrections. Send the selected approved trade names to `PATCH /workers/me/active-skills`. An empty selection on a job-level application takes the worker offline. Going live also requires the usual location, language, credit and account checks. Workers without an application record retain legacy activation behaviour.
+
+## Temporarily restricting a worker's jobs
+
+In **People → Earn Hourly (Instant Jobs) → Filter Workers**, choose a **Worker Status** and select **Search**. **All** is the default. **Normal** requires at least one approved job and no disabled jobs. **Disabled** finds workers with one or more jobs switched off by an admin. A **Job type** filter limits the worker list, but the status badge always covers all current jobs. For example, a worker with Electrician enabled and Driver disabled appears under **Electrician** and **Disabled** with **Some Jobs Disabled**.
+
+The directory accepts `workerStatus=all`, `normal` or `disabled` alongside the name, job type and age filters. Omitting it means **All**. Verified legacy trade lists count as approved. Workers without approved jobs or restrictions appear only under **All** with **No approved jobs**. Go Live and account access are separate.
+
+In **People → Earn Hourly (Instant Jobs) → View profile**, toggle a job under **Jobs Added**. The change takes effect immediately. **Disable All** and **Enable All** require confirmation and apply to the worker's current jobs.
+
+An admin restriction leaves verification, documents, account status and the professional's own service choices intact. A restricted job cannot receive or accept new requests. Existing accepted bookings continue. If no selected services remain available, the professional goes offline. Re-enabling a job restores eligibility subject to approval and the usual availability checks. It never switches an offline worker back online.
+
+The directory returns `profileActive` and independent `jobs[].enabled` flags. Send `PATCH /admin-user-list/earn-hourly/{workerId}/jobs` with `{"jobName":"Driver","enabled":false}` for one job or `{"all":true,"confirm":true,"enabled":true}` for a confirmed bulk update. The response contains the complete list of job names and access flags. Both reading and changing job access require the Workers page permission.
+
+On the worker dashboard, `serviceJobs[].enabled` represents the admin setting. The effective `activeSkills` list excludes restricted services. Legacy profiles receive `disabledSkills` so an empty effective selection cannot silently enable every trade.
+
+**Go Live** keeps restricted jobs visible as **Temporarily Disabled** with their switches locked off. The summary counts only selected, approved and enabled jobs and names the restricted services.
+
+Each change sends a `worker_job_access` event to the affected worker. The app applies restrictions immediately and confirms restored access with a fresh dashboard response. Re-enabling one or more jobs in one action creates one inbox notification and queues a push. Retrying an unchanged setting produces no duplicate notice.
 
 ## Rollout
+
+Reapply `scripts/user_access_control.sql` with the API update so job access notifications follow Earn Hourly permissions. The deployment script already includes this step.
+
+Reapply `scripts/earn_hourly_directory.sql` before the API update. Existing jobs start enabled, and rerunning the script preserves restrictions. The restriction follows the worker and trade if the worker removes and re-adds a service.
+
+Reapply `scripts/pro_registration.sql` before releasing the API. The migration allows a blank About You field and adds the document-request status and per-job note. It converts previous implicit all-service selections once, so subsequent deployments preserve an explicit empty selection.
 
 Run `scripts/instant_skill_mapping.sql`, `scripts/earn_hourly_directory.sql` and `scripts/pro_registration.sql` in order before deploying the Rust API. Update the admin portal and Flutter app together with the API because the separate skill and worker registration writes have been retired. The deployment script and PostgreSQL contract setup include all three migrations. Further runs leave admin edits intact.
 

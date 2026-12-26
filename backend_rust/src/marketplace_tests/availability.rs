@@ -969,6 +969,405 @@ async fn driving_preferences_survive_edits_and_filter_hiring_requests() {
     assert_eq!(matches().await, 1);
 }
 
+// The draft estimate sends CSV choices and JSON hiring terms over GET. Keep
+// the same inputs for publishing so a count cannot diverge from invitations.
+async fn check_driver_estimate(app: &Router, employer: &str, draft: &Value, expected: i64) {
+    use super::admin_dispatch::ok;
+    let mut url = reqwest::Url::parse("http://localhost/hiring/match/estimate").unwrap();
+    for (field, value) in draft.as_object().unwrap() {
+        let text = match value {
+            Value::String(s) => s.clone(),
+            Value::Array(ids) => ids
+                .iter()
+                .map(|id| id.as_str().unwrap())
+                .collect::<Vec<_>>()
+                .join(","),
+            _ => value.to_string(),
+        };
+        url.query_pairs_mut().append_pair(field, &text);
+    }
+    let path = format!("{}?{}", url.path(), url.query().unwrap());
+    let result = ok(app, employer, "GET", &path, Value::Null).await;
+    assert_eq!(result["estimated"], expected, "{draft}: {result}");
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn car_driver_step_four_count_tracks_availability_and_matches_published_recipients() {
+    use super::admin_dispatch::ok;
+    use chrono::Datelike;
+    let (state, app) = fixture().await;
+    let (seeker, candidate) = user(&state).await;
+    let (owner, employer) = user(&state).await;
+    let company = super::direct_employer(&state, owner).await;
+    let key = owner.to_string();
+    sqlx::query(
+        r#"WITH s AS (INSERT INTO hiring_sectors (id,label) VALUES ($1,'Driving')),
+           p AS (INSERT INTO hiring_positions (id,label,is_work_mode_applicable,"drivingPreferencesEnabled")
+                 VALUES ($1,'Car Driver',false,true), ($1||'-bus','Bus Driver',false,true) RETURNING id),
+           q AS (INSERT INTO hiring_qualifications (id,label,rank) VALUES ($1,'12th',2),($1||'-min','10th',1),($1||'-higher','Graduate',4)),
+           l AS (INSERT INTO hiring_locations (id,kind,name,"stateName",lat,lng) VALUES
+                 ($1,'PLACE','Pathanamthitta','Kerala',9.26,76.78),
+                 ($1||'-near','PLACE','Nearby','Kerala',9.36,76.78),
+                 ($1||'-far','PLACE','Outside radius','Kerala',10.26,76.78)),
+           lang AS (INSERT INTO hiring_languages (id,label) VALUES ($1,'Malayalam')),
+           credit AS (UPDATE users SET "hiringCreditBalance"=49 WHERE id=$2)
+           INSERT INTO hiring_sector_positions ("sectorId","positionId") SELECT $1,id FROM p"#,
+    )
+    .bind(&key).bind(owner).execute(&state.db).await.unwrap();
+    let birth = format!(
+        "{}-01-01",
+        (chrono::Utc::now() + chrono::Duration::minutes(330)).year() - 40
+    );
+    let details = json!({"dateOfBirth":birth,"gender":"MALE","languageIds":[key],
+                         "consent":true,"integrity":true});
+    ok(
+        &app,
+        &candidate,
+        "PUT",
+        "/hiring/match/account-details",
+        details.clone(),
+    )
+    .await;
+
+    let schedules = json!(["DAY", "SHIFT", "NIGHT"]);
+    let mut profile = json!({"jobType":"Car Driver","positionId":key,"sectorId":key,
+        "employmentType":"FT","qualificationId":key,"locationId":key,
+        "expectedSalary":25000,"expectedSalaryPeriod":"MONTHLY","drivingPreferences":["local"],
+        "seekerDetails":{"accountMatching":true,"profileName":"Car Driver","workSchedules":schedules,
+            "locations":[{"id":key,"label":"Pathanāmthitta, Pattanamtitta, Kerala"}],
+            "qualificationMarksBps":7000,"qualificationCourseStatus":"COMPLETED"}});
+    let draft = json!({"jobType":"Car Driver","sectorId":key,"positionId":key,
+        "employmentType":"FT","salaryMin":20000,"salaryMax":25000,"salaryPeriod":"MONTHLY",
+        "locationId":key,"location":"Pathanamthitta, Kerala","drivingPreferences":["local","long_distance"],
+        "qualificationRequired":true,"qualificationId":key,"minimumMarksBps":7000,
+        "hiringTerms":{"workSchedules":schedules,"minimumAge":30,"maximumAge":50,"genders":["MALE","FEMALE"]}});
+    check_driver_estimate(&app, &employer, &draft, 0).await;
+    let saved = ok(&app, &candidate, "POST", PROFILES, profile.clone()).await;
+    let id = Uuid::parse_str(saved["id"].as_str().unwrap()).unwrap();
+    check_driver_estimate(&app, &employer, &draft, 1).await;
+    for paused in [true, false] {
+        pause(&app, &candidate, id, paused).await;
+        check_driver_estimate(&app, &employer, &draft, i64::from(!paused)).await;
+    }
+    for (field, value) in [
+        ("positionId", json!(format!("{key}-bus"))),
+        ("locationId", json!(format!("{key}-far"))),
+        ("drivingPreferences", json!(["long_distance"])),
+        ("salaryMax", json!(24999)),
+        ("minimumMarksBps", json!(7001)),
+        ("qualificationId", json!(format!("{key}-higher"))),
+    ] {
+        let mut changed = draft.clone();
+        changed[field] = value;
+        check_driver_estimate(&app, &employer, &changed, 0).await;
+    }
+    for (field, value) in [
+        ("genders", json!(["FEMALE"])),
+        ("minimumAge", json!(41)),
+        ("maximumAge", json!(39)),
+    ] {
+        let mut changed = draft.clone();
+        changed["hiringTerms"][field] = value;
+        check_driver_estimate(&app, &employer, &changed, 0).await;
+    }
+
+    // A legacy account can carry a noncanonical gender and a different
+    // profile's radius. Match the validated details and this profile's area.
+    sqlx::query(
+        r#"WITH u AS (UPDATE users SET gender='Male' WHERE id=$1)
+           INSERT INTO talent_profiles ("userId","travelRadiusKm") VALUES ($1,5)
+           ON CONFLICT ("userId") DO UPDATE SET "travelRadiusKm"=5"#,
+    )
+    .bind(seeker)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let mut nearby = draft.clone();
+    nearby["locationId"] = json!(format!("{key}-near"));
+    check_driver_estimate(&app, &employer, &nearby, 1).await;
+
+    // A bad legacy birth date must exclude only that account.
+    let (other, token) = user(&state).await;
+    ok(
+        &app,
+        &token,
+        "PUT",
+        "/hiring/match/account-details",
+        details,
+    )
+    .await;
+    ok(&app, &token, "POST", PROFILES, profile.clone()).await;
+    check_driver_estimate(&app, &employer, &draft, 2).await;
+    sqlx::query(
+        r#"UPDATE users SET "jobMatchingDetails" = "jobMatchingDetails" ||
+           '{"dateOfBirth":"1990-02-31"}'::jsonb WHERE id=$1"#,
+    )
+    .bind(other)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    check_driver_estimate(&app, &employer, &draft, 1).await;
+    // Before ranked locations, a profile could supply just locationId.
+    sqlx::query(
+        r#"UPDATE job_preferences SET "seekerDetails" = "seekerDetails" - 'locations' WHERE id=$1"#,
+    )
+    .bind(id)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    check_driver_estimate(&app, &employer, &draft, 1).await;
+
+    let mut request = draft.clone();
+    request["qualificationId"] = json!(format!("{key}-min"));
+    check_driver_estimate(&app, &employer, &request, 1).await;
+    // A second matching profile for the same account cannot increase reach.
+    profile["jobType"] = json!("Personal driver");
+    ok(&app, &candidate, "POST", PROFILES, profile).await;
+    check_driver_estimate(&app, &employer, &request, 1).await;
+    request["businessId"] = json!(company);
+    let created = ok(&app, &employer, "POST", "/hiring/match/requests", request).await;
+    let request_id = created["request"]["id"].as_str().unwrap();
+    let uuid = Uuid::parse_str(request_id).unwrap();
+    sqlx::query(r#"UPDATE hiring_requests SET "batchesSent"=1 WHERE id=$1"#)
+        .bind(uuid)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    send_batch_for_tests(&state, request_id, 1).await.unwrap();
+    let recipients: Vec<Uuid> =
+        sqlx::query_scalar(r#"SELECT "candidateId" FROM hiring_interests WHERE "requestId"=$1"#)
+            .bind(uuid)
+            .fetch_all(&state.db)
+            .await
+            .unwrap();
+    assert_eq!(recipients, vec![seeker]);
+
+    // The alert links to the actual request, and to the one preference
+    // selected by ranking even if two profiles match the same position.
+    let (interest, preference): (Uuid, Uuid) = sqlx::query_as(
+        r#"SELECT id, "preferenceId" FROM hiring_interests WHERE "requestId"=$1 AND "candidateId"=$2"#,
+    )
+    .bind(uuid)
+    .bind(seeker)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    let inbox = ok(&app, &candidate, "GET", "/notifications/inbox", Value::Null).await;
+    let alert = inbox
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "hiring_offer")
+        .unwrap();
+    assert_eq!(alert["requestId"], request_id);
+    let detail = format!("/hiring/match/offers/{request_id}");
+    let card = ok(&app, &candidate, "GET", &detail, Value::Null).await;
+    assert_eq!(card["id"], json!(interest));
+    assert_eq!(card["requestId"], request_id);
+    assert_eq!(card["title"], "Car Driver");
+    assert_eq!(card["matchedProfileId"], json!(preference));
+    assert_eq!(card["positionId"], key);
+    assert_eq!(card["isSaved"], false);
+    let path = "/hiring/jobs/matched?profilesOnly=true&includeOffers=true";
+    let feed = ok(&app, &candidate, "GET", path, Value::Null).await;
+    assert_eq!(feed["allTotal"], 1, "{feed}");
+    assert_eq!(feed["items"][0]["id"], card["id"]);
+    assert_eq!(api(&app, &token, "GET", &detail, Value::Null).await.0, 404);
+    assert_eq!(ok(&app, &token, "GET", path, Value::Null).await["total"], 0);
+
+    ok(
+        &app,
+        &candidate,
+        "POST",
+        &format!("{detail}/saved"),
+        json!({}),
+    )
+    .await;
+    let saved = ok(
+        &app,
+        &candidate,
+        "GET",
+        &format!("{path}&savedOnly=true"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(saved["items"][0]["id"], card["id"]);
+    assert_eq!(saved["items"][0]["isSaved"], true);
+    let result = ok(
+        &app,
+        &candidate,
+        "POST",
+        &format!("{detail}/respond"),
+        json!({"interested":true}),
+    )
+    .await;
+    assert_eq!(result["response"], "INTERESTED");
+    assert_eq!(
+        ok(&app, &candidate, "GET", path, Value::Null).await["total"],
+        0
+    );
+    assert_eq!(
+        api(&app, &candidate, "GET", &detail, Value::Null).await.0,
+        404
+    );
+    let history = ok(&app, &candidate, "GET", "/hiring/match/offers", Value::Null).await;
+    assert_eq!(history[0]["requestId"], request_id);
+    assert_eq!(history[0]["response"], "INTERESTED");
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn live_offers_and_board_jobs_share_profile_filters_pagination_and_expiry() {
+    use super::admin_dispatch::ok;
+    let (state, app) = fixture().await;
+    let (seeker, token) = ready_seeker(&state, &app).await;
+    let (owner, employer) = user(&state).await;
+    let company = super::direct_employer(&state, owner).await;
+    let painter = create_profile(&state, &app, &token, "Painter").await;
+    let driver = create_profile(&state, &app, &token, "Car Driver").await;
+    let board: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO job_posts ("businessId","employerId",title,description,"positionId","jobType","salaryMin","salaryMax",location,"createdAt")
+           SELECT $1,$2,"jobType",'Opening',"positionId",'Full Time',15000,22000,"preferredLocation",NOW()-INTERVAL '2 hours'
+           FROM job_preferences WHERE id=$3 RETURNING id"#,
+    ).bind(company).bind(owner).bind(painter).fetch_one(&state.db).await.unwrap();
+    let request = opening(&state, company, seeker, driver, true).await;
+    let detail = format!("/hiring/match/offers/{request}");
+    let path = "/hiring/jobs/matched?profilesOnly=true&includeOffers=true&sort=new";
+    let first = ok(&app, &token, "GET", &format!("{path}&limit=1"), Value::Null).await;
+    assert_eq!(first["total"], 2, "{first}");
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    assert_eq!(first["items"][0]["requestId"], json!(request));
+    for id in [driver, painter] {
+        let entry = first["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == json!(id))
+            .unwrap();
+        assert_eq!(entry["count"], 1);
+    }
+    let second = ok(
+        &app,
+        &token,
+        "GET",
+        &format!("{path}&limit=1&page=2"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(second["items"][0]["id"], json!(board));
+    let filtered = format!("{path}&profileId={driver}");
+    let driver_only = ok(&app, &token, "GET", &filtered, Value::Null).await;
+    assert_eq!(driver_only["total"], 1);
+    assert_eq!(driver_only["allTotal"], 2);
+    assert_eq!(driver_only["items"][0]["matchedProfileId"], json!(driver));
+
+    pause(&app, &token, driver, true).await;
+    assert_eq!(api(&app, &token, "GET", &detail, Value::Null).await.0, 404);
+    let remaining = ok(&app, &token, "GET", path, Value::Null).await;
+    assert_eq!(remaining["total"], 1);
+    assert_eq!(remaining["items"][0]["id"], json!(board));
+    pause(&app, &token, driver, false).await;
+    let card = ok(&app, &token, "GET", &detail, Value::Null).await;
+    let time =
+        |key: &str| chrono::DateTime::parse_from_rfc3339(card[key].as_str().unwrap()).unwrap();
+    assert_eq!(
+        time("expiresAt") - time("createdAt"),
+        chrono::Duration::hours(24)
+    );
+
+    // The job's publication time sets the upper bound, even if a later
+    // batch just notified the candidate and the scheduler has not run.
+    sqlx::query(r#"UPDATE hiring_requests SET "createdAt"=NOW()-INTERVAL '24 hours' WHERE id=$1"#)
+        .bind(request)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let ended = opening(&state, company, seeker, driver, true).await;
+    sqlx::query(r#"UPDATE hiring_requests SET "deadlineAt"=NOW() WHERE id=$1"#)
+        .bind(ended)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let closed = opening(&state, company, seeker, driver, true).await;
+    ok(
+        &app,
+        &employer,
+        "POST",
+        &format!("/hiring/match/requests/{closed}/close"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        ok(&app, &token, "GET", &filtered, Value::Null).await["total"],
+        0
+    );
+    for id in [request, ended, closed] {
+        let detail = format!("/hiring/match/offers/{id}");
+        assert_eq!(api(&app, &token, "GET", &detail, Value::Null).await.0, 404);
+        let (status, _) = api(
+            &app,
+            &token,
+            "POST",
+            &format!("{detail}/respond"),
+            json!({"interested":true}),
+        )
+        .await;
+        assert!((400..500).contains(&status));
+    }
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn car_driver_internship_estimate_preserves_course_schedule_and_exact_stipend() {
+    use super::admin_dispatch::ok;
+    let (state, app) = fixture().await;
+    let (_, candidate) = ready_seeker(&state, &app).await;
+    let (owner, employer) = user(&state).await;
+    super::direct_employer(&state, owner).await;
+    let mut profile = profile_draft(&state, "Trainee Driver").await;
+    let key = profile["positionId"].as_str().unwrap().to_owned();
+    sqlx::query(
+        r#"INSERT INTO hiring_qualifications (id,label,rank)
+       VALUES ($1,'Graduate',4),($1||'-other','Diploma',3)"#,
+    )
+    .bind(&key)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    profile["employmentType"] = json!("INTERN");
+    profile["qualificationId"] = json!(key);
+    profile["expectedSalary"] = json!(12500.10);
+    let details = &mut profile["seekerDetails"];
+    details["accountMatching"] = json!(true);
+    details["internshipPay"] = json!("PAID");
+    details["workSchedules"] = json!(["SHIFT"]);
+    details["qualificationMarksBps"] = json!(6900);
+    details["qualificationCourseStatus"] = json!("FINAL_YEAR");
+    ok(&app, &candidate, "POST", PROFILES, profile).await;
+    let mut request = json!({"positionId":key,"locationId":key,"employmentType":"INTERN",
+        "salaryMin":12500.10,"salaryMax":12500.10,"salaryPeriod":"MONTHLY",
+        "qualificationRequired":true,"qualificationId":key,"minimumMarksBps":6500,
+        "qualificationCourseStatus":"FINAL_YEAR","workModes":["ONSITE"],
+        "hiringTerms":{"internshipPay":"PAID","workSchedules":["DAY","SHIFT","NIGHT"],
+                       "minimumAge":18,"maximumAge":65,"genders":["OTHER"]}});
+    check_driver_estimate(&app, &employer, &request, 1).await;
+    for (field, value) in [
+        ("qualificationId", json!(format!("{key}-other"))),
+        ("qualificationCourseStatus", json!("COMPLETED")),
+    ] {
+        let mut changed = request.clone();
+        changed[field] = value;
+        check_driver_estimate(&app, &employer, &changed, 0).await;
+    }
+    request["hiringTerms"]["workSchedules"] = json!(["DAY", "NIGHT"]);
+    check_driver_estimate(&app, &employer, &request, 0).await;
+    request["hiringTerms"]["workSchedules"] = json!(["SHIFT"]);
+    request["salaryMin"] = json!(12500.09);
+    request["salaryMax"] = json!(12500.09);
+    check_driver_estimate(&app, &employer, &request, 0).await;
+}
+
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
 async fn profile_overview_resolves_saved_labels_for_each_position() {

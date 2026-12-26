@@ -1,5 +1,7 @@
 use axum::{
     extract::{Query, State},
+    http::header,
+    response::IntoResponse,
     Json,
 };
 use serde::Deserialize;
@@ -57,7 +59,7 @@ pub(super) async fn estimate(
     State(state): State<AppState>,
     user: AuthUser,
     Query(q): Query<EstimateQuery>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<impl IntoResponse> {
     super::assert_verified_hiring_business(&state, &user.user_id).await?;
     let number = |value: Option<&str>| -> AppResult<f64> {
         let value = value
@@ -99,8 +101,6 @@ pub(super) async fn estimate(
         Some(csv) => json!({"workModes":csv.split(',').map(str::trim).collect::<Vec<_>>()}),
         None => json!({"workMode":q.work_mode}),
     };
-    // Validate before consulting the estimate cache. An admin may have
-    // removed a mapping since this employer last requested a count.
     let settings = super::validate_job_mapping(
         &state,
         &json!({
@@ -132,7 +132,8 @@ pub(super) async fn estimate(
         specialization_ids: &specialization_ids,
         skill_ids: &skill_ids,
         qualification_id: q.qualification_id.as_deref(),
-        qualification_required: matches!(q.qualification_required.as_deref(), Some("true" | "1")),
+        qualification_required: q.minimum_marks_bps.is_some()
+            || matches!(q.qualification_required.as_deref(), Some("true" | "1")),
         minimum_marks_bps: q.minimum_marks_bps,
         qualification_course_status: q.qualification_course_status.as_deref(),
         hiring_terms: hiring_terms.as_ref(),
@@ -145,91 +146,12 @@ pub(super) async fn estimate(
         work_modes: &work_modes,
         language_ids: &language_ids,
     };
-    let user_id = user.user_id.clone();
-    let cache_key = format!(
-        "gx:v1:est:{}:{}",
-        user_id,
-        crate::cache::cache_key_hash(&[
-            query.job_type,
-            query.position_id.unwrap_or(""),
-            &driving_preferences.join(","),
-            &specialization_ids.join(","),
-            &skill_ids.join(","),
-            query.qualification_id.unwrap_or(""),
-            if query.qualification_required {
-                "1"
-            } else {
-                "0"
-            },
-            &query
-                .minimum_marks_bps
-                .map(|marks| marks.to_string())
-                .unwrap_or_default(),
-            query.qualification_course_status.unwrap_or(""),
-            &terms.to_string(),
-            query.salary_period,
-            &format!(
-                "{}:{}:{}",
-                salary.salary_min, salary.salary_max, salary.salary_negotiable
-            ),
-            query.employment_type.unwrap_or(""),
-            query.location_id.unwrap_or(""),
-            query.location_text.unwrap_or(""),
-            &query.experience_min.to_string(),
-            &work_modes.join(","),
-            &language_ids.join(","),
-        ])
-    );
-    let state = state.clone();
-    let ttl = state.cache.hiring_estimate_ttl_secs;
-    let body = crate::cache::read_ephemeral(state.redis.clone(), &cache_key, ttl, || {
-        let state = state.clone();
-        let user_id = user_id.clone();
-        let job_type = query.job_type.to_string();
-        let position_id = query.position_id.map(str::to_owned);
-        let driving_preferences = driving_preferences.clone();
-        let specialization_ids = specialization_ids.clone();
-        let skill_ids = skill_ids.clone();
-        let qualification_id = query.qualification_id.map(str::to_owned);
-        let qualification_required = query.qualification_required;
-        let minimum_marks_bps = query.minimum_marks_bps;
-        let qualification_course_status = query.qualification_course_status.map(str::to_owned);
-        let hiring_terms = hiring_terms.clone();
-        let salary_period = query.salary_period.to_string();
-        let salary = salary.clone();
-        let employment_type = query.employment_type.map(str::to_owned);
-        let location_id = query.location_id.map(str::to_owned);
-        let location_text = query.location_text.map(str::to_owned);
-        let experience_min = query.experience_min;
-        let work_modes = work_modes.clone();
-        let language_ids = language_ids.clone();
-        Box::pin(async move {
-            let query = engine::MatchQuery {
-                position_id: position_id.as_deref(),
-                driving_preferences: &driving_preferences,
-                job_type: &job_type,
-                specialization_ids: &specialization_ids,
-                skill_ids: &skill_ids,
-                qualification_id: qualification_id.as_deref(),
-                qualification_required,
-                minimum_marks_bps,
-                qualification_course_status: qualification_course_status.as_deref(),
-                hiring_terms: hiring_terms.as_ref(),
-                salary_period: &salary_period,
-                salary: &salary,
-                employment_type: employment_type.as_deref(),
-                location_id: location_id.as_deref(),
-                location_text: location_text.as_deref(),
-                experience_min,
-                work_modes: &work_modes,
-                language_ids: &language_ids,
-            };
-            let count =
-                engine::count_matching_preferences(&state, &query, Uuid::parse_str(&user_id)?)
-                    .await?;
-            Ok(json!({"estimated": count}))
-        })
-    })
-    .await?;
-    Ok(Json(body))
+    // Availability, profile details and access can change between identical
+    // requests. Always count the same current pool as the invitation engine.
+    let count =
+        engine::count_matching_preferences(&state, &query, Uuid::parse_str(&user.user_id)?).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(json!({ "estimated": count })),
+    ))
 }

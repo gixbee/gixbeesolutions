@@ -29,12 +29,12 @@ final proTradesProvider = FutureProvider.autoDispose<List<ProTrade>>((ref) {
     return [
       for (final item in entries)
         if (item.isActive != false && item.label.trim().isNotEmpty)
-          ProTrade(item.label.trim(), _tradeIcon(item.icon)),
+          ProTrade(item.label.trim(), proTradeIcon(item.icon)),
     ];
   });
 });
 
-IconData _tradeIcon(String? name) => switch (name) {
+IconData proTradeIcon(String? name) => switch (name) {
       'bolt_rounded' => Icons.bolt_rounded,
       'plumbing_rounded' => Icons.plumbing_rounded,
       'directions_car_rounded' => Icons.directions_car_rounded,

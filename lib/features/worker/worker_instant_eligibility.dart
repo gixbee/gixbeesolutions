@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../services/auth_token_service.dart';
 import '../../services/user_access.dart';
 import '../../repositories/worker_repository.dart';
+import 'go_live_services.dart';
 import 'worker_live_presence.dart';
 
 /// Go-Live dashboard: skills + per-service activation + earnings summary.
@@ -37,11 +38,20 @@ final goLiveDashboardProvider =
 /// pro who meets go-online gates (verified, languages, credits, not
 /// suspended), or already online (so they can go offline).
 bool shouldShowAvailabilityControl(Map<String, dynamic> dash) {
+  if (!hasActiveService(dash)) return false;
   if (dash['isActive'] == true) return true;
   final flag = dash['canAcceptInstantJobs'];
   if (flag is bool) return flag;
   return _clientFallbackShowAvailabilityControl(dash);
 }
+
+/// Use the same approval and admin availability checks as the service cards.
+bool hasActiveService(Map<String, dynamic> dash) =>
+    !GoLiveService.hasExplicitSelection(dash) ||
+    GoLiveService.fromDashboard(dash).any((job) => job.active);
+
+bool isWorkerLive(Map<String, dynamic>? dash) =>
+    dash != null && dash['isActive'] == true && hasActiveService(dash);
 
 /// Client fallback when the dashboard predates `canAcceptInstantJobs`.
 bool _clientFallbackShowAvailabilityControl(Map<String, dynamic> dash) {
@@ -53,7 +63,8 @@ bool _clientFallbackShowAvailabilityControl(Map<String, dynamic> dash) {
   final strikes = (dash['strikeCount'] as num?)?.toInt() ?? 0;
   if (strikes >= 3) return false;
   if (verStatus != 'VERIFIED') return false;
-  final langs = (dash['languages'] as List?)?.whereType<String>().toList() ?? [];
+  final langs =
+      (dash['languages'] as List?)?.whereType<String>().toList() ?? [];
   if (langs.isEmpty) return false;
   final credits = (dash['jobCredits'] as num?)?.toInt() ?? 0;
   return credits > 0;
@@ -92,7 +103,7 @@ void _applyDashboardToLiveState(
   Map<String, dynamic>? dash,
 ) {
   if (dash == null || !dash.containsKey('isActive')) return;
-  final serverLive = dash['isActive'] == true;
+  final serverLive = isWorkerLive(dash);
   ref.read(workerLiveStateProvider.notifier).state = serverLive;
   final presence = ref.read(workerLivePresenceProvider);
   if (serverLive) {
@@ -136,7 +147,7 @@ Future<void> refreshWorkerAvailabilityFromServer(Ref ref) async {
     final dash = await ref.read(workerShellDashboardProvider.future);
     _applyDashboardToLiveState(ref, dash);
     final presence = ref.read(workerLivePresenceProvider);
-    if (dash != null && dash['isActive'] == true) {
+    if (isWorkerLive(dash)) {
       await presence.start();
     } else {
       presence.stop();
@@ -150,7 +161,7 @@ Future<void> refreshWorkerAvailabilityFromServerWidget(WidgetRef ref) async {
     final dash = await ref.read(workerShellDashboardProvider.future);
     _applyDashboardToLiveState(ref, dash);
     final presence = ref.read(workerLivePresenceProvider);
-    if (dash != null && dash['isActive'] == true) {
+    if (isWorkerLive(dash)) {
       await presence.start();
     } else {
       presence.stop();

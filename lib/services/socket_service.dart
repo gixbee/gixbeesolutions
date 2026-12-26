@@ -170,6 +170,25 @@ class SocketService {
       }
     });
 
+    _socket!.on('hiring_offer', (data) {
+      if (!_notificationController.isClosed && data is Map) {
+        _notificationController.add({
+          '_event': 'hiring_offer',
+          'requestId': data['requestId'],
+          'closed': data['closed'] == true,
+        });
+      }
+    });
+
+    _socket!.on('worker_job_access', (data) {
+      if (!_notificationController.isClosed && data is Map) {
+        _notificationController.add({
+          ...Map<String, dynamic>.from(data),
+          '_event': 'worker_job_access',
+        });
+      }
+    });
+
     // ── Incoming booking events (worker receives) ─────────────
     _socket!.on('new_booking_request', (data) {
       debugPrint('[Socket] new_booking_request received');

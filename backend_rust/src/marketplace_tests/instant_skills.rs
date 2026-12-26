@@ -451,6 +451,45 @@ async fn upload(app: &Router, token: &str, content: &str) -> (u16, Value) {
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn pro_registration_about_you_is_optional_and_limited_to_250_characters() {
+    let (state, app) = fixture().await;
+    let (uid, token) = user(&state).await;
+    verified_aadhaar(&state, uid).await;
+    let fan = id(&app, "Electrician", "Fan").await;
+    let mut form = registration("Electrician", &[fan]);
+    form.as_object_mut().unwrap().remove("bio");
+    for (field, invalid) in [
+        ("bio", json!("é".repeat(251))),
+        ("fullName", json!(" ")),
+        ("location", json!(" ")),
+    ] {
+        let mut body = form.clone();
+        body[field] = invalid;
+        assert_eq!(api(&app, &token, "POST", REGISTRATION, body).await.0, 400);
+    }
+    let submitted = ok(&app, &token, "POST", REGISTRATION, form.clone()).await;
+    assert_eq!(submitted["professionalStatus"], "PENDING");
+    assert_eq!(
+        ok(&app, &token, "GET", REGISTRATION, Value::Null).await["bio"],
+        ""
+    );
+    form["revision"] = submitted["revision"].clone();
+    for bio in [
+        json!("é".repeat(250)),
+        json!(" \t\n "),
+        json!(""),
+        Value::Null,
+    ] {
+        form["bio"] = bio.clone();
+        let submitted = ok(&app, &token, "POST", REGISTRATION, form.clone()).await;
+        form["revision"] = submitted["revision"].clone();
+        let saved = ok(&app, &token, "GET", REGISTRATION, Value::Null).await;
+        assert_eq!(saved["bio"], bio.as_str().unwrap_or_default().trim());
+    }
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
 async fn private_multi_job_application_is_atomic_and_approval_is_revision_bound() {
     let (state, app) = fixture().await;
     let (uid, token) = user(&state).await;
@@ -569,4 +608,498 @@ async fn private_multi_job_application_is_atomic_and_approval_is_revision_bound(
         ok(&app, &token, "GET", REGISTRATION, Value::Null).await["rejectionReason"],
         "Replace unreadable ID"
     );
+}
+
+async fn listed_jobs(
+    app: &Router,
+    staff: &str,
+    uid: Uuid,
+    filter: &str,
+    revision: &Value,
+) -> Value {
+    let path = format!("/workers/admin/verification-queue?status={filter}");
+    let queue = ok(app, staff, "GET", &path, Value::Null).await;
+    let entry = queue
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["userId"] == json!(uid))
+        .expect("partial application");
+    assert_eq!(entry["skills"].as_array().unwrap().len(), 4);
+    assert_eq!(entry["revision"], *revision);
+    entry["jobStatuses"].clone()
+}
+
+fn job<'a>(items: &'a Value, trade: &str) -> &'a Value {
+    items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["name"] == trade)
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn admin_job_access_is_independent_of_activation_approval_and_dispatch() {
+    const DASH: &str = "/workers/me/dashboard";
+    const ACTIVE: &str = "/workers/me/active-skills";
+    const LIVE: &str = "/workers/live-toggle";
+    let (state, app) = fixture().await;
+    let (uid, pro) = user(&state).await;
+    let (_, customer) = user(&state).await;
+    let staff = super::earn_hourly::admin(&state, "OPERATOR", &["workers"]);
+    let access = format!("/admin-user-list/earn-hourly/{uid}/jobs");
+    let review = format!("/workers/admin/{uid}/verification");
+    let fan = id(&app, "Electrician", "Fan").await;
+    let leak = id(&app, "Plumber", "Leakage").await;
+    verified_aadhaar(&state, uid).await;
+    let mut form = registration("Electrician", &[fan]);
+    form["professionalSkills"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "name":"Plumber", "hourlyRate":270, "subSkillIds":[leak]
+        }));
+    let submitted = ok(&app, &pro, "POST", REGISTRATION, form).await;
+    let approved = ok(
+        &app,
+        &admin(&state),
+        "PATCH",
+        &review,
+        json!({"status":"VERIFIED","revision":submitted["revision"]}),
+    )
+    .await;
+    sqlx::query(r#"INSERT INTO job_credits ("userId",balance) VALUES ($1,99)"#)
+        .bind(uid)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    ok(
+        &app,
+        &pro,
+        "PATCH",
+        "/workers/me/languages",
+        json!({"languages":["English"]}),
+    )
+    .await;
+    let selected = json!({"skills":["Electrician","Plumber"]});
+    ok(&app, &pro, "PATCH", ACTIVE, selected.clone()).await;
+    let live = json!({"active":true,"lat":19.06,"lng":72.88});
+    ok(&app, &pro, "POST", LIVE, live.clone()).await;
+    let nearby = |trade: &str| format!("/workers/nearby?lat=19.06&lng=72.88&skill={trade}");
+    let work = |trade: &str, skill: Uuid| {
+        let mut body = request(trade, &[skill]);
+        body["serviceLat"] = json!(19.06);
+        body["serviceLng"] = json!(72.88);
+        body
+    };
+    let offered = ok(&app, &customer, "POST", INSTANT, work("Electrician", fan)).await;
+    assert_eq!(offered["notified"], 1);
+    let bid = offered["booking"]["id"].as_str().unwrap();
+    let disable = json!({"jobName":"Electrician", "enabled":false});
+    ok(&app, &staff, "PATCH", &access, disable).await;
+    let dash = ok(&app, &pro, "GET", DASH, Value::Null).await;
+    assert_eq!(dash["isActive"], true);
+    assert_eq!(dash["activeSkills"], json!(["Plumber"]));
+    assert_eq!(dash["disabledSkills"], json!(["Electrician"]));
+    let blocked = job(&dash["serviceJobs"], "Electrician");
+    assert_eq!(blocked["enabled"], false);
+    assert_eq!(blocked["active"], false);
+    assert_eq!(blocked["status"], "APPROVED");
+    // A restricted service cannot be explicitly selected, and editing an
+    // unrelated service must preserve the restricted job's prior choice.
+    let remaining = ok(&app, &pro, "PATCH", ACTIVE, json!({"skills":["Plumber"]})).await;
+    assert_eq!(remaining["activeSkills"], json!(["Plumber"]));
+    assert_eq!(remaining["isActive"], true);
+    assert_eq!(
+        api(&app, &pro, "PATCH", ACTIVE, selected.clone()).await.0,
+        400
+    );
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Electrician"), Value::Null).await,
+        json!([])
+    );
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Plumber"), Value::Null).await[0]["id"],
+        json!(uid)
+    );
+    let detail = ok(
+        &app,
+        &customer,
+        "GET",
+        &format!("/workers/{uid}"),
+        Value::Null,
+    )
+    .await;
+    assert!(!detail.to_string().contains("Electrician"), "{detail}");
+    assert_eq!(
+        ok(&app, &pro, "GET", "/bookings/pending", Value::Null).await,
+        json!([])
+    );
+    assert_eq!(
+        api(
+            &app,
+            &pro,
+            "PATCH",
+            &format!("/bookings/{bid}/accept"),
+            Value::Null
+        )
+        .await
+        .0,
+        403
+    );
+    for (trade, skill, notified) in [("Electrician", fan, 0), ("Plumber", leak, 1)] {
+        let (_, requester) = user(&state).await;
+        let offer = ok(&app, &requester, "POST", INSTANT, work(trade, skill)).await;
+        assert_eq!(offer["notified"], notified);
+    }
+
+    // Administrative access must never overwrite a worker's own choices.
+    let all = |enabled: bool| json!({"enabled":enabled, "all":true, "confirm":true});
+    ok(&app, &staff, "PATCH", &access, all(false)).await;
+    let offline = ok(&app, &pro, "GET", DASH, Value::Null).await;
+    assert_eq!(offline["isActive"], false);
+    assert_eq!(offline["activeSkills"], json!([]));
+    assert_ne!(api(&app, &pro, "POST", LIVE, live.clone()).await.0, 200);
+    ok(&app, &staff, "PATCH", &access, all(true)).await;
+    let restored = ok(&app, &pro, "GET", DASH, Value::Null).await;
+    assert_eq!(restored["isActive"], false);
+    let active = restored["activeSkills"].as_array().unwrap();
+    assert_eq!(active.len(), 2);
+    assert!(active.contains(&json!("Electrician")) && active.contains(&json!("Plumber")));
+    assert_eq!(restored["disabledSkills"], json!([]));
+    let registration = ok(&app, &pro, "GET", REGISTRATION, Value::Null).await;
+    assert_eq!(registration["revision"], approved["revision"]);
+    ok(&app, &pro, "POST", LIVE, live).await;
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Electrician"), Value::Null).await[0]["id"],
+        json!(uid)
+    );
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn separately_reviewed_jobs_survive_document_requests_and_resubmission_while_live() {
+    const DASH: &str = "/workers/me/dashboard";
+    const ACTIVE: &str = "/workers/me/active-skills";
+    const LIVE: &str = "/workers/live-toggle";
+    let (state, app) = fixture().await;
+    let (uid, pro) = user(&state).await;
+    let (_, customer) = user(&state).await;
+    let staff = admin(&state);
+    let review = format!("/workers/admin/{uid}/verification");
+    verified_aadhaar(&state, uid).await;
+    let mut form = registration("Electrician", &[id(&app, "Electrician", "Fan").await]);
+    for trade in ["Driver", "Carpenter", "Beautician"] {
+        let choices = choices(&app, trade).await;
+        form["professionalSkills"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name":trade,"hourlyRate":245,"subSkillIds":[choices[0]["id"]]
+            }));
+    }
+    let old_proof = upload(&app, &pro, "%PDF-1.4 old").await.1["id"].clone();
+    form["professionalSkills"][3]["documentIds"] = json!([old_proof]);
+    let first = ok(&app, &pro, "POST", REGISTRATION, form.clone()).await;
+    let mine = ok(&app, &pro, "GET", REGISTRATION, Value::Null).await;
+    let list = &mine["professionalSkills"];
+    let beautician = &job(list, "Beautician")["id"];
+    let driver = &job(list, "Driver")["id"];
+
+    let mut docs =
+        json!({"status":"DOCUMENTS_REQUIRED","jobId":beautician,"revision":first["revision"]});
+    assert_eq!(
+        api(&app, &staff, "PATCH", &review, docs.clone()).await.0,
+        400
+    );
+    docs["reason"] = json!("Upload certificate");
+    let initial = ok(&app, &staff, "PATCH", &review, docs.clone()).await;
+    docs["revision"] = initial["revision"].clone();
+    docs["reason"] = json!("Upload trade certificate");
+    assert_eq!(
+        api(&app, &staff, "PATCH", &review, docs.clone()).await.0,
+        409
+    );
+    docs["confirmOverride"] = json!(true);
+    let requested = ok(&app, &staff, "PATCH", &review, docs).await;
+    assert_ne!(initial["revision"], requested["revision"]);
+    assert_eq!(requested["verificationStatus"], "PENDING");
+    let old_path = format!(
+        "/admin-user-list/skill/{}/status",
+        beautician.as_str().unwrap()
+    );
+    assert_eq!(
+        api(
+            &app,
+            &staff,
+            "PATCH",
+            &old_path,
+            json!({"status":"APPROVED"})
+        )
+        .await
+        .0,
+        409
+    );
+    let decision = |id: &Value, rev: &Value| json!({"status":"VERIFIED","jobId":id,"revision":rev});
+    let partial = ok(
+        &app,
+        &staff,
+        "PATCH",
+        &review,
+        decision(driver, &requested["revision"]),
+    )
+    .await;
+    assert_eq!(partial["verificationStatus"], "VERIFIED");
+    let queue = listed_jobs(&app, &staff, uid, "PENDING", &partial["revision"]).await;
+    assert_eq!(
+        queue,
+        json!(["DOCUMENTS_REQUIRED", "PENDING", "APPROVED", "PENDING"])
+    );
+    assert_eq!(
+        api(
+            &app,
+            &staff,
+            "PATCH",
+            &review,
+            decision(&Value::Null, &requested["revision"])
+        )
+        .await
+        .0,
+        409
+    );
+    let reviewed = ok(
+        &app,
+        &staff,
+        "PATCH",
+        &review,
+        decision(&Value::Null, &partial["revision"]),
+    )
+    .await;
+    for filter in ["DOCUMENTS_REQUIRED", "VERIFIED"] {
+        let queue = listed_jobs(&app, &staff, uid, filter, &reviewed["revision"]).await;
+        assert_eq!(
+            queue,
+            json!(["DOCUMENTS_REQUIRED", "APPROVED", "APPROVED", "APPROVED"])
+        );
+    }
+    assert_eq!(
+        api(
+            &app,
+            &staff,
+            "PATCH",
+            &review,
+            json!({"revision":reviewed["revision"],"status":"REJECTED"})
+        )
+        .await
+        .0,
+        409
+    );
+    let dashboard = ok(&app, &pro, "GET", DASH, Value::Null).await;
+    assert_eq!(dashboard["activeSkills"], json!([]));
+    let cards = &dashboard["serviceJobs"];
+    for trade in ["Electrician", "Driver", "Carpenter"] {
+        assert_eq!(job(cards, trade)["status"], "APPROVED");
+        assert_eq!(job(cards, trade)["active"], false);
+    }
+    assert_eq!(job(cards, "Beautician")["status"], "DOCUMENTS_REQUIRED");
+    assert_eq!(
+        job(cards, "Beautician")["reviewNote"],
+        "Upload trade certificate"
+    );
+    sqlx::query(r#"INSERT INTO job_credits ("userId",balance) VALUES ($1,99)"#)
+        .bind(uid)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    ok(
+        &app,
+        &pro,
+        "PATCH",
+        "/workers/me/languages",
+        json!({"languages":["English"]}),
+    )
+    .await;
+    let go = json!({"active":true,"lat":9.38,"lng":76.57});
+    assert_ne!(api(&app, &pro, "POST", LIVE, go.clone()).await.0, 200);
+    let active = json!(["Electrician", "Carpenter", "Driver"]);
+    assert_eq!(
+        api(
+            &app,
+            &pro,
+            "PATCH",
+            ACTIVE,
+            json!({"skills":["Driver","Beautician"]})
+        )
+        .await
+        .0,
+        400
+    );
+    ok(&app, &pro, "PATCH", ACTIVE, json!({"skills":active})).await;
+    ok(&app, &pro, "POST", LIVE, go).await;
+    let nearby = |trade: &str| format!("/workers/nearby?lat=9.38&lng=76.57&skill={trade}");
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Beautician"), Value::Null).await,
+        json!([])
+    );
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Driver"), Value::Null).await[0]["id"],
+        json!(uid)
+    );
+
+    // A full-form save still cannot clear the document request or affect approved jobs.
+    form["revision"] = reviewed["revision"].clone();
+    let mut modified = form.clone();
+    modified["professionalSkills"][3]["hourlyRate"] = json!(240);
+    assert_eq!(api(&app, &pro, "POST", REGISTRATION, modified).await.0, 400);
+    form["professionalSkills"].as_array_mut().unwrap().reverse();
+    let updated = ok(&app, &pro, "POST", REGISTRATION, form.clone()).await;
+    assert_eq!(updated["professionalStatus"], "VERIFIED");
+
+    let resubmit = format!(
+        "{REGISTRATION}/jobs/{}/resubmit",
+        beautician.as_str().unwrap()
+    );
+    let mut body = form["professionalSkills"][0].clone();
+    body["revision"] = updated["revision"].clone();
+    assert_eq!(
+        api(&app, &pro, "POST", &resubmit, body.clone()).await.0,
+        400
+    );
+    let foreign = upload(&app, &customer, "%PDF-1.4 foreign").await.1["id"].clone();
+    body["documentIds"] = json!([foreign]);
+    assert_eq!(
+        api(&app, &pro, "POST", &resubmit, body.clone()).await.0,
+        400
+    );
+    let proof = upload(&app, &pro, "%PDF-1.4 new").await.1["id"].clone();
+    body["documentIds"] = json!([proof]);
+    body["hourlyRate"] = json!(290);
+    assert_ne!(
+        api(&app, &customer, "POST", &resubmit, body.clone())
+            .await
+            .0,
+        200
+    );
+    let next = ok(&app, &pro, "POST", &resubmit, body.clone()).await;
+    assert_eq!(next["professionalStatus"], "VERIFIED");
+    assert_eq!(api(&app, &pro, "POST", &resubmit, body).await.0, 409);
+    let during = ok(&app, &pro, "GET", DASH, Value::Null).await;
+    assert_eq!(during["isActive"], true);
+    let pending = job(&during["serviceJobs"], "Beautician");
+    assert_eq!(pending["status"], "PENDING");
+    assert!(pending["reviewNote"].is_null());
+    assert_eq!(pending["active"], false);
+    assert_eq!(during["activeSkills"].as_array().unwrap().len(), 3);
+    let updated_proof = ok(&app, &pro, "GET", REGISTRATION, Value::Null).await;
+    let submitted = job(&updated_proof["professionalSkills"], "Beautician");
+    assert_eq!(submitted["documentIds"], json!([proof]));
+    assert_eq!(submitted["hourlyRate"], 290.);
+    listed_jobs(&app, &staff, uid, "PENDING", &next["revision"]).await;
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Beautician"), Value::Null).await,
+        json!([])
+    );
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Carpenter"), Value::Null).await[0]["id"],
+        json!(uid)
+    );
+    let mut blocked = request("Beautician", &[]);
+    blocked["otherIssue"] = json!("A special occasion");
+    assert_eq!(
+        ok(&app, &customer, "POST", INSTANT, blocked).await["notified"],
+        0
+    );
+
+    let approved = ok(
+        &app,
+        &staff,
+        "PATCH",
+        &review,
+        decision(beautician, &next["revision"]),
+    )
+    .await;
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Beautician"), Value::Null).await,
+        json!([])
+    );
+    ok(
+        &app,
+        &pro,
+        "PATCH",
+        ACTIVE,
+        json!({"skills":["Carpenter","Driver","Beautician"]}),
+    )
+    .await;
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Beautician"), Value::Null).await[0]["id"],
+        json!(uid)
+    );
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Electrician"), Value::Null).await,
+        json!([])
+    );
+    // Editing other selections while Driver is restricted must not opt it out.
+    let operator = super::earn_hourly::admin(&state, "OPERATOR", &["workers"]);
+    let access = format!("/admin-user-list/earn-hourly/{uid}/jobs");
+    let driver_access = |enabled: bool| json!({"enabled":enabled,"jobName":"Driver"});
+    ok(&app, &operator, "PATCH", &access, driver_access(false)).await;
+    let changed = ok(&app, &pro, "PATCH", ACTIVE, json!({"skills":["Carpenter"]})).await;
+    assert_eq!(changed["activeSkills"], json!(["Carpenter"]));
+    ok(&app, &operator, "PATCH", &access, driver_access(true)).await;
+    let resumed = ok(&app, &pro, "GET", DASH, Value::Null).await;
+    assert_eq!(job(&resumed["serviceJobs"], "Driver")["active"], true);
+    assert_eq!(job(&resumed["serviceJobs"], "Beautician")["active"], false);
+    ok(
+        &app,
+        &pro,
+        "PATCH",
+        ACTIVE,
+        json!({"skills":["Carpenter","Driver","Beautician"]}),
+    )
+    .await;
+    let reject = json!({"revision":approved["revision"],"jobId":driver,"status":"REJECTED",
+        "reason":"Expired licence","confirmOverride":true});
+    let rejected = ok(&app, &staff, "PATCH", &review, reject).await;
+    assert_eq!(rejected["verificationStatus"], "VERIFIED");
+    let after = ok(&app, &pro, "GET", DASH, Value::Null).await;
+    assert_eq!(after["isActive"], true);
+    assert_eq!(job(&after["serviceJobs"], "Driver")["status"], "REJECTED");
+    assert_eq!(job(&after["serviceJobs"], "Driver")["active"], false);
+    assert_eq!(job(&after["serviceJobs"], "Carpenter")["active"], true);
+    assert_eq!(job(&after["serviceJobs"], "Beautician")["active"], true);
+    assert_eq!(
+        ok(&app, &customer, "GET", &nearby("Driver"), Value::Null).await,
+        json!([])
+    );
+    // Editing one live service only pauses that service. A previously
+    // rejected job keeps its rejection reason through the same full save.
+    form["revision"] = rejected["revision"].clone();
+    form["professionalSkills"][0]["documentIds"] = json!([proof]);
+    form["professionalSkills"][0]["hourlyRate"] = json!(310);
+    let edited = ok(&app, &pro, "POST", REGISTRATION, form.clone()).await;
+    assert_eq!(api(&app, &pro, "POST", REGISTRATION, form).await.0, 409);
+    let after_edit = ok(&app, &pro, "GET", DASH, Value::Null).await;
+    assert_eq!(after_edit["isActive"], true);
+    assert_eq!(after_edit["activeSkills"], json!(["Carpenter"]));
+    assert_eq!(
+        job(&after_edit["serviceJobs"], "Driver")["reviewNote"],
+        "Expired licence"
+    );
+    assert_eq!(
+        job(&after_edit["serviceJobs"], "Beautician")["status"],
+        "PENDING"
+    );
+    let offline = ok(&app, &pro, "PATCH", ACTIVE, json!({"skills":[]})).await;
+    assert_eq!(offline["isActive"], false);
+    let all = ok(
+        &app,
+        &staff,
+        "PATCH",
+        &review,
+        json!({"revision":edited["revision"],"status":"REJECTED","confirmOverride":true}),
+    )
+    .await;
+    assert_eq!(all["verificationStatus"], "REJECTED");
 }

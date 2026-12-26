@@ -16,10 +16,14 @@
 </header>
 
 <form class="card filter-panel" (ngSubmit)="apply()" aria-label="Filter workers">
+  <h2 class="fs-5 m-0"><i class="bi bi-funnel me-1" aria-hidden="true"></i> Filter Workers</h2>
   <div class="fields">
     <label class="form-label">Name
-      <input class="form-control" type="search" name="name" maxlength="100"
-             [(ngModel)]="filters.name" placeholder="Search by name">
+      <span class="position-relative">
+        <i class="bi bi-search position-absolute top-50 translate-middle-y ms-3 text-muted pe-none" aria-hidden="true"></i>
+        <input class="form-control ps-5" type="search" name="name" maxlength="100"
+               [(ngModel)]="filters.name" placeholder="Search by name">
+      </span>
     </label>
     <label class="form-label">Job type
       <select name="jobType" class="form-select" [(ngModel)]="filters.jobType" [disabled]="loadingTypes">
@@ -30,7 +34,7 @@
         @for (type of jobTypes; track type) { <option [value]="type">{{ type }}</option> }
       </select>
     </label>
-    <div class="ages">
+    <div class="ages" [class.range]="ageMode === 'range'">
       <label class="form-label">Age filter
         <select name="ageMode" class="form-select" [(ngModel)]="ageMode" (ngModelChange)="validation = ''">
           <option value="range">Age range</option>
@@ -61,6 +65,30 @@
     </p>
   }
   @if (validation) { <p class="text-danger mb-0" role="alert">{{ validation }}</p> }
+  <fieldset class="status-filter">
+    <legend class="mb-1 d-flex align-items-center">
+      <span>Worker Status</span>
+      <button type="button" class="btn p-0 border-0" aria-label="About worker status"
+              [attr.aria-expanded]="showStatusHelp" aria-controls="status-help"
+              (click)="showStatusHelp = !showStatusHelp">
+        <i class="bi bi-info-circle" aria-hidden="true"></i>
+      </button>
+    </legend>
+    <p class="form-text mt-0" id="status-help" [hidden]="!showStatusHelp">
+      Normal requires at least one approved job and no jobs disabled by an admin.
+      Disabled includes anyone with a disabled job, even outside the selected job type.
+      Go Live doesn’t change this status.
+    </p>
+    <div class="status-options">
+      @for (option of statusOptions; track option.value) {
+        <label>
+          <input type="radio" name="workerStatus" [value]="option.value" [attr.value]="option.value"
+                 [(ngModel)]="filters.workerStatus">
+          <span>{{ option.label }}@if (option.hint) { <small>{{ option.hint }}</small> }</span>
+        </label>
+      }
+    </div>
+  </fieldset>
   <div class="filter-actions">
     <p class="form-text m-0" id="age-help">Age is shown only when a verified Aadhaar birth date is available.</p>
     <div class="gx-actions">
@@ -106,6 +134,7 @@
       <thead>
         <tr>
           <th scope="col">Name</th>
+          <th scope="col">Worker Status</th>
           <th scope="col">Age</th>
           <th scope="col">Job types</th>
           <th scope="col">Jobs added</th>
@@ -129,6 +158,13 @@
                 <strong>{{ worker.name || 'Unnamed worker' }}</strong>
               </div>
             </td>
+            <td>
+              @let status = worker.jobStatus;
+              <span class="worker-status badge bg-{{ status.color }}">
+                @if (status.icon) { <i class="bi bi-{{ status.icon }}" aria-hidden="true"></i> }
+                {{ status.label }}
+              </span>
+            </td>
             <td data-label="Age">{{ worker.age ?? '—' }}</td>
             <td data-label="Job types">{{ worker.jobTypes.join(', ') }}</td>
             <td data-label="Jobs added">{{ worker.jobCount }}</td>
@@ -147,7 +183,8 @@
             <td class="gx-record-actions text-end">
               <button class="btn btn-outline-primary btn-sm view-profile" (click)="selected = worker"
                       aria-haspopup="dialog" [attr.aria-label]="'View profile for ' + (worker.name || 'unnamed worker')">
-                View profile
+                <span>View profile</span>
+                <i class="bi bi-chevron-right" aria-hidden="true"></i>
               </button>
             </td>
           </tr>
@@ -165,37 +202,8 @@
 </section>
 
 @if (selected; as worker) {
-  <dialog gxReviewDialog class="gx-dialog" aria-labelledby="profile-title" (cancel)="selected = null">
-    <header class="modal-header">
-      <h2 class="modal-title fs-5" id="profile-title">{{ worker.name || 'Unnamed worker' }}</h2>
-      <button type="button" class="btn-close" aria-label="Close profile" (click)="selected = null"></button>
-    </header>
-    <div class="modal-body">
-      <dl class="profile-facts">
-        <div><dt>Age</dt><dd>{{ worker.age ?? '—' }}</dd></div>
-        <div><dt>Aadhaar</dt><dd>{{ worker.aadhaarStatus === 'VERIFIED' ? 'Verified' : 'Not verified' }}</dd></div>
-        <div>
-          <dt>Contact</dt>
-          <dd><ng-container *ngTemplateOutlet="contact; context: { $implicit: worker }" /></dd>
-        </div>
-      </dl>
-      <h3 class="fs-6 mb-3">Jobs added ({{ worker.jobCount }})</h3>
-      @for (job of worker.jobs; track $index) {
-        <article class="job border-top">
-          <div class="d-flex flex-wrap justify-content-between gap-2">
-            <h4 class="fs-6 m-0">{{ job.name }}</h4>
-            @if (job.hourlyRate !== null) {
-              <strong>{{ job.hourlyRate | currency:'INR':'symbol':'1.0-2' }}/hr</strong>
-            }
-          </div>
-          <small class="text-muted">Job review · {{ job.status | titlecase }}</small>
-          <div class="d-flex flex-wrap gap-2">
-            @for (skill of job.subSkillLabels; track $index) {
-              <span class="skill">{{ skill || 'Unavailable skill' }}</span>
-            }
-          </div>
-        </article>
-      }
-    </div>
-  </dialog>
+  <app-worker-details [worker]="worker" (closed)="closeProfile()" (changed)="updateWorker($event)"
+                      (reload)="load(page, $event ? worker.id : undefined)">
+    <ng-container *ngTemplateOutlet="contact; context: { $implicit: worker }" />
+  </app-worker-details>
 }

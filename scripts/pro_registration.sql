@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS pro_registrations (
   full_name text NOT NULL CHECK (char_length(trim(full_name)) BETWEEN 1 AND 100),
   location text NOT NULL CHECK (char_length(trim(location)) BETWEEN 1 AND 500),
   photo_url text,
-  bio text NOT NULL CHECK (char_length(trim(bio)) BETWEEN 1 AND 250),
+  bio text NOT NULL,
   identity_type text NOT NULL CHECK (identity_type IN ('AADHAAR','PAN','DRIVING_LICENCE','VOTER_ID')),
   identity_document_id uuid,
   rejection_reason text,
@@ -28,7 +28,43 @@ CREATE TABLE IF NOT EXISTS pro_registrations (
   CHECK (identity_document_id IS NOT NULL OR identity_type='AADHAAR')
 );
 
+-- Existing installations have a generated check that requires a nonempty bio.
+-- Replace it once, without rewriting saved introductions or revalidating on replay.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT FROM pg_constraint
+    WHERE conrelid = 'pro_registrations'::regclass AND conname = 'pro_registrations_bio_max_length'
+  ) THEN
+    ALTER TABLE pro_registrations
+      DROP CONSTRAINT IF EXISTS pro_registrations_bio_check,
+      ALTER COLUMN bio SET DEFAULT '',
+      ADD CONSTRAINT pro_registrations_bio_max_length CHECK (char_length(trim(bio)) <= 250);
+  END IF;
+END $$;
+
 ALTER TABLE professional_skills ADD COLUMN IF NOT EXISTS document_ids uuid[] NOT NULL DEFAULT '{}';
+ALTER TYPE professional_skills_status_enum ADD VALUE IF NOT EXISTS 'DOCUMENTS_REQUIRED';
+
+-- Before job-level review an empty activation list meant all approved jobs.
+-- Convert it exactly once. A new user can explicitly deactivate every job.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT FROM pg_attribute
+    WHERE attrelid = 'professional_skills'::regclass AND attname = 'review_note' AND NOT attisdropped
+  ) THEN
+    ALTER TABLE professional_skills ADD COLUMN review_note text;
+    UPDATE worker_profiles w SET "activeSkills" = COALESCE((
+        SELECT string_agg(ps.name, ',' ORDER BY ps."createdAt", ps.name)
+        FROM professional_skills ps
+        JOIN talent_profiles tp ON tp.id = ps."talentProfileId"
+        WHERE tp."userId" = w."userId" AND ps.status = 'APPROVED'
+      ), '')
+      WHERE w."verificationStatus" = 'VERIFIED' AND COALESCE(w."activeSkills", '') = ''
+        AND EXISTS (SELECT FROM pro_registrations WHERE user_id = w."userId");
+  END IF;
+END $$;
 
 REVOKE ALL ON pro_documents, pro_registrations FROM PUBLIC;
 DO $$

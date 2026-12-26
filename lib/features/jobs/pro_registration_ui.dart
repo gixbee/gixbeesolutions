@@ -188,14 +188,19 @@ class ProProfileDetails extends StatelessWidget {
     final url = resolveProfileImageUrl(photo);
     final green = context.gxSuccessInk;
     final placeholder = Icon(Icons.person_outline, size: 66, color: green);
-    Widget label(String text) => Padding(
+    Widget label(String text, {bool optional = false}) => Padding(
           padding: const EdgeInsets.only(top: 16, bottom: 7),
           child: Text.rich(
               TextSpan(text: text, children: [
-                TextSpan(
-                    text: ' *',
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
+                if (optional)
+                  const TextSpan(
+                      text: ' (optional)',
+                      style: TextStyle(fontWeight: FontWeight.w400))
+                else
+                  TextSpan(
+                      text: ' *',
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error)),
               ]),
               style:
                   const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
@@ -281,7 +286,7 @@ class ProProfileDetails extends StatelessWidget {
                 child: Text(location.isEmpty ? 'Select location' : location),
               ),
             )),
-        label('About You'),
+        label('About You', optional: true),
         TextField(
           controller: bio,
           onChanged: (_) => onChanged(),
@@ -292,11 +297,9 @@ class ProProfileDetails extends StatelessWidget {
           decoration: field(
               Icons.edit_outlined,
               'Tell customers about your work and skills.',
-              bio.text.trim().isEmpty
-                  ? 'Add a short introduction.'
-                  : bio.text.runes.length > 250
-                      ? 'Keep this within 250 characters.'
-                      : null),
+              bio.text.trim().runes.length > 250
+                  ? 'Keep this within 250 characters.'
+                  : null),
         ),
       ],
     );

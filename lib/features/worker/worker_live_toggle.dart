@@ -45,6 +45,14 @@ Future<void> runWorkerLiveToggle(
         ref.read(goLiveDashboardProvider).asData?.value;
 
     if (wantLive) {
+      if (dash != null && !hasActiveService(dash)) {
+        showGxSnack(
+          context,
+          'Activate an approved service before going live.',
+          type: GxSnackType.error,
+        );
+        return;
+      }
       var langs = ref.read(workerSpokenLanguagesProvider);
       if (langs == null) {
         try {
@@ -90,9 +98,7 @@ Future<void> runWorkerLiveToggle(
         }
       }
 
-      final pos = await ref
-          .read(locationServiceProvider)
-          .getCurrentPosition();
+      final pos = await ref.read(locationServiceProvider).getCurrentPosition();
       if (pos == null) {
         if (context.mounted) {
           // Release busy before the sheet — retry runs after the first call
@@ -121,9 +127,21 @@ Future<void> runWorkerLiveToggle(
           lng: lng,
           active: wantLive,
         );
-    ref.read(workerLiveStateProvider.notifier).state = result.isActive;
+    // An admin may have disabled the last job while the toggle was in flight.
+    // If the dashboard changed, let its refresh confirm live status before
+    // starting GPS or announcing success for an earlier selection.
+    final latest = dashboard != null
+        ? ref.read(goLiveDashboardProvider)
+        : ref.read(workerShellDashboardProvider);
     ref.invalidate(workerShellDashboardProvider);
     ref.invalidate(goLiveDashboardProvider);
+    if (result.isActive &&
+        (latest.isLoading ||
+            latest.hasError ||
+            !identical(latest.value, dash))) {
+      return;
+    }
+    ref.read(workerLiveStateProvider.notifier).state = result.isActive;
 
     final presence = ref.read(workerLivePresenceProvider);
     if (result.isActive) {
@@ -152,7 +170,8 @@ Future<void> runWorkerLiveToggle(
       );
       return;
     }
-    showGxSnack(context, workerLiveToggleErrorMessage(e), type: GxSnackType.error);
+    showGxSnack(context, workerLiveToggleErrorMessage(e),
+        type: GxSnackType.error);
   } catch (_) {
     await resyncWorkerLiveAfterToggleFailure(ref);
     if (!context.mounted) return;
@@ -178,13 +197,12 @@ Future<void> runWorkerLiveToggle(
 
 Future<void> resyncWorkerLiveAfterToggleFailure(WidgetRef ref) async {
   try {
-    final dash =
-        await ref.read(workerRepositoryProvider).getGoLiveDashboard();
+    final dash = await ref.read(workerRepositoryProvider).getGoLiveDashboard();
     ref.invalidate(workerShellDashboardProvider);
     ref.invalidate(goLiveDashboardProvider);
     syncWorkerLiveFromDashboardWidget(ref, dash);
     final presence = ref.read(workerLivePresenceProvider);
-    if (dash['isActive'] == true) {
+    if (isWorkerLive(dash)) {
       await presence.start();
     } else {
       presence.stop();
@@ -238,9 +256,8 @@ Future<void> showWorkerGpsRequiredSheet(
         const SizedBox(height: 16),
         if (isServiceOff || isDeniedForever)
           GxButton(
-            label: isServiceOff
-                ? 'Turn on device location'
-                : 'Open app settings',
+            label:
+                isServiceOff ? 'Turn on device location' : 'Open app settings',
             icon: Icons.settings_rounded,
             onTap: () {
               final svc = ref.read(locationServiceProvider);

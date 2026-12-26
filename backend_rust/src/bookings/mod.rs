@@ -346,8 +346,11 @@ async fn create(
                 .fetch_one(&mut *tx)
                 .await?;
             workers::require_instant_eligibility(&mut tx, worker, requested).await?;
-        } else if sqlx::query_scalar::<_, bool>("SELECT user_access_blocked($1, 'earn_hourly')")
+        } else if sqlx::query_scalar::<_, bool>(
+            "SELECT user_access_blocked($1, 'earn_hourly') OR NOT worker_job_enabled($1,$2)",
+        )
             .bind(worker)
+            .bind(trade)
             .fetch_one(&mut *tx)
             .await?
         {

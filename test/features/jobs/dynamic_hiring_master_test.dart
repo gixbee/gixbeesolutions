@@ -20,11 +20,14 @@ import 'package:gixbee/shared/widgets/gx_button.dart';
 import '../../recording_journey_tracker.dart';
 
 class _Catalogue extends MatchingRepository {
-  _Catalogue({void Function(Map<String, dynamic>)? onEstimate})
-      : super(Dio()
+  _Catalogue({
+    void Function(Map<String, dynamic>)? onEstimate,
+    InterceptorSendCallback? respond,
+  }) : super(Dio()
           ..interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
-            expect(options.path, '/hiring/match/estimate');
+            expectSync(options.path, '/hiring/match/estimate');
             onEstimate?.call(options.queryParameters);
+            if (respond != null) return respond(options, handler);
             handler.resolve(
                 Response(requestOptions: options, data: {'estimated': 4}));
           })));
@@ -35,6 +38,7 @@ class _Catalogue extends MatchingRepository {
   bool failSave = false;
   bool drivingEnabled = false;
   bool applicable = true;
+  String positionLabel = 'Dive planner';
   String? typeLabel;
   String? requestedSector;
   Map<String, dynamic>? saved;
@@ -108,7 +112,7 @@ class _Catalogue extends MatchingRepository {
   }) async {
     requestedSector = sectorId;
     return [
-      if (!moved) {'id': 'p-19', 'label': 'Dive planner'},
+      if (!moved) {'id': 'p-19', 'label': positionLabel},
       if (drivingEnabled) {'id': 'p-20', 'label': 'Driver'},
     ];
   }
@@ -123,7 +127,7 @@ class _Catalogue extends MatchingRepository {
   @override
   Future<Map<String, dynamic>> hiringPosition(String id) async => {
         'id': id,
-        'label': id == 'p-20' ? 'Driver' : 'Dive planner',
+        'label': id == 'p-20' ? 'Driver' : positionLabel,
         'drivingPreferencesEnabled': id == 'p-19' && drivingEnabled,
         'isWorkModeApplicable': id != 'p-19' || applicable,
         'sectors': [
@@ -204,6 +208,80 @@ Future<void> _selectGraduate(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await _tap(tester, 'Graduate');
 }
+
+Future<void> _flushEstimate(WidgetTester tester) async {
+  // Advance the debounce and Dio interceptors while the spinner is running.
+  await tester.pump(const Duration(milliseconds: 500));
+  await tester.pump();
+}
+
+class _PaymentCatalogue extends _Catalogue {
+  @override
+  Future<Map<String, dynamic>> hiringCreditBalance() async =>
+      {'availableHiringCoins': 0};
+
+  @override
+  Future<Map<String, dynamic>> createRequest(Map<String, dynamic> body) async =>
+      {'needsPayment': true, 'fee': 100, 'creditApplied': 0, 'amountDue': 100};
+}
+
+class _Estimate {
+  _Estimate(this.options, this.handler);
+
+  final RequestOptions options;
+  final RequestInterceptorHandler handler;
+  Map<String, dynamic> get query => options.queryParameters;
+
+  void reply(Map<String, dynamic> data) =>
+      handler.resolve(Response(requestOptions: options, data: data));
+
+  void fail() => handler.reject(DioException(requestOptions: options));
+}
+
+Future<_Catalogue> _openDriverPay(
+    WidgetTester tester, List<_Estimate> requests) async {
+  final repo = _Catalogue(
+    respond: (options, handler) => requests.add(_Estimate(options, handler)),
+  )
+    ..positionLabel = 'Car Driver'
+    ..drivingEnabled = true
+    ..applicable = false;
+  await _open(tester, repo, const HireEmployeeScreen());
+  for (final label in [
+    'Full time',
+    'Ocean services',
+    'Continue',
+    'Car Driver',
+    'Continue',
+    'Local',
+  ]) {
+    await _tap(tester, label);
+  }
+  await _selectGraduate(tester);
+  await tester.enterText(find.byType(TextField).first, '65');
+  await tester.pumpAndSettle();
+  await _tap(tester, 'Continue');
+  expect(find.byType(HiringWorkModeCards), findsNothing);
+  await tester.pump(const Duration(milliseconds: 500));
+  expect(requests, isEmpty, reason: 'A confirmed location is required.');
+  tester
+      .widget<HiringLocationSearch>(find.byType(HiringLocationSearch))
+      .onPick(const HiringLocationPick(
+        id: 'place-1',
+        name: 'Kochi',
+        districtName: 'Ernakulam',
+        stateName: 'Kerala',
+        needsConfirmation: false,
+      ));
+  await _flushEstimate(tester);
+  expect(requests, hasLength(1));
+  return repo;
+}
+
+Finder _countText(String text) => find.descendant(
+      of: find.byType(HiringMatchEstimateCard),
+      matching: find.text(text),
+    );
 
 Future<void> _openInternshipQualifications(
     WidgetTester tester, _Catalogue repo, Widget form) async {
@@ -320,6 +398,150 @@ void main() {
   });
 
   testWidgets(
+      'Car Driver count refreshes after edits and matches the published requirements',
+      (tester) async {
+    final requests = <_Estimate>[];
+    final repo = await _openDriverPay(tester, requests);
+    expect(_countText('Updating estimate…'), findsOneWidget);
+    expect(requests.single.query['drivingPreferences'], 'local');
+    expect(requests.single.query['minimumMarksBps'], 6500);
+    requests.single.reply({'estimated': 0});
+    await tester.pumpAndSettle();
+    expect(_countText('0'), findsOneWidget);
+    expect(_countText('No candidates match these requirements yet'),
+        findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Long Distance');
+    await tester.enterText(find.byType(TextField).first, '50');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(requests, hasLength(1),
+        reason: 'Do not count half-edited requirements.');
+    await tester.tap(find.text('Continue').last);
+    await _flushEstimate(tester);
+    expect(requests, hasLength(2));
+    expect(_countText('0'), findsNothing);
+    final query = requests.last.query;
+    expect(query['jobType'], 'Car Driver');
+    expect(query['positionId'], 'p-19');
+    expect(query['drivingPreferences'], 'local,long_distance');
+    expect(query, isNot(contains('workMode')));
+    expect(query, isNot(contains('workModes')));
+    expect(query['locationId'], 'place-1');
+    expect(query['location'], 'Kochi, Ernakulam, Kerala');
+    expect(query['minimumMarksBps'], 5000);
+    requests.last.reply({'estimated': 1});
+    await tester.pumpAndSettle();
+    expect(_countText('1'), findsOneWidget);
+    expect(_countText('candidate matches your requirements'), findsOneWidget);
+
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Choose package');
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Start matching (use coins)');
+    final saved = repo.saved!;
+    for (final key in [
+      'jobType',
+      'sectorId',
+      'positionId',
+      'employmentType',
+      'qualificationId',
+      'minimumMarksBps',
+      'location',
+      'locationId',
+      'salaryMin',
+      'salaryMax',
+      'salaryPeriod',
+    ]) {
+      expect(query[key], saved[key], reason: key);
+    }
+    expect(query['experienceMin'], saved['experienceMinYears']);
+    expect(query['languageIds'].split(','), saved['languageIds']);
+    expect(query['drivingPreferences'].split(','), saved['drivingPreferences']);
+    expect(jsonDecode(query['hiringTerms']), saved['hiringTerms']);
+  });
+
+  testWidgets('only the latest location and pay may change the candidate count',
+      (tester) async {
+    final requests = <_Estimate>[];
+    await _openDriverPay(tester, requests);
+    final minimum = find.widgetWithText(TextField, '25000');
+    await tester.enterText(minimum, '26000');
+    await _flushEstimate(tester);
+    await tester.enterText(find.widgetWithText(TextField, '26000'), '27000');
+    await _flushEstimate(tester);
+    expect(requests.map((r) => r.query['salaryMin']), [25000, 26000, 27000]);
+    requests.last.reply({'estimated': 3});
+    await tester.pumpAndSettle();
+    expect(_countText('3'), findsOneWidget);
+    expect(_countText('candidates match your requirements'), findsOneWidget);
+    requests[1].reply({'estimated': 0});
+    await tester.pumpAndSettle();
+    expect(_countText('3'), findsOneWidget);
+    requests.first.fail();
+    await tester.pumpAndSettle();
+    expect(_countText('3'), findsOneWidget);
+    expect(_countText('Retry'), findsNothing);
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Street address (optional)'), 'MG Road');
+    await _flushEstimate(tester);
+    expect(requests, hasLength(4));
+    expect(
+        requests.last.query['location'], 'Kochi, Ernakulam, Kerala · MG Road');
+    tester
+        .widget<HiringLocationSearch>(find.byType(HiringLocationSearch))
+        .onSelectionCleared!();
+    await tester.pump();
+    expect(_countText('Updating estimate…'), findsNothing);
+    requests.last.reply({'estimated': 2});
+    await tester.pumpAndSettle();
+    expect(_countText('Set location and salary to see an estimate'),
+        findsOneWidget);
+    expect(_countText('2'), findsNothing);
+  });
+
+  testWidgets(
+      'failed and malformed estimates offer retry instead of a false zero',
+      (tester) async {
+    final requests = <_Estimate>[];
+    await _openDriverPay(tester, requests);
+    requests.first.fail();
+    for (final badResponse in <Map<String, dynamic>>[
+      {},
+      {'estimated': 'invalid'},
+      {'estimated': -1}
+    ]) {
+      await tester.pumpAndSettle();
+      expect(_countText('Unable to estimate candidates'), findsOneWidget);
+      expect(_countText('0'), findsNothing);
+      await tester.ensureVisible(_countText('Retry'));
+      await tester.tap(_countText('Retry'));
+      await _flushEstimate(tester);
+      requests.last.reply(badResponse);
+    }
+    await tester.pumpAndSettle();
+    expect(_countText('0'), findsNothing);
+    await tester.tap(_countText('Retry'));
+    await _flushEstimate(tester);
+    requests.last.reply({'estimated': 1});
+    await tester.pumpAndSettle();
+    expect(_countText('1'), findsOneWidget);
+
+    final refresh = find.byTooltip('Refresh candidate count');
+    await tester.ensureVisible(refresh);
+    await tester.tap(refresh);
+    await _flushEstimate(tester);
+    expect(requests, hasLength(6));
+    expect(requests.last.query, requests.first.query);
+    requests.last.reply({'estimated': 4});
+    await tester.pumpAndSettle();
+    expect(_countText('4'), findsOneWidget);
+  });
+
+  testWidgets(
       'Hire Employee preserves preferences on review and uses them in estimates and requests',
       (tester) async {
     Map<String, dynamic>? query;
@@ -364,8 +586,7 @@ void main() {
     expect(repo.saved, isNot(contains('locationId')));
   });
 
-  testWidgets('master changes override Remote on both forms',
-      (tester) async {
+  testWidgets('master changes override Remote on both forms', (tester) async {
     for (final employer in [false, true]) {
       AppDataCache.instance.clearAll();
       Map<String, dynamic>? query;
@@ -439,7 +660,8 @@ void main() {
     }
   });
 
-  testWidgets('Hire Employee estimates, reviews and publishes mixed arrangements and schedules',
+  testWidgets(
+      'Hire Employee estimates, reviews and publishes mixed arrangements and schedules',
       (tester) async {
     Map<String, dynamic>? query;
     final repo = _Catalogue(onEstimate: (params) => query = params);
@@ -464,7 +686,8 @@ void main() {
     await _tap(tester, 'Hybrid');
     expect(find.text('Job location'), findsOneWidget);
     expect(tester.widget<GxButton>(next).onTap, isNull);
-    tester.widget<HiringLocationSearch>(find.byType(HiringLocationSearch))
+    tester
+        .widget<HiringLocationSearch>(find.byType(HiringLocationSearch))
         .onPick(const HiringLocationPick(
           id: 'place-1',
           name: 'Kochi',
@@ -492,12 +715,15 @@ void main() {
     expect(estimate['workSchedule'], 'DAY');
     await _tap(tester, 'Continue');
     expect(find.text('Day Time Job, Night Time Job'), findsOneWidget);
-    expect(find.text(estimatedModes.map(hiringWorkModeLabel).join(', ')), findsOneWidget);
+    expect(find.text(estimatedModes.map(hiringWorkModeLabel).join(', ')),
+        findsOneWidget);
 
     await _tap(tester, 'Edit');
     await _tap(tester, 'Continue');
-    expect(tester.widget<HiringWorkModeCards>(modes).selected, {'REMOTE', 'HYBRID'});
-    expect(tester.widget<WorkScheduleChoices>(choices).selected, {'DAY', 'NIGHT'});
+    expect(tester.widget<HiringWorkModeCards>(modes).selected,
+        {'REMOTE', 'HYBRID'});
+    expect(
+        tester.widget<WorkScheduleChoices>(choices).selected, {'DAY', 'NIGHT'});
     await _tap(tester, 'Day Time Job');
     await _tap(tester, 'Shift-Based Job');
     await _tap(tester, 'Continue');
@@ -682,6 +908,127 @@ void main() {
         ['FT', 's-47', 'p-19']);
   });
 
+  testWidgets('Hire Employee keeps the current position above every step',
+      (tester) async {
+    final repo = _PaymentCatalogue()
+      ..positionLabel = 'Car Driver'
+      ..drivingEnabled = true;
+    await _open(tester, repo, const HireEmployeeScreen());
+    final heading = find.textContaining('Selected Position: ');
+    void expectPosition(String name, String step) {
+      expect(heading, findsOneWidget);
+      expect(find.text('Selected Position: $name'), findsOneWidget);
+      expect(tester.getBottomLeft(heading).dy,
+          lessThan(tester.getTopLeft(find.text(step)).dy));
+    }
+
+    expect(heading, findsNothing);
+    await _tap(tester, 'Full time');
+    await _tap(tester, 'Ocean services');
+    await _tap(tester, 'Continue');
+    expect(heading, findsNothing);
+    await _tap(tester, 'Car Driver');
+    expectPosition('Car Driver', 'Step 2 of 5 · Position');
+    await _tap(tester, 'Continue');
+    expectPosition('Car Driver', 'Step 3 of 5 · Requirements');
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Driver');
+    expectPosition('Driver', 'Step 2 of 5 · Position');
+    await _tap(tester, 'Continue');
+    expectPosition('Driver', 'Step 3 of 5 · Requirements');
+    await _selectGraduate(tester);
+    await tester.enterText(find.byType(TextField).first, '65');
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Continue');
+    expectPosition('Driver', 'Step 4 of 5 · Location & pay');
+    await _tap(tester, 'Remote');
+    await _tap(tester, 'Onsite');
+    await _flushEstimate(tester);
+    await _tap(tester, 'Continue');
+    expectPosition('Driver', 'Step 5 of 5 · Review');
+    await _tap(tester, 'Choose package');
+    expectPosition('Driver', 'PACKAGE');
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Review payment');
+    expectPosition('Driver', 'PAYMENT');
+    expect(find.text('Continue to Razorpay'), findsOneWidget);
+  });
+
+  testWidgets('a long position stays pinned when scrolling on a small phone',
+      (tester) async {
+    const role = 'Senior Electrical Maintenance and Automation Engineer';
+    await _open(
+        tester, _Catalogue()..positionLabel = role, const HireEmployeeScreen());
+    for (final label in [
+      'Full time',
+      'Ocean services',
+      'Continue',
+      role,
+      'Continue'
+    ]) {
+      await _tap(tester, label);
+    }
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    await tester.pumpAndSettle();
+    final title = find.text('Selected Position: $role');
+    final top = tester.getTopLeft(title);
+    final field = find.text('Qualification (required)');
+    final before = tester.getTopLeft(field).dy;
+    await tester.drag(field, const Offset(0, -160));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(field).dy, lessThan(before));
+    expect(tester.getTopLeft(title), top);
+    expect(find.byTooltip('Selected Position: $role'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('location search and the position fit above a small keyboard',
+      (tester) async {
+    const role = 'Control & Automation Engineer';
+    await _open(
+        tester, _Catalogue()..positionLabel = role, const HireEmployeeScreen());
+    for (final label in [
+      'Full time',
+      'Ocean services',
+      'Continue',
+      role,
+      'Continue'
+    ]) {
+      await _tap(tester, label);
+    }
+    await _selectGraduate(tester);
+    await tester.enterText(find.byType(TextField).first, '65');
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Continue');
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    await tester.pumpAndSettle();
+    final search = find.descendant(
+        of: find.byType(HiringLocationSearch),
+        matching: find.byType(TextField));
+    await tester.ensureVisible(search);
+    await tester.tap(search);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 216);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Selected Position: $role').hitTestable(), findsOneWidget);
+    expect(search.hitTestable(), findsOneWidget);
+    expect(
+        tester
+            .widget<EditableText>(find.descendant(
+                of: search, matching: find.byType(EditableText)))
+            .focusNode
+            .hasFocus,
+        isTrue);
+    await tester.ensureVisible(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('qualifications show the selected position and rename Type',
       (tester) async {
     final repo = _Catalogue()..typeLabel = 'Type';
@@ -845,6 +1192,7 @@ void main() {
     await _resume(tester);
     expect(find.text('Choose a position'), findsOneWidget);
     expect(find.text('Dive planner'), findsNothing);
+    expect(find.textContaining('Selected Position: '), findsNothing);
     expect(find.text('Reef survey'), findsNothing);
     await tester.pump(const Duration(seconds: 5));
   });

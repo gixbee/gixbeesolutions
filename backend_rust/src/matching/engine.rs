@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use sqlx::Row;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -204,14 +204,15 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         let inserted = sqlx::query(concat!(
             r#"INSERT INTO hiring_interests (id, "requestId", "candidateId", "preferenceId", response, "notifiedAt")
                SELECT $1, $2, p."userId", p.id, 'PENDING', NOW()
-               FROM job_preferences p
-               CROSS JOIN (SELECT $8::text[] AS modes, $9::text AS place_id, $10::text AS place_text,
-                   NOT EXISTS (SELECT FROM hiring_positions WHERE id=$5 AND NOT is_work_mode_applicable)
-                   AS mode_applicable) opening
-               "#, include_str!("work_location.sql"), r#"
-               WHERE p."userId"=$3 AND p.id=$4 AND p."isActive" AND NOT p."matchingPaused"
-                 AND hiring_driving_match($5, $6, p."drivingPreferences")
-                 AND hiring_schedule_match(hiring_work_schedules($7), p."seekerDetails")
+               FROM job_preferences p JOIN hiring_requests hr ON hr.id=$2
+               "#,
+            include_str!("stored_opening.sql"),
+            include_str!("work_location.sql"),
+            include_str!("eligible_profile.sql"),
+            r#"
+                 AND p."userId"=$3 AND p.id=$4
+                 AND hr.status='COLLECTING' AND hr."deadlineAt">NOW()
+                 AND hr."createdAt">NOW()-INTERVAL '24 hours'
                FOR SHARE OF p
                ON CONFLICT ("requestId", "candidateId") DO NOTHING"#
         ))
@@ -219,12 +220,6 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         .bind(rid)
         .bind(m.user_id)
         .bind(m.preference_id)
-        .bind(position_id.as_deref())
-        .bind(&driving_preferences)
-        .bind(hiring_terms.as_ref())
-        .bind(&work_modes)
-        .bind(location_id.as_deref())
-        .bind(location.as_deref().unwrap_or_default().trim().to_lowercase())
         .execute(&mut *tx)
         .await?;
         if inserted.rows_affected() == 0 {
@@ -369,6 +364,9 @@ async fn finish_request(state: &AppState, request_id: Uuid, at_deadline: bool) -
     )
     .await?;
     tx.commit().await?;
+    if !expired {
+        super::live_offers::refresh_candidates(state.clone(), request_id, true);
+    }
     Ok(())
 }
 
@@ -413,19 +411,42 @@ fn split_ids(value: String) -> Vec<String> {
         .collect()
 }
 
-// Compare the cosine of the central angle against the allowed radius
-// (same 6371 km sphere as the board). This also works without PostGIS.
-const MATCHING_SQL: &str = concat!(
-    r#"SELECT id, "userId" FROM (
+// Use the same eligibility checks for an estimate, a ranked invitation and
+// the saved request behind a notification. Only ranking needs scoring.
+const ELIGIBLE_PREFERENCES: &str = concat!(
+    r#"
+    CROSS JOIN (SELECT
+        $1::int AS experience_min, $2::uuid[] AS excluded, $3::text AS salary_period,
+        $4::numeric AS salary_max, $5::numeric AS salary_floor, $6::text AS employment,
+        $7::text AS position_id, $8::text AS job_title, $9::text[] AS specializations,
+        $10::boolean AS qualification_required, $11::text AS qualification_id,
+        $12::text AS place_id, $13::text AS place_text, $14::text[] AS modes,
+        $15::int AS marks, $16::text AS course_status, $17::jsonb AS terms, $18::text[] AS driving,
+        NOT EXISTS (SELECT FROM hiring_positions WHERE id=$7 AND NOT is_work_mode_applicable)
+            AS mode_applicable) opening
+    "#,
+    include_str!("work_location.sql"),
+    include_str!("eligible_profile.sql"),
+);
+
+pub(super) async fn find_matching_preferences(
+    state: &AppState,
+    query: &MatchQuery<'_>,
+    employer_id: Uuid,
+    exclude_user_ids: &[Uuid],
+    limit: i32,
+) -> AppResult<Vec<MatchedPreference>> {
+    let sql = format!(
+        r#"SELECT id, "userId" FROM (
         SELECT DISTINCT ON (p."userId")
           p.id,
           p."userId",
           (
             SELECT COUNT(*) FROM unnest(string_to_array(COALESCE(p."skillIds",''), ',')) AS skill
-            WHERE btrim(skill) <> '' AND btrim(skill) = ANY($14)
+            WHERE btrim(skill) <> '' AND btrim(skill) = ANY($19)
           ) AS skill_score,
           (
-            SELECT COUNT(*) FROM unnest($17::text[]) AS want
+            SELECT COUNT(*) FROM unnest($20::text[]) AS want
             WHERE btrim(want) <> '' AND (
               CASE WHEN candidate."jobMatchingDetails" IS NOT NULL THEN
                 (candidate."jobMatchingDetails"->'languageIds') ? btrim(want)
@@ -446,107 +467,8 @@ const MATCHING_SQL: &str = concat!(
           COALESCE(career.active, false) AS career_priority,
           p."createdAt" AS pref_created
         FROM job_preferences p
-        JOIN users candidate ON candidate.id = p."userId"
-        LEFT JOIN LATERAL (
-            SELECT true AS active FROM platform_plan_grants g
-            WHERE g.user_id=p."userId" AND g.family='CAREER' AND g.valid_until>NOW()
-            LIMIT 1
-        ) career ON true
         LEFT JOIN worker_profiles w ON w."userId" = p."userId"
-        CROSS JOIN (SELECT $16::text[] AS modes, $12::text AS place_id, $13::text AS place_text,
-            NOT EXISTS (SELECT FROM hiring_positions WHERE id=$7 AND NOT is_work_mode_applicable)
-            AS mode_applicable) opening
-        "#,
-    include_str!("work_location.sql"),
-    r#"
-        WHERE p."isActive" = true
-          AND NOT user_access_blocked(p."userId",'find_job')
-          AND jsonb_typeof(candidate."jobMatchingDetails"->'consentAt') = 'string'
-          AND jsonb_typeof(candidate."jobMatchingDetails"->'integrityAcceptedAt') = 'string'
-          AND (NOT p."requiresCareerPlan" OR career.active = true)
-          AND COALESCE(p."matchingPaused", false) = false
-          AND p."experienceYears" >= $1 AND NOT (p."userId" = ANY($2))
-          AND CASE WHEN $20::jsonb->>'internshipPay' = 'UNPAID' THEN
-                p."seekerDetails"->'acceptUnpaidInternships' = 'true'::jsonb
-              ELSE (p."seekerDetails"->>'internshipPay') IS DISTINCT FROM 'UNPAID'
-                AND COALESCE(p."expectedSalaryPeriod", 'MONTHLY') = $3
-                AND p."expectedSalary" <= $4 AND (p."salaryNegotiable" OR p."expectedSalary" >= $5)
-              END
-          AND hiring_schedule_match(hiring_work_schedules($20::jsonb), p."seekerDetails")
-          -- A legacy request may have gained only a schedule through an edit.
-          AND ($20::jsonb IS NULL OR (
-                $20::jsonb->'genders'='[]'::jsonb AND $20::jsonb->>'minimumAge' IS NULL
-                AND $20::jsonb->>'maximumAge' IS NULL
-              ) OR (
-                ($20::jsonb->'genders') ? COALESCE(
-                    NULLIF(candidate.gender::text, ''), candidate."jobMatchingDetails"->>'gender')
-                AND EXTRACT(YEAR FROM age((now() AT TIME ZONE 'Asia/Kolkata')::date,
-                    COALESCE(candidate."dateOfBirth", (candidate."jobMatchingDetails"->>'dateOfBirth')::date)))
-                    BETWEEN ($20::jsonb->>'minimumAge')::int AND ($20::jsonb->>'maximumAge')::int
-              ))
-          AND (NOT p."isPaid" OR p."paidUntil" IS NULL OR p."paidUntil" > NOW())
-          AND ($6::text IS NULL OR p."employmentType" IS NULL OR p."employmentType"::text = $6
-               OR (p."seekerDetails" IS NULL AND t."employmentTypes" IS NOT NULL
-                   AND $6 = ANY(string_to_array(t."employmentTypes", ','))))
-          AND (
-            ($7::text IS NOT NULL AND p."positionId" = $7)
-            OR ($7::text IS NOT NULL AND EXISTS (
-                   SELECT 1 FROM hiring_aliases a
-                   WHERE a."isActive" AND a."entityType" = 'position' AND a."entityId" = $7
-                     AND a.alias = p."positionId"
-                 ))
-            OR ($7::text IS NOT NULL AND p."positionId" IS NULL AND (
-                 LOWER(p."jobType") = LOWER($8)
-                 OR EXISTS (
-                   SELECT 1 FROM hiring_aliases a
-                   WHERE a."isActive" AND a."entityType" = 'position' AND a."entityId" = $7
-                     AND LOWER(a.alias) = LOWER(p."jobType")
-                 )
-               ))
-            OR ($7::text IS NULL AND LOWER(p."jobType") = LOWER($8))
-          )
-          -- One position per search: keep the master lookup independent
-          -- of p so PostgreSQL can evaluate it once for the whole pool.
-          AND (NOT EXISTS (
-                SELECT FROM hiring_positions pos WHERE pos.id=$7 AND pos."drivingPreferencesEnabled"
-              ) OR p."drivingPreferences" && $21::text[])
-          AND (
-            cardinality($9::text[]) = 0
-            OR COALESCE(p."specializationIds", '') = ''
-            OR EXISTS (
-              SELECT 1
-              FROM unnest(string_to_array(p."specializationIds", ',')) AS cand_spec
-              CROSS JOIN unnest($9::text[]) AS req_spec
-              WHERE btrim(cand_spec) <> '' AND btrim(req_spec) <> '' AND (
-                btrim(cand_spec) = btrim(req_spec)
-                OR EXISTS (
-                  SELECT 1 FROM hiring_aliases sa
-                  WHERE sa."entityType" = 'specialization' AND sa."isActive"
-                    AND sa."entityId" = btrim(req_spec) AND sa.alias = btrim(cand_spec)
-                )
-              )
-            )
-          )
-          AND (
-            NOT $10
-            OR $11::text IS NULL
-            OR p."qualificationId" = $11
-            OR (p."seekerDetails" IS NULL AND t."qualificationId" = $11)
-            OR (
-              (SELECT rank FROM hiring_qualifications WHERE id = COALESCE(
-                p."qualificationId", CASE WHEN p."seekerDetails" IS NULL THEN t."qualificationId" END))
-              >= (SELECT rank FROM hiring_qualifications WHERE id = $11)
-            )
-          )
-          AND (
-            $18::int IS NULL
-            OR (
-              p."qualificationId" = $11
-              AND p."seekerDetails"->>'qualificationCourseStatus' = COALESCE($19::text, 'COMPLETED')
-              AND jsonb_typeof(p."seekerDetails"->'qualificationMarksBps') = 'number'
-              AND p."seekerDetails"->'qualificationMarksBps' >= to_jsonb($18::int)
-            )
-          )
+{ELIGIBLE_PREFERENCES}
         ORDER BY p."userId",
           location_rank ASC,
           skill_score DESC,
@@ -556,25 +478,14 @@ const MATCHING_SQL: &str = concat!(
           p.id ASC
         ) best
         ORDER BY career_priority DESC, location_rank ASC, skill_score DESC, lang_score DESC, avail_rank ASC, pref_created ASC, id ASC
-        LIMIT $15"#
-);
-
-pub(super) async fn find_matching_preferences(
-    state: &AppState,
-    query: &MatchQuery<'_>,
-    employer_id: Uuid,
-    exclude_user_ids: &[Uuid],
-    limit: i32,
-) -> AppResult<Vec<MatchedPreference>> {
-    let rows = matching_query(
-        MATCHING_SQL,
-        query,
-        employer_id,
-        exclude_user_ids,
-        Some(i64::from(limit.max(1))),
-    )
-    .fetch_all(&state.db)
-    .await?;
+        LIMIT $21"#
+    );
+    let rows = matching_query(&sql, query, employer_id, exclude_user_ids)
+        .bind(query.skill_ids)
+        .bind(query.language_ids)
+        .bind(i64::from(limit.max(1)))
+        .fetch_all(&state.db)
+        .await?;
     Ok(rows
         .iter()
         .map(|row| MatchedPreference {
@@ -583,13 +494,16 @@ pub(super) async fn find_matching_preferences(
         })
         .collect())
 }
+
 pub(super) async fn count_matching_preferences(
     state: &AppState,
     query: &MatchQuery<'_>,
     employer_id: Uuid,
 ) -> AppResult<i64> {
-    let sql = format!("SELECT COUNT(*) AS count FROM ({MATCHING_SQL}) eligible");
-    let row = matching_query(&sql, query, employer_id, &[], None)
+    let sql = format!(
+        r#"SELECT COUNT(DISTINCT p."userId") AS count FROM job_preferences p {ELIGIBLE_PREFERENCES}"#
+    );
+    let row = matching_query(&sql, query, employer_id, &[])
         .fetch_one(&state.db)
         .await?;
     Ok(row.try_get("count")?)
@@ -600,7 +514,6 @@ fn matching_query<'a>(
     query: &MatchQuery<'a>,
     employer_id: Uuid,
     exclude_user_ids: &[Uuid],
-    limit: Option<i64>,
 ) -> sqlx::query::Query<'a, sqlx::Postgres, sqlx::postgres::PgArguments> {
     let excluded = exclude_user_ids
         .iter()
@@ -612,27 +525,27 @@ fn matching_query<'a>(
     } else {
         query.salary.salary_min
     };
-    let specialization_ids = query.specialization_ids.to_vec();
-    let skill_ids = query.skill_ids.to_vec();
-    let language_ids = query.language_ids.to_vec();
+    // Use the same precision as the saved expected salary at both endpoints.
+    let amount = |value| {
+        rust_decimal::Decimal::from_f64(value)
+            .unwrap_or_default()
+            .round_dp(2)
+    };
     sqlx::query(sql)
         .bind(query.experience_min.max(0))
         .bind(excluded)
         .bind(query.salary_period)
-        .bind(rust_decimal::Decimal::from_f64_retain(query.salary.salary_max).unwrap_or_default())
-        .bind(rust_decimal::Decimal::from_f64_retain(salary_floor).unwrap_or_default())
+        .bind(amount(query.salary.salary_max))
+        .bind(amount(salary_floor))
         .bind(query.employment_type)
         .bind(query.position_id)
         .bind(query.job_type.trim())
-        .bind(specialization_ids)
+        .bind(query.specialization_ids)
         .bind(query.qualification_required)
         .bind(query.qualification_id)
         .bind(query.location_id)
         .bind(query.location_text.unwrap_or("").trim().to_lowercase())
-        .bind(skill_ids)
-        .bind(limit)
         .bind(query.work_modes)
-        .bind(language_ids)
         .bind(query.minimum_marks_bps)
         .bind(query.qualification_course_status)
         .bind(query.hiring_terms.map(sqlx::types::Json))

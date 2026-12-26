@@ -199,9 +199,16 @@ void main() {
         if (request.path == '/talent/pro-registration') {
           return {
             ..._profile,
+            'submitted': true,
+            'bio': '',
             'aadhaarVerified': true,
             'professionalSkills': [
-              {'name': 'Baker', 'subSkillIds': [], 'hourlyRate': 225},
+              {
+                'name': 'Baker',
+                'subSkillIds': [],
+                'hourlyRate': 225,
+                'bio': 'Older job description',
+              },
             ],
           };
         }
@@ -242,11 +249,95 @@ void main() {
           expect(find.text('Your Jobs & Rates'), findsOneWidget);
         }
       } else {
+        expect(submitted!['bio'], isEmpty);
         expect(submitted!['professionalSkills'].single['subSkillIds'], isEmpty);
         expect(find.text('Pending Review'), findsOneWidget);
       }
     });
   }
+
+  testWidgets(
+      'a pending applicant can retry a requested document without replacing the application',
+      (tester) async {
+    _screen(tester, const Size(360, 720));
+    FilePicker.platform = _Files();
+    var uploads = 0;
+    var resubmissions = 0;
+    final dio = _api((request) {
+      if (request.path == '/talent/pro-registration') {
+        expect(request.method, 'GET');
+        return {
+          ..._profile,
+          'revision': 'r1',
+          'submitted': true,
+          'professionalStatus': 'PENDING',
+          'professionalSkills': [
+            {
+              'name': 'Baker',
+              'id': 'b',
+              'status': resubmissions == 0 ? 'DOCUMENTS_REQUIRED' : 'PENDING',
+              if (resubmissions == 0)
+                'reviewNote': 'Please attach your course certificate.',
+              'subSkillIds': ['bread'],
+              'hourlyRate': 210,
+              'documentIds': ['old-file'],
+            },
+            {
+              'name': 'Plumber',
+              'id': 'p',
+              'status': 'PENDING',
+              'hourlyRate': 320
+            },
+          ],
+        };
+      }
+      if (request.path == '/master-entries') {
+        if (request.queryParameters['type'] == 'PRO_TRADE') {
+          return [
+            {'id': 'bakery', 'type': 'PRO_TRADE', 'label': 'Baker'}
+          ];
+        }
+        expect(request.queryParameters['category'], 'Baker');
+        return [_skill('bread', 'Bread')];
+      }
+      if (request.path == '/talent/pro-documents') {
+        uploads++;
+        return uploads == 1 ? null : {'id': 'new-file'};
+      }
+      expect(request.path, '/talent/pro-registration/jobs/b/resubmit');
+      expect(request.data, {
+        'name': 'Baker',
+        'hourlyRate': 210,
+        'subSkillIds': ['bread'],
+        'documentIds': ['old-file', 'new-file'],
+        'revision': 'r1',
+      });
+      resubmissions++;
+      return {
+        'professionalStatus': 'PENDING',
+        'revision': 'r2',
+        'submitted': true
+      };
+    });
+    await _openEditor(tester, dio, edit: false);
+    expect(find.text('Pending Review'), findsOneWidget);
+    expect(find.text('Please attach your course certificate.'), findsOneWidget);
+    await _tap(tester, 'Edit & Resubmit Documents');
+    expect(find.text('Plumber'), findsNothing);
+    await _tap(tester, 'Resubmit Documents');
+    expect(resubmissions, 0);
+    await tester.pump(const Duration(seconds: 5));
+    await _tap(tester, 'Upload File');
+    expect(uploads, 1);
+    expect(find.text('Saved document 1'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await _tap(tester, 'Upload File');
+    await _tap(tester, 'Resubmit Documents');
+    expect(resubmissions, 1);
+    expect(find.text('Pending Review'), findsOneWidget);
+    expect(find.text('Verification in Progress'), findsNWidgets(2));
+    expect(find.text('Go Live'), findsNothing);
+  });
 
   testWidgets('pending review unlocks Go Live only after approval on refresh',
       (tester) async {
@@ -312,8 +403,26 @@ void main() {
     expect(find.text(_profile['location']!), findsOneWidget);
   });
 
+  testWidgets('name and location stay required with a blank About You field',
+      (tester) async {
+    final dio = _api((_) => {'fullName': '', 'location': ''});
+    await _openEditor(tester, dio, edit: false);
+    await _tap(tester, 'Register as Pro');
+    await tester.enterText(find.byType(TextField).last, '   ');
+    await _tap(tester, 'Continue');
+    expect(find.text('Enter your full name.'), findsOneWidget);
+    expect(find.text('Select a location.'), findsOneWidget);
+    expect(find.text('Add a short introduction.'), findsNothing);
+    expect(
+        tester
+            .widget<TextField>(find.byType(TextField).last)
+            .decoration
+            ?.errorText,
+        isNull);
+  });
+
   testWidgets(
-      'a new application submits two distinct jobs with private evidence and enters review',
+      'a new application with a blank bio submits two jobs and enters review',
       (tester) async {
     _screen(tester, const Size(390, 820));
     FilePicker.platform = _Files();
@@ -347,9 +456,8 @@ void main() {
     });
     final tracker = await _openEditor(tester, dio, edit: false);
     await _tap(tester, 'Register as Pro');
-    await _tap(tester, 'Continue');
-    expect(find.text('Add a short introduction.'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).last, _profile['bio']!);
+    expect(
+        find.text('About You (optional)', findRichText: true), findsOneWidget);
     await _tap(tester, 'Continue');
     await _tap(tester, 'Baker');
     await _tap(tester, 'Continue');
@@ -381,7 +489,7 @@ void main() {
     expect(find.text('Go Live'), findsNothing);
     expect(posted!['identityType'], 'DRIVING_LICENCE');
     expect(posted!['identityDocumentId'], 'doc-2');
-    expect(posted!['bio'], _profile['bio']);
+    expect(posted!['bio'], isEmpty);
     expect(posted!['professionalSkills'], [
       {
         'name': 'Baker',
@@ -455,6 +563,7 @@ void main() {
     expect(find.text('Voter ID'), findsOneWidget);
     await _tap(tester, 'Verify & Continue');
     expect(posted!['identityDocumentId'], 'id-one');
+    expect(posted!['bio'], _profile['bio']);
     expect(posted!['professionalSkills'].single, {
       'name': 'Baker',
       'subSkillIds': ['bread', 'cake'],

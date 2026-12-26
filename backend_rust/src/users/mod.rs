@@ -23,6 +23,10 @@ pub fn routes() -> Router<AppState> {
         .route("/search", get(search_users))
         .route("/earn-hourly", get(earn_hourly::list))
         .route("/earn-hourly/job-types", get(earn_hourly::job_types))
+        .route(
+            "/earn-hourly/{worker_id}/jobs",
+            patch(earn_hourly::set_job_access),
+        )
         .route("/job-seekers/search", post(job_seekers::list))
         .route("/job-seekers/locations", get(job_seekers::locations))
         .route("/job-seekers/{id}", get(job_seekers::detail))
@@ -381,21 +385,39 @@ async fn update_skill_status(
         return Err(AppError::BadRequest("Invalid skill status".into()));
     }
     let sid = Uuid::parse_str(&skill_id)?;
-    // Use the same worker lock as booking acceptance and profile edits.
+    // The legacy action has no application revision or reviewer confirmation.
+    // Acquire the registration lock before checking that this worker is legacy.
+    let mut tx = state.db.begin().await?;
+    let uid: Uuid = sqlx::query_scalar(
+        r#"SELECT u.id FROM users u
+           JOIN talent_profiles tp ON tp."userId" = u.id
+           JOIN professional_skills ps ON ps."talentProfileId" = tp.id
+           WHERE ps.id = $1 FOR NO KEY UPDATE OF u"#,
+    )
+    .bind(sid)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Job not found.".into()))?;
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM pro_registrations WHERE user_id=$1)",
+    )
+    .bind(uid)
+    .fetch_one(&mut *tx)
+    .await?
+    {
+        return Err(AppError::Conflict(
+            "Use Verifications to review this application.".into(),
+        ));
+    }
     sqlx::query(
-        r#"WITH owner AS (
-               SELECT tp.id FROM users u
-               JOIN talent_profiles tp ON tp."userId" = u.id
-               JOIN professional_skills ps ON ps."talentProfileId" = tp.id
-               WHERE ps.id = $2 FOR NO KEY UPDATE OF u
-           )
-           UPDATE professional_skills SET status = $1::professional_skills_status_enum, "updatedAt" = NOW()
-           WHERE id = $2 AND "talentProfileId" = (SELECT id FROM owner)"#,
+        r#"UPDATE professional_skills SET status = $1::professional_skills_status_enum, "updatedAt" = NOW()
+           WHERE id = $2"#,
     )
     .bind(&body.status)
     .bind(sid)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(json!({ "message": "Updated" })))
 }
 

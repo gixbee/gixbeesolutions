@@ -1,0 +1,102 @@
+//! Candidate-only projection of Smart Hiring invitations into the Jobs feed.
+//! An interest is never a job_posts row. Its requestId identifies the response
+//! and bookmark APIs, and its original preference identifies the profile chip.
+use super::{
+    eligible_requests, AppError, AppResult, AppState, AuthUser, Json, Path, State, Uuid,
+    OFFER_OPEN, PENDING_PROFILE_MATCH, SAME_EMPLOYER,
+};
+use futures::{stream, StreamExt};
+use serde_json::{json, Value};
+
+pub(crate) async fn cards(
+    state: &AppState,
+    candidate: Uuid,
+    request: Option<Uuid>,
+    saved_only: bool,
+) -> AppResult<Vec<(Uuid, Value)>> {
+    sqlx::query_as(&format!(
+        r#"SELECT hi."preferenceId", jsonb_build_object(
+            'id', hi.id, 'requestId', hr.id, 'matchedProfileId', hi."preferenceId",
+            'matchedProfileName', COALESCE(NULLIF(btrim(profile."seekerDetails"->>'profileName'),''), profile."jobType"),
+            'matchedPosition', hr."jobType", 'title', hr."jobType", 'positionId', hr."positionId",
+            'sectorId', hr."sectorId", 'description', hr.description, 'requiredSkills', hr.skills,
+            'employerId', hr."employerId", 'businessName', hr."businessName", 'businessVerified', true,
+            'location', hr."displayLocation", 'salaryMin', hr."salaryMin",
+            'salaryMax', COALESCE(NULLIF(hr."salaryMax",0),hr."salaryOffered"), 'salaryPeriod', hr."salaryPeriod",
+            'jobType', CASE hr."employmentType"::text WHEN 'FT' THEN 'Full Time' WHEN 'PT' THEN 'Part Time'
+                WHEN 'INTERN' THEN 'Intern' WHEN 'CONTRACT' THEN 'Contract' WHEN 'GIG' THEN 'Gig'
+                ELSE COALESCE(hr."employmentType"::text,'') END,
+            'experienceMin', hr."experienceMinYears",
+            'experience', CASE WHEN hr."experienceMinYears">0 THEN hr."experienceMinYears"||'+ years' ELSE '' END,
+            'qualificationLabel', q.label, 'qualificationId', hr."qualificationId",
+            'qualificationRequired', hr."qualificationRequired", 'openings', hr.vacancies,
+            'workSchedules', hiring_work_schedules(hr."hiringTerms"),
+            'isWorkModeApplicable', hr.mode_applicable,
+            'workModes', CASE WHEN hr.mode_applicable THEN hiring_post_modes(hr."workModes",hr."workMode")
+                              ELSE ARRAY[]::text[] END,
+            'drivingPreferences', hr."drivingPreferences",
+            'isActive', true, 'isSaved', COALESCE(hi."savedOfferUntil">NOW(),false),
+            'createdAt', hr."createdAt", 'expiresAt', LEAST(hr."deadlineAt",hr."createdAt"+INTERVAL '24 hours')
+        )
+        FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
+        JOIN job_preferences profile ON profile.id=hi."preferenceId" AND profile."userId"=hi."candidateId"
+        LEFT JOIN hiring_qualifications q ON q.id=hr."qualificationId"
+        WHERE hi."candidateId"=$1 AND ($2::uuid IS NULL OR hr.id=$2)
+          AND (NOT $3 OR hi."savedOfferUntil">NOW())
+          AND {OFFER_OPEN} AND {SAME_EMPLOYER} AND {PENDING_PROFILE_MATCH}
+          AND NOT user_access_blocked(hr."employerId",'hire_service')
+        ORDER BY hi."notifiedAt" DESC, hi.id"#,
+        eligible_requests()
+    ))
+    .bind(candidate)
+    .bind(request)
+    .bind(saved_only)
+    .fetch_all(&state.db)
+    .await
+    .map_err(Into::into)
+}
+
+pub(super) async fn detail(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(request): Path<Uuid>,
+) -> AppResult<Json<Value>> {
+    let candidate = Uuid::parse_str(&user.user_id)?;
+    let (_, mut job) = cards(&state, candidate, Some(request), false)
+        .await?
+        .pop()
+        .ok_or_else(|| AppError::NotFound("This job is no longer available".into()))?;
+    crate::hiring::redact_job(&mut job);
+    Ok(Json(job))
+}
+
+// Once committed, invalidate visible offers without sending another push.
+// Missed socket events are reconciled on resume/reconnect.
+pub(super) fn refresh_candidates(state: AppState, request: Uuid, closed: bool) {
+    tokio::spawn(async move {
+        let recipients = sqlx::query_scalar::<_, Uuid>(
+            r#"SELECT "candidateId" FROM hiring_interests WHERE "requestId"=$1 AND response='PENDING'"#,
+        )
+        .bind(request)
+        .fetch_all(&state.db)
+        .await;
+        let recipients = match recipients {
+            Ok(ids) => ids,
+            Err(err) => {
+                tracing::warn!(%request, %err, "Could not refresh hiring offers");
+                return;
+            }
+        };
+        let hint = &json!({"requestId":request, "closed":closed});
+        let realtime = &state.realtime;
+        stream::iter(recipients)
+            .for_each_concurrent(8, |id| async move {
+                let _ = tokio::time::timeout(
+                    crate::redis::OPTIONAL_REDIS_TIMEOUT,
+                    realtime.emit_to_user(&id.to_string(), "hiring_offer", hint),
+                )
+                .await;
+            })
+            .await;
+    });
+}

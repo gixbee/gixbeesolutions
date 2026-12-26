@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/app_data_cache.dart';
+import '../shared/models/job_post.dart';
 import 'auth_repository.dart';
 
 final matchingRepositoryProvider = Provider<MatchingRepository>((ref) {
@@ -89,6 +90,11 @@ class MatchingRepository {
   }
 
   // ── Candidate: offers ──────────────────────────────────────────────────
+
+  Future<JobPost> getLiveOffer(String requestId) async {
+    final res = await _dio.get('/hiring/match/offers/${Uri.encodeComponent(requestId)}');
+    return JobPost.fromJson(Map<String, dynamic>.from(res.data as Map));
+  }
 
   Future<List<Map<String, dynamic>>> listOffers() async {
     final res = await _dio.get('/hiring/match/offers');

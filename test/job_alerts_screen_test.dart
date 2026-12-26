@@ -9,6 +9,7 @@ import 'package:gixbee/features/jobs/hiring_catalog.dart';
 import 'package:gixbee/features/jobs/job_alerts_screen.dart';
 import 'package:gixbee/features/jobs/job_types_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/services/hiring_offer_refresh.dart';
 
 /// Exercise the real repositories and capture what would be sent to the API.
 class _JobsApi {
@@ -126,6 +127,62 @@ class _JobsApi {
   }
 }
 
+class _DriverApi extends _JobsApi {
+  static const offer = '/hiring/match/offers/request-1';
+  bool closed = false;
+
+  _DriverApi() {
+    profiles
+      ..clear()
+      ..['driver'] = 'Car Driver';
+    available
+      ..clear()
+      ..add('driver');
+  }
+
+  @override
+  Map<String, dynamic> job(String id) => {
+        ...super.job(id),
+        if (id == 'driver') ...{
+          'id': 'interest-1',
+          'requestId': 'request-1',
+          'businessName': 'City Cabs',
+          'isActive': !closed,
+        },
+      };
+
+  @override
+  Object _response(RequestOptions request) {
+    switch (request.path) {
+      case offer:
+        return job('driver');
+      case '$offer/saved':
+        if (request.method == 'POST') {
+          saved.add('job-driver');
+        } else {
+          saved.remove('job-driver');
+        }
+        return {};
+      case '$offer/respond':
+        available.remove('driver');
+        return {
+          'response':
+              request.data['interested'] ? 'INTERESTED' : 'NOT_INTERESTED',
+        };
+      default:
+        return super._response(request);
+    }
+  }
+}
+
+void _offerHint(WidgetTester tester, {bool closed = false}) {
+  final page =
+      tester.element(find.byType(JobAlertsScreen, skipOffstage: false));
+  ProviderScope.containerOf(page, listen: false)
+      .read(hiringOfferRefreshProvider.notifier)
+      .state = HiringOfferRefresh(requestId: 'request-1', closed: closed);
+}
+
 Future<void> _open(
   WidgetTester tester,
   _JobsApi api, {
@@ -164,6 +221,116 @@ Future<void> _tap(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets(
+      'a new offer refreshes an empty Jobs tab and uses its matched profile',
+      (tester) async {
+    final api = _DriverApi()..available.clear();
+    await _open(tester, api);
+    expect(api.feed.single.method, 'GET');
+    expect(api.feed.single.queryParameters['profilesOnly'], isTrue);
+    expect(api.feed.single.queryParameters['includeOffers'], isTrue);
+    expect(find.text('Car Driver (0)'), findsOneWidget);
+    api.available.add('driver');
+    _offerHint(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('All Profiles (1)'), findsOneWidget);
+    expect(find.text('Car Driver (1)'), findsOneWidget);
+    expect(find.text('City Cabs'), findsOneWidget);
+    await _tap(tester, 'Car Driver (1)');
+    expect(api.feed.last.queryParameters['profileId'], 'driver');
+    expect(find.text('City Cabs'), findsOneWidget);
+    await tester.tap(find.byTooltip('Save job'));
+    await tester.pumpAndSettle();
+    expect(api.actions.single.path, '${_DriverApi.offer}/saved');
+    await tester.tap(find.byTooltip('Saved jobs'));
+    await tester.pumpAndSettle();
+    expect(api.feed.last.queryParameters['savedOnly'], isTrue);
+    expect(find.text('City Cabs'), findsOneWidget);
+    await tester.tap(find.byTooltip('Remove from saved jobs'));
+    await tester.pumpAndSettle();
+    expect(api.requests.singleWhere((r) => r.method == 'DELETE').path,
+        '${_DriverApi.offer}/saved');
+    expect(find.text('City Cabs'), findsNothing);
+  });
+
+  testWidgets(
+      'resuming an empty feed fetches offers and decline uses the request ID',
+      (tester) async {
+    final api = _DriverApi()..available.clear();
+    await _open(tester, api);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    api.available.add('driver');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('City Cabs'), findsOneWidget);
+    await _tap(tester, 'Not Interested');
+    expect(find.text('Duplicate job listing'), findsNothing);
+    expect(api.actions, isEmpty);
+    await _tap(tester, 'Submit');
+    expect(api.actions.single.path, '${_DriverApi.offer}/respond');
+    expect(api.actions.single.data, {'interested': false});
+    expect(find.text('City Cabs'), findsNothing);
+    expect(find.text('Car Driver (0)'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a notification opens an offer outside page one and shares only after consent',
+      (tester) async {
+    final api = _DriverApi()..available.clear();
+    await _open(tester, api,
+        screen: const FindJobModule(focusRequestId: 'request-1'));
+    expect(api.requests.singleWhere((r) => r.path == _DriverApi.offer).method,
+        'GET');
+    expect(find.text('Matching profile: Car Driver'), findsOneWidget);
+    await _tap(tester, 'Interested');
+    expect(find.text('Share my contact details'), findsNothing);
+    await _tap(tester, 'Cancel');
+    expect(api.actions, isEmpty);
+    await _tap(tester, 'Interested');
+    await _tap(tester, 'Share Profile');
+    expect(api.actions.single.path, '${_DriverApi.offer}/respond');
+    expect(api.actions.single.data, {'interested': true});
+    expect(find.text('Matching profile: Car Driver'), findsNothing);
+  });
+
+  testWidgets('a closure disables an open offer detail and removes its listing',
+      (tester) async {
+    final api = _DriverApi();
+    await _open(tester, api);
+    await _tap(tester, 'Car Driver');
+    expect(find.text('Matching profile: Car Driver'), findsOneWidget);
+    api.closed = true;
+    api.available.clear();
+    _offerHint(tester, closed: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Interested'), findsNothing);
+    expect(find.text('This job is no longer available.'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('All Profiles (0)'), findsOneWidget);
+    expect(find.text('City Cabs'), findsNothing);
+    expect(api.actions, isEmpty);
+  });
+
+  testWidgets('a missing notification target cannot be applied to',
+      (tester) async {
+    final api = _DriverApi()..available.clear();
+    api.dio.interceptors.insert(0,
+        InterceptorsWrapper(onRequest: (request, handler) {
+      if (request.path != _DriverApi.offer) return handler.next(request);
+      handler.reject(DioException(
+        requestOptions: request,
+        response: Response(requestOptions: request, statusCode: 404),
+      ));
+    }));
+    await _open(tester, api,
+        screen:
+            const Scaffold(body: JobAlertsScreen(focusRequestId: 'request-1')));
+    expect(find.text('This job is no longer available.'), findsOneWidget);
+    expect(find.text('Interested'), findsNothing);
+    expect(api.actions, isEmpty);
+  });
+
   testWidgets('active profiles drive server filters, counts and job names',
       (tester) async {
     final api = _JobsApi();

@@ -29,6 +29,18 @@ class _Offers extends MatchingRepository {
   Future<List<Map<String, dynamic>>> listOffers() async => [offer];
 
   @override
+  Future<JobPost> getLiveOffer(String requestId) async {
+    expect(requestId, offer['requestId']);
+    return JobPost.fromJson({
+      ...offer,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+      'title': offer['jobType'],
+      'matchedProfileId': 'profile',
+      'matchedProfileName': 'Electrician',
+    });
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> listPreferences() async => [];
 
   @override
@@ -64,6 +76,18 @@ void main() {
     await tester.tap(find.text(label));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a Smart Hiring alert opens the exact job before sharing',
+      (tester) async {
+    final repo = _Offers();
+    await open(tester, repo);
+    await press(tester, 'View job');
+    expect(find.text('Matching profile: Electrician'), findsOneWidget);
+    expect(repo.actions, isEmpty);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text("I'm Interested"), findsOneWidget);
+  });
 
   testWidgets('Smart Hiring confirms profile and contact separately',
       (tester) async {

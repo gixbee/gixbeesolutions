@@ -49,6 +49,14 @@ The app sends `matchingPaused` to `PATCH /hiring/match/preferences/{id}`. Pausin
 
 Apply `scripts/job_profile_availability.sql` with the API release. It converts previous account-wide opt-outs into paused profiles. Replaying the migration preserves later individual choices. The deployment script includes this step.
 
+### Candidate count in Hire Employee
+
+**Location & Pay** shows how many distinct people currently have an eligible profile. The same profile must satisfy the position, pay, location and other applicable requirements together. Two qualifying profiles for one person count once. The employer's own account and paused profiles are excluded.
+
+The estimate and invitation batches use the same eligibility checks. Regular academic qualifications can meet the minimum through the catalogue rank. A requested professional credential or internship course must match exactly. Minimum marks and course status apply to the candidate's qualifying profile. Skills and languages affect invitation order.
+
+Changing the requirements refreshes the count. Use **Refresh candidate count** to recheck availability without editing the form. **Retry** appears when the estimate fails. The number can change before publication as candidates edit or pause their profiles.
+
 ### Candidate work preferences and employer work arrangements
 
 In the admin hiring catalogue, open or create a position and set **Work Mode Visibility**. The API exposes `hiring_positions.is_work_mode_applicable` as `isWorkModeApplicable`. Position creation and editing also accept the snake case key. The switch defaults to on. The initial migration and bundled catalogue turn it off for Driver and Delivery Executive roles and their listed variants. Later migrations and catalogue imports preserve admin choices.

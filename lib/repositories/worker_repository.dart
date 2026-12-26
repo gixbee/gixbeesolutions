@@ -31,7 +31,8 @@ final workerLiveToggleBusyProvider = StateProvider<bool>((ref) => false);
 
 /// Spoken languages last saved from the Go Live languages card.
 /// `null` until that card loads GET /workers/me.
-final workerSpokenLanguagesProvider = StateProvider<List<String>?>((ref) => null);
+final workerSpokenLanguagesProvider =
+    StateProvider<List<String>?>((ref) => null);
 
 /// Fetches nearby workers based on the selected location
 final nearbyWorkersProvider =
@@ -248,13 +249,17 @@ class WorkerRepository {
 
   /// Per-service activation: which skills accept instant jobs while live.
   ///
-  /// `PATCH /workers/me/active-skills`. An empty list means "all services
-  /// active" (backend back-compat default).
-  Future<List<String>> setActiveSkills(List<String> skills) async {
+  /// An empty selection on a reviewed application also takes the pro offline.
+  /// The previous API omitted isActive and used an empty list for all services.
+  Future<({List<String> activeSkills, bool? isActive})> setActiveSkills(
+      List<String> skills) async {
     final response =
         await _dio.patch('/workers/me/active-skills', data: {'skills': skills});
     final data = Map<String, dynamic>.from(response.data as Map);
-    return List<String>.from(data['activeSkills'] as List? ?? const []);
+    return (
+      activeSkills: List<String>.from(data['activeSkills'] as List),
+      isActive: data['isActive'] as bool?,
+    );
   }
 
   /// `GET /workers/me/strikes` → `{strikeCount, suspended, threshold,
@@ -275,5 +280,4 @@ class WorkerRepository {
     final data = Map<String, dynamic>.from(response.data as Map);
     return (data['message'] ?? 'Appeal submitted.') as String;
   }
-
 }

@@ -43,9 +43,10 @@ impl RealtimeHub {
             };
             let scope = match event {
                 "business_status" => "business",
+                "hiring_offer" => "find_job",
                 "booking_search_expanded" | "booking_accepted" => "instant_help",
                 "booking_status_update" if payload["customerId"] == user_id => "instant_help",
-                "booking_status_update" => "earn_hourly",
+                "booking_status_update" | "worker_job_access" => "earn_hourly",
                 _ => "account",
             };
             if sqlx::query_scalar::<_, bool>("SELECT user_access_blocked($1,$2)")

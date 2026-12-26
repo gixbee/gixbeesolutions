@@ -2,27 +2,26 @@ import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { AdminOpsService, WorkerVerification } from '../../core/services/admin-ops.service';
+import { AdminOpsService, ProJobStatus, WorkerVerification } from '../../core/services/admin-ops.service';
 import { adminMediaUrl } from '../../core/media/admin-media-url';
 import { ReviewDialogDirective } from '../../core/components/review-dialog.directive';
 import { ProReviewComponent } from './pro-review.component';
 
-/// Worker verification queue: pros register via the Earn Hourly wizard and sit
-/// at PENDING until approved here. Approve also flips the user's verified
-/// flags (trust badge + ranking).
+// A profile can have jobs in several queues even when the worker is verified.
 @Component({
   selector: 'app-verifications',
   standalone: true,
   imports: [CommonModule, FormsModule, ReviewDialogDirective, ProReviewComponent],
   template: `
     <h1 class="gx-page-title">Worker Verifications</h1>
-    <div class="gx-page-sub">Review pro registrations and their uploaded documents.</div>
+    <div class="gx-page-sub">Filter by job status to review applications and supporting documents.</div>
 
     <div class="card">
       <div class="card-header gx-toolbar">
         <select class="form-select" aria-label="Verification status" [(ngModel)]="filter" (change)="load()">
           <option value="PENDING">Pending</option>
-          <option value="VERIFIED">Verified</option>
+          <option value="DOCUMENTS_REQUIRED">Additional documents required</option>
+          <option value="VERIFIED">Approved</option>
           <option value="REJECTED">Rejected</option>
           <option value="">All</option>
         </select>
@@ -88,11 +87,19 @@ import { ProReviewComponent } from './pro-review.component';
                   </div>
                 </td>
                 <td data-label="Status">
-                  <span class="badge" [ngClass]="{
-                    'bg-warning': w.verificationStatus === 'PENDING',
-                    'bg-success': w.verificationStatus === 'VERIFIED',
-                    'bg-danger': w.verificationStatus === 'REJECTED'
-                  }">{{ w.verificationStatus }}</span>
+                  @if (w.jobCounts.length) {
+                    <div class="d-flex flex-wrap gap-1">
+                      @for (item of w.jobCounts; track item.label) {
+                        <span class="badge" [ngClass]="item.style">{{ item.count }} {{ item.label }}</span>
+                      }
+                    </div>
+                  } @else {
+                    <span class="badge" [ngClass]="{
+                      'text-bg-warning': w.verificationStatus === 'PENDING',
+                      'bg-success': w.verificationStatus === 'VERIFIED',
+                      'bg-danger': w.verificationStatus === 'REJECTED'
+                    }">{{ w.verificationStatus }}</span>
+                  }
                 </td>
                 <td class="gx-record-actions text-end">
                   <div class="gx-actions">
@@ -116,7 +123,8 @@ import { ProReviewComponent } from './pro-review.component';
                 <td colspan="7">
                   <div class="gx-empty">
                     <i class="bi bi-patch-check"></i>
-                    No {{ filter ? filter.toLowerCase() : '' }} verifications.
+                    @if (filter === 'DOCUMENTS_REQUIRED') { No document requests. }
+                    @else { No {{ filter ? filter.toLowerCase() : '' }} verifications. }
                   </div>
                 </td>
               </tr>
@@ -127,7 +135,7 @@ import { ProReviewComponent } from './pro-review.component';
     </div>
 
     @if (reviewing) {
-      <app-pro-review [worker]="reviewing" (closed)="reviewing = null" (saved)="reviewing = null; load()" />
+      <app-pro-review [worker]="reviewing" (closed)="reviewing = null" (saved)="load()" />
     }
 
     <!-- Document preview -->
@@ -163,13 +171,28 @@ export class VerificationsComponent implements OnInit, OnDestroy {
     this.decision?.unsubscribe();
   }
 
-  queue: (WorkerVerification & { documents: { label: string; url: string | null }[] })[] = [];
+  queue: (WorkerVerification & {
+    documents: { label: string; url: string | null }[];
+    jobCounts: { label: string; style: string; count: number }[];
+  })[] = [];
   filter = 'PENDING';
   reviewing: WorkerVerification | null = null;
   previewUrl: string | null = null;
 
   ngOnInit() {
     this.load();
+  }
+
+  private jobCounts(row: WorkerVerification) {
+    if (!row.revision || !row.jobStatuses?.length) return [];
+    const counts: Record<ProJobStatus, number> = { PENDING: 0, DOCUMENTS_REQUIRED: 0, APPROVED: 0, REJECTED: 0 };
+    for (const status of row.jobStatuses) counts[status]++;
+    return [
+      { label: 'pending', style: 'text-bg-warning', count: counts.PENDING },
+      { label: 'awaiting documents', style: 'text-bg-secondary', count: counts.DOCUMENTS_REQUIRED },
+      { label: 'approved', style: 'bg-success', count: counts.APPROVED },
+      { label: 'rejected', style: 'bg-danger', count: counts.REJECTED },
+    ].filter(item => item.count > 0);
   }
 
   load() {
@@ -183,6 +206,7 @@ export class VerificationsComponent implements OnInit, OnDestroy {
         this.failedImages.clear();
         this.queue = rows.map(row => ({
           ...row,
+          jobCounts: this.jobCounts(row),
           documents: [
             ...(row.photoUrl ? [{ label: 'Photo', url: adminMediaUrl(row.photoUrl) }] : []),
             ...row.certificates.map((file, index) => ({ label: 'Certificate ' + (index + 1), url: adminMediaUrl(file) })),
@@ -206,7 +230,7 @@ export class VerificationsComponent implements OnInit, OnDestroy {
     if (this.saving) return;
     this.saving = true;
     this.decisionFailed = false;
-    this.decision = this.ops.setWorkerVerification(w.userId, status).subscribe({
+    this.decision = this.ops.setWorkerVerification(w.userId, { status }).subscribe({
       next: () => {
         this.saving = false;
         this.load();

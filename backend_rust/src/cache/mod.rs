@@ -34,7 +34,6 @@ pub struct CacheConfig {
     pub location_search_ttl_secs: u64,
     pub location_empty_ttl_secs: u64,
     pub public_listing_ttl_secs: u64,
-    pub hiring_estimate_ttl_secs: u64,
 }
 
 impl CacheConfig {
@@ -47,7 +46,6 @@ impl CacheConfig {
             location_search_ttl_secs: env_u64("CACHE_LOCATION_SEARCH_TTL_SECS", 86_400),
             location_empty_ttl_secs: env_u64("CACHE_LOCATION_EMPTY_TTL_SECS", 300),
             public_listing_ttl_secs: listing_minutes * 60,
-            hiring_estimate_ttl_secs: env_u64("CACHE_HIRING_ESTIMATE_TTL_SECS", 20).clamp(15, 30),
         }
     }
 }
@@ -343,30 +341,4 @@ where
 pub async fn invalidate_user_scope(redis: &RedisStore, user_id: &str) -> AppResult<()> {
     let _ = redis.del(&format!("gx:v1:user:{user_id}:prefs")).await;
     Ok(())
-}
-
-/// Short-lived display cache (e.g. hiring estimate). Not used for authorization.
-pub async fn read_ephemeral<'a, F>(
-    redis: std::sync::Arc<RedisStore>,
-    key: &str,
-    ttl_secs: u64,
-    loader: F,
-) -> AppResult<Value>
-where
-    F: FnOnce() -> LoaderFut<'a>,
-{
-    stats::record_ephemeral_request(redis.clone());
-    if let Some(raw) = redis_get(redis.as_ref(), key).await {
-        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-            stats::record_ephemeral_cache_hit(redis.clone());
-            tracing::debug!(target: "cache", op = "ephemeral_hit");
-            return Ok(v);
-        }
-    }
-    stats::record_ephemeral_db_load(redis.clone());
-    let body = loader().await?;
-    if let Ok(text) = serde_json::to_string(&body) {
-        let _ = redis_set(redis.as_ref(), key, &text, ttl_secs).await;
-    }
-    Ok(body)
 }

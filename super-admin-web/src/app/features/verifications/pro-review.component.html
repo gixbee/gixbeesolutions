@@ -27,54 +27,131 @@
         <p class="text-danger">Identity proof unavailable</p>
       }
       <h3 class="mt-4">Jobs &amp; hourly rates</h3>
+      @if (success) {
+        <p class="text-success mb-2" role="status">{{ success }}</p>
+      }
+      @if (pro.rejectionReason) {
+        <p class="text-muted">Previous review · {{ pro.rejectionReason }}</p>
+      }
       @for (job of pro.professionalSkills; track job.id) {
-        <article class="job">
-          <div class="d-flex flex-wrap justify-content-between gap-2">
-            <strong>{{ job.name }}</strong>
-            <strong class="text-primary">₹{{ job.hourlyRate }} / hour</strong>
+        <article class="job" [attr.aria-label]="job.name">
+          <div class="service">
+            <i class="bi trade-icon" [class]="jobIcons[job.name] || 'bi-tools'" aria-hidden="true"></i>
+            <div>
+              <h4>{{ job.name }}</h4>
+              <span>{{ job.subSkillLabels.join(', ') || 'General requests' }}</span>
+            </div>
           </div>
-          <div class="mt-1">{{ job.subSkillLabels.join(', ') || 'General requests' }}</div>
-          @for (id of job.documentIds; track id) {
-            <button class="btn btn-sm btn-outline-primary mt-2 me-2"
-                    (click)="openFile(id, job.name + ' · Supporting document ' + ($index + 1))">
-              <i class="bi bi-paperclip"></i> Supporting document {{ $index + 1 }}
+          <div class="proof">
+            <strong class="text-primary fs-6">₹{{ job.hourlyRate }} / hour</strong>
+            @for (id of job.documentIds; track id) {
+              <button class="btn btn-sm btn-light border" [disabled]="saving || loading"
+                      (click)="openFile(id, job.name + ' · Supporting document ' + ($index + 1))">
+                <i class="bi bi-paperclip"></i> Supporting document {{ $index + 1 }}
+              </button>
+            } @empty {
+              <span class="text-muted small">No supporting documents</span>
+            }
+          </div>
+          <div class="decisions">
+            <span class="job-status" [attr.data-status]="job.status">
+              @switch (job.status) {
+                @case ('APPROVED') { <i class="bi bi-check-circle-fill"></i> Approved }
+                @case ('REJECTED') { <i class="bi bi-x-circle"></i> Rejected }
+                @case ('DOCUMENTS_REQUIRED') { <i class="bi bi-clock"></i> Additional documents required }
+                @default { <i class="bi bi-hourglass-split"></i> {{ canApprove ? 'Ready for approval' : 'Pending' }} }
+              }
+            </span>
+            <div class="actions">
+              @if (job.status !== 'REJECTED') {
+                <button class="btn btn-sm btn-outline-danger" [disabled]="saving || loading"
+                        (click)="begin('REJECTED', job)">Reject</button>
+              }
+              @if (job.status !== 'APPROVED') {
+                <button class="btn btn-sm btn-primary" [disabled]="saving || loading || !canApprove"
+                        (click)="begin('VERIFIED', job)"><i class="bi bi-check-lg me-1"></i>Approve</button>
+              }
+            </div>
+            <button class="btn btn-sm btn-link p-0" [disabled]="saving || loading"
+                    (click)="begin('DOCUMENTS_REQUIRED', job)">
+              {{ job.status === 'DOCUMENTS_REQUIRED' ? 'Edit document request' : 'Request documents' }}
             </button>
+          </div>
+          @if (job.reviewNote) {
+            <p class="note m-0"><strong>Note to applicant</strong> · {{ job.reviewNote }}</p>
           }
         </article>
+      } @empty {
+        <p>No jobs have been submitted.</p>
       }
-      @if (pro.professionalStatus !== 'REJECTED') {
-        <label for="review-note" class="form-label mt-3">Reason if rejected (optional, shared with the applicant)</label>
-        <textarea class="form-control" id="review-note" rows="2" maxlength="500" [(ngModel)]="reason"></textarea>
-      } @else if (pro.rejectionReason) {
-        <p class="mt-3 mb-0">Rejection reason · {{ pro.rejectionReason }}</p>
-      }
-    } @else if (!error) {
-      <p role="status">Loading application…</p>
     }
+    @if (loading) { <span role="status">Loading application…</span> }
     @if (error) {
       <div role="alert" class="alert alert-danger mt-3 mb-0">
         {{ error }}
-        @if (!application) { <button class="btn btn-sm btn-light" (click)="load()">Retry</button> }
+        <button class="btn btn-sm btn-light" (click)="load()">Retry</button>
       </div>
     }
   </div>
-  @if (application; as pro) {
-    <footer class="modal-footer">
+  @if (application) {
+    <footer class="modal-footer border-top">
       @if (saving) { <span role="status">Saving decision…</span> }
-      @if (pro.professionalStatus !== 'REJECTED') {
-        <button class="btn btn-outline-danger" [disabled]="saving" (click)="decide('REJECTED')">Reject</button>
-      }
-      @if (pro.professionalStatus !== 'VERIFIED') {
-        <button class="btn btn-primary"
-                [disabled]="saving || !pro.professionalSkills.length ||
-                  (!pro.identityDocumentId && !(pro.identityType === 'AADHAAR' && pro.aadhaarVerified))"
-                (click)="decide('VERIFIED')">
-          <i class="bi bi-check-lg me-1"></i>Approve
-        </button>
-      }
+      <button class="btn btn-outline-danger" [disabled]="saving || loading || !canRejectAll"
+              (click)="begin('REJECTED')"><i class="bi bi-x-circle me-1"></i>Reject All</button>
+      <button class="btn btn-primary" [disabled]="saving || loading || !pendingCount || !canApprove"
+              (click)="begin('VERIFIED')"><i class="bi bi-check-lg me-1"></i>Approve All</button>
+      <p class="hint"><i class="bi bi-info-circle me-1"></i>
+        Approve All only approves pending jobs. Reject All includes approved jobs and document requests.
+      </p>
     </footer>
   }
 </dialog>
+
+@if (action; as pending) {
+  <dialog gxReviewDialog class="gx-dialog" aria-labelledby="decision-title" (cancel)="action = undefined">
+    <header class="modal-header">
+      <h2 id="decision-title" class="modal-title">
+        {{ pending.status === 'DOCUMENTS_REQUIRED' ? 'Request documents for' : pending.status === 'VERIFIED' ? 'Approve' : 'Reject' }}
+        {{ pending.job?.name || (pending.status === 'VERIFIED' ? 'all pending jobs' : 'all jobs') }}
+      </h2>
+      <button class="btn-close" aria-label="Close confirmation" (click)="action = undefined"></button>
+    </header>
+    <div class="modal-body">
+      @if (!pending.job) {
+        @if (pending.status === 'REJECTED') {
+          <p class="text-danger">This will reject every job, including approved jobs and jobs awaiting documents.
+            The professional will stop receiving new requests for all services.</p>
+        } @else {
+          <p>Approve {{ pendingCount }} pending {{ pendingCount === 1 ? 'job' : 'jobs' }}?
+            Approved jobs, rejected jobs and document requests will stay unchanged.</p>
+        }
+      } @else if (pending.job.status === 'APPROVED') {
+        <p class="text-danger">This removes approval and stops new requests for this job. Other jobs stay unchanged.</p>
+      } @else if (pending.job.status === 'DOCUMENTS_REQUIRED' && pending.status !== 'DOCUMENTS_REQUIRED') {
+        <p>This replaces the outstanding document request for this job.</p>
+      } @else if (pending.job.status === 'REJECTED') {
+        <p>This replaces the rejection for this job.</p>
+      }
+      @if (pending.status !== 'VERIFIED') {
+        <label for="review-note" class="form-label">
+          {{ pending.status === 'DOCUMENTS_REQUIRED' ? 'Which documents are required?' : 'Reason for rejection (optional)' }}
+        </label>
+        <textarea class="form-control" id="review-note" rows="3" maxlength="500"
+                  [required]="pending.status === 'DOCUMENTS_REQUIRED'" [(ngModel)]="reason"></textarea>
+        <small class="text-muted">The applicant will see this note.</small>
+      }
+    </div>
+    <footer class="modal-footer">
+      <button class="btn btn-outline-secondary" (click)="action = undefined">Cancel</button>
+      <button class="btn" [class.btn-danger]="pending.status === 'REJECTED'"
+              [class.btn-primary]="pending.status !== 'REJECTED'"
+              [disabled]="saving || (pending.status === 'DOCUMENTS_REQUIRED' && !reason.trim())"
+              (click)="confirm()">
+        {{ pending.status === 'DOCUMENTS_REQUIRED' ? 'Send request' : pending.status === 'VERIFIED' ? 'Confirm approval' : 'Confirm rejection' }}
+      </button>
+    </footer>
+  </dialog>
+}
 
 @if (file; as doc) {
   <dialog gxReviewDialog class="gx-dialog gx-doc-preview" aria-labelledby="proof-title" (cancel)="closeFile()">

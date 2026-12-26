@@ -65,7 +65,7 @@ RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
         WHEN kind='hiring_delivered' THEN 'hire_service'
         WHEN kind IN ('board_application','hiring_progress') AND audience='employer' THEN 'hire_service'
         WHEN kind IN ('board_application','hiring_progress') AND audience='candidate' THEN 'find_job'
-        WHEN kind IN ('booking_assigned','booking_reassigned_away','out_of_credits','gps_strike','new_booking','worker_reminder') THEN 'earn_hourly'
+        WHEN kind IN ('booking_assigned','booking_reassigned_away','out_of_credits','gps_strike','new_booking','worker_reminder','worker_job_access') THEN 'earn_hourly'
         WHEN kind IN ('instant_help_blocked','booking_accepted','worker_no_progress') THEN 'instant_help'
         ELSE 'account'
     END

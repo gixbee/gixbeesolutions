@@ -32,10 +32,24 @@ class TalentRepository {
     return Map<String, dynamic>.from(response.data as Map);
   }
 
-  Future<void> submitProRegistration(Map<String, dynamic> application) async {
-    final response = await _dio.post('/talent/pro-registration', data: application);
-    if (response.data['professionalStatus'] != 'PENDING') {
+  Future<String> submitProRegistration(Map<String, dynamic> application) async {
+    final response =
+        await _dio.post('/talent/pro-registration', data: application);
+    final status = response.data['professionalStatus'];
+    if (status != 'VERIFIED' && status != 'PENDING' && status != 'REJECTED') {
       throw const FormatException('Missing submission confirmation');
+    }
+    return status as String;
+  }
+
+  Future<void> resubmitProJob(
+      String id, String revision, Map<String, dynamic> job) async {
+    final response = await _dio.post(
+      '/talent/pro-registration/jobs/${Uri.encodeComponent(id)}/resubmit',
+      data: {...job, 'revision': revision},
+    );
+    if (response.data['professionalStatus'] == null) {
+      throw const FormatException('Missing resubmission confirmation');
     }
   }
 
@@ -66,7 +80,8 @@ class TalentRepository {
     return response.data['url'] as String;
   }
 
-  Future<Map<String, dynamic>> uploadResume(List<int> bytes, String filename) async {
+  Future<Map<String, dynamic>> uploadResume(
+      List<int> bytes, String filename) async {
     final form = FormData.fromMap({
       'file': MultipartFile.fromBytes(bytes, filename: filename),
     });

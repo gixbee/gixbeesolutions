@@ -263,8 +263,8 @@ async fn board_uses_ranked_places_and_radius_before_paging_and_for_candidates() 
     let (status, result) = api(&app, &seeker, "GET", &path, Value::Null).await;
     assert_eq!(status, 200, "{result}");
     assert_eq!(result["total"], 4, "{result}");
-    // Use a separate cache key to test the expanded radius immediately.
-    let (status, result) = api(&app, &owner, "GET", &estimate(&outside, 1101), Value::Null).await;
+    // The same employer query must immediately see the changed preference.
+    let (status, result) = api(&app, &owner, "GET", &estimate(&outside, 1100), Value::Null).await;
     assert_eq!(status, 200, "{result}");
     assert_eq!(result["estimated"], 1, "{result}");
     let (status, profile) = api(&app, &seeker, "GET", "/talent/profile", Value::Null).await;

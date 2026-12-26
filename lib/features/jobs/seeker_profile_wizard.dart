@@ -18,6 +18,7 @@ import '../business/hiring_sector_grid.dart';
 import 'course_status_field.dart';
 import 'driving_preferences.dart';
 import 'hiring_master_picker.dart';
+import 'hiring_position_heading.dart';
 import 'job_matching_details_screen.dart';
 import 'pending_payments_screen.dart';
 import 'qualification_marks.dart';
@@ -1248,20 +1249,7 @@ class _SeekerProfileWizardState extends ConsumerState<SeekerProfileWizard> {
                       padding: const EdgeInsets.all(20),
                       children: [
                         if (_step == 2 && _positionLabel != null) ...[
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              _positionLabel!,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(
-                                    color:
-                                        Theme.of(context).colorScheme.primary,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                            ),
-                          ),
+                          HiringPositionHeading(_positionLabel!),
                           const SizedBox(height: 12),
                         ],
                         Row(

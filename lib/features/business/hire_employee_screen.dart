@@ -18,6 +18,7 @@ import '../jobs/course_status_field.dart';
 import '../jobs/driving_preferences.dart';
 import '../jobs/hiring_catalog.dart';
 import '../jobs/hiring_master_picker.dart';
+import '../jobs/hiring_position_heading.dart';
 import '../jobs/qualification_marks.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -74,7 +75,14 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   void _showStep(int step) {
-    setState(() => _step = step);
+    final previous = _step;
+    setState(() {
+      _step = step;
+      if (step < 3) _clearEstimate();
+    });
+    // Recheck after editing requirements or returning from the review.
+    // A pending Step 4 query can finish on the review page.
+    if (step == 3 || (step == 4 && previous > step)) _scheduleEstimate();
     const views = [
       'section_viewed',
       'position_viewed',
@@ -285,47 +293,44 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     } catch (_) {}
   }
 
-  void _scheduleEstimate() {
+  void _clearEstimate() {
     _debounce?.cancel();
     _estimateGen++;
-    setState(() {
-      _estimated = null;
-      _estimateError = null;
-    });
-    _debounce = Timer(const Duration(milliseconds: 400), _estimate);
+    _estimated = null;
+    _estimateError = null;
+    _estimating = false;
   }
 
-  Future<void> _estimate() async {
-    final jobType = _resolvedJobType;
+  void _scheduleEstimate() {
     final pay = _salaryRange;
-    final gen = ++_estimateGen;
-    if (_positionLoading ||
-        _positionLoadFailed ||
-        jobType.isEmpty ||
-        pay == null ||
-        _workSchedules.isEmpty ||
-        !_workplaceReady ||
-        !_requirementsReady) {
-      setState(() {
-        _estimated = null;
-        _estimating = false;
-      });
-      return;
-    }
     setState(() {
-      _estimating = true;
-      _estimateError = null;
+      _clearEstimate();
+      _estimating = (_step == 3 || _step == 4) &&
+          !_positionLoading &&
+          !_positionLoadFailed &&
+          _resolvedJobType.isNotEmpty &&
+          _workSchedules.isNotEmpty &&
+          _workplaceReady &&
+          _requirementsReady &&
+          pay != null;
     });
+    if (!_estimating || pay == null) return;
+    final generation = _estimateGen;
+    _debounce = Timer(
+        const Duration(milliseconds: 400), () => _estimate(generation, pay));
+  }
+
+  Future<void> _estimate(int gen, ({num min, num max}) pay) async {
     try {
       final repo = ref.read(matchingRepositoryProvider);
       final est = await repo.estimate(
-        jobType: jobType,
+        jobType: _resolvedJobType,
         salary: pay.max,
         salaryMin: pay.min,
         salaryMax: pay.max,
         salaryNegotiable: !_unpaidInternship && _salaryNegotiable,
         employmentType: _employmentType,
-        location: _needsLocation ? _locationCtrl.text.trim() : '',
+        location: _advertisedLocation,
         experienceMin: int.tryParse(_expCtrl.text.trim()) ?? 0,
         skills: _skills.toList(),
         sectorId: _sectorId,
@@ -345,8 +350,12 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         languageIds: _languageIds,
       );
       if (!mounted || gen != _estimateGen) return;
+      final count = est['estimated'];
+      if (count is! int || count < 0) {
+        throw const FormatException('Invalid candidate count');
+      }
       setState(() {
-        _estimated = (est['estimated'] as num?)?.toInt() ?? 0;
+        _estimated = count;
         _estimating = false;
       });
     } catch (_) {
@@ -417,8 +426,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       'qualificationRequired': true,
       'minimumMarksBps': _minimumMarks,
       if (_isIntern) 'qualificationCourseStatus': _qualificationCourseStatus,
-      if (_needsLocation && _locationId != null)
-        'locationId': _locationId,
+      if (_needsLocation && _locationId != null) 'locationId': _locationId,
       if (_needsLocation && _locationCtrl.text.trim().isNotEmpty)
         'addressText': _locationCtrl.text.trim(),
       if (_descriptionCtrl.text.trim().isNotEmpty)
@@ -747,7 +755,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       // Continuing also confirms an unchanged or unpaid salary.
       if (_step == 3) _recordSalary();
       _showStep(_step + 1);
-      if (_step == 3) _scheduleEstimate();
       if (_step == 5 && _packages.isEmpty) _loadPackages();
       return;
     }
@@ -772,6 +779,16 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         ref.watch(hiringCatalogProvider).value ?? HiringCatalog.fallback;
     final creditApplied = (_fee != null) ? (_creditBalance.clamp(0, _fee!)) : 0;
     final due = (_fee != null) ? (_fee! - creditApplied).clamp(0, _fee!) : null;
+    final step = switch (_step) {
+      0 => _stepSector(),
+      1 => _stepPosition(),
+      2 => _hj2Details(),
+      3 => _hj3Compensation(due, creditApplied),
+      4 => _hj4Preview(due, creditApplied, catalog),
+      5 => _packageStep(due, creditApplied),
+      _ => _securePaymentStep(),
+    };
+    final footer = _footer(context, due);
 
     return PopScope<void>(
       canPop: _step == 0 && !_submitting,
@@ -781,32 +798,36 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       child: Scaffold(
         backgroundColor: context.gx.bg,
         body: SafeArea(
-          child: Column(
-            children: [
-              _header(context),
-              _progress(context),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(
-                    20,
-                    8,
-                    20,
-                    _step >= 2 ? 96 : 20,
+          child: LayoutBuilder(builder: (context, constraints) {
+            // Keep the focused field reachable when the keyboard leaves little room.
+            final scrollFooter = constraints.maxHeight < 420;
+            return Column(
+              children: [
+                _header(context),
+                _progress(context),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            20,
+                            8,
+                            20,
+                            _step >= 2 && !scrollFooter ? 96 : 20,
+                          ),
+                          child: step,
+                        ),
+                        if (scrollFooter) footer,
+                      ],
+                    ),
                   ),
-                  child: switch (_step) {
-                    0 => _stepSector(),
-                    1 => _stepPosition(),
-                    2 => _hj2Details(),
-                    3 => _hj3Compensation(due, creditApplied),
-                    4 => _hj4Preview(due, creditApplied, catalog),
-                    5 => _packageStep(due, creditApplied),
-                    _ => _securePaymentStep(),
-                  },
                 ),
-              ),
-              _footer(context, due),
-            ],
-          ),
+                if (!scrollFooter) footer,
+              ],
+            );
+          }),
         ),
       ),
     );
@@ -862,11 +883,16 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   Widget _progress(BuildContext context) {
+    final position = _resolvedJobType;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (position.isNotEmpty) ...[
+            HiringPositionHeading('Selected Position: $position', pinned: true),
+            const SizedBox(height: 12),
+          ],
           Row(
             children: [
               for (var i = 0; i < 5; i++) ...[
@@ -996,10 +1022,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   void _clearPosition() {
     _positionId = _positionLabel = null;
     _positionDetailGen++;
-    _debounce?.cancel();
-    _estimateGen++;
-    _estimated = null;
-    _estimating = false;
+    _clearEstimate();
     _positionLoading = _positionLoadFailed = _skillSheetShowAll = false;
     _specializationIds.clear();
     _drivingPreferencesEnabled = false;
@@ -1023,6 +1046,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   Future<void> _loadPositionDetails(String id) async {
     final generation = ++_positionDetailGen;
     setState(() {
+      _clearEstimate();
       _positionLoading = true;
       _positionLoadFailed = false;
     });
@@ -1045,7 +1069,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         _typeLabel = '${detail['typeLabel'] ?? 'Type'}';
         _fieldPattern = '${detail['fieldPattern'] ?? 'typeChips'}';
         _workModeApplicable = workModeApplicable(detail);
-        _drivingPreferencesEnabled = detail['drivingPreferencesEnabled'] == true;
+        _drivingPreferencesEnabled =
+            detail['drivingPreferencesEnabled'] == true;
         if (!_drivingPreferencesEnabled) _drivingPreferences = {};
         _specializationChoices = specializations;
         _skillChoices = skills;
@@ -1661,6 +1686,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                     const SizedBox(height: 16),
                     TextField(
                       controller: _locationCtrl,
+                      onChanged: (_) => _scheduleEstimate(),
                       decoration: const InputDecoration(
                         hintText: 'Street address (optional)',
                         prefixIcon: Icon(Icons.home_outlined),
@@ -1875,10 +1901,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                 ),
                 IconButton(
                   onPressed: _vacancies > 1
-                      ? () {
-                          setState(() => _vacancies -= 1);
-                          _scheduleEstimate();
-                        }
+                      ? () => setState(() => _vacancies -= 1)
                       : null,
                   icon: const Icon(Icons.remove),
                 ),
@@ -1887,10 +1910,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                         fontWeight: FontWeight.w900, fontSize: 16)),
                 IconButton(
                   onPressed: _vacancies < 20
-                      ? () {
-                          setState(() => _vacancies += 1);
-                          _scheduleEstimate();
-                        }
+                      ? () => setState(() => _vacancies += 1)
                       : null,
                   icon: const Icon(Icons.add),
                 ),
@@ -2041,8 +2061,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                           fontWeight: FontWeight.w900, color: context.gx.ink)),
                   const Spacer(),
                   TextButton(
-                      onPressed: () => setState(() => _step = 2),
-                      child: const Text('Edit')),
+                      onPressed: () => _showStep(2), child: const Text('Edit')),
                 ],
               ),
               const SizedBox(height: 8),

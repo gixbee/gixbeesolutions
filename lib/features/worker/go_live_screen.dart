@@ -1,4 +1,3 @@
-import '../../shared/widgets/module_route.dart';
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -15,12 +14,14 @@ import '../../services/location_service.dart';
 import '../../services/journey_tracker.dart';
 import '../../services/socket_service.dart';
 import '../../theme.dart';
+import '../../shared/widgets/module_route.dart';
 import '../../shared/media/profile_photo.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../jobs/register_pro_screen.dart';
+import '../jobs/pro_skill_taxonomy.dart';
 import '../profile/strikes_screen.dart';
 import '../booking/incoming_job_screen.dart';
 import '../billing/job_pack_screen.dart';
@@ -28,6 +29,7 @@ import 'worker_languages_card.dart';
 import 'service_radius_card.dart';
 import 'go_live_job_feed.dart';
 import 'go_live_screen_widgets.dart';
+import 'go_live_services.dart';
 import 'worker_instant_eligibility.dart';
 import 'worker_live_presence.dart';
 import 'worker_live_toggle.dart';
@@ -36,8 +38,8 @@ export 'worker_instant_eligibility.dart' show goLiveDashboardProvider;
 
 /// Worker "Go Live" engine.
 ///
-/// Mirrors the mockup's center-FAB flow:
-///   setup (services + Go-Live button) → live mode (timer + job feed).
+/// Job activation is independent of going online. Service cards stay available
+/// while online, alongside the timer and incoming requests.
 ///
 /// Online state is owned by the server (`POST /workers/live-toggle`); this
 /// screen reflects it via [workerLiveStateProvider] and surfaces incoming jobs
@@ -52,20 +54,24 @@ class GoLiveScreen extends ConsumerStatefulWidget {
   ConsumerState<GoLiveScreen> createState() => _GoLiveScreenState();
 }
 
-class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
+class _GoLiveScreenState extends ConsumerState<GoLiveScreen>
+    with WidgetsBindingObserver {
   final _languagesSectionKey = GlobalKey();
 
   /// One-shot heal of the cached user when the server proves worker status
   /// (see the registration gate in build) — guards an invalidate loop.
   bool _healedUserFlag = false;
 
-  /// Optimistic local copy of the active-service set (null = derive from
-  /// server data). Empty `activeSkills` from the server means "all active".
+  /// Only overlay a pending write. A refreshed review always supersedes it.
   Set<String>? _activeOverride;
+  // A restriction takes effect immediately, even if the refresh fails.
+  // Only a successful dashboard read can make a service available again.
+  final _restrictedUntilRefresh = <String>{};
   bool _savingSkills = false;
   DateTime? _liveSince;
   Timer? _ticker;
-  Duration _elapsed = Duration.zero;
+  final _elapsed = ValueNotifier(Duration.zero);
+  Timer? _reviewRefresh;
 
   /// Incoming job requests received while live (newest first).
   final List<Map<String, dynamic>> _jobFeed = [];
@@ -85,6 +91,18 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _reviewRefresh = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (!_canRefresh ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      final dashboard = ref.read(goLiveDashboardProvider).value;
+      // Reviews and admin availability can change even for approved jobs.
+      if (dashboard != null && GoLiveService.hasExplicitSelection(dashboard)) {
+        ref.invalidate(goLiveDashboardProvider);
+      }
+    });
     _socketSub =
         ref.read(socketServiceProvider).notifications.listen(_onSocketEvent);
     // If already live when opening this screen, start GPS presence.
@@ -98,8 +116,25 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
     });
   }
 
+  bool get _canRefresh =>
+      mounted &&
+      !_savingSkills &&
+      ModalRoute.of(context)?.isCurrent == true &&
+      !ref.read(goLiveDashboardProvider).isLoading &&
+      !ref.read(workerLiveToggleBusyProvider);
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _canRefresh) {
+      ref.invalidate(goLiveDashboardProvider);
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _reviewRefresh?.cancel();
+    _elapsed.dispose();
     _ticker?.cancel();
     _socketSub?.cancel();
     _razorpay?.clear();
@@ -109,6 +144,19 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
   void _onSocketEvent(Map<String, dynamic> data) {
     if (!mounted) return;
     final event = data['_event'] as String?;
+    if (event == 'worker_job_access') {
+      final names = data['jobs'];
+      if (data['enabled'] == false && names is List) {
+        setState(
+            () => _restrictedUntilRefresh.addAll(names.whereType<String>()));
+        final current = ref.read(goLiveDashboardProvider).value;
+        if (current != null && !hasActiveService(_applyRestrictions(current))) {
+          _syncLiveFromServer({'isActive': false});
+        }
+      }
+      ref.invalidate(goLiveDashboardProvider);
+      return;
+    }
     final id = (data['id'] ?? data['bookingId'])?.toString();
     if (event == 'new_booking_request' && id != null) {
       if (_jobFeed.any((j) => j['id']?.toString() == id)) return;
@@ -134,12 +182,23 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
     }
   }
 
+  Map<String, dynamic> _applyRestrictions(Map<String, dynamic> dashboard) {
+    if (_restrictedUntilRefresh.isEmpty) return dashboard;
+    return {
+      ...dashboard,
+      'disabledSkills': [
+        ...?dashboard['disabledSkills'] as List?,
+        ..._restrictedUntilRefresh,
+      ],
+    };
+  }
+
   Future<void> _refreshPendingFeed() async {
     if (!mounted || !ref.read(workerLiveStateProvider)) return;
     try {
       final pending =
           await ref.read(bookingRepositoryProvider).getPendingBookings();
-      if (!mounted) return;
+      if (!mounted || !ref.read(workerLiveStateProvider)) return;
       final pendingMaps = pending
           .whereType<Map>()
           .map((b) => Map<String, dynamic>.from(b))
@@ -172,24 +231,25 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
             key: 'worker_live_since', value: _liveSince!.toIso8601String());
       }
     }
+    if (!mounted || !ref.read(workerLiveStateProvider)) return;
     // Eagerly compute elapsed so the UI never flashes 0:00:00 on re-entry.
     if (mounted && _liveSince != null) {
-      setState(() => _elapsed = DateTime.now().difference(_liveSince!));
+      _elapsed.value = DateTime.now().difference(_liveSince!);
     }
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || _liveSince == null) return;
-      setState(() => _elapsed = DateTime.now().difference(_liveSince!));
+      _elapsed.value = DateTime.now().difference(_liveSince!);
     });
   }
 
   Future<void> _stopTicker() async {
     const storage = FlutterSecureStorage();
-    await storage.delete(key: 'worker_live_since');
     _ticker?.cancel();
     _ticker = null;
     _liveSince = null;
-    if (mounted) setState(() => _elapsed = Duration.zero);
+    if (mounted) _elapsed.value = Duration.zero;
+    await storage.delete(key: 'worker_live_since');
   }
 
   Future<void> _toggle() async {
@@ -199,7 +259,7 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
       context,
       ref,
       scrollToLanguagesKey: _languagesSectionKey,
-      dashboard: ref.read(goLiveDashboardProvider).asData?.value,
+      dashboard: ref.read(goLiveDashboardProvider).value,
     );
     if (!mounted) return;
     final nowLive = ref.read(workerLiveStateProvider);
@@ -362,9 +422,16 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
   /// backend still has this worker live.
   void _syncLiveFromServer(Map<String, dynamic>? dash) {
     if (dash == null || !dash.containsKey('isActive')) return;
-    final serverLive = dash['isActive'] == true;
+    final serverLive = isWorkerLive(dash);
     final localLive = ref.read(workerLiveStateProvider);
-    if (serverLive == localLive) return;
+    if (serverLive == localLive) {
+      // The shell may already have stopped presence on the same access change.
+      if (!serverLive && _ticker != null) {
+        unawaited(_stopTicker());
+        _jobFeed.clear();
+      }
+      return;
+    }
     ref.read(workerLiveStateProvider.notifier).state = serverLive;
     final presence = ref.read(workerLivePresenceProvider);
     if (serverLive) {
@@ -382,14 +449,25 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
   Widget build(BuildContext context) {
     ref.listen(goLiveDashboardProvider, (prev, next) {
       final dash = next.asData?.value;
-      if (dash != null) _syncLiveFromServer(dash);
+      if (dash == null || next.isLoading) return;
+      _restrictedUntilRefresh.clear();
+      _syncLiveFromServer(dash);
+      final old = prev?.value;
+      if (isWorkerLive(dash) && _jobFeed.isNotEmpty && !_savingSkills) {
+        unawaited(_refreshPendingFeed());
+      }
+      if (old != null &&
+          (old['isActive'] != dash['isActive'] ||
+              shouldShowAvailabilityControl(old) !=
+                  shouldShowAvailabilityControl(dash))) {
+        ref.invalidate(workerShellDashboardProvider);
+      }
     });
     ref.listen(myBookingsProvider, (prev, next) {
       if (ref.read(workerLiveStateProvider)) {
         unawaited(_refreshPendingFeed());
       }
     });
-    final scheme = Theme.of(context).colorScheme;
     final isLive = ref.watch(workerLiveStateProvider);
     final userAsync = ref.watch(currentUserProvider);
 
@@ -409,14 +487,16 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
             Padding(
               padding: const EdgeInsets.only(right: 16),
               child: Center(
-                child: Text(
-                  _fmt(_elapsed),
-                  style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: GixbeeTheme.accentGreen,
-                      fontFeatures: [FontFeature.tabularFigures()]),
-                ),
+                child: ValueListenableBuilder(
+                    valueListenable: _elapsed,
+                    builder: (_, elapsed, __) => Text(
+                          _fmt(elapsed),
+                          style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: GixbeeTheme.accentGreen,
+                              fontFeatures: [FontFeature.tabularFigures()]),
+                        )),
               ),
             ),
         ],
@@ -434,7 +514,7 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
           }
 
           final dashAsync = ref.watch(goLiveDashboardProvider);
-          final dashData = dashAsync.asData?.value;
+          final dashData = dashAsync.value;
 
           if (dashData == null) {
             if (dashAsync.hasError) {
@@ -467,23 +547,33 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
             Future.microtask(() => ref.invalidate(currentUserProvider));
           }
 
-          final dash = dashData;
+          final dash = _applyRestrictions(dashData);
+          final jobs =
+              GoLiveService.fromDashboard(dash, selected: _activeOverride);
           return Column(
             children: [
+              if (dashAsync.hasError)
+                TextButton.icon(
+                  onPressed: () => ref.invalidate(goLiveDashboardProvider),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Could not refresh services. Retry'),
+                ),
               Expanded(
                   child: RefreshIndicator(
                 color: context.gx.accent,
                 onRefresh: () async {
-                  ref.invalidate(goLiveDashboardProvider);
+                  if (!_canRefresh) return;
                   unawaited(_refreshPendingFeed());
-                  await ref.read(goLiveDashboardProvider.future);
+                  await _refreshDashboard();
                 },
                 child: SingleChildScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
-                  child: isLive
-                      ? _buildLiveView(scheme, user, dash)
-                      : _buildSetupView(
-                          scheme, user, dash, dashAsync.isLoading),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 680),
+                      child: _buildDashboard(user, dash, jobs, isLive),
+                    ),
+                  ),
                 ),
               )),
               SafeArea(
@@ -492,7 +582,9 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                   constraints: BoxConstraints(
                       maxHeight: MediaQuery.sizeOf(context).height * .46),
                   child: SingleChildScrollView(
-                    child: _buildStickyFooter(isLive, dash),
+                    child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 680),
+                        child: _buildStickyFooter(isLive, dash, jobs)),
                   ),
                 ),
               ),
@@ -503,8 +595,9 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
     );
   }
 
-  Widget _buildSetupView(ColorScheme scheme, dynamic user,
-      Map<String, dynamic>? dash, bool isLoading) {
+  Widget _buildDashboard(dynamic user, Map<String, dynamic> dash,
+      List<GoLiveService> jobs, bool isLive) {
+    final busy = _savingSkills || ref.watch(workerLiveToggleBusyProvider);
     final name = widget.proName?.isNotEmpty == true
         ? widget.proName!
         : (user.name as String?) ?? 'Professional';
@@ -533,8 +626,8 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                   color: context.gx.accent.withValues(alpha: 0.2), width: 1.5),
               borderRadius: BorderRadius.circular(18),
             ),
-            padding: const EdgeInsets.all(16),
-            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(12),
+            margin: const EdgeInsets.only(bottom: 10),
             child: Row(
               children: [
                 Container(
@@ -594,7 +687,7 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                     Text(
                       (() {
                         final r =
-                            double.tryParse('${dash?['rating'] ?? 0}') ?? 0.0;
+                            double.tryParse('${dash['rating'] ?? 0}') ?? 0.0;
                         return r > 0 ? r.toStringAsFixed(1) : 'New';
                       })(),
                       style: TextStyle(
@@ -602,11 +695,16 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                           fontWeight: FontWeight.w900,
                           color: GixbeeTheme.accentGold),
                     ),
-                    Text('★ rating',
-                        style: TextStyle(
-                            fontSize: 10, color: GixbeeTheme.accentGold)),
+                    const Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.star_rounded,
+                          size: 14, color: GixbeeTheme.accentGold),
+                      SizedBox(width: 3),
+                      Text('Rating',
+                          style: TextStyle(
+                              fontSize: 11, color: GixbeeTheme.accentGold)),
+                    ]),
                     const SizedBox(height: 2),
-                    Text('${dash?['earnings']?['jobsCompleted'] ?? 0} jobs',
+                    Text('${dash['earnings']?['jobsCompleted'] ?? 0} jobs',
                         style: TextStyle(
                             fontSize: 10,
                             color: context.gx.ink.withValues(alpha: 0.55))),
@@ -616,165 +714,129 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
             ),
           ),
 
-          const SizedBox(height: 16),
           _jobCreditsCard(dash),
-          const SizedBox(height: 24),
+          if (isLive && _jobFeed.isNotEmpty) _jobFeedSection(),
 
-          // SELECT SERVICES
           Row(
             children: [
               Expanded(
                 child: Text('SERVICES TO OFFER TODAY',
                     style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: context.gx.ink.withValues(alpha: 0.55),
-                        letterSpacing: 1.2)),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: context.gx.ink)),
               ),
-              GxPressable(
-                onTap: () async {
-                  ref
-                      .read(journeyTrackerProvider)
-                      .track('earn_hourly', 'add_skill_clicked');
-                  await Navigator.push(
-                    context,
-                    ModuleRoute.earnHourly(
-                        builder: (_) =>
-                            const RegisterProScreen(editJobs: true)),
-                  );
-                  if (!mounted) return;
-                  ref.invalidate(goLiveDashboardProvider);
-                  setState(() => _activeOverride = null);
-                },
-                child: Text(
-                  'Add / edit',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: context.gx.accent,
-                  ),
-                ),
+              TextButton(
+                onPressed: busy ? null : () => _editServices(),
+                child: Text('Add / Edit',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: context.gxSuccessInk)),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          if (jobs.isEmpty)
+            GxButton(
+              label: 'Add skills to go live',
+              icon: Icons.add_rounded,
+              filled: false,
+              accent: context.gx.accent,
+              onTap: () => _editServices(),
+            ),
+          for (final job in jobs)
+            GoLiveServiceCard(
+              key: ValueKey(job.id ?? job.name),
+              job: job,
+              onToggle: busy ? null : () => _toggleSkill(job, jobs),
+              onResubmit: busy ? null : () => _editServices(jobId: job.id),
+            ),
+          if (isLive)
+            _buildLiveView(dash)
+          else ...[
+            const SizedBox(height: 14),
+            // v126 language matching: going live requires at least one language;
+            // customers with a language preference only notify overlapping pros.
+            Text('LANGUAGES I SPEAK',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: context.gx.ink.withValues(alpha: 0.55),
+                    letterSpacing: 1.2)),
+            const SizedBox(height: 10),
+            KeyedSubtree(
+              key: _languagesSectionKey,
+              child: const WorkerLanguagesCard(),
+            ),
 
-          if (dash != null) ...[
-            _serviceActivationCard(scheme, dash),
-            if ((dash['skills'] as List? ?? const []).isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: GxButton(
-                  label: 'Add skills to go live',
-                  icon: Icons.add_rounded,
-                  filled: false,
-                  accent: context.gx.accent,
-                  onTap: () async {
-                    ref
-                        .read(journeyTrackerProvider)
-                        .track('earn_hourly', 'add_skill_clicked');
-                    await Navigator.push(
-                      context,
-                      ModuleRoute.earnHourly(
-                          builder: (_) =>
-                              const RegisterProScreen(editJobs: true)),
-                    );
-                    if (!mounted) return;
-                    ref.invalidate(goLiveDashboardProvider);
-                  },
-                ),
+            const SizedBox(height: 14),
+            // How far this pro will travel — jobs outside it are never broadcast
+            // to them (WorkersService.getNearby enforces it).
+            const ServiceRadiusCard(),
+
+            const SizedBox(height: 14),
+            Text('YOUR LOCATION',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: context.gx.ink.withValues(alpha: 0.55),
+                    letterSpacing: 1.2)),
+            const SizedBox(height: 8),
+            Container(
+              decoration: BoxDecoration(
+                color: context.gx.card2,
+                border: Border.all(color: context.gx.border, width: 1.5),
+                borderRadius: BorderRadius.circular(14),
               ),
-          ] else if (isLoading) ...[
-            const Center(
-                child: Padding(
-                    padding: EdgeInsets.all(20),
-                    child: CircularProgressIndicator())),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              margin: const EdgeInsets.only(bottom: 20),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: context.gx.accent.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.location_on,
+                        size: 18, color: context.gx.accent),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Current Location',
+                            style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: context.gx.ink)),
+                        const SizedBox(height: 2),
+                        Text('GPS: Auto-updating · Accurate',
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: context.gx.ink.withValues(alpha: 0.55))),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: GixbeeTheme.accentGreen,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
-
-          const SizedBox(height: 14),
-          // v126 language matching: going live requires at least one language;
-          // customers with a language preference only notify overlapping pros.
-          Text('LANGUAGES I SPEAK',
-              style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: context.gx.ink.withValues(alpha: 0.55),
-                  letterSpacing: 1.2)),
-          const SizedBox(height: 10),
-          KeyedSubtree(
-            key: _languagesSectionKey,
-            child: const WorkerLanguagesCard(),
-          ),
-
-          const SizedBox(height: 14),
-          // How far this pro will travel — jobs outside it are never broadcast
-          // to them (WorkersService.getNearby enforces it).
-          const ServiceRadiusCard(),
-
-          const SizedBox(height: 14),
-          Text('YOUR LOCATION',
-              style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: context.gx.ink.withValues(alpha: 0.55),
-                  letterSpacing: 1.2)),
-          const SizedBox(height: 8),
-          Container(
-            decoration: BoxDecoration(
-              color: context.gx.card2,
-              border: Border.all(color: context.gx.border, width: 1.5),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            margin: const EdgeInsets.only(bottom: 20),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: context.gx.accent.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(Icons.location_on,
-                      size: 18, color: context.gx.accent),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Current Location',
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: context.gx.ink)),
-                      const SizedBox(height: 2),
-                      Text('GPS: Auto-updating · Accurate',
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: context.gx.ink.withValues(alpha: 0.55))),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: const BoxDecoration(
-                    color: GixbeeTheme.accentGreen,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );
   }
 
-  Widget _buildLiveView(
-      ColorScheme scheme, dynamic user, Map<String, dynamic>? dash) {
+  Widget _buildLiveView(Map<String, dynamic> dash) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -813,107 +875,20 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
               ),
             ),
           ),
-        // LIVE HERO
-        Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [context.gx.bg, context.gx.card],
-            ),
-            border: Border(
-              bottom: BorderSide(
-                color: GixbeeTheme.accentGreen.withValues(alpha: 0.13),
-              ),
-            ),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-          child: Column(
-            children: [
-              Stack(
-                alignment: Alignment.center,
-                children: [
-                  // Pulse ring
-                  Container(
-                    width: 140,
-                    height: 140,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: GixbeeTheme.accentGreen.withValues(alpha: 0.10),
-                    ),
-                  ),
-                  Container(
-                    width: 110,
-                    height: 110,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: GixbeeTheme.accentGreen.withValues(alpha: 0.20),
-                    ),
-                  ),
-                  Container(
-                    width: 80,
-                    height: 80,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: GixbeeTheme.accentGreen,
-                      boxShadow: [
-                        BoxShadow(
-                          color:
-                              GixbeeTheme.accentGreen.withValues(alpha: 0.40),
-                          blurRadius: 20,
-                        ),
-                      ],
-                    ),
-                    alignment: Alignment.center,
-                    child:
-                        Icon(Icons.radar, color: context.gx.onAccent, size: 36),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Text('Looking for nearby jobs...',
-                  style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                      color: context.gx.ink)),
-              const SizedBox(height: 4),
-              Text('Keep app open. You will be notified instantly.',
-                  style: TextStyle(
-                      fontSize: 13,
-                      color: context.gx.ink.withValues(alpha: 0.55))),
-            ],
-          ),
+        const SizedBox(height: 12),
+        if (_jobFeed.isEmpty) _jobFeedSection(),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+                child: _buildLiveStatCard('Jobs Today',
+                    '${dash['earnings']?['jobsCompleted'] ?? 0}')),
+            const SizedBox(width: 12),
+            Expanded(
+                child: _buildLiveStatCard(
+                    'Earned', '₹${dash['earnings']?['today'] ?? 0}')),
+          ],
         ),
-
-        if (dash != null)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Expanded(
-                  child: _buildLiveStatCard('Jobs Today',
-                      '${dash['earnings']?['jobsCompleted'] ?? 0}'),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildLiveStatCard(
-                      'Earned', '₹${dash['earnings']?['today'] ?? 0}'),
-                ),
-              ],
-            ),
-          ),
-
-        if (dash != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _jobCreditsCard(dash),
-          ),
-
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _jobFeedSection(scheme),
-        ),
-
         const SizedBox(height: 16),
       ],
     );
@@ -930,7 +905,8 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
     return GoLiveVerificationBadge(status: status);
   }
 
-  Widget _buildStickyFooter(bool isLive, Map<String, dynamic> dash) {
+  Widget _buildStickyFooter(
+      bool isLive, Map<String, dynamic> dash, List<GoLiveService> jobs) {
     if (!isLive && dash['suspended'] == true) {
       return Material(
         color: context.gx.bg,
@@ -961,11 +937,14 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
         ? fromCard.isEmpty
         : dash['languages'] is List &&
             _spokenLanguages(dash['languages']).isEmpty;
-    final isDisabled =
-        !isLive && (credits <= 0 || !isVerified || missingLanguages);
+    final activeCount = jobs.where((job) => job.active).length;
+    final modern = GoLiveService.hasExplicitSelection(dash);
+    final noActiveJobs = modern && activeCount == 0;
+    final isDisabled = noActiveJobs ||
+        (!isLive && (credits <= 0 || !isVerified || missingLanguages));
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
         color: context.gx.bg,
         border: Border(top: BorderSide(color: context.gx.border)),
@@ -973,17 +952,19 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            isLive ? 'Online' : 'Offline',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: isLive
-                  ? GixbeeTheme.accentGreen
-                  : Theme.of(context).colorScheme.onSurfaceVariant,
+          if (!isLive || !modern) ...[
+            Text(
+              isLive ? 'Online' : 'Offline',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: isLive
+                    ? context.gxSuccessInk
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
+            const SizedBox(height: 8),
+          ],
           if (!isLive && !isVerified) ...[
             Container(
               width: double.infinity,
@@ -1058,9 +1039,11 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
             ),
             clipBehavior: Clip.antiAlias,
             child: SwitchListTile(
-              value: isLive,
+              value: isLive && !noActiveJobs,
               activeTrackColor: context.gxSuccessInk,
-              onChanged: toggleBusy || isDisabled ? null : (_) => _toggle(),
+              onChanged: toggleBusy || _savingSkills || isDisabled
+                  ? null
+                  : (_) => _toggle(),
               secondary: toggleBusy
                   ? const SizedBox.square(
                       dimension: 22,
@@ -1070,6 +1053,28 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             ),
           ),
+          if (modern || jobs.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                color: context.gxInfoInk.withValues(alpha: .07),
+              ),
+              child:
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.info_outline, size: 18, color: context.gx.ink),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(_serviceSummary(jobs, isLive, activeCount),
+                        style: TextStyle(color: context.gx.ink, fontSize: 13)),
+                  ),
+                ),
+              ]),
+            ),
+          ],
         ],
       ),
     );
@@ -1077,147 +1082,128 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
 
   // ── Service activation ─────────────────────────────────────────────────
 
-  Set<String> _effectiveActive(Map<String, dynamic> dash) {
-    if (_activeOverride != null) return _activeOverride!;
-    final skills = List<String>.from(dash['skills'] as List? ?? const []);
-    final active = List<String>.from(dash['activeSkills'] as List? ?? const []);
-    return (active.isEmpty ? skills : active).toSet();
+  String _serviceSummary(
+      List<GoLiveService> jobs, bool isLive, int activeCount) {
+    final unit = activeCount == 1 ? 'service' : 'services';
+    final summary = [
+      if (isLive && activeCount > 0)
+        'You are live for $activeCount $unit.'
+      else
+        '$activeCount active $unit.',
+    ];
+    final restricted = [
+      for (final job in jobs)
+        if (!job.enabled) tradeDisplayName(job.name),
+    ];
+    if (restricted.length == 1) {
+      summary.add(
+          'The ${restricted.single} service is temporarily disabled by Gixbee.');
+    } else if (restricted.isNotEmpty) {
+      final last = restricted.removeLast();
+      summary.add(
+          'The ${restricted.join(', ')} and $last services are temporarily disabled by Gixbee.');
+    }
+    if (activeCount == 0 && jobs.any((job) => job.canActivate)) {
+      summary.add('Activate an approved service before going live.');
+    }
+    final requested = jobs.where((job) => job.enabled && job.needsDocuments);
+    if (requested.length == 1) {
+      summary.add(
+          'Update documents to activate ${tradeDisplayName(requested.first.name)}.');
+    } else if (requested.isNotEmpty) {
+      summary.add('Update documents for ${requested.length} more services.');
+    }
+    return summary.join(' ');
   }
 
-  Future<void> _toggleSkill(String skill, Map<String, dynamic> dash) async {
-    if (_savingSkills) return;
-    final previous = _effectiveActive(dash);
-    final next = Set<String>.from(previous);
-    if (next.contains(skill)) {
-      if (next.length == 1) {
+  Future<void> _refreshDashboard() async {
+    try {
+      ref.invalidate(goLiveDashboardProvider);
+      await ref.read(goLiveDashboardProvider.future);
+    } catch (_) {
+      // The dashboard retains its previous value and offers an explicit retry.
+    }
+  }
+
+  Future<void> _editServices({String? jobId}) async {
+    if (jobId == null) {
+      ref
+          .read(journeyTrackerProvider)
+          .track('earn_hourly', 'add_skill_clicked');
+    }
+    final updated = await Navigator.push<bool>(
+      context,
+      ModuleRoute<bool>.earnHourly(
+        builder: (_) => RegisterProScreen(
+          editJobs: jobId == null,
+          resubmitJobId: jobId,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (updated == true) ref.invalidate(workerShellDashboardProvider);
+    await _refreshDashboard();
+  }
+
+  Future<void> _toggleSkill(GoLiveService job, List<GoLiveService> jobs) async {
+    if (!job.canActivate ||
+        _savingSkills ||
+        ref.read(workerLiveToggleBusyProvider)) {
+      return;
+    }
+    final next = {
+      for (final item in jobs)
+        if (item.active) item.name
+    };
+    if (job.active) {
+      // Older APIs interpret [] as enabling every job.
+      if (job.id == null && next.length == 1) {
         _toast('At least one service must stay active', error: true);
         return;
       }
-      next.remove(skill);
+      next.remove(job.name);
     } else {
-      next.add(skill);
+      next.add(job.name);
     }
     setState(() {
       _activeOverride = next;
       _savingSkills = true;
     });
     try {
-      await ref.read(workerRepositoryProvider).setActiveSkills(next.toList());
-    } on DioException catch (e) {
-      final msg = e.response?.data is Map
-          ? (e.response?.data['message']?.toString() ??
-              'Could not update services')
-          : 'Could not update services';
-      if (mounted) {
-        setState(() => _activeOverride = previous);
-        _toast(msg, error: true);
+      final saved = await ref
+          .read(workerRepositoryProvider)
+          .setActiveSkills(next.toList());
+      if (!mounted) return;
+      setState(() => _activeOverride = saved.activeSkills.toSet());
+      // Saving a selection can take us offline, never online. A late save
+      // must not restart presence after Gixbee has restricted the last job.
+      if (saved.isActive == false) _syncLiveFromServer({'isActive': false});
+      if (ref.read(workerLiveStateProvider)) {
+        unawaited(_refreshPendingFeed());
       }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _activeOverride = previous);
-        _toast('Could not update services', error: true);
-      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _activeOverride = null);
+      final data = error is DioException ? error.response?.data : null;
+      _toast(
+          data is Map && data['message'] is String
+              ? data['message']
+              : 'Could not update services. Please try again.',
+          error: true);
     } finally {
-      if (mounted) setState(() => _savingSkills = false);
+      if (mounted) {
+        await _refreshDashboard();
+        if (mounted) {
+          setState(() {
+            _savingSkills = false;
+            _activeOverride = null;
+          });
+        }
+      }
     }
   }
 
-  Widget _serviceActivationCard(ColorScheme scheme, Map<String, dynamic> dash) {
-    final skills = List<String>.from(dash['skills'] as List? ?? const []);
-    if (skills.isEmpty) return const SizedBox.shrink();
-    final active = _effectiveActive(dash);
-
-    return Column(
-      children: skills.map((skill) {
-        final on = active.contains(skill);
-        return GestureDetector(
-          onTap: () => _toggleSkill(skill, dash),
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: on ? context.gx.card2 : context.gx.card,
-              borderRadius: BorderRadius.circular(14),
-              border:
-                  Border.all(color: on ? context.gx.accent : context.gx.border),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: on
-                        ? context.gx.accent.withValues(alpha: 0.2)
-                        : context.gx.border,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(on ? Icons.bolt : Icons.design_services,
-                      size: 18,
-                      color: on
-                          ? context.gx.accent
-                          : context.gx.ink.withValues(alpha: 0.55)),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(skill,
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: on
-                                  ? context.gx.ink
-                                  : context.gx.ink.withValues(alpha: 0.55))),
-                      const SizedBox(height: 2),
-                      Text('Active',
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: on
-                                  ? context.gx.ink.withValues(alpha: 0.55)
-                                  : context.gx.ink.withValues(alpha: 0.55))),
-                    ],
-                  ),
-                ),
-                // Toggle Switch
-                Container(
-                  width: 44,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    color: on ? GixbeeTheme.accentGreen : context.gx.border,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Stack(
-                    children: [
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 200),
-                        curve: Curves.easeInOut,
-                        top: 2,
-                        left: on ? 22 : 2,
-                        child: Container(
-                          width: 20,
-                          height: 20,
-                          decoration: BoxDecoration(
-                            color: on
-                                ? context.gx.onAccent
-                                : context.gx.ink.withValues(alpha: 0.55),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  Widget _jobFeedSection(ColorScheme scheme) {
+  Widget _jobFeedSection() {
     return GoLiveJobFeed(
       jobs: _jobFeed,
       onOpenJob: _openJob,

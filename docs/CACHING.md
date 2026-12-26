@@ -21,7 +21,7 @@ Public read responses may include **ETag** + short **Cache-Control**; clients ma
 | `service_master` | `service_master` | 6h (1–24h) | `CACHE_SERVICE_MASTER_TTL_HOURS` |
 | `public_listings` | `public_listings` | 2m (1–5m) | `CACHE_PUBLIC_LISTING_TTL_MINUTES` |
 
-TTLs use ±10% jitter on write. Hiring estimate (display only): `CACHE_HIRING_ESTIMATE_TTL_SECS` (15–30s, default 20).
+TTLs use ±10% jitter on write.
 
 ---
 
@@ -37,7 +37,7 @@ Write-after-load compares DB version at start vs end; if version changed, **skip
 
 **Coalescing:** `lock:gx:v1:…` via existing `RedisStore::acquire_lock` (NX, 8s).
 
-**Ephemeral (no domain version):** `gx:v1:est:{userId}:{hash}` for hiring match estimates.
+**Hiring estimates** use a live count of distinct eligible candidates. The mobile form debounces input for 400 ms. The API bypasses Redis and sends `Cache-Control: private, no-store` so identical searches reflect changes to availability and saved profiles.
 
 **User-scoped (preferences):** `gx:v1:user:{userId}:prefs` — invalidated on profile create/update; cleared on logout in Flutter.
 
@@ -143,7 +143,6 @@ CACHE_SERVICE_MASTER_TTL_HOURS=6
 CACHE_LOCATION_SEARCH_TTL_SECS=86400
 CACHE_LOCATION_EMPTY_TTL_SECS=300
 CACHE_PUBLIC_LISTING_TTL_MINUTES=2
-CACHE_HIRING_ESTIMATE_TTL_SECS=20
 ```
 
 Existing: `REDIS_URL`, `REDIS_ALLOW_MEMORY_FALLBACK`.
@@ -168,13 +167,13 @@ Existing: `REDIS_URL`, `REDIS_ALLOW_MEMORY_FALLBACK`.
 - [ ] Stop Redis: public catalogue endpoints still load from DB; OTP/booking locks still fail closed in production config
 - [ ] Rental list cache expires within configured minutes; edit listing bumps version
 - [ ] Payment / booking / hire notify still use live DB (no cache in authorize path)
-- [ ] Hiring estimate may repeat for ~20s per user+query — not used for billing
+- [ ] Repeat the same hiring estimate immediately after a candidate pauses or resumes a matching profile and verify the count changes.
 
 ---
 
 ## Implemented vs not / limitations
 
-**Implemented:** Redis cache-aside for hiring/service masters, location search, cities, master entries, rental catalog list; persisted versions + ETags; coalescing + stale-write guard; short hiring estimate cache; Flutter LRU + catalogue provider; logout cache clear; profile user-scope invalidation hook.
+Redis caches hiring and service masters, location searches, cities, master entries and rental listings. Persisted versions, ETags, request coalescing and stale-write guards keep these reads consistent. Flutter uses an LRU cache and catalogue provider, clears the cache on logout and invalidates user data after profile changes.
 
 **Not cached:** Rental detail/availability, business GET (auth-filtered), events, messages, hiring offers/interests, worker directory, payments, NestJS-only routes if not proxied to Rust.
 

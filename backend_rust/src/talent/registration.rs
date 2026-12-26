@@ -24,6 +24,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/pro-registration", get(mine).post(submit))
         .route("/pro-registration/{user_id}", get(review))
+        .route("/pro-registration/jobs/{job_id}/resubmit", post(resubmit))
         .route(
             "/pro-documents",
             post(upload).layer(DefaultBodyLimit::max(MAX_IMAGE_UPLOAD_BYTES + 65536)),
@@ -119,7 +120,7 @@ async fn registration(state: &AppState, uid: Uuid, own: bool) -> AppResult<Regis
     ).bind(uid).bind(own).fetch_optional(&mut *tx).await?
         .ok_or_else(|| AppError::NotFound("Account unavailable".into()))?;
     let skills = sqlx::query(&format!(
-        r#"SELECT {PROFESSIONAL_SKILL_COLS},document_ids FROM professional_skills
+        r#"SELECT {PROFESSIONAL_SKILL_COLS},document_ids,review_note FROM professional_skills
            WHERE "talentProfileId"=$1 ORDER BY "createdAt",name"#,
     ))
     .bind(row.try_get::<Option<Uuid>, _>("talent")?)
@@ -131,6 +132,7 @@ async fn registration(state: &AppState, uid: Uuid, own: bool) -> AppResult<Regis
         .map(|skill| {
             let mut value = skill_json(skill);
             value["documentIds"] = json!(skill.get::<Vec<Uuid>, _>("document_ids"));
+            value["reviewNote"] = json!(skill.get::<Option<String>, _>("review_note"));
             value
         })
         .collect();
@@ -167,10 +169,11 @@ async fn registration(state: &AppState, uid: Uuid, own: bool) -> AppResult<Regis
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Submission {
+    revision: Option<Uuid>,
     full_name: String,
     location: String,
     photo_url: Option<String>,
-    bio: String,
+    bio: Option<String>,
     identity_type: String,
     identity_document_id: Option<Uuid>,
     professional_skills: Vec<Job>,
@@ -186,14 +189,50 @@ struct Job {
     document_ids: Vec<Uuid>,
 }
 
+#[derive(Deserialize)]
+struct Resubmission {
+    revision: Uuid,
+    #[serde(flatten)]
+    job: Job,
+}
+
+impl Job {
+    fn validate(&self, identity_id: Option<Uuid>) -> AppResult<()> {
+        if self.name.is_empty() || self.name.contains(',') {
+            return Err(AppError::BadRequest("Choose a valid job.".into()));
+        }
+        if !(100.0..=500.0).contains(&self.hourly_rate) || self.hourly_rate.fract() != 0.0 {
+            return Err(AppError::BadRequest(
+                "Set each hourly rate between ₹100 and ₹500 in whole rupees.".into(),
+            ));
+        }
+        if self.document_ids.len() > 5
+            || self.document_ids.iter().collect::<HashSet<_>>().len() != self.document_ids.len()
+            || identity_id.is_some_and(|id| self.document_ids.contains(&id))
+        {
+            return Err(AppError::BadRequest(
+                "Use up to five distinct supporting documents per job, separate from your ID."
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Submission {
+    fn bio(&self) -> &str {
+        self.bio.as_deref().unwrap_or_default().trim()
+    }
+
     fn validate(&self) -> AppResult<Vec<Uuid>> {
         if !(1..=100).contains(&self.full_name.trim().chars().count())
             || !(1..=500).contains(&self.location.trim().chars().count())
-            || !(1..=250).contains(&self.bio.trim().chars().count())
         {
+            return Err(AppError::BadRequest("Enter your name and location.".into()));
+        }
+        if self.bio().chars().count() > 250 {
             return Err(AppError::BadRequest(
-                "Enter your name, location and an introduction of up to 250 characters.".into(),
+                "Keep About You to 250 characters or fewer.".into(),
             ));
         }
         if !matches!(
@@ -211,24 +250,9 @@ impl Submission {
         let mut names = HashSet::new();
         let mut uploads: HashSet<Uuid> = self.identity_document_id.into_iter().collect();
         for job in &self.professional_skills {
-            if job.name.is_empty() || job.name.contains(',') || !names.insert(&job.name) {
+            job.validate(self.identity_document_id)?;
+            if !names.insert(&job.name) {
                 return Err(AppError::BadRequest("Choose distinct jobs.".into()));
-            }
-            if !(100.0..=500.0).contains(&job.hourly_rate) || job.hourly_rate.fract() != 0.0 {
-                return Err(AppError::BadRequest(
-                    "Set each hourly rate between ₹100 and ₹500 in whole rupees.".into(),
-                ));
-            }
-            if job.document_ids.len() > 5
-                || job.document_ids.iter().collect::<HashSet<_>>().len() != job.document_ids.len()
-                || self
-                    .identity_document_id
-                    .is_some_and(|id| job.document_ids.contains(&id))
-            {
-                return Err(AppError::BadRequest(
-                    "Use up to five distinct supporting documents per job, separate from your ID."
-                        .into(),
-                ));
             }
             uploads.extend(&job.document_ids);
         }
@@ -275,11 +299,137 @@ async fn check_skills(conn: &mut PgConnection, jobs: &[Job], names: &[&str]) -> 
     Ok(())
 }
 
+// The user's row is locked by begin_skill_write. All decisions and edits
+// acquire the same lock, then compare the last application the editor saw.
+#[derive(sqlx::FromRow)]
+struct Application {
+    revision: Uuid,
+    full_name: String,
+    identity_type: String,
+    identity_document_id: Option<Uuid>,
+}
+
+async fn current_application(
+    conn: &mut PgConnection,
+    uid: Uuid,
+    revision: Option<Uuid>,
+) -> AppResult<Option<Application>> {
+    let current = sqlx::query_as::<_, Application>(
+        "SELECT revision,full_name,identity_type,identity_document_id
+           FROM pro_registrations WHERE user_id=$1 FOR UPDATE",
+    )
+    .bind(uid)
+    .fetch_optional(conn)
+    .await?;
+    if revision.is_some() && current.as_ref().map(|r| r.revision) != revision {
+        return Err(AppError::Conflict(
+            "Your application has changed. Refresh it and try again.".into(),
+        ));
+    }
+    Ok(current)
+}
+
+#[derive(sqlx::FromRow)]
+struct SavedJob {
+    id: Uuid,
+    name: String,
+    status: String,
+    hourly_rate: f64,
+    sub_skill_ids: Vec<Uuid>,
+    document_ids: Vec<Uuid>,
+}
+
+impl SavedJob {
+    fn changed(&self, job: &Job) -> bool {
+        // The order of skills and files is only a display preference.
+        self.hourly_rate != job.hourly_rate
+            || self.sub_skill_ids.len() != job.sub_skill_ids.len()
+            || job
+                .sub_skill_ids
+                .iter()
+                .any(|id| !self.sub_skill_ids.contains(id))
+            || self.document_ids.len() != job.document_ids.len()
+            || job
+                .document_ids
+                .iter()
+                .any(|id| !self.document_ids.contains(id))
+    }
+}
+
+// A document request needs a fresh upload. Reattaching an old certificate
+// from another job or changing only the rate cannot satisfy the request.
+async fn attach_documents(
+    conn: &mut PgConnection,
+    uid: Uuid,
+    ids: &[Uuid],
+) -> AppResult<HashSet<Uuid>> {
+    let available: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT id,attached FROM pro_documents WHERE owner_id=$1 AND id=ANY($2)
+          AND (attached OR created_at >= NOW() - interval '24 hours') FOR UPDATE",
+    )
+    .bind(uid)
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    if available.len() != ids.len() {
+        return Err(AppError::BadRequest(
+            "A document is unavailable. Upload it again.".into(),
+        ));
+    }
+    let drafts: Vec<_> = available
+        .into_iter()
+        .filter_map(|(id, attached)| (!attached).then_some(id))
+        .collect();
+    if !drafts.is_empty() {
+        sqlx::query("UPDATE pro_documents SET attached=true WHERE owner_id=$1 AND id=ANY($2)")
+            .bind(uid)
+            .bind(&drafts)
+            .execute(conn)
+            .await?;
+    }
+    Ok(drafts.into_iter().collect())
+}
+
+async fn replace_job(
+    conn: &mut PgConnection,
+    saved: &SavedJob,
+    job: &Job,
+    drafts: &HashSet<Uuid>,
+    bio: &str,
+) -> AppResult<()> {
+    if saved.status == "DOCUMENTS_REQUIRED"
+        && !job.document_ids.iter().any(|id| drafts.contains(id))
+    {
+        return Err(AppError::BadRequest(format!(
+            "Upload the additional documents requested for {}.",
+            job.name
+        )));
+    }
+    sqlx::query(
+        r#"UPDATE professional_skills SET "hourlyRate"=$2, bio=$3, "subSkillIds"=$4,
+           document_ids=$5, status='PENDING', review_note=NULL, "updatedAt"=NOW()
+           WHERE id=$1"#,
+    )
+    .bind(saved.id)
+    .bind(job.hourly_rate)
+    .bind(bio)
+    .bind(&job.sub_skill_ids)
+    .bind(&job.document_ids)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+const JOB_COLUMNS: &str = r#"ps.id,ps.name,ps.status::text AS status,ps."hourlyRate"::float8 AS hourly_rate,
+    ps."subSkillIds" AS sub_skill_ids,ps.document_ids"#;
+
 async fn save_jobs(
     conn: &mut PgConnection,
     profile: Uuid,
     form: &Submission,
     names: &[&str],
+    drafts: &HashSet<Uuid>,
+    identity_changed: bool,
 ) -> AppResult<()> {
     sqlx::query(
         r#"DELETE FROM professional_skills WHERE "talentProfileId"=$1 AND NOT (name=ANY($2))"#,
@@ -288,20 +438,88 @@ async fn save_jobs(
     .bind(names)
     .execute(&mut *conn)
     .await?;
+    let existing = sqlx::query_as::<_, SavedJob>(&format!(
+        r#"SELECT {JOB_COLUMNS} FROM professional_skills ps WHERE ps."talentProfileId"=$1 FOR UPDATE"#,
+    )).bind(profile).fetch_all(&mut *conn).await?;
     for job in &form.professional_skills {
-        // Updating in place preserves IDs, review references and legacy rate charts.
-        sqlx::query(
-            r#"WITH saved AS (
-               UPDATE professional_skills SET "hourlyRate"=$3, bio=$4, "subSkillIds"=$5,
-                 document_ids=$6, status='PENDING', "updatedAt"=NOW()
-               WHERE "talentProfileId"=$1 AND name=$2 RETURNING id
-             )
-             INSERT INTO professional_skills ("talentProfileId",name,"hourlyRate",bio,"subSkillIds",document_ids,status)
-             SELECT $1,$2,$3,$4,$5,$6,'PENDING' WHERE NOT EXISTS (SELECT FROM saved)"#,
-        ).bind(profile).bind(&job.name).bind(job.hourly_rate).bind(form.bio.trim())
-        .bind(&job.sub_skill_ids).bind(&job.document_ids).execute(&mut *conn).await?;
+        if let Some(saved) = existing.iter().find(|s| s.name == job.name) {
+            if saved.changed(job) || (identity_changed && saved.status != "DOCUMENTS_REQUIRED") {
+                replace_job(conn, saved, job, drafts, form.bio()).await?;
+            }
+        } else {
+            sqlx::query(
+                r#"INSERT INTO professional_skills ("talentProfileId",name,"hourlyRate",bio,"subSkillIds",document_ids,status)
+                   VALUES($1,$2,$3,$4,$5,$6,'PENDING')"#,
+            ).bind(profile).bind(&job.name).bind(job.hourly_rate).bind(form.bio())
+                .bind(&job.sub_skill_ids).bind(&job.document_ids).execute(&mut *conn).await?;
+        }
     }
     Ok(())
+}
+
+async fn finish(
+    state: &AppState,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    uid: Uuid,
+    revision: Uuid,
+) -> AppResult<Json<Value>> {
+    // Retain an attachment if any other service still references it.
+    sqlx::query(
+        r#"DELETE FROM pro_documents d WHERE d.owner_id=$1 AND d.attached
+           AND NOT EXISTS (SELECT FROM pro_registrations r WHERE r.user_id=$1 AND r.identity_document_id=d.id)
+           AND NOT EXISTS (SELECT FROM professional_skills ps JOIN talent_profiles tp ON tp.id=ps."talentProfileId"
+                           WHERE tp."userId"=$1 AND d.id=ANY(ps.document_ids))"#,
+    ).bind(uid).execute(&mut *tx).await?;
+    let previous: Option<String> =
+        sqlx::query_scalar(r#"SELECT skills FROM worker_profiles WHERE "userId"=$1 FOR UPDATE"#)
+            .bind(uid)
+            .fetch_one(&mut *tx)
+            .await?;
+    let status = crate::workers::sync_pro_jobs(&mut tx, uid).await?;
+    tx.commit().await?;
+    crate::workers::refresh_job_presence(state, uid, previous).await;
+    Ok(Json(
+        json!({"professionalStatus":status,"submitted":true,"revision":revision}),
+    ))
+}
+
+async fn resubmit(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(job_id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let uid = Uuid::parse_str(&user.user_id)?;
+    let Resubmission { revision, job } = serde_json::from_value(body)
+        .map_err(|_| AppError::BadRequest("Check your job and supporting documents.".into()))?;
+    let mut tx = begin_skill_write(&state, uid).await?;
+    let current = current_application(&mut tx, uid, Some(revision))
+        .await?
+        .ok_or_else(|| AppError::NotFound("Application unavailable.".into()))?;
+    job.validate(current.identity_document_id)?;
+    let saved = sqlx::query_as::<_, SavedJob>(&format!(
+        r#"SELECT {JOB_COLUMNS} FROM professional_skills ps
+           JOIN talent_profiles tp ON tp.id=ps."talentProfileId"
+           WHERE tp."userId"=$1 AND ps.id=$2 FOR UPDATE OF ps"#,
+    ))
+    .bind(uid)
+    .bind(job_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Job unavailable.".into()))?;
+    if saved.status != "DOCUMENTS_REQUIRED" || saved.name != job.name {
+        return Err(AppError::Conflict(
+            "This job does not have an open document request.".into(),
+        ));
+    }
+    check_skills(&mut tx, std::slice::from_ref(&job), &[&job.name]).await?;
+    let drafts = attach_documents(&mut tx, uid, &job.document_ids).await?;
+    let (revision, bio): (Uuid, String) = sqlx::query_as(
+        "UPDATE pro_registrations SET revision=gen_random_uuid(),submitted_at=NOW(),rejection_reason=NULL
+         WHERE user_id=$1 RETURNING revision,bio",
+    ).bind(uid).fetch_one(&mut *tx).await?;
+    replace_job(&mut tx, &saved, &job, &drafts, &bio).await?;
+    finish(&state, tx, uid, revision).await
 }
 
 async fn submit(
@@ -319,14 +537,25 @@ async fn submit(
         .iter()
         .map(|job| job.name.as_str())
         .collect();
-    let average = (form
-        .professional_skills
-        .iter()
-        .map(|job| job.hourly_rate)
-        .sum::<f64>()
-        / names.len() as f64)
-        .round();
     let mut tx = begin_skill_write(&state, uid).await?;
+    let current = current_application(&mut tx, uid, form.revision).await?;
+    // A different identity cannot inherit the previous person's approvals.
+    let identity_changed = current.as_ref().is_none_or(|previous| {
+        previous.identity_type != form.identity_type
+            || previous.identity_document_id != form.identity_document_id
+            || previous.full_name != form.full_name.trim()
+    });
+    if let Some(previous_id) = current.as_ref().and_then(|p| p.identity_document_id) {
+        if form
+            .professional_skills
+            .iter()
+            .any(|j| j.document_ids.contains(&previous_id))
+        {
+            return Err(AppError::BadRequest(
+                "Keep identity proof separate from service documents.".into(),
+            ));
+        }
+    }
     check_skills(&mut tx, &form.professional_skills, &names).await?;
 
     let photo = form
@@ -367,26 +596,14 @@ async fn submit(
             "Upload masked Aadhaar or choose another government ID.".into(),
         ));
     }
-    let attached = sqlx::query(
-        "UPDATE pro_documents SET attached=true WHERE owner_id=$1 AND id=ANY($2)
-          AND (attached OR created_at >= NOW() - interval '24 hours')",
-    )
-    .bind(uid)
-    .bind(&uploads)
-    .execute(&mut *tx)
-    .await?;
-    if attached.rows_affected() != uploads.len() as u64 {
-        return Err(AppError::BadRequest(
-            "A document is unavailable. Upload it again.".into(),
-        ));
-    }
+    let drafts = attach_documents(&mut tx, uid, &uploads).await?;
     let revision: Uuid = sqlx::query_scalar(
         r#"INSERT INTO pro_registrations(user_id,full_name,location,photo_url,bio,identity_type,identity_document_id)
             VALUES ($1,$2,$3,$4,$5,$6,$7)
             ON CONFLICT(user_id) DO UPDATE SET full_name=$2,location=$3,photo_url=$4,bio=$5,
               identity_type=$6,identity_document_id=$7,revision=EXCLUDED.revision,
               submitted_at=NOW(),rejection_reason=NULL RETURNING revision"#,
-    ).bind(uid).bind(form.full_name.trim()).bind(form.location.trim()).bind(photo).bind(form.bio.trim())
+    ).bind(uid).bind(form.full_name.trim()).bind(form.location.trim()).bind(photo).bind(form.bio())
     .bind(&form.identity_type).bind(form.identity_document_id).fetch_one(&mut *tx).await?;
 
     // Skills use the shared talent profile ID. Keep the reviewed photo separate
@@ -399,33 +616,19 @@ async fn submit(
     .bind(uid)
     .fetch_one(&mut *tx)
     .await?;
-    save_jobs(&mut tx, profile, &form, &names).await?;
-    sqlx::query("DELETE FROM pro_documents WHERE owner_id=$1 AND attached AND NOT(id=ANY($2))")
-        .bind(uid)
-        .bind(&uploads)
-        .execute(&mut *tx)
-        .await?;
-
-    let previous = sqlx::query_scalar::<_, Option<String>>(
-        r#"SELECT skills FROM worker_profiles WHERE "userId"=$1 FOR UPDATE"#,
+    save_jobs(&mut tx, profile, &form, &names, &drafts, identity_changed).await?;
+    sqlx::query(
+        r#"INSERT INTO worker_profiles ("userId",bio,"activeSkills","verificationStatus","isActive")
+           VALUES ($1,$2,'','PENDING',false)
+           ON CONFLICT ("userId") DO UPDATE SET bio=$2, "updatedAt"=NOW()"#,
     )
     .bind(uid)
-    .fetch_optional(&mut *tx)
-    .await?
-    .flatten();
-    sqlx::query(
-        r#"INSERT INTO worker_profiles ("userId",skills,"hourlyRate",bio,"verificationStatus","isActive")
-           VALUES ($1,$2,$3::float8,$4,'PENDING',false)
-           ON CONFLICT ("userId") DO UPDATE SET skills=$2,"hourlyRate"=$3::float8,bio=$4,
-             "verificationStatus"='PENDING',"isActive"=false,"activeSkills"=NULL,"updatedAt"=NOW()"#,
-    ).bind(uid).bind(names.join(",")).bind(average).bind(form.bio.trim()).execute(&mut *tx).await?;
+    .bind(form.bio())
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(r#"UPDATE users SET "hasWorkerProfile"=true WHERE id=$1"#)
         .bind(uid)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    crate::workers::clear_presence(&state, uid, previous).await;
-    Ok(Json(
-        json!({"professionalStatus":"PENDING","submitted":true,"revision":revision}),
-    ))
+    finish(&state, tx, uid, revision).await
 }

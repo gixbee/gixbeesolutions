@@ -73,13 +73,16 @@ impl Job {
                LEFT JOIN job_credits c ON c."userId" = w."userId"
                WHERE w."userId" = ANY($1) AND w."userId" <> b."customerId"
                  AND NOT user_access_blocked(w."userId", 'earn_hourly')
+                 AND worker_job_enabled(w."userId",$3)
                  AND NOT user_access_blocked(b."customerId", 'instant_help')
                  AND w."userId" IS DISTINCT FROM b."operatorId"
                  AND coalesce(c.balance, 0) >= $4
                  AND EXISTS (
                      SELECT FROM earn_hourly_jobs j
                      WHERE j.user_id = w."userId" AND lower(j.name) = lower($3)
-                       AND j.status <> 'REJECTED')
+                       AND j.status <> 'REJECTED'
+                       AND (NOT EXISTS (SELECT FROM pro_registrations WHERE user_id=w."userId")
+                            OR (j.status='APPROVED' AND j.name=ANY(string_to_array(w."activeSkills",',')))))
                  AND NOT EXISTS (
                      SELECT FROM bookings other WHERE other."operatorId" = w."userId"
                        AND other.id <> b.id AND other.status IN ('REQUESTED','ACCEPTED','ARRIVED','ACTIVE'))

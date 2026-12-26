@@ -14,10 +14,14 @@ WITH directory AS (
             AND m.id = ANY(j.skill_ids) AND m.type = 'PRO_SUB_SKILL'
             AND m.category = j.name AND m."isActive"
         WHERE j.user_id = u.id AND j.status <> 'REJECTED'
+          AND worker_job_enabled(u.id,j.name)
+          AND (NOT EXISTS (SELECT FROM pro_registrations WHERE user_id=u.id)
+               OR (j.status='APPROVED' AND j.name=ANY(string_to_array(w."activeSkills",','))))
     ) jobs
-    WHERE $4::text = '' OR strpos(lower(u.name), lower($4)) > 0
+    WHERE (c.distance IS NULL OR worker_job_enabled(u.id,$3))
+      AND ($4::text = '' OR strpos(lower(u.name), lower($4)) > 0
        OR EXISTS (SELECT FROM unnest(jobs.trades || jobs.skills) AS item(label)
-                  WHERE strpos(lower(item.label), lower($4)) > 0)
+                  WHERE strpos(lower(item.label), lower($4)) > 0))
 ), page AS (
     SELECT * FROM directory ORDER BY distance, rating DESC, id LIMIT $5 OFFSET $6
 )

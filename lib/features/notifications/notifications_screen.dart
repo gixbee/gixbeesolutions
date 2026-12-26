@@ -8,10 +8,51 @@ import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_fade.dart';
 import '../../shared/widgets/gx_network_error.dart';
+import '../../shared/widgets/module_route.dart';
 import '../../repositories/booking_repository.dart';
 import '../../repositories/auth_repository.dart';
 import '../../theme.dart';
 import '../business/business_transfer_screen.dart';
+import '../jobs/find_job_module.dart';
+import '../worker/go_live_screen.dart';
+import '../worker/worker_instant_eligibility.dart'
+    show workerShellDashboardProvider;
+
+/// Resolve a tapped offer through the signed-in candidate's Jobs feed.
+/// Older inbox entries without a request id still open the matching list.
+Future<void> openHiringOffer(BuildContext context, String? requestId) async {
+  final id = requestId?.trim();
+  await Navigator.push<void>(
+    context,
+    ModuleRoute.findJob(
+      builder: (_) => FindJobModule(
+        focusRequestId: id == null || id.isEmpty ? null : id,
+      ),
+    ),
+  );
+}
+
+/// Inbox and push taps share a guarded destination. A push is a refresh hint,
+/// never permission to activate a service or switch the worker online.
+Future<void> handleWorkerJobAccessNotification(
+  BuildContext context,
+  WidgetRef ref, {
+  required bool fromUserGesture,
+}) async {
+  if (ref.read(userAccessProvider).allows('earn_hourly')) {
+    ref.invalidate(workerShellDashboardProvider);
+    // The dashboard auto-disposes when Go Live is no longer mounted.
+    if (ref.exists(goLiveDashboardProvider)) {
+      ref.invalidate(goLiveDashboardProvider);
+      return;
+    }
+  }
+  if (!fromUserGesture) return;
+  await Navigator.push<void>(
+    context,
+    ModuleRoute.earnHourly(builder: (_) => const GoLiveScreen()),
+  );
+}
 
 /// Simple in-app notification model
 class AppNotification {
@@ -67,6 +108,9 @@ List<AppNotification> mergeNotifications(
       body: event['body']?.toString() ?? '',
       type: event['type']?.toString() ?? 'marketplace',
       timestamp: timestamp.toLocal(),
+      data: event['type'] == 'hiring_offer' && event['requestId'] is String
+          ? {'requestId': event['requestId']}
+          : null,
     ));
   }
 
@@ -441,18 +485,21 @@ class _InboxState extends ConsumerState<_Inbox> {
         ),
       ),
     );
-    if (notif.type != 'business_transfer' || widget.owner == null) return tile;
-    // The persistent inbox carries the event type but no business identifier.
+    if (widget.owner == null) return tile;
+    // Resolve details on the server even when the inbox has an offer id.
+    final VoidCallback? onTap = switch (notif.type) {
+      'hiring_offer' => () =>
+          openHiringOffer(context, notif.data?['requestId'] as String?),
+      'worker_job_access' => () =>
+          handleWorkerJobAccessNotification(context, ref, fromUserGesture: true),
+      'business_transfer' => () =>
+          handleBusinessTransferNotification(context, ref, fromUserGesture: true),
+      _ => null,
+    };
+    if (onTap == null) return tile;
     return Semantics(
       button: true,
-      child: GxPressable(
-        onTap: () => handleBusinessTransferNotification(
-          context,
-          ref,
-          fromUserGesture: true,
-        ),
-        child: tile,
-      ),
+      child: GxPressable(onTap: onTap, child: tile),
     );
   }
 
@@ -462,7 +509,10 @@ class _InboxState extends ConsumerState<_Inbox> {
         return Icons.swap_horiz_rounded;
       case 'business_status':
         return Icons.storefront_outlined;
+      case 'worker_job_access':
+        return Icons.bolt_rounded;
       case 'board_application':
+      case 'hiring_offer':
       case 'hiring_progress':
         return Icons.work_outline;
       case 'new_booking':
@@ -486,6 +536,7 @@ class _InboxState extends ConsumerState<_Inbox> {
         return GixbeeTheme.brandOrange;
       case 'booking_accepted':
         return GixbeeTheme.accentBlue;
+      case 'worker_job_access':
       case 'job_started':
         return GixbeeTheme.accentGreen;
       case 'job_completed':

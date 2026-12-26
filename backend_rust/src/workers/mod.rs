@@ -16,8 +16,12 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::{require_admin_page, AuthUser};
 use crate::state::AppState;
 
+mod job_verification;
 mod strikes;
 
+pub(crate) use job_verification::{refresh_job_presence, sync_job_restrictions, sync_pro_jobs};
+
+const NEARBY_VERSION: &str = "nearby:counts:version";
 const MAX_DISPATCH_RADIUS_KM: f64 = 50.0;
 const DEFAULT_SERVICE_RADIUS_KM: f64 = 10.0;
 const MAX_NEARBY_CANDIDATES: usize = 40;
@@ -47,13 +51,14 @@ pub(crate) fn matches_sub_skills(worker_id_sql: &'static str) -> String {
     format!(
         r#"(CASE
           WHEN b.skill = '' THEN true
+          WHEN NOT worker_job_enabled({worker_id_sql},b.skill) THEN false
           WHEN EXISTS (SELECT FROM pro_registrations WHERE user_id={worker_id_sql}) THEN EXISTS (
             SELECT FROM worker_profiles wp
             JOIN talent_profiles tp ON tp."userId"=wp."userId"
             JOIN professional_skills ps ON ps."talentProfileId"=tp.id AND ps.name=b.skill
             WHERE wp."userId"={worker_id_sql}
               AND wp."verificationStatus"='VERIFIED' AND wp."isActive"
-              AND (coalesce(wp."activeSkills",'')='' OR b.skill=ANY(string_to_array(wp."activeSkills",',')))
+              AND b.skill=ANY(string_to_array(wp."activeSkills",','))
               AND ps.status='APPROVED' AND ps."subSkillIds" @> b."subSkillIds"
           )
           ELSE cardinality(b."subSkillIds") = 0 OR EXISTS (
@@ -175,7 +180,7 @@ fn profile_is_registered_pro(profile: &sqlx::postgres::PgRow) -> bool {
 
 /// Same gates as going live (except live GPS in this request).
 fn profile_can_go_online(profile: &sqlx::postgres::PgRow, credits: i32) -> bool {
-    if !profile_is_registered_pro(profile) {
+    if !profile_is_registered_pro(profile) || profile.get::<&str, _>("offeredSkills").is_empty() {
         return false;
     }
     if profile.get::<String, _>("verificationStatus") != "VERIFIED"
@@ -216,7 +221,11 @@ async fn load_profile(state: &AppState, user_id: Uuid) -> AppResult<Option<sqlx:
     sqlx::query(&format!(
         r#"SELECT {WORKER_PROFILE_COLS},
                   EXISTS (SELECT 1 FROM users WHERE id=$1 AND "approvalStatus"='APPROVED')
-                    AS "accountApproved"
+                    AS "accountApproved",
+                  worker_offered_skills($1,skills,"activeSkills",
+                    EXISTS (SELECT FROM pro_registrations WHERE user_id=$1)) AS "offeredSkills",
+                  ARRAY(SELECT trim(trade) FROM unnest(string_to_array(skills,',')) s(trade)
+                        WHERE NOT worker_job_enabled($1,trade)) AS "disabledSkills"
            FROM worker_profiles WHERE "userId" = $1"#
     ))
     .bind(user_id)
@@ -281,7 +290,8 @@ async fn job_credits(state: &AppState, user_id: Uuid) -> AppResult<i32> {
 async fn get_all(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
-        r#"SELECT w.id, w."userId", w.skills, w."hourlyRate", w."isActive", w.rating, w."completedJobs",
+        r#"SELECT w.id, w."userId", worker_offered_skills(w."userId",w.skills,w."activeSkills",pr.user_id IS NOT NULL) AS skills,
+                  w."hourlyRate", w."isActive", w.rating, w."completedJobs",
                   w."reviewCount", w.bio, w.title, COALESCE(pr.full_name,u.name) AS name,
                   COALESCE(pr.photo_url,u."profileImageUrl") AS "profileImageUrl"
            FROM worker_profiles w
@@ -428,7 +438,8 @@ async fn live_workers(
         .map(|(_, skills)| skills)
         .unwrap_or_else(|| "".into());
     let rows = sqlx::query(&format!(
-        r#"SELECT w."userId", w.skills, w."activeSkills", w.languages, w.rating,
+        r#"SELECT w."userId", w.skills, worker_offered_skills(w."userId",w.skills,w."activeSkills",
+                  EXISTS (SELECT FROM pro_registrations WHERE user_id=w."userId")) AS offered, w.languages, w.rating,
                   w."serviceRadiusKm"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
@@ -448,11 +459,13 @@ async fn live_workers(
         .into_iter()
         .filter_map(|row| {
             let all = parse_skills(row.get("skills"));
-            let active = parse_skills(row.get("activeSkills"));
-            let skills = dispatchable_skills(&all, &active);
-            if request.is_some_and(|(_, skill)| {
-                !skills.iter().any(|s| s.eq_ignore_ascii_case(skill.trade))
-            }) {
+            let mut skills = parse_skills(row.get("offered"));
+            skills.retain(|s| all.iter().any(|a| a.eq_ignore_ascii_case(s)));
+            if skills.is_empty()
+                || request.is_some_and(|(_, skill)| {
+                    !skills.iter().any(|s| s.eq_ignore_ascii_case(skill.trade))
+                })
+            {
                 return None;
             }
             Some((row, skills))
@@ -684,11 +697,11 @@ async fn get_nearby(
         .filter_map(|w| Uuid::parse_str(&w.id).ok())
         .collect();
     let rows = sqlx::query(&format!(
-        r#"SELECT w."userId", w.skills,
+        r#"SELECT w."userId", worker_offered_skills(w."userId",w.skills,w."activeSkills",pr.user_id IS NOT NULL) AS skills,
                   COALESCE((
                     SELECT ps."hourlyRate"::numeric FROM professional_skills ps
                     JOIN talent_profiles tp ON tp.id=ps."talentProfileId"
-                    WHERE tp."userId"=w."userId" AND ps.name=$3 AND ps.status <> 'REJECTED'
+                    WHERE tp."userId"=w."userId" AND ps.name=$3 AND (ps.status='APPROVED' OR (pr.user_id IS NULL AND ps.status <> 'REJECTED'))
                     ORDER BY ps."updatedAt" DESC LIMIT 1
                   ), w."hourlyRate") AS "hourlyRate", w."isActive", w.rating, w."completedJobs",
                   w."reviewCount", w.bio, w.title, COALESCE(pr.full_name,u.name) AS name,
@@ -696,7 +709,9 @@ async fn get_nearby(
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
            LEFT JOIN pro_registrations pr ON pr.user_id=w."userId"
-           WHERE {ELIGIBLE_WORKER} AND w."userId" = ANY($2)"#,
+           WHERE {ELIGIBLE_WORKER} AND w."userId" = ANY($2)
+             AND worker_job_enabled(w."userId",$3)
+             AND (pr.user_id IS NULL OR $3=ANY(string_to_array(w."activeSkills",',')))"#,
     ))
     .bind(SUSPENSION_STRIKE_THRESHOLD)
     .bind(&ids)
@@ -753,7 +768,8 @@ async fn get_nearby_counts(
     Query(q): Query<CountsQuery>,
 ) -> AppResult<Json<Value>> {
     let (lat, lng) = parse_coords(&q.lat, &q.lng)?;
-    let cache_key = format!("nearby:counts:v2:{:.2}:{:.2}", lat, lng);
+    let version = state.redis.get(NEARBY_VERSION).await?.unwrap_or_default();
+    let cache_key = format!("nearby:counts:v3:{version}:{lat:.2}:{lng:.2}");
     if let Some(cached) = state.redis.get(&cache_key).await? {
         if let Ok(v) = serde_json::from_str::<Value>(&cached) {
             return Ok(Json(v));
@@ -810,12 +826,7 @@ async fn get_my_dashboard(State(state): State<AppState>, user: AuthUser) -> AppR
             .ok()
             .flatten(),
     );
-    let active_skills = parse_skills(
-        profile
-            .try_get::<Option<String>, _>("activeSkills")
-            .ok()
-            .flatten(),
-    );
+    let active_skills = parse_skills(profile.get("offeredSkills"));
     let is_active = profile.get::<bool, _>("isActive");
     let verification = profile.get::<String, _>("verificationStatus");
     let rating = profile
@@ -824,6 +835,26 @@ async fn get_my_dashboard(State(state): State<AppState>, user: AuthUser) -> AppR
         .unwrap_or_default();
     let service_radius = profile.get::<i32, _>("serviceRadiusKm");
     let jobs_since_payment = profile.get::<i32, _>("jobsSincePayment");
+
+    // Keep review notes on the authenticated dashboard. Legacy workers have
+    // no application record and retain the old skills/activeSkills contract.
+    let service_jobs = sqlx::query_scalar::<_, Value>(
+        r#"SELECT coalesce(jsonb_agg(jsonb_build_object(
+                'id',ps.id,'name',ps.name,'hourlyRate',ps."hourlyRate",
+                'icon',(SELECT m.icon FROM master_entries m
+                        WHERE m.type='PRO_TRADE' AND m.label=ps.name AND m."isActive" LIMIT 1),
+                'status',ps.status,'reviewNote',ps.review_note,
+                'enabled',worker_job_enabled($1,ps.name),
+                'active',ps.status='APPROVED' AND ps.name=ANY($2::text[]) AND worker_job_enabled($1,ps.name)
+              ) ORDER BY ps."createdAt",ps.name) FILTER(WHERE ps.id IS NOT NULL),'[]'::jsonb)
+           FROM pro_registrations pr JOIN talent_profiles t ON t."userId"=pr.user_id
+           LEFT JOIN professional_skills ps ON ps."talentProfileId"=t.id
+           WHERE pr.user_id=$1 GROUP BY pr.user_id"#,
+    )
+    .bind(uid)
+    .bind(&active_skills)
+    .fetch_optional(&state.db)
+    .await?;
 
     let completed = sqlx::query(
         r#"SELECT b.id, b.skill, b.amount, b."totalAmount", b."updatedAt", u.name AS "customerName"
@@ -881,6 +912,8 @@ async fn get_my_dashboard(State(state): State<AppState>, user: AuthUser) -> AppR
     Ok(Json(json!({
         "skills": skills,
         "activeSkills": active_skills,
+        "disabledSkills": profile.get::<Vec<String>, _>("disabledSkills"),
+        "serviceJobs": service_jobs,
         "isActive": is_active,
         "accountApproved": profile.get::<bool, _>("accountApproved"),
         "verificationStatus": verification,
@@ -981,6 +1014,19 @@ async fn live_toggle(
                     "Your account needs approval before going live. Please contact support.".into(),
                 ));
             }
+            if profile.get::<&str, _>("offeredSkills").is_empty() {
+                let disabled = profile.get::<Vec<String>, _>("disabledSkills");
+                if !disabled.is_empty()
+                    && disabled.len() == parse_skills(profile.get("skills")).len()
+                {
+                    return Err(AppError::BadRequest(
+                        "All approved services are temporarily disabled by Gixbee.".into(),
+                    ));
+                }
+                return Err(AppError::BadRequest(
+                    "Activate at least one enabled, approved service before going live.".into(),
+                ));
+            }
             let languages = parse_skills(
                 profile
                     .try_get::<Option<String>, _>("languages")
@@ -1028,9 +1074,14 @@ async fn live_toggle(
         count += 1;
     }
 
-    // A rejection or a third strike can arrive while the client is
-    // going online. Recheck at the write, not just on the earlier read.
-    let changed = sqlx::query(
+    // Serialize the last eligibility check with admin restrictions, review
+    // decisions and changes to the professional's service selection.
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
+        .bind(uid)
+        .fetch_one(&mut *tx)
+        .await?;
+    let changed = sqlx::query_scalar::<_, String>(
         r#"UPDATE worker_profiles
            SET "isActive" = $1,
                "lastLat" = COALESCE($2, "lastLat"),
@@ -1039,8 +1090,15 @@ async fn live_toggle(
                "goLiveToggleCountToday" = $5
            WHERE "userId" = $6 AND (NOT $1 OR (
                "verificationStatus"='VERIFIED' AND "strikeCount" < $7
+               AND CASE WHEN EXISTS(SELECT FROM pro_registrations WHERE user_id=$6)
+                   THEN EXISTS (
+                       SELECT FROM earn_hourly_jobs j WHERE j.user_id=$6 AND j.status='APPROVED'
+                         AND worker_job_enabled($6,j.name)
+                         AND j.name=ANY(string_to_array(worker_profiles."activeSkills",',')))
+                   ELSE worker_offered_skills($6,skills,"activeSkills",false)<>'' END
                AND EXISTS (SELECT 1 FROM users WHERE id=$6 AND "approvalStatus"='APPROVED')
-           ))"#,
+           )) RETURNING worker_offered_skills($6,skills,"activeSkills",
+                         EXISTS(SELECT FROM pro_registrations WHERE user_id=$6))"#,
     )
     .bind(target)
     .bind(body.lat)
@@ -1049,29 +1107,18 @@ async fn live_toggle(
     .bind(count)
     .bind(uid)
     .bind(SUSPENSION_STRIKE_THRESHOLD)
-    .execute(&state.db)
+    .fetch_optional(&mut *tx)
     .await?;
-    if changed.rows_affected() == 0 {
+    if changed.is_none() {
         return Err(AppError::Conflict(
             "Your worker status has changed. Refresh before going online.".into(),
         ));
     }
 
-    let all_skills = parse_skills(
-        profile
-            .try_get::<Option<String>, _>("skills")
-            .ok()
-            .flatten(),
-    );
-    let active_skills = parse_skills(
-        profile
-            .try_get::<Option<String>, _>("activeSkills")
-            .ok()
-            .flatten(),
-    );
-    let dispatch_skills = dispatchable_skills(&all_skills, &active_skills);
+    tx.commit().await?;
 
     if target {
+        let dispatch_skills = parse_skills(changed);
         sync_worker_availability(&state, &user.user_id).await;
         if let (Some(lat), Some(lng)) = (body.lat, body.lng) {
             let _ = state
@@ -1084,6 +1131,7 @@ async fn live_toggle(
             .index_worker_skills(&user.user_id, &dispatch_skills)
             .await;
     } else {
+        let all_skills = parse_skills(profile.get("skills"));
         let _ = state
             .redis
             .clear_worker_live_state(&user.user_id, &all_skills)
@@ -1157,36 +1205,75 @@ async fn set_active_skills(
     Json(body): Json<Value>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let profile = ensure_profile(&state, uid).await?;
-    let allowed = parse_skills(
-        profile
-            .try_get::<Option<String>, _>("skills")
-            .ok()
-            .flatten(),
-    );
-    let requested: Vec<String> = body
-        .get("skills")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|s| s.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-    let active = if requested.is_empty() {
-        vec![]
-    } else {
-        requested
-            .into_iter()
-            .filter(|s| allowed.contains(s))
-            .collect()
-    };
-    sqlx::query(r#"UPDATE worker_profiles SET "activeSkills" = $1 WHERE "userId" = $2"#)
-        .bind(skills_to_db(&active))
+    let requested: Vec<String> = serde_json::from_value(body["skills"].clone())
+        .map_err(|_| AppError::BadRequest("Provide a list of services.".into()))?;
+    ensure_profile(&state, uid).await?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
         .bind(uid)
-        .execute(&state.db)
+        .fetch_one(&mut *tx)
         .await?;
-    Ok(Json(json!({ "skills": allowed, "activeSkills": active })))
+    let row = sqlx::query(
+        r#"SELECT skills,"activeSkills",EXISTS(SELECT FROM pro_registrations WHERE user_id=$1) AS registered,
+                  ARRAY(SELECT trim(name) FROM unnest(string_to_array(skills,',')) s(name)
+                        WHERE NOT worker_job_enabled($1,name)) AS disabled
+           FROM worker_profiles WHERE "userId"=$1 FOR UPDATE"#,
+    )
+    .bind(uid)
+    .fetch_one(&mut *tx)
+    .await?;
+    let registered: bool = row.get("registered");
+    let previous: Option<String> = row.get("skills");
+    let disabled: Vec<String> = row.get("disabled");
+    let allowed = if registered {
+        sqlx::query_scalar::<_,String>("SELECT name FROM earn_hourly_jobs WHERE user_id=$1 AND status='APPROVED' ORDER BY name")
+            .bind(uid).fetch_all(&mut *tx).await?
+    } else {
+        parse_skills(previous.clone())
+    };
+    let mut active = Vec::new();
+    for name in requested {
+        if disabled.contains(&name) {
+            return Err(AppError::BadRequest(
+                "This service has been temporarily disabled by Gixbee. You will be notified once it is re-enabled.".into(),
+            ));
+        }
+        if !allowed.contains(&name) {
+            if registered {
+                return Err(AppError::BadRequest(
+                    "Only approved services can be activated.".into(),
+                ));
+            }
+        } else if !active.contains(&name) {
+            active.push(name);
+        }
+    }
+    // The app can only change available services. Retain any prior selection
+    // for a restricted trade, so lifting a restriction restores that choice.
+    let mut saved = active;
+    if !disabled.is_empty() && (registered || !saved.is_empty()) {
+        let selected = parse_skills(row.get("activeSkills"));
+        saved.extend(
+            disabled
+                .into_iter()
+                .filter(|name| (!registered && selected.is_empty()) || selected.contains(name)),
+        );
+    }
+    let (live, offered) = sqlx::query_as::<_, (bool, String)>(
+        r#"UPDATE worker_profiles SET "activeSkills"=$1,
+           "isActive"="isActive" AND worker_offered_skills($2,skills,$1,$3)<>'', "updatedAt"=NOW()
+           WHERE "userId"=$2 RETURNING "isActive",worker_offered_skills($2,skills,"activeSkills",$3)"#,
+    )
+    .bind(skills_to_db(&saved))
+    .bind(uid)
+    .bind(registered)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    refresh_job_presence(&state, uid, previous).await;
+    Ok(Json(
+        json!({ "skills": allowed, "activeSkills": parse_skills(Some(offered)), "isActive": live }),
+    ))
 }
 
 async fn pay_period_fee(State(_state): State<AppState>, _user: AuthUser) -> AppResult<Json<Value>> {
@@ -1260,12 +1347,22 @@ async fn verification_queue(
     let rows = sqlx::query(&format!(
         r#"SELECT {cols}, COALESCE(pr.full_name, u.name) AS name, u."phoneNumber",
                   COALESCE(pr.photo_url, tp."photoUrl") AS "photoUrl", tp.certificates,
-                  pr.revision
+                  pr.revision, jobs.statuses AS "jobStatuses", jobs.names AS "appliedNames",
+                  coalesce(jobs.rate, w."hourlyRate"::float8) AS "appliedRate"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
            LEFT JOIN talent_profiles tp ON tp."userId" = w."userId"
            LEFT JOIN pro_registrations pr ON pr.user_id = w."userId"
-           WHERE ($1::text IS NULL OR w."verificationStatus"::text = $1)
+           LEFT JOIN LATERAL (
+             SELECT array_agg(ps.status::text ORDER BY ps."createdAt",ps.name) AS statuses,
+                    array_agg(ps.name::text ORDER BY ps."createdAt",ps.name) AS names,
+                    avg(ps."hourlyRate") AS rate
+             FROM professional_skills ps WHERE ps."talentProfileId"=tp.id AND pr.user_id IS NOT NULL
+           ) jobs ON true
+           WHERE $1::text IS NULL OR CASE WHEN jobs.statuses IS NULL
+             THEN w."verificationStatus"::text=$1
+             ELSE (CASE WHEN $1='VERIFIED' THEN 'APPROVED' ELSE $1 END)=ANY(jobs.statuses)
+           END
            ORDER BY COALESCE(pr.submitted_at,w."createdAt") DESC, w.id DESC"#
     ))
     .bind(status)
@@ -1278,7 +1375,11 @@ async fn verification_queue(
 struct VerificationBody {
     status: String,
     revision: Option<Uuid>,
-    #[serde(rename = "rejectionReason")]
+    #[serde(rename = "jobId")]
+    job_id: Option<Uuid>,
+    #[serde(default, rename = "confirmOverride")]
+    confirm_override: bool,
+    #[serde(rename = "rejectionReason", alias = "reason")]
     rejection_reason: Option<String>,
 }
 
@@ -1338,9 +1439,12 @@ async fn set_verification(
     require_admin_page(&user, "verifications")?;
     let uid = Uuid::parse_str(&user_id)?;
     let status = body.status.trim().to_uppercase();
-    if status != "VERIFIED" && status != "REJECTED" {
+    if !matches!(
+        status.as_str(),
+        "VERIFIED" | "REJECTED" | "DOCUMENTS_REQUIRED"
+    ) {
         return Err(AppError::BadRequest(
-            "status must be VERIFIED or REJECTED".into(),
+            "Choose approval, rejection or additional documents".into(),
         ));
     }
     let approved = status == "VERIFIED";
@@ -1355,16 +1459,17 @@ async fn set_verification(
         ));
     }
     let mut tx = state.db.begin().await?;
-    // Lock user before profile, matching the accept transaction.
-    sqlx::query(
-        r#"UPDATE users SET "isVerified" = $1, "hasWorkerProfile" = true,
-              "approvalStatus" = (CASE WHEN $1 THEN 'APPROVED' ELSE 'REJECTED' END)::users_approvalstatus_enum,
-              "updatedAt" = NOW() WHERE id = $2"#,
-    )
-    .bind(approved)
-    .bind(uid)
-    .execute(&mut *tx)
-    .await?;
+    // Serialize decisions, profile edits, activation and offer acceptance.
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
+        .bind(uid)
+        .fetch_one(&mut *tx)
+        .await?;
+    let previous: Option<String> =
+        sqlx::query_scalar(r#"SELECT skills FROM worker_profiles WHERE "userId"=$1 FOR UPDATE"#)
+            .bind(uid)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Worker profile not found".into()))?;
     let registration = sqlx::query(
         r#"SELECT revision, identity_document_id IS NOT NULL OR (
                identity_type='AADHAAR' AND EXISTS (SELECT FROM verified_aadhaar_ages WHERE user_id=$1)
@@ -1380,49 +1485,38 @@ async fn set_verification(
         approved,
         registration.as_ref().is_some_and(|r| r.get("has_identity")),
     )?;
-    if registration.is_some() {
-        sqlx::query("UPDATE pro_registrations SET rejection_reason=$2 WHERE user_id=$1")
-            .bind(uid)
-            .bind(if approved { None } else { reason })
-            .execute(&mut *tx)
-            .await?;
-        let jobs = sqlx::query(
-            r#"UPDATE professional_skills ps SET status=$2::text::professional_skills_status_enum,
-                 "updatedAt"=NOW()
-               FROM talent_profiles tp WHERE tp."userId"=$1 AND ps."talentProfileId"=tp.id"#,
-        )
-        .bind(uid)
-        .bind(if approved { "APPROVED" } else { "REJECTED" })
-        .execute(&mut *tx)
-        .await?;
-        if approved && jobs.rows_affected() == 0 {
+    let (aggregate, revision) = if registration.is_some() {
+        let (current, revision) =
+            job_verification::review_jobs(&mut tx, uid, &body, &status, reason).await?;
+        (current, Some(revision))
+    } else {
+        if body.job_id.is_some() || status == "DOCUMENTS_REQUIRED" {
             return Err(AppError::BadRequest(
-                "No jobs are available to approve.".into(),
+                "This profile has no submitted application.".into(),
             ));
         }
+        sqlx::query(
+            r#"UPDATE worker_profiles SET "verificationStatus" = $1::text::worker_profiles_verificationstatus_enum,
+                "isActive" = "isActive" AND $3 AND "verificationStatus"='VERIFIED' AND "strikeCount" < $4,
+                "updatedAt" = NOW() WHERE "userId" = $2"#,
+        ).bind(&status).bind(uid).bind(approved).bind(SUSPENSION_STRIKE_THRESHOLD).execute(&mut *tx).await?;
+        (status, None)
+    };
+    // A negative decision about one service cannot revoke the account approval
+    // used by other services. Keep the old account transition for legacy profiles.
+    if registration.is_none() || approved || aggregate == "REJECTED" {
+        sqlx::query(
+            r#"UPDATE users SET "isVerified" = $1, "hasWorkerProfile" = true,
+                "approvalStatus" = (CASE WHEN $1 THEN 'APPROVED' ELSE 'REJECTED' END)::users_approvalstatus_enum,
+                "updatedAt" = NOW() WHERE id = $2"#,
+        ).bind(approved).bind(uid).execute(&mut *tx).await?;
     }
-    let row = sqlx::query(
-        r#"UPDATE worker_profiles SET "verificationStatus" = $1::text::worker_profiles_verificationstatus_enum,
-             "isActive" = "isActive" AND $3 AND "verificationStatus"='VERIFIED' AND "strikeCount" < $4,
-             "updatedAt" = NOW()
-           WHERE "userId" = $2 RETURNING skills, "isActive""#,
-    )
-    .bind(&status)
-    .bind(uid)
-    .bind(approved)
-    .bind(SUSPENSION_STRIKE_THRESHOLD)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Worker profile not found".into()))?;
     tx.commit().await?;
-    if !row.get::<bool, _>("isActive") {
-        clear_presence(&state, uid, row.get("skills")).await;
-    } else {
-        refresh_worker_snapshot(&state, &user_id).await?;
-    }
+    refresh_job_presence(&state, uid, previous).await;
     Ok(Json(json!({
         "userId": uid.to_string(),
-        "verificationStatus": status,
+        "verificationStatus": aggregate,
+        "revision": revision,
     })))
 }
 
@@ -1434,7 +1528,9 @@ async fn get_by_id(
     let uid = Uuid::parse_str(&id)?;
     let cols = worker_profile_cols("w");
     let row = sqlx::query(&format!(
-        r#"SELECT {cols}, COALESCE(pr.full_name,u.name) AS name,
+        r#"SELECT {cols}, worker_enabled_skills(w."userId",
+                    CASE WHEN pr.user_id IS NOT NULL AND w."isActive" THEN w."activeSkills" ELSE w.skills END
+                  ) AS "visibleSkills", COALESCE(pr.full_name,u.name) AS name,
                   COALESCE(pr.photo_url,u."profileImageUrl") AS "profileImageUrl"
            FROM worker_profiles w
            JOIN users u ON u.id = w."userId"
@@ -1451,6 +1547,7 @@ async fn get_by_id(
     // Preserve the original public detail keys alongside the directory
     // model used by saved profiles. Private review data stays admin-only.
     let mut details = worker_list_json(&row);
+    details["skills"] = json!(parse_skills(row.get("visibleSkills")));
     details["userId"] = json!(uid);
     details["verificationStatus"] = json!("VERIFIED");
     details["isActive"] = json!(row.get::<bool, _>("isActive"));
@@ -1480,11 +1577,12 @@ fn my_profile_json(row: &sqlx::postgres::PgRow) -> Value {
 fn worker_json(row: &sqlx::postgres::PgRow) -> Value {
     json!({
         "revision": row.get::<Option<Uuid>, _>("revision"),
+        "jobStatuses": row.get::<Option<Vec<String>>,_>("jobStatuses").unwrap_or_default(),
         "userId": row.try_get::<Uuid, _>("userId").ok().map(|u| u.to_string()),
         "name": row.try_get::<Option<String>, _>("name").ok().flatten(),
         "phone": row.try_get::<Option<String>, _>("phoneNumber").ok().flatten().unwrap_or_default(),
-        "skills": parse_skills(row.try_get::<Option<String>, _>("skills").ok().flatten()),
-        "hourlyRate": row.try_get::<rust_decimal::Decimal, _>("hourlyRate").ok().and_then(|d| d.to_f64()).unwrap_or(0.0),
+        "skills": row.get::<Option<Vec<String>>,_>("appliedNames").unwrap_or_else(||parse_skills(row.get("skills"))),
+        "hourlyRate": row.get::<f64, _>("appliedRate"),
         "bio": row.try_get::<Option<String>, _>("bio").ok().flatten().unwrap_or_default(),
         "isActive": row.try_get::<bool, _>("isActive").ok(),
         "verificationStatus": row.try_get::<String, _>("verificationStatus").ok().unwrap_or_else(|| "PENDING".into()),

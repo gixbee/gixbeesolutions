@@ -1,10 +1,15 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/hiring_repository.dart';
+import '../../repositories/matching_repository.dart';
+import '../../services/hiring_offer_refresh.dart';
 import '../../shared/models/job_post.dart';
+import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
+import 'hiring_progress_screen.dart';
 
 extension MatchedJobInfo on JobPost {
   static String _value(String? text, String fallback) =>
@@ -57,16 +62,24 @@ Future<bool> showJobResponseSheet(
         _JobResponseSheet(job: job, interested: interested, now: now),
   );
   if (context.mounted && saved == true && interested) {
+    final navigator = Navigator.of(context);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
         content: const Text('Your profile has been shared with the employer.'),
-        action: onOpenApplications == null
-            ? null
-            : SnackBarAction(
-                label: 'View Applications',
-                onPressed: onOpenApplications,
-              ),
+        action: job.requestId != null
+            ? SnackBarAction(
+                label: 'View Application',
+                onPressed: () => navigator.push(ModuleRoute.findJob(
+                  builder: (_) => HiringProgressScreen(interestId: job.id),
+                )),
+              )
+            : onOpenApplications == null
+                ? null
+                : SnackBarAction(
+                    label: 'View Applications',
+                    onPressed: onOpenApplications,
+                  ),
       ));
   }
   return saved == true;
@@ -107,14 +120,19 @@ class _JobResponseSheetState extends ConsumerState<_JobResponseSheet> {
     }
 
     setState(() => _sending = true);
-    final repository = ref.read(hiringRepositoryProvider);
+    final request = job.requestId;
     try {
-      if (widget.interested) {
-        final status = await repository.expressInterest(
-          job.id,
-          profileId: job.matchedProfileId!,
-          shareContact: _shareContact,
-        );
+      if (request != null) {
+        await ref.read(matchingRepositoryProvider).respondToOffer(
+              request,
+              interested: widget.interested,
+            );
+      } else if (widget.interested) {
+        final status = await ref.read(hiringRepositoryProvider).expressInterest(
+              job.id,
+              profileId: job.matchedProfileId!,
+              shareContact: _shareContact,
+            );
         if (!mounted) return;
         if (status != 'APPLIED') {
           showGxSnack(context, 'This application was not shared again.');
@@ -122,11 +140,19 @@ class _JobResponseSheetState extends ConsumerState<_JobResponseSheet> {
           return;
         }
       } else {
-        await repository.notInterested(job.id, _reason);
+        await ref.read(hiringRepositoryProvider).notInterested(job.id, _reason);
       }
       if (mounted) Navigator.pop(context, true);
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
+      if (request != null &&
+          error is DioException &&
+          const {400, 404, 409}.contains(error.response?.statusCode)) {
+        refreshHiringOffers(ref, requestId: request, closed: true);
+        showGxSnack(context, 'This job is no longer available.');
+        Navigator.pop(context);
+        return;
+      }
       setState(() => _sending = false);
       showGxSnack(
           context,
@@ -181,7 +207,9 @@ class _JobResponseSheetState extends ConsumerState<_JobResponseSheet> {
                         Text(
                             interested
                                 ? 'Share your ${job.profileLabel} profile with ${job.company} for this job.'
-                                : 'Would you like to tell us why? (Optional)',
+                                : job.requestId != null
+                                    ? 'Remove this opening from your available jobs?'
+                                    : 'Would you like to tell us why? (Optional)',
                             style: TextStyle(
                                 color: context.gxMutedInk, fontSize: 14)),
                       ],
@@ -194,7 +222,11 @@ class _JobResponseSheetState extends ConsumerState<_JobResponseSheet> {
                 ],
               ),
               const SizedBox(height: 14),
-              if (interested)
+              if (job.requestId != null) ...[
+                if (interested)
+                  const Text(
+                      'Your contact details stay private unless you choose to share them separately.'),
+              ] else if (interested)
                 CheckboxListTile(
                   controlAffinity: ListTileControlAffinity.leading,
                   activeColor: GixbeeTheme.greenAction,

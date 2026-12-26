@@ -247,6 +247,9 @@ pub struct MatchPage {
     profile_id: Option<Uuid>,
     #[serde(default)]
     profiles_only: bool,
+    // Older clients would submit these IDs to the board application endpoint.
+    #[serde(default)]
+    include_offers: bool,
     #[serde(default)]
     saved_only: bool,
     work_schedule: Option<String>,
@@ -260,6 +263,36 @@ pub struct MatchPage {
 }
 
 impl MatchPage {
+    fn matches_offer(&self, offer: &Value, schedules: &[String], category: Option<&str>) -> bool {
+        if !schedules.is_empty()
+            && !offer["workSchedules"].as_array().is_some_and(|shifts| {
+                shifts
+                    .iter()
+                    .any(|shift| schedules.iter().any(|s| shift == s.as_str()))
+            })
+        {
+            return false;
+        }
+        if let Some(text) = category {
+            let text = text.to_lowercase();
+            if !["title", "jobType"].iter().any(|key| {
+                offer[*key]
+                    .as_str()
+                    .is_some_and(|v| v.to_lowercase().contains(&text))
+            }) {
+                return false;
+            }
+        }
+        self.pay_min
+            .is_none_or(|min| offer["salaryMax"].as_f64().is_some_and(|v| v >= min))
+            && self
+                .pay_max
+                .is_none_or(|max| offer["salaryMin"].as_f64().is_some_and(|v| v <= max))
+            && self.experience.as_ref().is_none_or(|band| {
+                band.includes(offer["experienceMin"].as_f64().unwrap_or_default() as f32)
+            })
+    }
+
     pub(crate) fn schedules(&self) -> AppResult<Vec<String>> {
         let mut value = json!({"workSchedule": self.work_schedule});
         if let Some(codes) = &self.work_schedules {
@@ -358,11 +391,41 @@ pub async fn jobs_for_seeker(
     // newer, ineligible batch crowd out an older matching job.
     const BATCH: usize = 256;
     let start = ((page - 1) as usize).saturating_mul(limit as usize);
-    let keep = start.saturating_add(limit as usize);
+    // Put personal invitations before ranked board posts. Their original
+    // profile is authoritative, even if several profiles share a job title.
+    let mut offers = Vec::new();
+    if query.include_offers {
+        for (profile, card) in
+            crate::matching::live_offers::cards(state, user_id, None, query.saved_only).await?
+        {
+            let Some(i) = seekers
+                .iter()
+                .position(|s| s.available && s.preference_id == Some(profile))
+            else {
+                continue;
+            };
+            if !query.matches_offer(&card, &schedules, category) {
+                continue;
+            }
+            counts[i] += 1;
+            all_total += 1;
+            if query.profile_id.is_none_or(|id| id == profile) {
+                offers.push(card);
+            }
+        }
+    }
+    let mut total = offers.len();
+    let board_start = start.saturating_sub(offers.len());
+    let mut items: Vec<_> = offers
+        .into_iter()
+        .skip(start)
+        .take(limit as usize)
+        .collect();
+    let board_limit = limit as usize - items.len();
+    let keep = board_start.saturating_add(board_limit);
     let mut cursor: Option<Uuid> = None;
     let mut before = 0;
     let mut after_hard = 0;
-    let mut total = 0;
     let mut ranked = Vec::new();
     let compare = |a: &Ranked, b: &Ranked| query.sort.compare(a, b);
     // A profile without a pin cannot be ruled out by the latitude prefilter.
@@ -474,8 +537,8 @@ pub async fn jobs_for_seeker(
     ranked.sort_unstable_by(compare);
     let page_rows: Vec<_> = ranked
         .into_iter()
-        .skip(start)
-        .take(limit as usize)
+        .skip(board_start)
+        .take(board_limit)
         .collect();
     for (job, card, i) in &page_rows {
         events::record(
@@ -496,12 +559,13 @@ pub async fn jobs_for_seeker(
         db_ms = started.elapsed().as_millis() as u64,
         "job recommendation"
     );
+    items.extend(page_rows.iter().map(|(job, card, i)| {
+        let mut item = job_card(job, card, &seekers[*i]);
+        item["isSaved"] = json!(saved.contains(&job.id));
+        item
+    }));
     Ok(json!({
-        "items": page_rows.iter().map(|(job, card, i)| {
-            let mut item = job_card(job, card, &seekers[*i]);
-            item["isSaved"] = json!(saved.contains(&job.id));
-            item
-        }).collect::<Vec<_>>(),
+        "items": items,
         "profiles": profile_filters(&seekers, &counts),
         "allTotal": all_total,
         "page": page,

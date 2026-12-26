@@ -30,12 +30,17 @@ pub async fn handle(state: &AppState, event_type: &str, payload: &Value) -> Resu
         }
         "marketplace.notify" | "hiring.saved_offer_reminder" => {
             let uid = str_field(payload, "userId")?;
+            let mut offer_deadline = None;
             let current = match (event_type, payload["data"]["type"].as_str()) {
-                ("hiring.saved_offer_reminder", _) => {
-                    crate::matching::saved_offers::reminder_is_current(state, payload).await
-                }
-                (_, Some("hiring_offer")) => {
-                    crate::matching::saved_offers::offer_is_current(state, payload).await
+                ("hiring.saved_offer_reminder", _) | (_, Some("hiring_offer")) => {
+                    offer_deadline = crate::matching::saved_offers::delivery_deadline(
+                        state,
+                        payload,
+                        event_type == "hiring.saved_offer_reminder",
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                    Ok(offer_deadline.is_some())
                 }
                 (_, Some("board_invite")) => {
                     let job = uuid::Uuid::parse_str(&str_field(&payload["data"], "jobId")?)
@@ -63,23 +68,42 @@ pub async fn handle(state: &AppState, event_type: &str, payload: &Value) -> Resu
                 )
                 .await;
             }
+            if payload["data"]["type"] == "hiring_offer" {
+                let hint = json!({"requestId": payload["data"]["requestId"]});
+                let _ = tokio::time::timeout(
+                    OPTIONAL_REDIS_TIMEOUT,
+                    state.realtime.emit_to_user(&uid, "hiring_offer", &hint),
+                )
+                .await;
+            }
             // An account without a registered device still sees the durable offer/status in the app.
+            let recipient = uuid::Uuid::parse_str(&uid).map_err(|e| e.to_string())?;
             let token: Option<String> = sqlx::query_scalar(
                 r#"SELECT "fcmToken" FROM users WHERE id=$1
                        AND NOT user_access_blocked(id,user_notification_scope($2,$3))"#,
             )
-            .bind(uuid::Uuid::parse_str(&uid).map_err(|e| e.to_string())?)
+            .bind(recipient)
             .bind(payload["data"]["type"].as_str())
             .bind(payload["data"]["audience"].as_str())
             .fetch_optional(&state.db)
             .await
             .map_err(|e| e.to_string())?
             .flatten();
-            if token.as_deref().unwrap_or("").is_empty() {
+            let Some(token) = token.filter(|value| !value.is_empty()) else {
                 return Ok(());
-            }
-            let title = str_field(payload, "title")?;
-            let body = str_field(payload, "body")?;
+            };
+            let (title, body) = if payload["data"]["type"] == "worker_job_access" {
+                let Some(notice) =
+                    super::current_job_access_notice(state, recipient, &payload["data"]["jobs"])
+                        .await
+                        .map_err(|e| e.to_string())?
+                else {
+                    return Ok(());
+                };
+                notice
+            } else {
+                (str_field(payload, "title")?, str_field(payload, "body")?)
+            };
             let mut data = payload
                 .get("data")
                 .and_then(Value::as_object)
@@ -91,6 +115,20 @@ pub async fn handle(state: &AppState, event_type: &str, payload: &Value) -> Resu
                 .unwrap_or_default();
             if let Some(event_id) = payload.get("eventId").and_then(Value::as_str) {
                 data.push(("eventId", event_id));
+            }
+            // Limit delivery to the remaining window, even if a device is
+            // offline or the offer was queued in a later matching batch.
+            if let Some(deadline) = offer_deadline {
+                use crate::notifications::PushOutcome;
+                data.push(("recipientId", &uid));
+                return match state
+                    .fcm
+                    .send_tracked_push(&token, &title, &body, Some(&data), Some(deadline))
+                    .await
+                {
+                    PushOutcome::Accepted | PushOutcome::Expired => Ok(()),
+                    _ => Err("Hiring offer push delivery failed".into()),
+                };
             }
             if state
                 .fcm

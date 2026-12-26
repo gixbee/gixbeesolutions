@@ -542,7 +542,9 @@ class HiringMatchEstimateCard extends StatelessWidget {
                   Text(
                     estimated == 0
                         ? 'No candidates match these requirements yet'
-                        : 'candidates match your requirement',
+                        : estimated == 1
+                            ? 'candidate matches your requirements'
+                            : 'candidates match your requirements',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -553,6 +555,12 @@ class HiringMatchEstimateCard extends StatelessWidget {
               ],
             ),
           ),
+          if (estimated != null && !estimating && error == null)
+            IconButton(
+              tooltip: 'Refresh candidate count',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: onRetry,
+            ),
         ],
       ),
     );

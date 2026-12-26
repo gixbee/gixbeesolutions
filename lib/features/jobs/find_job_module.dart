@@ -16,11 +16,13 @@ class FindJobModule extends ConsumerStatefulWidget {
   /// Optional initial tab: 0 Jobs, 1 Applications, 2 Profile.
   final int initialIndex;
   final String? focusApplicationId;
+  final String? focusRequestId;
 
   const FindJobModule({
     super.key,
     this.initialIndex = 0,
     this.focusApplicationId,
+    this.focusRequestId,
   });
 
   @override
@@ -30,6 +32,7 @@ class FindJobModule extends ConsumerStatefulWidget {
 class _FindJobModuleState extends ConsumerState<FindJobModule> {
   late int _currentIndex;
   String? _focusApplicationId;
+  String? _focusRequestId;
   bool _gateChecked = false;
   int _jobsReload = 0;
 
@@ -39,12 +42,18 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
     ref.read(journeyTrackerProvider).track('find_job', 'entered');
     _currentIndex = widget.initialIndex.clamp(0, 2);
     _focusApplicationId = widget.focusApplicationId;
+    _focusRequestId = widget.focusRequestId;
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeOpenSeekerGate());
   }
 
   /// Opens the job profile wizard when the seeker profile is missing or incomplete.
   Future<void> _maybeOpenSeekerGate() async {
-    if (_gateChecked || !mounted || _currentIndex == 1) return;
+    if (_gateChecked ||
+        !mounted ||
+        _currentIndex == 1 ||
+        _focusRequestId != null) {
+      return;
+    }
     _gateChecked = true;
     try {
       final profiles =
@@ -92,6 +101,7 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
     if (!mounted) return;
     setState(() {
       if (_currentIndex == 1 && i != 1) _focusApplicationId = null;
+      if (i != 0) _focusRequestId = null;
       _currentIndex = i.clamp(0, 2);
     });
   }
@@ -103,6 +113,7 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
 
     final screens = [
       JobAlertsScreen(
+        focusRequestId: _focusRequestId,
         reloadToken: _jobsReload,
         onOpenApplications: () => _goToTab(1),
         onCreateProfile: () => _openWizard(),

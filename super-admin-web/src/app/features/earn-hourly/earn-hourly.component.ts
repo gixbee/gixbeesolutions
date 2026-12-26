@@ -1,22 +1,40 @@
-import { CurrencyPipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@angular/common';
+import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { Component, DestroyRef, inject, OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
-import { ReviewDialogDirective } from '../../core/components/review-dialog.directive';
 import { adminMediaUrl } from '../../core/media/admin-media-url';
 import { AuthService } from '../../core/services/auth.service';
 import { EarnHourlyService, EarnHourlyWorker, WorkerFilters } from '../../core/services/earn-hourly.service';
+import { WorkerDetailsComponent } from './worker-details.component';
 
 const emptyFilters = (): WorkerFilters => ({
-  name: '', jobType: '', age: null, minAge: null, maxAge: null,
+  name: '', jobType: '', workerStatus: 'all', age: null, minAge: null, maxAge: null,
 });
+
+// The trade filter limits the workers returned, not the jobs used for their status.
+function jobStatus({ jobs, hasApprovedJob }: EarnHourlyWorker) {
+  if (!jobs.length || jobs.some(job => typeof job.enabled !== 'boolean')) {
+    return { label: 'Status unavailable', color: 'secondary', icon: '', filter: null };
+  }
+  if (jobs.some(job => !job.enabled)) {
+    const label = jobs.every(job => !job.enabled) ? 'All Jobs Disabled' : 'Some Jobs Disabled';
+    return { label, color: 'danger', icon: 'ban', filter: 'disabled' };
+  }
+  const approved = hasApprovedJob ?? jobs.some(job => job.status === 'APPROVED');
+  if (!approved) {
+    return { label: 'No approved jobs', color: 'secondary', icon: '', filter: null };
+  }
+  return { label: 'All Jobs Active', color: 'success', icon: 'check-circle', filter: 'normal' };
+}
+
+type WorkerRow = EarnHourlyWorker & { jobStatus: ReturnType<typeof jobStatus> };
 
 @Component({
   selector: 'app-earn-hourly',
   standalone: true,
-  imports: [FormsModule, RouterLink, CurrencyPipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, ReviewDialogDirective],
+  imports: [FormsModule, RouterLink, DecimalPipe, NgTemplateOutlet, WorkerDetailsComponent],
   templateUrl: './earn-hourly.component.html',
   styleUrl: './earn-hourly.component.css',
 })
@@ -31,6 +49,12 @@ export class EarnHourlyComponent implements OnInit {
   readonly limit = 25;
   readonly mediaUrl = adminMediaUrl;
   readonly failedAvatars = new Set<string>();
+  readonly statusOptions = [
+    { value: 'all', label: 'All', hint: '' },
+    { value: 'normal', label: 'Normal', hint: '(Active Jobs)' },
+    { value: 'disabled', label: 'Disabled', hint: '(One or More Jobs)' },
+  ] as const;
+  showStatusHelp = false;
   filters = emptyFilters();
   ageMode: 'range' | 'exact' = 'range';
   validation = '';
@@ -42,8 +66,8 @@ export class EarnHourlyComponent implements OnInit {
   canViewContact = false;
   page = 1;
   total = 0;
-  items: EarnHourlyWorker[] = [];
-  selected: EarnHourlyWorker | null = null;
+  items: WorkerRow[] = [];
+  selected: WorkerRow | null = null;
 
   get first() { return (this.page - 1) * this.limit + 1; }
   get canViewJobs() { return this.auth.canAccess('bookings'); }
@@ -75,7 +99,7 @@ export class EarnHourlyComponent implements OnInit {
   }
 
   apply() {
-    const { name, jobType, age, minAge, maxAge } = this.filters;
+    const { name, jobType, workerStatus, age, minAge, maxAge } = this.filters;
     const range = this.ageMode === 'range';
     const ages = range ? [minAge, maxAge] : [age];
     if (name.trim().length > 100) {
@@ -93,7 +117,7 @@ export class EarnHourlyComponent implements OnInit {
     // Paging and retry must use the last submitted search, even while a new one is being edited.
     this.validation = '';
     this.applied = {
-      name: name.trim(), jobType, age: range ? null : age,
+      name: name.trim(), jobType, workerStatus, age: range ? null : age,
       minAge: range ? minAge : null, maxAge: range ? maxAge : null,
     };
     this.load(1);
@@ -105,7 +129,23 @@ export class EarnHourlyComponent implements OnInit {
     this.apply();
   }
 
-  load(page: number) {
+  updateWorker(worker: EarnHourlyWorker) {
+    if (this.selected?.id !== worker.id) return;
+    const row = { ...worker, jobStatus: jobStatus(worker) };
+    this.items = this.items.map(item => item.id === worker.id ? row : item);
+    this.selected = row;
+  }
+
+  closeProfile() {
+    const status = this.selected?.jobStatus.filter;
+    this.selected = null;
+    // Let admins finish editing before removing a worker who left the filtered set.
+    if (this.applied.workerStatus !== 'all' && status !== this.applied.workerStatus) {
+      this.load(this.page);
+    }
+  }
+
+  load(page: number, reopenId?: string) {
     this.listRequest?.unsubscribe();
     this.selected = null;
     this.items = [];
@@ -119,15 +159,17 @@ export class EarnHourlyComponent implements OnInit {
         this.total = result.total;
         const lastPage = Math.max(1, Math.ceil(this.total / this.limit));
         if (page > lastPage) {
-          this.load(lastPage);
+          this.load(lastPage, reopenId);
           return;
         }
         this.canViewContact = result.canViewContact && this.auth.canAccess('users');
         this.items = result.items.map(worker => ({
           ...worker,
+          jobStatus: jobStatus(worker),
           phoneNumber: this.canViewContact ? worker.phoneNumber?.trim() : null,
           age: worker.aadhaarStatus === 'VERIFIED' ? worker.age : null,
         }));
+        if (reopenId) this.selected = this.items.find(worker => worker.id === reopenId) ?? null;
         this.loading = false;
       },
       error: () => {

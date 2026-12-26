@@ -29,6 +29,8 @@ class JobPost {
   final String? businessDescription;
   final String? businessLocation;
   final String? matchedProfileId;
+  /// Present only for a Smart Hiring invitation. Its id is the interest id.
+  final String? requestId;
   final String? matchedProfileName;
   final String? matchedPosition;
   final DateTime? expiresAt;
@@ -79,6 +81,7 @@ class JobPost {
     this.businessDescription,
     this.businessLocation,
     this.matchedProfileId,
+    this.requestId,
     this.matchedProfileName,
     this.matchedPosition,
     this.expiresAt,
@@ -154,6 +157,7 @@ class JobPost {
       matchReasons: _stringList(field('reasons')),
       matchWarnings: _stringList(field('warnings')),
       matchedProfileId: field('matchedProfileId'),
+      requestId: json['requestId'] as String?,
       matchedProfileName: field('matchedProfileName'),
       matchedPosition: field('matchedPosition'),
       distanceKm: _num(field('distanceKm')),

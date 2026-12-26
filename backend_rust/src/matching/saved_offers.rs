@@ -1,5 +1,6 @@
 use super::{
-    AppError, AppResult, AppState, AuthUser, Json, Path, Row, State, Uuid, PENDING_PROFILE_MATCH,
+    AppError, AppResult, AppState, AuthUser, Json, Path, Row, State, Uuid, OFFER_OPEN,
+    PENDING_PROFILE_MATCH, SAME_EMPLOYER,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -13,12 +14,11 @@ pub(super) async fn save(
     let mut tx = state.db.begin().await?;
     let offer = sqlx::query(&format!(
         r#"SELECT hi.id, hi."savedOfferUntil", hr."jobType",
-                  (hr.status::text='COLLECTING' AND hr."deadlineAt">NOW()
-                    AND hi.response::text='PENDING') AS open,
-                  LEAST(NOW()+INTERVAL '24 hours', hr."deadlineAt") AS "saveUntil"
+                  ({OFFER_OPEN}) AS open,
+                  LEAST(hr."createdAt"+INTERVAL '24 hours', hr."deadlineAt") AS "saveUntil"
            FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
            WHERE hi."requestId"=$1 AND hi."candidateId"=$2
-             AND {PENDING_PROFILE_MATCH}
+             AND {SAME_EMPLOYER} AND {PENDING_PROFILE_MATCH}
              AND NOT user_access_blocked(hr."employerId",'hire_service')
            FOR UPDATE OF hi"#,
         super::eligible_requests()
@@ -87,17 +87,23 @@ pub(super) async fn remove(
     Ok(Json(json!({"savedUntil": null})))
 }
 
+#[cfg(test)]
 pub(crate) async fn offer_is_current(state: &AppState, payload: &Value) -> AppResult<bool> {
-    can_notify(state, payload, false).await
+    Ok(delivery_deadline(state, payload, false).await?.is_some())
 }
 
+#[cfg(test)]
 pub(crate) async fn reminder_is_current(state: &AppState, payload: &Value) -> AppResult<bool> {
-    can_notify(state, payload, true).await
+    Ok(delivery_deadline(state, payload, true).await?.is_some())
 }
 
 // Both initial pushes and reminders can sit in the outbox after a switch
 // changed. Only the preference attached to this offer may authorize a send.
-async fn can_notify(state: &AppState, payload: &Value, reminder: bool) -> AppResult<bool> {
+pub(crate) async fn delivery_deadline(
+    state: &AppState,
+    payload: &Value,
+    reminder: bool,
+) -> AppResult<Option<DateTime<Utc>>> {
     let key = |value: &Value| -> AppResult<Uuid> {
         let raw = value
             .as_str()
@@ -105,21 +111,19 @@ async fn can_notify(state: &AppState, payload: &Value, reminder: bool) -> AppRes
         Ok(Uuid::parse_str(raw)?)
     };
     Ok(sqlx::query_scalar(&format!(
-        r#"SELECT EXISTS (
-             SELECT 1 FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
+        r#"SELECT LEAST(hr."deadlineAt", hr."createdAt"+INTERVAL '24 hours',
+                        CASE WHEN $3::uuid IS NOT NULL THEN hi."savedOfferUntil" END)
+             FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
              WHERE hi."requestId"=$1 AND hi."candidateId"=$2
-               AND {PENDING_PROFILE_MATCH}
-               AND NOT user_access_blocked(hi."candidateId",'find_job')
+               AND {SAME_EMPLOYER} AND {PENDING_PROFILE_MATCH}
                AND NOT user_access_blocked(hr."employerId",'hire_service')
                AND ($3::uuid IS NULL OR (hi.id=$3 AND hi."savedOfferReminderId"=$4 AND hi."savedOfferUntil">NOW()))
-               AND hi.response::text='PENDING'
-               AND hr.status::text='COLLECTING' AND hr."deadlineAt">NOW()
-           )"#, super::eligible_requests()
+               AND {OFFER_OPEN}"#, super::eligible_requests()
     ))
     .bind(key(&payload["data"]["requestId"])?)
     .bind(key(&payload["userId"])?)
     .bind(reminder.then(|| key(&payload["interestId"])).transpose()?)
     .bind(reminder.then(|| key(&payload["eventId"])).transpose()?)
-    .fetch_one(&state.db)
+    .fetch_optional(&state.db)
     .await?)
 }

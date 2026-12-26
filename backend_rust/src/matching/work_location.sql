@@ -11,7 +11,14 @@ CROSS JOIN LATERAL (
 ) shared_mode
 JOIN LATERAL (
   SELECT min(place.priority) AS priority
-  FROM jsonb_array_elements(COALESCE(p."seekerDetails"->'locations', '[]'::jsonb))
+  -- Some older profiles have details but only a primary catalogue place.
+  -- Never borrow the mirrored talent location from a different job.
+  FROM jsonb_array_elements(CASE
+    WHEN jsonb_typeof(p."seekerDetails"->'locations') = 'array'
+         AND p."seekerDetails"->'locations' <> '[]'::jsonb THEN p."seekerDetails"->'locations'
+    WHEN p."seekerDetails" IS NOT NULL AND p."locationId" IS NOT NULL THEN
+      jsonb_build_array(jsonb_build_object('id',p."locationId",'label',p."preferredLocation"))
+    ELSE '[]'::jsonb END)
     WITH ORDINALITY AS place(item, priority)
   JOIN hiring_locations cand ON cand.id = place.item->>'id'
   LEFT JOIN hiring_locations req ON req.id = opening.place_id
@@ -25,8 +32,7 @@ JOIN LATERAL (
          AND cand.lat IS NOT NULL AND cand.lng IS NOT NULL
          AND sin(radians(req.lat)) * sin(radians(cand.lat))
              + cos(radians(req.lat)) * cos(radians(cand.lat)) * cos(radians(req.lng - cand.lng))
-             >= cos(least(pi(), COALESCE((p."seekerDetails"->>'travelRadiusKm')::integer,
-                                        t."travelRadiusKm", 25) / 6371.0)))
+             >= cos(least(pi(), COALESCE((p."seekerDetails"->>'travelRadiusKm')::integer, 25) / 6371.0)))
   )
 ) ranked ON (NOT opening.mode_applicable OR opening.modes && candidate_modes.modes)
   AND (

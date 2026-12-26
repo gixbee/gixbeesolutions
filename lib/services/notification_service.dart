@@ -29,6 +29,7 @@ class NotificationService {
   // Guard against calling initialize() more than once.
   // Can happen if both otp_screen and main_wrapper call it.
   bool _initialized = false;
+  bool _checkedLaunch = false;
   void Function(Map<String, String>)? _tapHandler;
 
   /// A failed or offline unregister must never hold the user in the app.
@@ -225,18 +226,8 @@ class NotificationService {
         iOS: iosSettings,
       ),
       onDidReceiveNotificationResponse: (response) {
-        final raw = response.payload;
-        if (raw == null || raw.isEmpty || _tapHandler == null) {
-          return;
-        }
-        final map = <String, String>{};
-        for (final part in raw.split('&')) {
-          final i = part.indexOf('=');
-          if (i <= 0) continue;
-          map[Uri.decodeComponent(part.substring(0, i))] =
-              Uri.decodeComponent(part.substring(i + 1));
-        }
-        _tapHandler?.call(map);
+        final data = _localPayload(response.payload);
+        if (data.isNotEmpty) _tapHandler?.call(data);
       },
     );
 
@@ -278,6 +269,17 @@ class NotificationService {
       _ref.read(debugLogProvider.notifier).log(
           'FCM Foreground: ${message.notification?.title ?? "Data message"}');
 
+      // iOS already presents these alerts in the foreground. Still
+      // refresh the dashboards without issuing a second local banner.
+      if (!kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.iOS &&
+          (message.data['type'] == 'worker_job_access' ||
+              message.data['type'] == 'hiring_offer') &&
+          message.notification != null) {
+        handler(message);
+        return;
+      }
+
       // Support both notification+data and data-only FCM messages
       final title = message.notification?.title ??
           message.data['title'] as String? ??
@@ -286,7 +288,7 @@ class NotificationService {
           message.data['body'] as String? ??
           'A new booking has arrived.';
 
-      // Always show local notification banner with sound in foreground
+      // Show a local foreground banner using the user's alert preferences.
       final payload = message.data.entries
           .map((e) =>
               '${Uri.encodeComponent(e.key)}=${Uri.encodeComponent('${e.value}')}')
@@ -332,9 +334,27 @@ class NotificationService {
   ) =>
       FirebaseMessaging.onMessageOpenedApp.listen(handler);
 
-  /// Check if app was launched by tapping a notification (app was KILLED).
-  /// Must be called after initialize() to be reliable.
+  static Map<String, String> _localPayload(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      return Uri.splitQueryString(raw);
+    } on FormatException {
+      return const {};
+    } on ArgumentError {
+      return const {};
+    }
+  }
+
+  /// A foreground banner can still be in the tray after process death.
+  /// Firebase only reports taps on the notifications it displayed itself.
   Future<RemoteMessage?> getInitialMessage() async {
-    return _messaging.getInitialMessage();
+    if (_checkedLaunch) return null;
+    _checkedLaunch = true;
+    final message = await _messaging.getInitialMessage();
+    if (message != null || kIsWeb) return message;
+    final launch = await _localNotifications.getNotificationAppLaunchDetails();
+    if (launch?.didNotificationLaunchApp != true) return null;
+    final data = _localPayload(launch?.notificationResponse?.payload);
+    return data['type'] == 'hiring_offer' ? RemoteMessage(data: data) : null;
   }
 }

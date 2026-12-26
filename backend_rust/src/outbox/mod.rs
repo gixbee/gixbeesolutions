@@ -102,6 +102,35 @@ async fn poll_once(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn job_access_notice(names: &[String]) -> (String, String) {
+    let title = if names.len() == 1 {
+        "Service re-enabled"
+    } else {
+        "Services re-enabled"
+    };
+    let message = format!(
+        "Gixbee has re-enabled {}. Open Go Live to review your services.",
+        names.join(", ")
+    );
+    (title.to_owned(), message)
+}
+
+// Delivery can be retried well after an admin changes access again. Preserve
+// unrelated jobs from a bulk event without announcing a now-disabled trade.
+pub(crate) async fn current_job_access_notice(
+    state: &AppState,
+    uid: Uuid,
+    names: &serde_json::Value,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    let current = sqlx::query_scalar::<_,String>(
+        "SELECT name FROM jsonb_array_elements_text($2) AS restored(name)
+         WHERE worker_job_enabled($1,name) AND EXISTS (
+             SELECT FROM earn_hourly_jobs j WHERE j.user_id=$1 AND lower(j.name)=lower(restored.name)
+         )"
+    ).bind(uid).bind(names).fetch_all(&state.db).await?;
+    Ok((!current.is_empty()).then(|| job_access_notice(&current)))
+}
+
 pub async fn notify(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     aggregate_id: Uuid,

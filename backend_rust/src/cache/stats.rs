@@ -76,18 +76,6 @@ pub fn record_read_through_fallback(redis: Arc<RedisStore>, domain: Domain) {
     bump(redis, domain_slug(domain), "fallbacks");
 }
 
-pub fn record_ephemeral_request(redis: Arc<RedisStore>) {
-    bump(redis, "ephemeral", "requests");
-}
-
-pub fn record_ephemeral_cache_hit(redis: Arc<RedisStore>) {
-    bump(redis, "ephemeral", "cache_hits");
-}
-
-pub fn record_ephemeral_db_load(redis: Arc<RedisStore>) {
-    bump(redis, "ephemeral", "db_loads");
-}
-
 pub fn record_user_scoped_request(redis: Arc<RedisStore>) {
     bump(redis, "user_scoped", "requests");
 }

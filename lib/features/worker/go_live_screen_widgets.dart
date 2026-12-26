@@ -16,15 +16,15 @@ class GoLiveJobCreditsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isLow = balance == 0;
-    final color = isLow ? GixbeeTheme.accentGold : GixbeeTheme.accentGreen;
+    final color = isLow ? context.gxWarningInk : context.gxSuccessInk;
     return Container(
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.08),
         border: Border.all(color: color.withValues(alpha: 0.35), width: 1.5),
         borderRadius: BorderRadius.circular(14),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      margin: const EdgeInsets.only(bottom: 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -40,9 +40,9 @@ class GoLiveJobCreditsCard extends StatelessWidget {
                 child: Text(
                   isLow ? 'No job credits remaining' : 'Job Credits: $balance',
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: isLow ? 13 : 16,
                     fontWeight: FontWeight.w800,
-                    color: color.withValues(alpha: 0.9),
+                    color: color,
                   ),
                 ),
               ),

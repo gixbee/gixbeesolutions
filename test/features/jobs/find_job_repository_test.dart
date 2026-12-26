@@ -49,6 +49,7 @@ void main() {
       'page': 2,
       'limit': 20,
       'profilesOnly': true,
+      'includeOffers': true,
       'profileId': 'a',
     });
     expect(result.page, 2);

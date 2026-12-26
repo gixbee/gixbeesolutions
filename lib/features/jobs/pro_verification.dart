@@ -146,7 +146,7 @@ class ProVerification extends StatelessWidget {
       const SizedBox(height: 16),
       Text(
           resubmitting
-              ? 'Submitting changes takes your profile offline until an admin approves it again.'
+              ? 'New or changed jobs need review. Other approved jobs stay available. Changing your name or identity proof requires a new identity review.'
               : 'An admin will review your profile before you can go live. Your ID is private and is never shown to customers.',
           style: TextStyle(color: context.gxMutedInk)),
     ]);

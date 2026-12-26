@@ -1,0 +1,132 @@
+<dialog gxReviewDialog class="gx-dialog profile" aria-labelledby="profile-title"
+        (cancel)="$event.preventDefault(); close()">
+  <header class="modal-header">
+    <div class="d-flex align-items-center gap-3 flex-wrap">
+      <h2 class="modal-title fs-4" id="profile-title">{{ worker.name || 'Unnamed worker' }}</h2>
+      @if (worker.profileActive === true) {
+        <span class="pill enabled"><i class="bi bi-check-circle-fill"></i>Profile Active</span>
+      } @else if (worker.profileActive === false) {
+        <span class="pill disabled"><i class="bi bi-ban"></i>Profile Inactive</span>
+      }
+    </div>
+    <button type="button" class="btn-close" aria-label="Close profile" [disabled]="saving" (click)="close()"></button>
+  </header>
+  <div class="modal-body">
+    <dl class="facts">
+      <div><dt>Age</dt><dd>{{ worker.age ?? '—' }}</dd></div>
+      <div><dt>Aadhaar</dt><dd>
+        @if (worker.aadhaarStatus === 'VERIFIED') {
+          <span class="pill enabled">Verified</span>
+        } @else {
+          <span class="pill unverified">Not verified</span>
+        }
+      </dd></div>
+      <div><dt>Contact</dt><dd><ng-content /></dd></div>
+    </dl>
+
+    <div class="jobs-heading">
+      <h3 class="fs-5 m-0">Jobs Added ({{ worker.jobCount }})</h3>
+      <div class="d-flex gap-2 flex-wrap">
+        <button class="btn btn-outline-danger" [disabled]="!canChangeAll(false)" (click)="bulk = false">
+          <i class="bi bi-ban me-1"></i>Disable All
+        </button>
+        <button class="btn btn-outline-primary" [disabled]="!canChangeAll(true)" (click)="bulk = true">
+          <i class="bi bi-check-circle me-1"></i>Enable All
+        </button>
+      </div>
+    </div>
+
+    <div [attr.aria-busy]="saving">
+      @for (job of worker.jobs; track job.name) {
+        <article class="job" [attr.aria-label]="job.name">
+          <div class="service">
+            <span class="trade" aria-hidden="true" [attr.data-job]="job.name">
+              @switch (job.name) {
+                @case ('Beautician') { <i class="bi bi-scissors"></i> }
+                @case ('Carpenter') { <i class="bi bi-tools"></i> }
+                @case ('Driver') {
+                  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="2" />
+                    <path d="M2 11Q12 7 22 11M12 14v8M2 11q8 0 10 11M22 11q-8 0-10 11" />
+                  </svg>
+                }
+                @case ('Electrician') { <i class="bi bi-lightning-charge-fill"></i> }
+                @case ('Plumber') { <i class="bi bi-droplet"></i> }
+                @default { <i class="bi bi-briefcase"></i> }
+              }
+            </span>
+            <div>
+              <h4 class="fs-5 mb-1">{{ job.name }}</h4>
+              @switch (job.status) {
+                @case ('APPROVED') { <span class="text-primary"><i class="bi bi-check-circle-fill"></i> Approved</span> }
+                @case ('REJECTED') { <span class="text-danger">Rejected</span> }
+                @case ('DOCUMENTS_REQUIRED') { <span class="text-warning-emphasis">Additional documents required</span> }
+                @default { <span class="text-muted">{{ job.status | titlecase }}</span> }
+              }
+            </div>
+          </div>
+          <strong class="rate">
+            @if (job.hourlyRate !== null) { {{ job.hourlyRate | currency:'INR':'symbol':'1.0-2' }}/hr }
+            @else { — }
+          </strong>
+          <div class="access">
+            @if (job.enabled === true || job.enabled === false) {
+              <span class="pill" [class.enabled]="job.enabled" [class.disabled]="!job.enabled">
+                <i class="bi" [class.bi-check-circle-fill]="job.enabled" [class.bi-ban]="!job.enabled"></i>
+                {{ job.enabled ? 'Enabled' : 'Disabled' }}
+              </span>
+              <button type="button" class="toggle" role="switch" [attr.aria-label]="job.name + ' job access'"
+                      [attr.aria-checked]="job.enabled" [disabled]="locked" (click)="toggle(job)"></button>
+            } @else {
+              <span class="text-muted">Access unavailable</span>
+            }
+          </div>
+          @if (job.subSkillLabels.length) {
+            <div class="skills">
+              @for (skill of job.subSkillLabels; track $index) {
+                <span class="skill">{{ skill || 'Unavailable skill' }}</span>
+              }
+            </div>
+          }
+        </article>
+      }
+    </div>
+    <p class="hint mb-0"><i class="bi bi-info-circle"></i> Toggle a job to enable or disable it. Changes take effect immediately.</p>
+    @if (saving) {
+      <div role="status" class="notice alert alert-light">Saving job settings…</div>
+    } @else if (error) {
+      <div role="alert" class="notice alert alert-danger">
+        <span>{{ error }}</span>
+        <button class="btn btn-light btn-sm" (click)="reload.emit(true)">Refresh profile</button>
+      </div>
+    } @else if (success) {
+      <div role="status" class="notice alert alert-success">
+        <span><i class="bi bi-check-circle-fill me-2"></i>{{ success }}</span>
+        <button class="btn-close" aria-label="Dismiss message" (click)="success = ''"></button>
+      </div>
+    }
+  </div>
+</dialog>
+
+@if (bulk !== null) {
+  <dialog gxReviewDialog class="gx-dialog" aria-labelledby="bulk-title" (cancel)="bulk = null">
+    <header class="modal-header">
+      <h2 class="modal-title" id="bulk-title">{{ bulk ? 'Enable' : 'Disable' }} all jobs?</h2>
+    </header>
+    <div class="modal-body">
+      <strong>{{ worker.name || 'Unnamed worker' }} · {{ worker.jobCount }} {{ worker.jobCount === 1 ? 'job' : 'jobs' }}</strong>
+      <p class="mt-2 mb-0">
+        @if (bulk) {
+          All jobs will be enabled. Verification, account restrictions and Go Live settings still apply.
+        } @else {
+          This worker will stop receiving new requests for every job. Approval statuses will remain unchanged.
+        }
+      </p>
+    </div>
+    <footer class="modal-footer">
+      <button class="btn btn-outline-secondary" (click)="bulk = null">Cancel</button>
+      <button class="btn" [class.btn-primary]="bulk" [class.btn-danger]="!bulk"
+              (click)="confirmAll()">{{ bulk ? 'Confirm Enable All' : 'Confirm Disable All' }}</button>
+    </footer>
+  </dialog>
+}

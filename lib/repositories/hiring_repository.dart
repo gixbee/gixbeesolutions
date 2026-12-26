@@ -101,6 +101,7 @@ class HiringRepository {
       'page': page,
       'limit': limit,
       'profilesOnly': true,
+      'includeOffers': true,
       if (savedOnly) 'savedOnly': true,
       if (profileId != null && profileId.isNotEmpty) 'profileId': profileId,
       if (workSchedules.isNotEmpty)

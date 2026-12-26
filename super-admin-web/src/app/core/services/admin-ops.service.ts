@@ -6,9 +6,19 @@ import { Observable } from 'rxjs';
 // worker verification queue, dispute review, bookings monitor,
 // business moderation.
 
+export type ProJobStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'DOCUMENTS_REQUIRED';
+export interface VerificationDecision {
+  status: 'VERIFIED' | 'REJECTED' | 'DOCUMENTS_REQUIRED';
+  revision?: string;
+  jobId?: string;
+  rejectionReason?: string;
+  confirmOverride?: boolean;
+}
+
 export interface WorkerVerification {
   userId: string;
   revision?: string | null;
+  jobStatuses?: ProJobStatus[];
   name: string;
   phone: string;
   skills: string[];
@@ -37,6 +47,8 @@ export interface ProRegistration {
     hourlyRate: number;
     subSkillLabels: string[];
     documentIds: string[];
+    status: ProJobStatus;
+    reviewNote: string | null;
   }[];
 }
 
@@ -152,10 +164,10 @@ export class AdminOpsService {
     return this.http.get(`/api/talent/pro-documents/${encodeURIComponent(id)}`, { responseType: 'blob' });
   }
 
-  setWorkerVerification(userId: string, status: 'VERIFIED' | 'REJECTED', revision?: string, rejectionReason?: string) {
-    return this.http.patch(`/api/workers/admin/${userId}/verification`, {
-      status, ...(revision && { revision }), ...(rejectionReason && { rejectionReason }),
-    });
+  setWorkerVerification(userId: string, decision: VerificationDecision) {
+    return this.http.patch<{ revision?: string }>(
+      `/api/workers/admin/${encodeURIComponent(userId)}/verification`, decision,
+    );
   }
 
   // ── Bookings monitor ──

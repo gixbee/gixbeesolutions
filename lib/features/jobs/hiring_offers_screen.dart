@@ -7,6 +7,8 @@ import 'package:intl/intl.dart';
 
 import '../../repositories/hiring_repository.dart';
 import '../../repositories/matching_repository.dart';
+import '../../services/hiring_offer_refresh.dart';
+import 'live_offer_detail_screen.dart';
 import 'matched_job_detail_screen.dart';
 import 'hiring_catalog.dart';
 import 'hiring_flow.dart';
@@ -36,6 +38,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
   String _filter = 'All';
   int _prefCount = 0;
   final Set<String> _updatingSaved = {};
+  int _generation = 0;
 
   @override
   void initState() {
@@ -44,6 +47,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
   }
 
   Future<void> _load() async {
+    final generation = ++_generation;
     setState(() => _loading = true);
     try {
       final repo = ref.read(matchingRepositoryProvider);
@@ -52,14 +56,14 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
       try {
         prefs = await repo.listPreferences();
       } catch (_) {}
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _offers = list;
         _prefCount = prefs.length;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() => _loading = false);
       showGxSnack(context, 'Could not load offers: $e',
           type: GxSnackType.error);
@@ -224,6 +228,9 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(hiringOfferRefreshProvider, (_, hint) {
+      if (hint != null) _load();
+    });
     final catalog =
         ref.watch(hiringCatalogProvider).value ?? HiringCatalog.fallback;
     final filters = ['All', 'New', 'Saved', 'Interested', 'Closed'];
@@ -408,13 +415,19 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             ),
                                           ),
                                         ],
-                                        if (o['boardInvite'] == true) ...[
+                                        if (o['boardInvite'] == true ||
+                                            (o['open'] == true && requestId != null)) ...[
                                           const SizedBox(height: 12),
                                           GxButton(
                                             label: 'View job',
                                             filled: false,
                                             accent: GixbeeTheme.accentGreen,
                                             onTap: () async {
+                                              if (requestId != null) {
+                                                await openLiveOfferDetail(context, requestId);
+                                                if (mounted) _load();
+                                                return;
+                                              }
                                               final jobId = o['jobId']?.toString();
                                               if (jobId == null || jobId.isEmpty) return;
                                               try {

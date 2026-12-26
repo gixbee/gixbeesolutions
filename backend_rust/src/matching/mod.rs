@@ -20,6 +20,7 @@ mod account_details;
 mod engine;
 mod estimate;
 mod flow;
+pub(crate) mod live_offers;
 mod profiles;
 mod progress;
 pub(crate) mod saved_offers;
@@ -51,6 +52,7 @@ pub fn routes() -> Router<AppState> {
         .route("/credit", get(credit))
         .route("/estimate", get(estimate::estimate))
         .route("/offers", get(list_offers))
+        .route("/offers/{request_id}", get(live_offers::detail))
         .route("/offers/{request_id}/respond", post(respond_offer))
         .route(
             "/offers/{request_id}/saved",
@@ -258,20 +260,22 @@ const SHARED_PROFILE: &str =
 const PENDING_PROFILE_MATCH: &str = concat!(
     r#"(hi.response <> 'PENDING' OR EXISTS (
     SELECT FROM job_preferences p
-    CROSS JOIN LATERAL (
-        SELECT NOT EXISTS (SELECT FROM hiring_positions WHERE id=hr."positionId" AND NOT is_work_mode_applicable)
-               AS mode_applicable, hiring_post_modes(hr."workModes", hr."workMode") AS modes,
-               hr."locationId" AS place_id, lower(btrim(coalesce(hr.location,''))) AS place_text
-    ) opening
     "#,
+    include_str!("stored_opening.sql"),
     include_str!("work_location.sql"),
+    include_str!("eligible_profile.sql"),
     r#"
-    WHERE p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
-      AND p."isActive" AND NOT p."matchingPaused"
-      AND hiring_driving_match(hr."positionId", hr."drivingPreferences", p."drivingPreferences")
-      AND hiring_schedule_match(hiring_work_schedules(hr."hiringTerms"), p."seekerDetails")
+      AND p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
     ))"#
 );
+
+// Start the 24-hour window at publication, including invitations in later batches.
+const OFFER_OPEN: &str = r#"hi.response='PENDING' AND hr.status='COLLECTING'
+    AND hr."deadlineAt">NOW() AND hr."createdAt">NOW()-INTERVAL '24 hours'
+    AND (hr."candidatePackage" IS NULL OR hr."candidatePackage" > (
+        SELECT COUNT(*) FROM hiring_interests taken
+        WHERE taken."requestId"=hr.id AND taken.response='INTERESTED'
+    ))"#;
 
 async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
@@ -281,7 +285,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
         hr.mode_applicable, CASE WHEN hr.mode_applicable THEN hiring_post_modes(hr."workModes", hr."workMode")
                                ELSE ARRAY[]::text[] END AS modes,
         hr."hiringTerms" - 'genders' - 'minimumAge' - 'maximumAge' AS "hiringTerms",
-        (hr.status::text = 'COLLECTING' AND hr."deadlineAt" > NOW() AND hi.response::text = 'PENDING') AS open
+        ({OFFER_OPEN}) AS open
         FROM hiring_interests hi JOIN {} ON hr.id = hi."requestId"
         WHERE hi."candidateId" = $1
           AND {SAME_EMPLOYER}
@@ -417,7 +421,7 @@ async fn respond_offer(
 
     let mut tx = state.db.begin().await?;
     let interest = sqlx::query(&format!(
-        r#"SELECT hi.id, hi.response::text AS response, hr.status::text AS request_status, hr."deadlineAt" > NOW() AS open,
+        r#"SELECT hi.id, hi.response::text AS response, ({OFFER_OPEN}) AS open,
                   hr."candidatePackage", hr."employerId"
            FROM hiring_requests hr
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=hr."businessId" AND b."ownerId"=hr."employerId"
@@ -439,13 +443,14 @@ async fn respond_offer(
             "You have already responded to this offer".into(),
         ));
     }
-    if interest.get::<String, _>("request_status") != "COLLECTING"
-        || !interest.get::<bool, _>("open")
-    {
+    if !interest.get::<bool, _>("open") {
         return Err(AppError::BadRequest(
             "This opening is no longer accepting responses".into(),
         ));
     }
+
+    // A concurrent acceptance may have committed while we waited for the
+    // request lock. Recount in a fresh statement before sharing a profile.
     if body.interested {
         if let Some(limit) = interest.get::<Option<i32>, _>("candidatePackage") {
             let count: i64 = sqlx::query_scalar(
@@ -813,6 +818,7 @@ async fn update_request_preferences(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    live_offers::refresh_candidates(state.clone(), rid, false);
     get_request(State(state), user, Path(id)).await
 }
 
@@ -859,6 +865,7 @@ async fn close_request(
             "This job cannot be closed in its current status".into(),
         ));
     }
+    live_offers::refresh_candidates(state.clone(), rid, true);
     get_request(State(state), user, Path(id)).await
 }
 
