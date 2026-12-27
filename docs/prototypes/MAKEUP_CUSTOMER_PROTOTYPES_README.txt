@@ -7,22 +7,21 @@ PRIMARY DEMO:
 
 Customer flow:
 
-  Search → Salon results → Salon profile → Packages (default) | Individual Services → Detail → Interest
+  Search → Salon results → Salon profile → Packages or Individual Services → Detail → Interest
 
 Search:
 
   Location, date
-  Wedding & Related or Beauty & Grooming
-  Women or Men
-  Package budget (optional, total ₹). Default up to ₹1,50,000, from ₹0 to ₹5,00,000
-  Wedding event, when Wedding & Related is selected
+  Looking for: Packages (default) or Individual Services. One choice only.
+  Packages: Wedding & Related or Beauty & Grooming, Women or Men, optional package budget, wedding event
+  Individual Services: Women or Men, then select one or more services
+  Package budget default up to ₹1,50,000, from ₹0 to ₹5,00,000
 
 Salon menu:
 
-  Packages open first
-  Wedding & Related and Beauty & Grooming
-  Package level: All, Basic, Standard, Premium
-  Individual Services: Women and Men, one exact price each
+  Opens on the search choice
+  Packages: Wedding & Related and Beauty & Grooming, level All / Basic / Standard / Premium
+  Individual Services: Women and Men, one exact price each, search selections stay selected
 
 Sources:
 

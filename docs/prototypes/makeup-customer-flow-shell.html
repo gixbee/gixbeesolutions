@@ -89,7 +89,10 @@ body{margin:0;background:#FDF2F8;font-family:Inter,system-ui,sans-serif;color:va
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#831843;color:#fff;padding:10px 14px;border-radius:12px;font-size:13px;font-weight:800;display:none;z-index:20}
 .count{padding:8px 16px;font-size:12px;font-weight:800;color:#64748B}
 .gender-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 16px 10px}
-.gender-row[hidden],#mcPackageFilters[hidden],.select-bar[hidden]{display:none!important}
+.gender-row[hidden],#mcPackageFilters[hidden],.select-bar[hidden],#mcPackageBlock[hidden],#mcServiceBlock[hidden],#mcSearchServiceWrap[hidden]{display:none!important}
+.hint{margin:0 0 10px;font-size:12px;font-weight:700;color:#64748B;line-height:1.4}
+.search-svc .svc-row{width:100%;margin-left:0;margin-right:0}
+button.svc-row{font:inherit;color:inherit;cursor:pointer;text-align:left}
 .gender-row button{border:1.5px solid #E5E7EB;background:#fff;border-radius:12px;padding:10px;font:inherit;font-weight:800;cursor:pointer}
 .gender-row button.on{background:#2563EB;border-color:#2563EB;color:#fff}
 </style>
@@ -103,31 +106,51 @@ body{margin:0;background:#FDF2F8;font-family:Inter,system-ui,sans-serif;color:va
   <div class="pad">
     <div class="fld"><label>Location / Area</label><div class="box">📍<input id="mcLocation" value="Thiruvalla" placeholder="Town or area"></div></div>
     <div class="fld"><label>Date</label><div class="box">📅<input id="mcDate" type="date" value="2026-12-28"></div></div>
-    <p class="lbl">What do you need? *</p>
-    <div class="choice-grid" id="mcNeedGrid">
-      <button type="button" class="choice" data-need="wedding_related"><b>Wedding &amp; Related</b><small>Bride, groom, engagement, reception</small></button>
-      <button type="button" class="choice" data-need="beauty_grooming"><b>Beauty &amp; Grooming</b><small>Haircut, facial, waxing, grooming</small></button>
+    <p class="lbl">Looking for *</p>
+    <div class="choice-grid" id="mcOfferGrid">
+      <button type="button" class="choice on" data-offer="packages"><b>Packages</b><small>Wedding or salon packages</small></button>
+      <button type="button" class="choice" data-offer="services"><b>Individual Services</b><small>Haircut, facial, and more</small></button>
     </div>
-    <p class="lbl">For *</p>
-    <div class="choice-grid">
-      <button type="button" class="choice" data-gender="female"><b>Women</b><small>Bridal and salon services</small></button>
-      <button type="button" class="choice" data-gender="male"><b>Men</b><small>Groom and grooming services</small></button>
-    </div>
-    <div class="fld">
-      <label>Package budget <span class="opt">(Optional · total ₹)</span></label>
-      <div class="budget-sliders">
-        <div class="dual-range" id="mcBudgetDual">
-          <div class="dual-range-track" aria-hidden="true"><span id="mcBudgetFill"></span></div>
-          <input id="mcBudgetMin" type="range" min="0" max="500000" step="5000" value="0" aria-label="Minimum budget">
-          <input id="mcBudgetMax" type="range" min="0" max="500000" step="5000" value="150000" aria-label="Maximum budget">
-        </div>
-        <div class="range-ends"><span>₹ 0</span><span>₹ 5,00,000</span></div>
+    <div id="mcPackageBlock">
+      <p class="lbl">What do you need? *</p>
+      <div class="choice-grid" id="mcNeedGrid">
+        <button type="button" class="choice" data-need="wedding_related"><b>Wedding &amp; Related</b><small>Bride, groom, engagement, reception</small></button>
+        <button type="button" class="choice" data-need="beauty_grooming"><b>Beauty &amp; Grooming</b><small>Haircut, facial, waxing, grooming</small></button>
       </div>
-      <div class="budget-val" id="mcBudgetRangeVal">Up to ₹1,50,000</div>
+      <p class="lbl">For *</p>
+      <div class="choice-grid">
+        <button type="button" class="choice" data-gender="female"><b>Women</b><small>Bridal and salon services</small></button>
+        <button type="button" class="choice" data-gender="male"><b>Men</b><small>Groom and grooming services</small></button>
+      </div>
+      <div class="fld">
+        <label>Package budget <span class="opt">(Optional · total ₹)</span></label>
+        <div class="budget-sliders">
+          <div class="dual-range" id="mcBudgetDual">
+            <div class="dual-range-track" aria-hidden="true"><span id="mcBudgetFill"></span></div>
+            <input id="mcBudgetMin" type="range" min="0" max="500000" step="5000" value="0" aria-label="Minimum budget">
+            <input id="mcBudgetMax" type="range" min="0" max="500000" step="5000" value="150000" aria-label="Maximum budget">
+          </div>
+          <div class="range-ends"><span>₹ 0</span><span>₹ 5,00,000</span></div>
+        </div>
+        <div class="budget-val" id="mcBudgetRangeVal">Up to ₹1,50,000</div>
+      </div>
+      <div id="mcEventBlock" hidden>
+        <p class="lbl">Event *</p>
+        <div class="chips" id="mcEventChips"></div>
+      </div>
     </div>
-    <div id="mcEventBlock" hidden>
-      <p class="lbl">Event *</p>
-      <div class="chips" id="mcEventChips"></div>
+    <div id="mcServiceBlock" hidden>
+      <p class="lbl">For *</p>
+      <div class="choice-grid">
+        <button type="button" class="choice" data-gender="female"><b>Women</b><small>Salon services for women</small></button>
+        <button type="button" class="choice" data-gender="male"><b>Men</b><small>Salon services for men</small></button>
+      </div>
+      <div id="mcSearchServiceWrap" class="search-svc" hidden>
+        <p class="lbl">Select services *</p>
+        <p class="hint">Select one or more. Each salon lists its own price.</p>
+        <p class="count" id="mcSearchServiceCount" style="padding-left:0"></p>
+        <div id="mcSearchServices"></div>
+      </div>
     </div>
   </div>
   <div class="pad" style="padding-bottom:16px"><button type="button" class="btn" id="mcSearchBtn">Search Makeup Artists</button></div>

@@ -1,6 +1,6 @@
 /** Gixbee makeup customer flow — search, packages first, individual services, interest. */
 
-const MC_BUILD = 'makeup-customer-flow-v2';
+const MC_BUILD = 'makeup-customer-flow-v3';
 const MC_BUDGET_CAP = 500000;
 
 const MC_EVENTS = {
@@ -219,6 +219,7 @@ const SALONS = [
 const state = {
   location: 'Thiruvalla',
   date: '2026-12-28',
+  offerType: 'packages',
   need: '',
   gender: '',
   eventId: '',
@@ -320,12 +321,34 @@ function searchPackages(salon) {
     return packageMatches(pkg, state.need, state.gender, state.eventId, 'all') && budgetMatchesPackage(pkg);
   });
 }
-function salonMatchesSearch(salon) {
+function salonServesLocation(salon) {
   const loc = (state.location || '').trim().toLowerCase();
   const serves = (salon.serves || []).concat([salon.area]).map(function (x) {
     return String(x).toLowerCase();
   });
   if (loc && serves.indexOf(loc) < 0 && salon.area.toLowerCase().indexOf(loc) < 0) return false;
+  return true;
+}
+function salonOffersSelectedServices(salon) {
+  const audience = state.gender === 'male' ? 'men' : 'women';
+  return state.selectedServiceIds.every(function (id) {
+    return (salon.services || []).some(function (svc) {
+      return svc.id === id && svc.audience === audience;
+    });
+  });
+}
+function selectedServiceDefs() {
+  return state.selectedServiceIds
+    .map(function (id) {
+      return mcSvc(id);
+    })
+    .filter(Boolean);
+}
+function salonMatchesSearch(salon) {
+  if (!salonServesLocation(salon)) return false;
+  if (state.offerType === 'services') {
+    return state.selectedServiceIds.length > 0 && salonOffersSelectedServices(salon);
+  }
   return searchPackages(salon).length > 0;
 }
 function syncBudgetFromInputs(fromUi) {
@@ -368,16 +391,74 @@ function paintBudgetRange() {
   else if (lo && hi) host.textContent = inr(lo) + ' to ' + budgetHiLabel(hi);
   else host.textContent = 'Up to ' + budgetHiLabel(hi || lo);
 }
+function renderSearchServices() {
+  const wrap = el('mcSearchServiceWrap');
+  const host = el('mcSearchServices');
+  const count = el('mcSearchServiceCount');
+  if (!wrap || !host) return;
+  const show = state.offerType === 'services' && !!state.gender;
+  wrap.hidden = !show;
+  if (!show) {
+    host.innerHTML = '';
+    return;
+  }
+  const audience = state.gender === 'male' ? 'men' : 'women';
+  const list = (MAKEUP_INDIVIDUAL_SERVICE_DEFS || []).filter(function (row) {
+    return row.audience === audience;
+  });
+  if (count) {
+    count.textContent = state.selectedServiceIds.length
+      ? state.selectedServiceIds.length + ' selected'
+      : 'Tap a service to select it';
+  }
+  host.innerHTML = list
+    .map(function (svc) {
+      const on = state.selectedServiceIds.indexOf(svc.id) >= 0;
+      return (
+        '<button type="button" class="svc-row' +
+        (on ? ' on' : '') +
+        '" data-search-svc="' +
+        esc(svc.id) +
+        '"><span class="svc-add' +
+        (on ? ' on' : '') +
+        '">' +
+        (on ? '✓' : '+') +
+        '</span><span class="svc-body"><b>' +
+        esc(svc.emoji + ' ' + svc.name) +
+        '</b><small>' +
+        esc(svc.blurb || '') +
+        '</small></span></button>'
+      );
+    })
+    .join('');
+  host.querySelectorAll('[data-search-svc]').forEach(function (btn) {
+    btn.onclick = function () {
+      const id = btn.getAttribute('data-search-svc');
+      const i = state.selectedServiceIds.indexOf(id);
+      if (i >= 0) state.selectedServiceIds.splice(i, 1);
+      else state.selectedServiceIds.push(id);
+      renderSearchServices();
+    };
+  });
+}
 function renderSearchChoices() {
+  document.querySelectorAll('[data-offer]').forEach(function (btn) {
+    btn.classList.toggle('on', btn.getAttribute('data-offer') === state.offerType);
+  });
+  const packageBlock = el('mcPackageBlock');
+  const serviceBlock = el('mcServiceBlock');
+  if (packageBlock) packageBlock.hidden = state.offerType !== 'packages';
+  if (serviceBlock) serviceBlock.hidden = state.offerType !== 'services';
   document.querySelectorAll('[data-need]').forEach(function (btn) {
     btn.classList.toggle('on', btn.getAttribute('data-need') === state.need);
   });
   document.querySelectorAll('[data-gender]').forEach(function (btn) {
     btn.classList.toggle('on', btn.getAttribute('data-gender') === state.gender);
   });
+  renderSearchServices();
   const block = el('mcEventBlock');
   const chips = el('mcEventChips');
-  const showEvents = state.need === 'wedding_related' && !!state.gender;
+  const showEvents = state.offerType === 'packages' && state.need === 'wedding_related' && !!state.gender;
   block.hidden = !showEvents;
   if (!showEvents) return;
   const events = MC_EVENTS[state.gender] || [];
@@ -404,27 +485,49 @@ function renderSearchChoices() {
 }
 function renderResults() {
   const list = SALONS.filter(salonMatchesSearch);
+  const serviceNames = selectedServiceDefs()
+    .map(function (svc) {
+      return svc.name;
+    })
+    .join(', ');
   el('mcResultsCtx').textContent =
     state.location +
     ' · ' +
-    sectionLabel(state.need) +
-    ' · ' +
-    genderLabel(state.gender) +
-    (state.eventId ? ' · ' + eventLabel(state.gender, state.eventId) : '') +
+    (state.offerType === 'services'
+      ? 'Individual Services · ' + genderLabel(state.gender) + (serviceNames ? ' · ' + serviceNames : '')
+      : sectionLabel(state.need) +
+        ' · ' +
+        genderLabel(state.gender) +
+        (state.eventId ? ' · ' + eventLabel(state.gender, state.eventId) : '')) +
     ' · ' +
     list.length +
     ' salon' +
     (list.length === 1 ? '' : 's');
   if (!list.length) {
-    el('mcResultList').innerHTML = '<div class="empty">No salon matches this area or budget. Widen the budget or try another event.</div>';
+    el('mcResultList').innerHTML =
+      '<div class="empty">' +
+      (state.offerType === 'services'
+        ? 'No salon in this area offers the selected services.'
+        : 'No salon matches this area or budget. Widen the budget or try another event.') +
+      '</div>';
     return;
   }
   el('mcResultList').innerHTML = list
     .map(function (salon) {
-      const prices = searchPackages(salon).map(function (pkg) {
-        return priceInfo(pkg).offer;
-      });
-      const from = prices.length ? Math.min.apply(null, prices) : 0;
+      let priceLine = '';
+      if (state.offerType === 'services') {
+        const total = selectedServicesForSalon(salon).reduce(function (sum, svc) {
+          return sum + Math.round(+svc.price || 0);
+        }, 0);
+        const n = state.selectedServiceIds.length;
+        priceLine = n + ' service' + (n === 1 ? '' : 's') + ' · ' + inr(total);
+      } else {
+        const prices = searchPackages(salon).map(function (pkg) {
+          return priceInfo(pkg).offer;
+        });
+        const from = prices.length ? Math.min.apply(null, prices) : 0;
+        priceLine = 'Packages from ' + inr(from);
+      }
       return (
         '<button type="button" class="salon" data-salon="' +
         esc(salon.id) +
@@ -440,8 +543,8 @@ function renderResults() {
         salon.rating +
         ' · ' +
         salon.reviews +
-        ' reviews</p><p class="price">Packages from ' +
-        inr(from) +
+        ' reviews</p><p class="price">' +
+        esc(priceLine) +
         '</p></span></button>'
       );
     })
@@ -470,14 +573,31 @@ function openProfile(id) {
     '</p></div><p class="about">' +
     esc(salon.about) +
     '</p>';
+  el('mcShowMenu').textContent = state.offerType === 'services' ? 'View Individual Services' : 'View Packages';
   show('mcProfile');
 }
+function selectedServicesForSalon(salon) {
+  if (!salon) return [];
+  return (salon.services || []).filter(function (svc) {
+    return state.selectedServiceIds.indexOf(svc.id) >= 0;
+  });
+}
 function openMenu() {
-  state.menuTab = 'packages';
+  state.menuTab = state.offerType === 'services' ? 'services' : 'packages';
   state.menuNeed = state.need || 'wedding_related';
   state.level = 'all';
   state.svcGender = state.gender || 'female';
-  state.selectedServiceIds = [];
+  const salon = salonById(state.salonId);
+  const available = {};
+  ((salon && salon.services) || []).forEach(function (svc) {
+    available[svc.id] = true;
+  });
+  if (state.offerType !== 'services') state.selectedServiceIds = [];
+  else {
+    state.selectedServiceIds = state.selectedServiceIds.filter(function (id) {
+      return available[id];
+    });
+  }
   renderMenu();
   show('mcMenu');
 }
@@ -609,11 +729,7 @@ function toggleService(id) {
   renderMenu();
 }
 function selectedServices() {
-  const salon = salonById(state.salonId);
-  if (!salon) return [];
-  return (salon.services || []).filter(function (svc) {
-    return state.selectedServiceIds.indexOf(svc.id) >= 0;
-  });
+  return selectedServicesForSalon(salonById(state.salonId));
 }
 function renderServiceBar() {
   const bar = el('mcSvcBar');
@@ -748,6 +864,16 @@ function bootMakeupCustomer() {
   const maxEl = el('mcBudgetMax');
   if (minEl) minEl.oninput = function () { syncBudgetFromInputs(true); };
   if (maxEl) maxEl.oninput = function () { syncBudgetFromInputs(true); };
+  document.querySelectorAll('[data-offer]').forEach(function (btn) {
+    btn.onclick = function () {
+      const next = btn.getAttribute('data-offer');
+      if (state.offerType === next) return;
+      state.offerType = next;
+      state.selectedServiceIds = [];
+      state.eventId = '';
+      renderSearchChoices();
+    };
+  });
   document.querySelectorAll('[data-need]').forEach(function (btn) {
     btn.onclick = function () {
       state.need = btn.getAttribute('data-need');
@@ -757,7 +883,9 @@ function bootMakeupCustomer() {
   });
   document.querySelectorAll('[data-gender]').forEach(function (btn) {
     btn.onclick = function () {
-      state.gender = btn.getAttribute('data-gender');
+      const next = btn.getAttribute('data-gender');
+      if (state.gender !== next) state.selectedServiceIds = [];
+      state.gender = next;
       state.eventId = '';
       renderSearchChoices();
     };
@@ -768,9 +896,14 @@ function bootMakeupCustomer() {
     syncBudgetFromInputs(true);
     if (!state.location) return toast('Enter a location');
     if (!state.date) return toast('Choose a date');
-    if (!state.need) return toast('Select Wedding & Related or Beauty & Grooming');
-    if (!state.gender) return toast('Select Women or Men');
-    if (state.need === 'wedding_related' && !state.eventId) return toast('Select the event');
+    if (state.offerType === 'services') {
+      if (!state.gender) return toast('Select Women or Men');
+      if (!state.selectedServiceIds.length) return toast('Select at least one service');
+    } else {
+      if (!state.need) return toast('Select Wedding & Related or Beauty & Grooming');
+      if (!state.gender) return toast('Select Women or Men');
+      if (state.need === 'wedding_related' && !state.eventId) return toast('Select the event');
+    }
     renderResults();
     show('mcResults');
   };
