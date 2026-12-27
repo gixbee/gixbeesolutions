@@ -24,6 +24,7 @@ Search:
 Salon menu:
 
   Opens on the search choice
+  Confirm your event date, with Change date
   Packages: Wedding & Related and Beauty & Grooming, level All / Basic / Standard / Premium
   Individual Services: Women and Men, one exact price each, search selections stay selected
 

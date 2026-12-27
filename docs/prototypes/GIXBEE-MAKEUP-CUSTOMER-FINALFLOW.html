@@ -80,6 +80,26 @@ body{margin:0;background:#FDF2F8;font-family:Inter,system-ui,sans-serif;color:va
 .review b{display:block;font-size:13px}
 .review p{margin:4px 0 0;font-size:13px;color:#374151;font-weight:600;line-height:1.4}
 .sticky-cta{position:sticky;bottom:0;padding:12px 16px 16px;background:linear-gradient(transparent,#fff 28%)}
+.confirm{margin:12px 16px;padding:12px;border-radius:16px;background:#FFF1F2;border:1px solid #FBCFE8;display:flex;justify-content:space-between;gap:8px;align-items:center;cursor:pointer}
+.confirm b{display:block;font-size:14px;color:#831843}
+.confirm small{color:#9D174D;font-weight:700}
+.confirm button{border:0;background:#fff;color:#BE185D;font-weight:800;border-radius:999px;padding:8px 10px;cursor:pointer;font:inherit}
+.cal-overlay{position:absolute;inset:0;background:rgba(15,23,42,.38);z-index:90;display:none;pointer-events:none;border-radius:28px}
+.cal-overlay.on{display:block;pointer-events:auto}
+.cal-sheet{position:absolute;left:10px;right:10px;top:36px;background:#fff;border-radius:16px;padding:8px 10px 10px;box-shadow:0 10px 28px rgba(15,23,42,.2);max-height:calc(100% - 48px);overflow:auto}
+.cal-bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-weight:800;color:#831843;font-size:12px;gap:6px}
+.cal-bar b{font-size:12px;flex:1;text-align:center}
+.cal-bar button{border:0;background:none;font:inherit;font-weight:800;cursor:pointer;color:#64748B;font-size:12px;padding:4px 2px}
+.cal-bar .done{color:#DB2777}
+.cal-nav{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;gap:4px}
+.cal-nav button{border:0;background:#FFF1F2;color:#831843;width:28px;height:28px;border-radius:50%;font-size:16px;line-height:1;cursor:pointer;font-weight:900}
+.cal-nav b{flex:1;text-align:center;font-size:13px;color:#831843;font-weight:800}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.cal-grid .h{padding:2px 0;font-weight:800;color:#64748B;font-size:9px}
+.cal-grid .d{padding:5px 0;border-radius:8px;cursor:pointer;font-weight:800;color:#831843;border:0;background:transparent;font:inherit;width:100%;font-size:11px;line-height:1.2}
+.cal-grid .d.off{color:#CBD5E1;pointer-events:none;background:transparent}
+.cal-grid .d.on{background:#DB2777;color:#fff}
+.cal-grid .d.past{opacity:.35;pointer-events:none}
 .svc-row{display:flex;gap:10px;align-items:center;width:calc(100% - 32px);margin:0 16px 8px;padding:10px;border:1px solid #E5E7EB;border-radius:14px;background:#fff}
 .svc-row.on{border-color:#F9A8D4;background:#FFF1F2}
 .svc-add{width:40px;height:40px;border:0;border-radius:12px;background:#FFF1F2;color:#BE185D;font-size:20px;font-weight:900;cursor:pointer}
@@ -198,6 +218,7 @@ button.svc-row{font:inherit;color:inherit;cursor:pointer;text-align:left}
     <button type="button" id="mcTabPackages" class="on">Packages</button>
     <button type="button" id="mcTabServices">Individual Services</button>
   </div>
+  <div class="confirm" id="mcDateConfirm"><div><small>Confirm your event date</small><b id="mcWhenLabel"></b></div><button type="button" id="mcChangeDate">Change date</button></div>
   <div id="mcPackageFilters">
     <p class="count">Package category</p>
     <div class="choice-grid pad" id="mcMenuNeedGrid">
@@ -231,6 +252,13 @@ button.svc-row{font:inherit;color:inherit;cursor:pointer;text-align:left}
   <div class="pad"><button type="button" class="btn" id="mcSend">Send Interest</button></div>
 </section>
 
+<div class="cal-overlay" id="mcCalOverlay" hidden aria-hidden="true">
+  <div class="cal-sheet" role="dialog" aria-labelledby="mcCalTitle">
+    <div class="cal-bar"><button type="button" id="mcCalCancel">Cancel</button><b id="mcCalTitle">Event date</b><button type="button" class="done" id="mcCalDone">Done</button></div>
+    <div class="cal-nav"><button type="button" id="mcCalPrev" aria-label="Previous month">‹</button><b id="mcCalMonth"></b><button type="button" id="mcCalNext" aria-label="Next month">›</button></div>
+    <div class="cal-grid" id="mcCalGrid"></div>
+  </div>
+</div>
 <div class="toast" id="mcToast" role="status"></div>
 </div></div>
 <!-- APP_START -->
@@ -1366,7 +1394,21 @@ function defaultMakeupStore() {
 
 /** Gixbee makeup customer flow — search, packages first, individual services, interest. */
 
-const MC_BUILD = 'makeup-customer-flow-v5';
+const MC_BUILD = 'makeup-customer-flow-v6';
+const MC_MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
 const MC_WOMEN_WEDDING_EVENTS = [
   'bride_wedding',
   'bride_engagement',
@@ -1730,6 +1772,91 @@ function esc(s) {
 }
 function inr(n) {
   return '₹' + Math.max(0, Math.round(+n || 0)).toLocaleString('en-IN');
+}
+function formatWhen(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso + 'T12:00:00');
+  return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+function todayIso() {
+  const t = new Date();
+  return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+}
+function isoFromParts(y, m, d) {
+  return y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+function syncDateEverywhere() {
+  if (el('mcDate')) el('mcDate').value = state.date;
+  if (el('mcWhenLabel')) el('mcWhenLabel').textContent = formatWhen(state.date);
+}
+function openCustomerCalendar() {
+  const p = (state.date || todayIso()).split('-');
+  state.cal = { y: +p[0], m: +p[1] - 1, day: +p[2] };
+  renderCustomerCalendar();
+  const overlay = el('mcCalOverlay');
+  if (overlay) {
+    overlay.hidden = false;
+    overlay.classList.add('on');
+  }
+}
+function closeCustomerCalendar() {
+  const overlay = el('mcCalOverlay');
+  if (overlay) {
+    overlay.classList.remove('on');
+    overlay.hidden = true;
+  }
+}
+function renderCustomerCalendar() {
+  const cal = state.cal;
+  if (!cal) return;
+  el('mcCalMonth').textContent = MC_MONTH_NAMES[cal.m] + ' ' + cal.y;
+  const grid = el('mcCalGrid');
+  const first = new Date(cal.y, cal.m, 1);
+  const startDay = first.getDay();
+  const days = new Date(cal.y, cal.m + 1, 0).getDate();
+  const today = todayIso();
+  let html = '<span class="h">S</span><span class="h">M</span><span class="h">T</span><span class="h">W</span><span class="h">T</span><span class="h">F</span><span class="h">S</span>';
+  let i;
+  for (i = 0; i < startDay; i++) html += '<span class="d off"></span>';
+  for (i = 1; i <= days; i++) {
+    const iso = isoFromParts(cal.y, cal.m, i);
+    const past = iso < today;
+    const on = state.date === iso;
+    html +=
+      '<button type="button" class="d' +
+      (past ? ' past' : '') +
+      (on ? ' on' : '') +
+      '" data-iso="' +
+      iso +
+      '">' +
+      i +
+      '</button>';
+  }
+  grid.innerHTML = html;
+  grid.querySelectorAll('[data-iso]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.date = btn.getAttribute('data-iso');
+      renderCustomerCalendar();
+    };
+  });
+}
+function shiftCalMonth(delta) {
+  const cal = state.cal;
+  if (!cal) return;
+  cal.m += delta;
+  if (cal.m > 11) {
+    cal.m = 0;
+    cal.y++;
+  }
+  if (cal.m < 0) {
+    cal.m = 11;
+    cal.y--;
+  }
+  renderCustomerCalendar();
+}
+function applyCustomerCalendar() {
+  syncDateEverywhere();
+  closeCustomerCalendar();
 }
 function show(id) {
   document.querySelectorAll('.scr').forEach(function (s) {
@@ -2208,6 +2335,11 @@ function renderMenu() {
   el('mcMenuTitle').textContent = salon.name;
   el('mcTabPackages').classList.toggle('on', state.menuTab === 'packages');
   el('mcTabServices').classList.toggle('on', state.menuTab === 'services');
+  const svcN = (salon.services || []).length;
+  const selN = state.selectedServiceIds.length;
+  el('mcTabServices').textContent =
+    selN > 0 ? 'Individual Services · ' + selN + ' selected' : 'Individual Services (' + svcN + ')';
+  syncDateEverywhere();
   el('mcPackageFilters').hidden = state.menuTab !== 'packages';
   el('mcSvcGender').hidden = state.menuTab !== 'services';
   document.querySelectorAll('[data-menu-need]').forEach(function (btn) {
@@ -2435,7 +2567,7 @@ function renderInterest() {
     '<div class="kv"><div><span>Studio</span><b>' +
     esc(salon ? salon.name : '') +
     '</b></div><div><span>Date</span><b>' +
-    esc(state.date) +
+    esc(formatWhen(state.date)) +
     '</b></div><div><span>Location</span><b>' +
     esc(state.location) +
     '</b></div></div>';
@@ -2526,6 +2658,11 @@ function bootMakeupCustomer() {
     state.menuTab = 'services';
     renderMenu();
   };
+  el('mcDateConfirm').onclick = openCustomerCalendar;
+  el('mcCalCancel').onclick = closeCustomerCalendar;
+  el('mcCalDone').onclick = applyCustomerCalendar;
+  el('mcCalPrev').onclick = function () { shiftCalMonth(-1); };
+  el('mcCalNext').onclick = function () { shiftCalMonth(1); };
   document.querySelectorAll('[data-menu-need]').forEach(function (btn) {
     btn.onclick = function () {
       state.menuNeed = btn.getAttribute('data-menu-need');

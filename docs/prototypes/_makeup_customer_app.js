@@ -1,6 +1,20 @@
 /** Gixbee makeup customer flow — search, packages first, individual services, interest. */
 
-const MC_BUILD = 'makeup-customer-flow-v5';
+const MC_BUILD = 'makeup-customer-flow-v6';
+const MC_MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
 const MC_WOMEN_WEDDING_EVENTS = [
   'bride_wedding',
   'bride_engagement',
@@ -364,6 +378,91 @@ function esc(s) {
 }
 function inr(n) {
   return '₹' + Math.max(0, Math.round(+n || 0)).toLocaleString('en-IN');
+}
+function formatWhen(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso + 'T12:00:00');
+  return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+function todayIso() {
+  const t = new Date();
+  return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+}
+function isoFromParts(y, m, d) {
+  return y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+function syncDateEverywhere() {
+  if (el('mcDate')) el('mcDate').value = state.date;
+  if (el('mcWhenLabel')) el('mcWhenLabel').textContent = formatWhen(state.date);
+}
+function openCustomerCalendar() {
+  const p = (state.date || todayIso()).split('-');
+  state.cal = { y: +p[0], m: +p[1] - 1, day: +p[2] };
+  renderCustomerCalendar();
+  const overlay = el('mcCalOverlay');
+  if (overlay) {
+    overlay.hidden = false;
+    overlay.classList.add('on');
+  }
+}
+function closeCustomerCalendar() {
+  const overlay = el('mcCalOverlay');
+  if (overlay) {
+    overlay.classList.remove('on');
+    overlay.hidden = true;
+  }
+}
+function renderCustomerCalendar() {
+  const cal = state.cal;
+  if (!cal) return;
+  el('mcCalMonth').textContent = MC_MONTH_NAMES[cal.m] + ' ' + cal.y;
+  const grid = el('mcCalGrid');
+  const first = new Date(cal.y, cal.m, 1);
+  const startDay = first.getDay();
+  const days = new Date(cal.y, cal.m + 1, 0).getDate();
+  const today = todayIso();
+  let html = '<span class="h">S</span><span class="h">M</span><span class="h">T</span><span class="h">W</span><span class="h">T</span><span class="h">F</span><span class="h">S</span>';
+  let i;
+  for (i = 0; i < startDay; i++) html += '<span class="d off"></span>';
+  for (i = 1; i <= days; i++) {
+    const iso = isoFromParts(cal.y, cal.m, i);
+    const past = iso < today;
+    const on = state.date === iso;
+    html +=
+      '<button type="button" class="d' +
+      (past ? ' past' : '') +
+      (on ? ' on' : '') +
+      '" data-iso="' +
+      iso +
+      '">' +
+      i +
+      '</button>';
+  }
+  grid.innerHTML = html;
+  grid.querySelectorAll('[data-iso]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.date = btn.getAttribute('data-iso');
+      renderCustomerCalendar();
+    };
+  });
+}
+function shiftCalMonth(delta) {
+  const cal = state.cal;
+  if (!cal) return;
+  cal.m += delta;
+  if (cal.m > 11) {
+    cal.m = 0;
+    cal.y++;
+  }
+  if (cal.m < 0) {
+    cal.m = 11;
+    cal.y--;
+  }
+  renderCustomerCalendar();
+}
+function applyCustomerCalendar() {
+  syncDateEverywhere();
+  closeCustomerCalendar();
 }
 function show(id) {
   document.querySelectorAll('.scr').forEach(function (s) {
@@ -842,6 +941,11 @@ function renderMenu() {
   el('mcMenuTitle').textContent = salon.name;
   el('mcTabPackages').classList.toggle('on', state.menuTab === 'packages');
   el('mcTabServices').classList.toggle('on', state.menuTab === 'services');
+  const svcN = (salon.services || []).length;
+  const selN = state.selectedServiceIds.length;
+  el('mcTabServices').textContent =
+    selN > 0 ? 'Individual Services · ' + selN + ' selected' : 'Individual Services (' + svcN + ')';
+  syncDateEverywhere();
   el('mcPackageFilters').hidden = state.menuTab !== 'packages';
   el('mcSvcGender').hidden = state.menuTab !== 'services';
   document.querySelectorAll('[data-menu-need]').forEach(function (btn) {
@@ -1069,7 +1173,7 @@ function renderInterest() {
     '<div class="kv"><div><span>Studio</span><b>' +
     esc(salon ? salon.name : '') +
     '</b></div><div><span>Date</span><b>' +
-    esc(state.date) +
+    esc(formatWhen(state.date)) +
     '</b></div><div><span>Location</span><b>' +
     esc(state.location) +
     '</b></div></div>';
@@ -1160,6 +1264,11 @@ function bootMakeupCustomer() {
     state.menuTab = 'services';
     renderMenu();
   };
+  el('mcDateConfirm').onclick = openCustomerCalendar;
+  el('mcCalCancel').onclick = closeCustomerCalendar;
+  el('mcCalDone').onclick = applyCustomerCalendar;
+  el('mcCalPrev').onclick = function () { shiftCalMonth(-1); };
+  el('mcCalNext').onclick = function () { shiftCalMonth(1); };
   document.querySelectorAll('[data-menu-need]').forEach(function (btn) {
     btn.onclick = function () {
       state.menuNeed = btn.getAttribute('data-menu-need');
