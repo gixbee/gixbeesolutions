@@ -14,6 +14,7 @@ Search:
   Location, date
   Wedding & Related or Beauty & Grooming
   Women or Men
+  Package budget (optional, total ₹). Default up to ₹1,50,000, from ₹0 to ₹5,00,000
   Wedding event, when Wedding & Related is selected
 
 Salon menu:
