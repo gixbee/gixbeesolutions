@@ -30,6 +30,7 @@ const MC_MEN_WEDDING_EVENTS = [
   'male_family_guest',
 ];
 const MC_BUDGET_CAP = 500000;
+const MC_SERVICE_BUDGET_CAP = 50000;
 
 const MC_EVENTS = {
   female: [
@@ -353,7 +354,7 @@ const state = {
   budgetMin: 0,
   budgetMax: 150000,
   serviceBudgetMin: 0,
-  serviceBudgetMax: 150000,
+  serviceBudgetMax: 50000,
   salonId: '',
   profileTab: 'overview',
   menuTab: 'packages',
@@ -649,11 +650,14 @@ function paintServiceBudgetTrack() {
   const maxEl = el('mcSvcBudgetMax');
   const fill = el('mcSvcBudgetFill');
   if (!minEl || !maxEl || !fill) return;
-  const cap = MC_BUDGET_CAP;
+  const cap = MC_SERVICE_BUDGET_CAP;
   const lo = (+minEl.value / cap) * 100;
   const hi = (+maxEl.value / cap) * 100;
   fill.style.left = lo + '%';
   fill.style.width = Math.max(0, hi - lo) + '%';
+}
+function serviceBudgetHiLabel(n) {
+  return inr(Math.min(n, MC_SERVICE_BUDGET_CAP));
 }
 function paintServiceBudgetRange() {
   const host = el('mcSvcBudgetRangeVal');
@@ -661,8 +665,8 @@ function paintServiceBudgetRange() {
   const lo = state.serviceBudgetMin || 0;
   const hi = state.serviceBudgetMax || 0;
   if (!lo && !hi) host.textContent = 'Any services budget';
-  else if (lo && hi) host.textContent = inr(lo) + ' to ' + budgetHiLabel(hi);
-  else host.textContent = 'Up to ' + budgetHiLabel(hi || lo);
+  else if (lo && hi) host.textContent = inr(lo) + ' to ' + serviceBudgetHiLabel(hi);
+  else host.textContent = 'Up to ' + serviceBudgetHiLabel(hi || lo);
 }
 function renderSearchServices() {
   const wrap = el('mcSearchServiceWrap');

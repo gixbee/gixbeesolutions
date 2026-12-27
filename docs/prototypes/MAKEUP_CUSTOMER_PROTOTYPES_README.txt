@@ -19,7 +19,8 @@ Search:
   Looking for: Packages (default) or Individual Services. One choice only.
   Packages: Wedding & Related or Beauty & Grooming, Women or Men, one or more wedding events, then optional package budget
   Individual Services: Women or Men, then select one or more services, optional individual services budget
-  Package budget and individual services budget default up to ₹1,50,000, from ₹0 to ₹5,00,000
+  Package budget default up to ₹1,50,000, from ₹0 to ₹5,00,000
+  Individual services budget default up to ₹50,000, from ₹0 to ₹50,000
 
 Salon menu:
 
