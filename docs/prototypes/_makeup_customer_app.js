@@ -222,7 +222,7 @@ const state = {
   offerType: 'packages',
   need: '',
   gender: '',
-  eventId: '',
+  eventIds: [],
   budgetMin: 0,
   budgetMax: 150000,
   serviceBudgetMin: 0,
@@ -300,11 +300,17 @@ function eventLabel(gender, id) {
   })[0];
   return hit ? hit.label : id;
 }
-function packageMatches(pkg, need, gender, eventId, level) {
+function packageMatches(pkg, need, gender, eventIds, level) {
   if (need && pkg.section !== need) return false;
   if (gender && pkg.gender !== gender) return false;
   if (level && level !== 'all' && pkg.level !== level) return false;
-  if (pkg.section === 'wedding_related' && eventId && (pkg.events || []).indexOf(eventId) < 0) return false;
+  if (pkg.section === 'wedding_related' && eventIds && eventIds.length) {
+    const covered = pkg.events || [];
+    const coversAll = eventIds.every(function (id) {
+      return covered.indexOf(id) >= 0;
+    });
+    if (!coversAll) return false;
+  }
   return true;
 }
 function budgetMatchesPackage(pkg) {
@@ -320,7 +326,7 @@ function budgetMatchesPackage(pkg) {
 }
 function searchPackages(salon) {
   return (salon.packages || []).filter(function (pkg) {
-    return packageMatches(pkg, state.need, state.gender, state.eventId, 'all') && budgetMatchesPackage(pkg);
+    return packageMatches(pkg, state.need, state.gender, state.eventIds, 'all') && budgetMatchesPackage(pkg);
   });
 }
 function salonServesLocation(salon) {
@@ -515,12 +521,14 @@ function renderSearchChoices() {
   block.hidden = !showEvents;
   if (!showEvents) return;
   const events = MC_EVENTS[state.gender] || [];
-  if (state.eventId && !events.some(function (ev) { return ev.id === state.eventId; })) state.eventId = '';
+  state.eventIds = state.eventIds.filter(function (id) {
+    return events.some(function (ev) { return ev.id === id; });
+  });
   chips.innerHTML = events
     .map(function (ev) {
       return (
         '<button type="button" class="chip' +
-        (state.eventId === ev.id ? ' on' : '') +
+        (state.eventIds.indexOf(ev.id) >= 0 ? ' on' : '') +
         '" data-event="' +
         esc(ev.id) +
         '">' +
@@ -531,10 +539,20 @@ function renderSearchChoices() {
     .join('');
   chips.querySelectorAll('[data-event]').forEach(function (btn) {
     btn.onclick = function () {
-      state.eventId = btn.getAttribute('data-event');
+      const id = btn.getAttribute('data-event');
+      const i = state.eventIds.indexOf(id);
+      if (i >= 0) state.eventIds.splice(i, 1);
+      else state.eventIds.push(id);
       renderSearchChoices();
     };
   });
+}
+function selectedEventText() {
+  return state.eventIds
+    .map(function (id) {
+      return eventLabel(state.gender, id);
+    })
+    .join(', ');
 }
 function renderResults() {
   const list = SALONS.filter(salonMatchesSearch);
@@ -551,7 +569,7 @@ function renderResults() {
       : sectionLabel(state.need) +
         ' · ' +
         genderLabel(state.gender) +
-        (state.eventId ? ' · ' + eventLabel(state.gender, state.eventId) : '')) +
+        (state.eventIds.length ? ' · ' + selectedEventText() : '')) +
     ' · ' +
     list.length +
     ' studio' +
@@ -689,8 +707,8 @@ function renderMenu() {
 }
 function renderPackageList(salon) {
   const list = (salon.packages || []).filter(function (pkg) {
-    const eventId = state.menuNeed === 'wedding_related' && state.need === 'wedding_related' ? state.eventId : '';
-    return packageMatches(pkg, state.menuNeed, state.gender, eventId, state.level);
+    const eventIds = state.menuNeed === 'wedding_related' && state.need === 'wedding_related' ? state.eventIds : [];
+    return packageMatches(pkg, state.menuNeed, state.gender, eventIds, state.level);
   });
   el('mcMenuCount').textContent = list.length + ' package' + (list.length === 1 ? '' : 's');
   if (!list.length) {
@@ -926,14 +944,14 @@ function bootMakeupCustomer() {
       if (state.offerType === next) return;
       state.offerType = next;
       state.selectedServiceIds = [];
-      state.eventId = '';
+      state.eventIds = [];
       renderSearchChoices();
     };
   });
   document.querySelectorAll('[data-need]').forEach(function (btn) {
     btn.onclick = function () {
       state.need = btn.getAttribute('data-need');
-      state.eventId = '';
+      state.eventIds = [];
       renderSearchChoices();
     };
   });
@@ -942,7 +960,7 @@ function bootMakeupCustomer() {
       const next = btn.getAttribute('data-gender');
       if (state.gender !== next) state.selectedServiceIds = [];
       state.gender = next;
-      state.eventId = '';
+      state.eventIds = [];
       renderSearchChoices();
     };
   });
@@ -959,7 +977,7 @@ function bootMakeupCustomer() {
     } else {
       if (!state.need) return toast('Select Wedding & Related or Beauty & Grooming');
       if (!state.gender) return toast('Select Women or Men');
-      if (state.need === 'wedding_related' && !state.eventId) return toast('Select the event');
+      if (state.need === 'wedding_related' && !state.eventIds.length) return toast('Select at least one event');
     }
     renderResults();
     show('mcResults');
