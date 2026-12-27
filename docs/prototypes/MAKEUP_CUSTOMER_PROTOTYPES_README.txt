@@ -7,7 +7,7 @@ PRIMARY DEMO:
 
 Customer flow:
 
-  Search → Studio results → Studio profile → Packages or Individual Services → Detail → Interest
+  Search → Studio results → Studio profile (Overview, Photos, Reviews, About Us) → Packages or Individual Services → Detail → Interest
 
 Search:
 

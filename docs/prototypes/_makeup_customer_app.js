@@ -78,7 +78,14 @@ const SALONS = [
     reviews: 64,
     emoji: '💄',
     color: 'linear-gradient(145deg,#9D174D,#DB2777)',
-    about: 'Bridal makeup and everyday studio services. Package prices and individual service prices are listed as one amount.',
+    about:
+      'Kerala bridal makeup and everyday studio services with the same package and individual listings owners build on Gixbee — wedding and grooming packages, or standalone services like haircut, facial, and waxing.',
+    specialities: ['Bridal makeup', 'Women and men services'],
+    photos: ['💄', '💇‍♀️', '✨', '💅'],
+    reviewList: [
+      { name: 'Anju', stars: 5, text: 'HD bridal package showed the same inclusions and GST line as the studio listing.' },
+      { name: 'Rahul', stars: 5, text: 'Booked a haircut as an individual service. The price was exactly as listed.' },
+    ],
     packages: [
       mcPkg({
         id: 'glow-bride-standard',
@@ -167,7 +174,14 @@ const SALONS = [
     reviews: 41,
     emoji: '🌸',
     color: 'linear-gradient(145deg,#BE185D,#F472B6)',
-    about: 'Wedding makeup and studio packages for women and men, with separate individual service prices.',
+    about:
+      'Kerala wedding makeup and studio packages with the same package and individual listings owners build on Gixbee — bride and groom packages, or standalone services like facial, threading, and beard trim.',
+    specialities: ['Airbrush bridal', 'Groom packages'],
+    photos: ['🌸', '👰', '💇‍♂️', '🧴'],
+    reviewList: [
+      { name: 'Meera', stars: 5, text: 'Premium bridal package listed trial, draping, and hair spa clearly before we sent interest.' },
+      { name: 'Arun', stars: 4, text: 'Groom basic package price and included services matched what the studio confirmed.' },
+    ],
     packages: [
       mcPkg({
         id: 'rose-bride-premium',
@@ -228,6 +242,7 @@ const state = {
   serviceBudgetMin: 0,
   serviceBudgetMax: 150000,
   salonId: '',
+  profileTab: 'overview',
   menuTab: 'packages',
   menuNeed: 'wedding_related',
   level: 'all',
@@ -626,24 +641,76 @@ function renderResults() {
 }
 function openProfile(id) {
   state.salonId = id;
-  const salon = salonById(id);
-  el('mcProfileTitle').textContent = salon.name;
-  el('mcProfileBody').innerHTML =
-    '<div class="hero" style="background:' +
-    salon.color +
-    '">' +
-    salon.emoji +
-    '</div><div class="pad"><h2 style="margin:0;color:#831843">' +
-    esc(salon.name) +
-    '</h2><p class="meta">' +
-    esc(salon.area) +
-    ' · ★ ' +
-    salon.rating +
-    '</p></div><p class="about">' +
-    esc(salon.about) +
-    '</p>';
-  el('mcShowMenu').textContent = state.offerType === 'services' ? 'View Individual Services' : 'View Packages';
+  state.profileTab = 'overview';
+  renderProfile();
   show('mcProfile');
+}
+function renderProfile() {
+  const salon = salonById(state.salonId);
+  if (!salon) return;
+  el('mcProfileTitle').textContent = salon.name;
+  let html = '<div class="hero" style="background:' + salon.color + '">' + salon.emoji + '</div>';
+  html +=
+    '<div class="rate-line"><span class="stars">★ ' +
+    salon.rating +
+    '</span> (' +
+    salon.reviews +
+    ' reviews) <span class="serves">Serves in your area</span></div>';
+  html += '<p class="count" style="padding-top:0">' + esc(salon.area) + '</p>';
+  html +=
+    '<div class="tabs"><button type="button" data-pt="overview"' +
+    (state.profileTab === 'overview' ? ' class="on"' : '') +
+    '>Overview</button><button type="button" data-pt="photos"' +
+    (state.profileTab === 'photos' ? ' class="on"' : '') +
+    '>Photos</button><button type="button" data-pt="reviews"' +
+    (state.profileTab === 'reviews' ? ' class="on"' : '') +
+    '>Reviews</button></div>';
+  if (state.profileTab === 'photos') {
+    html +=
+      '<div class="photo-grid">' +
+      (salon.photos || [])
+        .map(function (photo) {
+          return '<div style="background:' + salon.color + '">' + photo + '</div>';
+        })
+        .join('') +
+      '</div>';
+  } else if (state.profileTab === 'reviews') {
+    if (!(salon.reviewList || []).length) {
+      html += '<div class="empty">No reviews yet.</div>';
+    } else {
+      html += (salon.reviewList || [])
+        .map(function (review) {
+          return (
+            '<div class="review"><b>' +
+            esc(review.name) +
+            ' · ★ ' +
+            review.stars +
+            '</b><p>' +
+            esc(review.text) +
+            '</p></div>'
+          );
+        })
+        .join('');
+    }
+  } else {
+    html += '<div class="about"><h3>About Us</h3>' + esc(salon.about) + '</div>';
+    html +=
+      '<div class="about" style="padding-top:0"><h3>Our Specialities</h3></div><div class="spec">' +
+      (salon.specialities || [])
+        .map(function (item) {
+          return '<span>' + esc(item) + '</span>';
+        })
+        .join('') +
+      '</div>';
+  }
+  el('mcProfileBody').innerHTML = html;
+  el('mcProfileBody').querySelectorAll('[data-pt]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.profileTab = btn.getAttribute('data-pt') || 'overview';
+      renderProfile();
+    };
+  });
+  el('mcShowMenu').textContent = state.offerType === 'services' ? 'View Individual Services' : 'View Packages';
 }
 function selectedServicesForSalon(salon) {
   if (!salon) return [];
