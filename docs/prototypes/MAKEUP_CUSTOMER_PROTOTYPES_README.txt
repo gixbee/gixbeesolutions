@@ -7,7 +7,7 @@ PRIMARY DEMO:
 
 Customer flow:
 
-  Search → Salon results → Salon profile → Packages or Individual Services → Detail → Interest
+  Search → Studio results → Studio profile → Packages or Individual Services → Detail → Interest
 
 Search:
 

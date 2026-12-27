@@ -78,7 +78,7 @@ const SALONS = [
     reviews: 64,
     emoji: '💄',
     color: 'linear-gradient(145deg,#9D174D,#DB2777)',
-    about: 'Bridal makeup and everyday salon services. Package prices and individual service prices are listed as one amount.',
+    about: 'Bridal makeup and everyday studio services. Package prices and individual service prices are listed as one amount.',
     packages: [
       mcPkg({
         id: 'glow-bride-standard',
@@ -167,7 +167,7 @@ const SALONS = [
     reviews: 41,
     emoji: '🌸',
     color: 'linear-gradient(145deg,#BE185D,#F472B6)',
-    about: 'Wedding makeup and salon packages for women and men, with separate individual service prices.',
+    about: 'Wedding makeup and studio packages for women and men, with separate individual service prices.',
     packages: [
       mcPkg({
         id: 'rose-bride-premium',
@@ -554,14 +554,14 @@ function renderResults() {
         (state.eventId ? ' · ' + eventLabel(state.gender, state.eventId) : '')) +
     ' · ' +
     list.length +
-    ' salon' +
+    ' studio' +
     (list.length === 1 ? '' : 's');
   if (!list.length) {
     el('mcResultList').innerHTML =
       '<div class="empty">' +
       (state.offerType === 'services'
-        ? 'No salon matches this area or budget. Widen the budget or change the services.'
-        : 'No salon matches this area or budget. Widen the budget or try another event.') +
+        ? 'No studio matches this area or budget. Widen the budget or change the services.'
+        : 'No studio matches this area or budget. Widen the budget or try another event.') +
       '</div>';
     return;
   }
@@ -702,7 +702,7 @@ function renderPackageList(salon) {
       const events =
         pkg.section === 'wedding_related'
           ? (pkg.events || []).map(function (id) { return eventLabel(pkg.gender, id); }).join(', ')
-          : 'Salon package';
+          : 'Studio package';
       return (
         '<button type="button" class="pkg" data-pkg="' +
         esc(pkg.id) +
@@ -882,7 +882,7 @@ function openInterest() {
 function renderInterest() {
   const salon = salonById(state.salonId);
   let html =
-    '<div class="kv"><div><span>Salon</span><b>' +
+    '<div class="kv"><div><span>Studio</span><b>' +
     esc(salon ? salon.name : '') +
     '</b></div><div><span>Date</span><b>' +
     esc(state.date) +
@@ -901,8 +901,8 @@ function renderInterest() {
       html += '<div class="kv"><div><span>' + esc(svc.name) + '</span><b>' + inr(svc.price) + '</b></div></div>';
     });
   }
-  html += '<textarea class="note" id="mcNote" maxlength="400" placeholder="Venue, timing, or anything the artist should know">' + esc(state.note) + '</textarea>';
-  if (state.sent) html += '<div class="sent">Interest sent. The salon will contact you on Gixbee.</div>';
+  html += '<textarea class="note" id="mcNote" maxlength="400" placeholder="Venue, timing, or anything the studio should know">' + esc(state.note) + '</textarea>';
+  if (state.sent) html += '<div class="sent">Interest sent. The studio will contact you on Gixbee.</div>';
   el('mcInterestBody').innerHTML = html;
   el('mcSend').disabled = state.sent;
   el('mcSend').textContent = state.sent ? 'Interest sent' : 'Send Interest';
