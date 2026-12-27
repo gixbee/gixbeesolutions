@@ -1005,6 +1005,10 @@ async fn car_driver_step_four_count_tracks_availability_and_matches_published_re
         r#"WITH s AS (INSERT INTO hiring_sectors (id,label) VALUES ($1,'Driving')),
            p AS (INSERT INTO hiring_positions (id,label,is_work_mode_applicable,"drivingPreferencesEnabled")
                  VALUES ($1,'Car Driver',false,true), ($1||'-bus','Bus Driver',false,true) RETURNING id),
+           types AS (INSERT INTO hiring_specializations (id,"positionId",label,"isActive") VALUES
+                     ($1||'-personal',$1,'Personal',true), ($1||'-family',$1,'Family',true),
+                     ($1||'-company',$1,'Company',true), ($1||'-old',$1,'Retired',false),
+                     ($1||'-school',$1||'-bus','School',true)),
            q AS (INSERT INTO hiring_qualifications (id,label,rank) VALUES ($1,'12th',2),($1||'-min','10th',1),($1||'-higher','Graduate',4)),
            l AS (INSERT INTO hiring_locations (id,kind,name,"stateName",lat,lng) VALUES
                  ($1,'PLACE','Pathanamthitta','Kerala',9.26,76.78),
@@ -1032,6 +1036,7 @@ async fn car_driver_step_four_count_tracks_availability_and_matches_published_re
 
     let schedules = json!(["DAY", "SHIFT", "NIGHT"]);
     let mut profile = json!({"jobType":"Car Driver","positionId":key,"sectorId":key,
+        "specializationIds":[format!("{key}-family")],
         "employmentType":"FT","qualificationId":key,"locationId":key,
         "expectedSalary":25000,"expectedSalaryPeriod":"MONTHLY","drivingPreferences":["local"],
         "seekerDetails":{"accountMatching":true,"profileName":"Car Driver","workSchedules":schedules,
@@ -1120,13 +1125,34 @@ async fn car_driver_step_four_count_tracks_availability_and_matches_published_re
 
     let mut request = draft.clone();
     request["qualificationId"] = json!(format!("{key}-min"));
+    request["skills"] = json!(["Navigation", "Safe driving"]);
+    request["experienceMinYears"] = json!(0);
+    request["salaryNegotiable"] = json!(true);
+    request["hiringTerms"]["joiningDate"] = json!("2032-02-29");
+    // Default typeChips positions accept any combination of active, mapped types.
+    // Only the second choice overlaps the candidate's profile.
+    let personal = format!("{key}-personal");
+    let family = format!("{key}-family");
+    let company_type = format!("{key}-company");
+    request["specializationIds"] = json!([personal, company_type]);
+    check_driver_estimate(&app, &employer, &request, 0).await;
+    let types = json!([personal, family, company_type]);
+    request["specializationIds"] = types.clone();
     check_driver_estimate(&app, &employer, &request, 1).await;
     // A second matching profile for the same account cannot increase reach.
     profile["jobType"] = json!("Personal driver");
     ok(&app, &candidate, "POST", PROFILES, profile).await;
     check_driver_estimate(&app, &employer, &request, 1).await;
     request["businessId"] = json!(company);
+    for invalid in ["old", "school"] {
+        let mut rejected = request.clone();
+        rejected["specializationIds"] = json!([personal, format!("{key}-{invalid}")]);
+        let (status, error) =
+            api(&app, &employer, "POST", "/hiring/match/requests", rejected).await;
+        assert_eq!(status, 400, "{error}");
+    }
     let created = ok(&app, &employer, "POST", "/hiring/match/requests", request).await;
+    assert_eq!(created["request"]["specializationIds"], types);
     let request_id = created["request"]["id"].as_str().unwrap();
     let uuid = Uuid::parse_str(request_id).unwrap();
     sqlx::query(r#"UPDATE hiring_requests SET "batchesSent"=1 WHERE id=$1"#)
@@ -1173,6 +1199,31 @@ async fn car_driver_step_four_count_tracks_availability_and_matches_published_re
     let feed = ok(&app, &candidate, "GET", path, Value::Null).await;
     assert_eq!(feed["allTotal"], 1, "{feed}");
     assert_eq!(feed["items"][0]["id"], card["id"]);
+    for offer in [&card, &feed["items"][0]] {
+        assert_eq!(offer["businessVerified"], true);
+        assert_eq!(offer["location"], draft["location"]);
+        assert_eq!(offer["qualificationLabel"], "10th");
+        assert_eq!(offer["minimumMarksBps"], draft["minimumMarksBps"]);
+        assert_eq!(offer["experienceMin"], 0);
+        assert_eq!(offer["typeLabel"], "Type");
+        assert_eq!(offer["drivingPreferences"], draft["drivingPreferences"]);
+        assert_eq!(
+            offer["requiredSkills"],
+            json!(["Navigation", "Safe driving"])
+        );
+        assert_eq!(
+            offer["specializationLabels"],
+            json!(["Personal", "Family", "Company"])
+        );
+        assert_eq!(offer["workSchedules"], schedules);
+        assert_eq!(offer["salaryMin"].as_f64(), Some(20000.0));
+        assert_eq!(offer["salaryMax"].as_f64(), Some(25000.0));
+        assert_eq!(offer["salaryPeriod"], "MONTHLY");
+        assert_eq!(offer["salaryNegotiable"], true);
+        assert_eq!(offer["joiningDate"], "2032-02-29");
+        assert!(offer["internshipPay"].is_null());
+        assert!(offer.get("hiringTerms").is_none());
+    }
     assert_eq!(api(&app, &token, "GET", &detail, Value::Null).await.0, 404);
     assert_eq!(ok(&app, &token, "GET", path, Value::Null).await["total"], 0);
 

@@ -7,6 +7,8 @@ use crate::error::{AppError, AppResult};
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct HiringTerms {
     pub internship_pay: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joining_date: Option<String>,
     pub work_schedule: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub work_schedules: Vec<String>,
@@ -98,6 +100,15 @@ impl HiringTerms {
         }
         let mut terms: Self = serde_json::from_value(value.clone())
             .map_err(|_| AppError::BadRequest("Invalid hiring preferences".into()))?;
+        if let Some(date) = terms.joining_date.as_deref() {
+            let valid_date = date.len() == 10
+                && !date.starts_with("0000")
+                && chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                    .is_ok_and(|parsed| parsed.to_string() == date);
+            if date != "IMMEDIATE" && !valid_date {
+                return Err(AppError::BadRequest("Choose a valid joining date".into()));
+            }
+        }
         terms.work_schedules = work_schedules(value)?;
         terms.work_schedule = terms.work_schedules.first().cloned();
         let valid_age = matches!(
@@ -137,6 +148,31 @@ impl HiringTerms {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn joining_date_is_optional_and_preserves_only_immediate_or_calendar_dates() {
+        let mut body =
+            json!({"workSchedule":"DAY","minimumAge":18,"maximumAge":60,"genders":["OTHER"]});
+        let parse = |body: &Value| json!(HiringTerms::parse(body, None).unwrap().unwrap());
+        assert!(parse(&body).get("joiningDate").is_none());
+        body["joiningDate"] = Value::Null;
+        assert!(parse(&body).get("joiningDate").is_none());
+        for valid in ["IMMEDIATE", "2032-02-29"] {
+            body["joiningDate"] = json!(valid);
+            assert_eq!(parse(&body)["joiningDate"], valid);
+        }
+        for invalid in [
+            "",
+            "NOW",
+            "0000-01-01",
+            "2031-02-29",
+            "2032-2-9",
+            "01/02/2032",
+        ] {
+            body["joiningDate"] = json!(invalid);
+            assert!(HiringTerms::parse(&body, None).is_err());
+        }
+    }
 
     #[test]
     fn arrangements_use_legacy_scalar_or_onsite_default_and_reject_invalid_lists() {

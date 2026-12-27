@@ -16,6 +16,7 @@ import 'package:gixbee/services/app_data_cache.dart';
 import 'package:gixbee/services/journey_tracker.dart';
 import 'package:gixbee/shared/models/job_post.dart';
 import 'package:gixbee/shared/widgets/gx_button.dart';
+import 'package:intl/intl.dart';
 
 import '../../recording_journey_tracker.dart';
 
@@ -40,6 +41,7 @@ class _Catalogue extends MatchingRepository {
   bool applicable = true;
   String positionLabel = 'Dive planner';
   String? typeLabel;
+  List<String> typeChoices = const ['Offshore', 'Inshore'];
   String? requestedSector;
   Map<String, dynamic>? saved;
 
@@ -135,9 +137,10 @@ class _Catalogue extends MatchingRepository {
         ],
         if (typeLabel != null) ...{
           'typeLabel': typeLabel,
+          'fieldPattern': 'typeChips',
           'specializations': [
-            {'id': 'sp-1', 'label': 'Offshore'},
-            {'id': 'sp-2', 'label': 'Inshore'},
+            for (final (index, label) in typeChoices.indexed)
+              {'id': 'sp-${index + 1}', 'label': label},
           ],
         },
         'skills': [
@@ -396,6 +399,56 @@ void main() {
     expect(repo.saved?['positionId'], 'p-20');
     expect(repo.saved, isNot(contains('drivingPreferences')));
   });
+
+  for (final choice in ['Immediately', 'Choose date', 'Clear']) {
+    testWidgets('Hire Employee reviews and publishes joining date – $choice',
+        (tester) async {
+      final requests = <_Estimate>[];
+      final repo = await _openDriverPay(tester, requests);
+      requests.single.reply({'estimated': 1});
+      await tester.pumpAndSettle();
+      final clear = find.byTooltip('Clear joining date');
+      expect(clear, findsNothing);
+      expect(jsonDecode(requests.single.query['hiringTerms']),
+          isNot(contains('joiningDate')));
+
+      await _tap(tester, 'Immediately');
+      expect(clear, findsOneWidget);
+      var value = 'IMMEDIATE';
+      var label = 'Immediately';
+      if (choice == 'Choose date') {
+        await _tap(tester, choice);
+        final picker =
+            tester.widget<CalendarDatePicker>(find.byType(CalendarDatePicker));
+        expect(picker.firstDate, DateUtils.dateOnly(DateTime.now()));
+        final date = picker.initialDate!;
+        value = DateFormat('yyyy-MM-dd').format(date);
+        label = DateFormat('d MMM yyyy').format(date);
+        await _tap(tester, 'OK');
+        expect(find.text(label), findsOneWidget);
+      } else if (choice == 'Clear') {
+        await tester.ensureVisible(clear);
+        await tester.tap(clear);
+        await tester.pumpAndSettle();
+        expect(clear, findsNothing);
+      }
+
+      await _tap(tester, 'Continue');
+      final visible = choice == 'Clear' ? findsNothing : findsOneWidget;
+      expect(find.text('Joining date'), visible);
+      expect(find.text(label), visible);
+      await _tap(tester, 'Choose package');
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      await _tap(tester, 'Start matching (use coins)');
+      final terms = repo.saved!['hiringTerms'] as Map;
+      if (choice == 'Clear') {
+        expect(terms, isNot(contains('joiningDate')));
+      } else {
+        expect(terms['joiningDate'], value);
+      }
+    });
+  }
 
   testWidgets(
       'Car Driver count refreshes after edits and matches the published requirements',
@@ -906,6 +959,104 @@ void main() {
     expect(log.calls.last.failed, isFalse);
     expect(log.calls.map((e) => e.selection).whereType<String>(),
         ['FT', 's-47', 'p-19']);
+  });
+
+  testWidgets(
+      'Hire Employee keeps multiple types through back, estimate and publish',
+      (tester) async {
+    Map<String, dynamic>? query;
+    final repo = _Catalogue(onEstimate: (params) => query = params)
+      ..positionLabel = 'Car Driver'
+      ..typeLabel = 'Type'
+      ..typeChoices = ['Personal', 'Family', 'Company'];
+    await _open(tester, repo, const HireEmployeeScreen());
+    for (final label in [
+      'Full time',
+      'Ocean services',
+      'Continue',
+      'Car Driver',
+      'Continue',
+      ...repo.typeChoices,
+    ]) {
+      await _tap(tester, label);
+    }
+    expect(find.text('Type (3 selected)'), findsOneWidget);
+    await _selectGraduate(tester);
+    await tester.enterText(find.byType(TextField).first, '65');
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Remote');
+    await _tap(tester, 'Onsite');
+    await _flushEstimate(tester);
+    expect(query?['specializationIds'], 'sp-1,sp-2,sp-3');
+
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    for (final label in repo.typeChoices) {
+      final chip =
+          tester.widget<FilterChip>(find.widgetWithText(FilterChip, label));
+      expect(chip.selected, isTrue);
+      expect(chip.showCheckmark, isTrue);
+    }
+    await _tap(tester, 'Family');
+    expect(find.text('Type (2 selected)'), findsOneWidget);
+    await _tap(tester, 'Continue');
+    await _flushEstimate(tester);
+    expect(query?['specializationIds'], 'sp-1,sp-3');
+    await _tap(tester, 'Continue');
+    expect(find.text('Personal, Company'), findsOneWidget);
+    await _tap(tester, 'Choose package');
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Start matching (use coins)');
+    expect(repo.saved?['specializationIds'], ['sp-1', 'sp-3']);
+  });
+
+  testWidgets('a non-driver position combines quick types and searched types',
+      (tester) async {
+    final repo = _Catalogue()
+      ..typeLabel = 'Diving area'
+      ..typeChoices = [
+        'Offshore',
+        'Inshore',
+        'Lake',
+        'Bay',
+        'Harbour',
+        'Canal',
+        'North reef',
+        'South reef',
+      ];
+    await _open(tester, repo, const HireEmployeeScreen());
+    for (final label in [
+      'Full time',
+      'Ocean services',
+      'Continue',
+      'Dive planner',
+      'Continue',
+      'Offshore',
+      'Inshore',
+      'Show more',
+    ]) {
+      await _tap(tester, label);
+    }
+    final search = find.descendant(
+        of: find.byType(BottomSheet), matching: find.byType(TextField));
+    await tester.enterText(search, 'reef');
+    await tester.pumpAndSettle();
+    await _tap(tester, 'North reef');
+    await _tap(tester, 'South reef');
+    await _tap(tester, 'OK (4 selected)');
+    expect(find.text('Diving area (4 selected)'), findsOneWidget);
+    await _tap(tester, 'North reef');
+    expect(find.text('North reef'), findsNothing);
+    expect(find.text('Diving area (3 selected)'), findsOneWidget);
+    for (final label in ['Offshore', 'Inshore', 'South reef']) {
+      expect(
+          tester
+              .widget<FilterChip>(find.widgetWithText(FilterChip, label))
+              .selected,
+          isTrue);
+    }
   });
 
   testWidgets('Hire Employee keeps the current position above every step',

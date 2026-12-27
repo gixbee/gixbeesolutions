@@ -612,12 +612,13 @@ class _ApplicationCard extends StatelessWidget {
               spacing: 6,
               runSpacing: 4,
               children: [
-                Text(
-                    'Hiring $openings ${openings == 1 ? 'Employee' : 'Employees'}',
-                    style: TextStyle(
-                        color: green,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800)),
+                if (openings > 0)
+                  Text(
+                      'Hiring $openings ${openings == 1 ? 'Employee' : 'Employees'}',
+                      style: TextStyle(
+                          color: green,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800)),
                 OutlinedButton.icon(
                   onPressed: showDetails,
                   style: OutlinedButton.styleFrom(

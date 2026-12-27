@@ -75,15 +75,13 @@ async fn list_preferences(
     user: AuthUser,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
+    let types = crate::hiring::specialization_labels_sql("p");
     let rows = sqlx::query(&format!(
         r#"SELECT p.*, s.label AS "sectorLabel", s.icon AS "sectorIcon",
                   pos.label AS "positionLabel", pos."drivingPreferencesEnabled",
                   q.label AS "qualificationLabel", tp."availableOn",
                   octet_length(r.content) AS "resumeSizeBytes",
-                  ARRAY(SELECT a.label FROM unnest(string_to_array(p."specializationIds", ','))
-                        WITH ORDINALITY v(id,n) JOIN hiring_specializations a
-                        ON a.id=btrim(v.id) AND a."positionId"=p."positionId"
-                        ORDER BY v.n) AS "specializationLabels",
+                  {types} AS "specializationLabels",
                   ARRAY(SELECT k.label FROM unnest(string_to_array(p."skillIds", ','))
                         WITH ORDINALITY v(id,n) JOIN hiring_skills k ON k.id=btrim(v.id)
                         ORDER BY v.n) AS "skillLabels"
@@ -237,7 +235,7 @@ pub(crate) fn id_list(value: Option<&Value>) -> String {
 fn eligible_requests() -> String {
     format!(
         r#"(SELECT r.*, b.name AS "businessName", b.phone AS "businessPhoneRaw",
-            config.mode_applicable,
+            b.status='VERIFIED' AS "businessVerified", config.mode_applicable,
             CASE WHEN config.mode_applicable AND hiring_post_modes(r."workModes",r."workMode")=ARRAY['REMOTE']
                  THEN 'Remote' ELSE r.location END AS "displayLocation"
             FROM hiring_requests r JOIN {ELIGIBLE_EMPLOYERS} b
@@ -1673,20 +1671,6 @@ pub(crate) async fn validate_catalogue_fields(
         return Err(AppError::BadRequest(
             "Choose a sector, position and work location from the catalogue".into(),
         ));
-    }
-    let spec_ids = id_values(meta.get("specializationIds"));
-    if required && spec_ids.len() > 1 {
-        let allows_multiple: bool = sqlx::query_scalar(
-            r#"SELECT EXISTS(SELECT 1 FROM hiring_positions WHERE id=$1 AND "fieldPattern"='specializationMulti')"#,
-        )
-        .bind(&position_id)
-        .fetch_one(&state.db)
-        .await?;
-        if !allows_multiple {
-            return Err(AppError::BadRequest(
-                "Choose at most one position type".into(),
-            ));
-        }
     }
     let qualification_id = text_field(meta, "qualificationId");
     if required && qualification_id == "below-class-10" {

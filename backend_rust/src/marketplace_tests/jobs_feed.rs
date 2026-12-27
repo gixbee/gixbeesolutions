@@ -554,6 +554,11 @@ async fn feed_filters_and_counts_enabled_profiles_before_paging_and_expires_at_2
     let current = post(&state, company, electrician, 23).await;
     let expired = post(&state, company, electrician, 24).await;
     let other = post(&state, company, painter, 1).await;
+    sqlx::query(r#"UPDATE job_posts SET "experienceMin"=2.5 WHERE id=$1"#)
+        .bind(current)
+        .execute(&state.db)
+        .await
+        .unwrap();
     let path = format!("/hiring/jobs/matched?profilesOnly=true&category={company}");
 
     let (_, newcomer) = user(&state).await;
@@ -597,6 +602,16 @@ async fn feed_filters_and_counts_enabled_profiles_before_paging_and_expires_at_2
     assert_eq!(card["matchedProfileName"], "Electrician");
     assert_eq!(card["matchedPosition"], "Electrician");
     assert_eq!(card["openings"], 10);
+    let detail = get(&app, &token, &format!("/hiring/jobs/{current}")).await;
+    for view in [card, &detail] {
+        assert_eq!(view["experienceMin"], 2.5);
+        assert_eq!(view["businessVerified"], true);
+        assert_eq!(view["typeLabel"], "Type");
+        assert_eq!(view["specializationLabels"], json!([]));
+        assert_eq!(view["location"], "Kollam");
+        assert!(view["joiningDate"].is_null());
+    }
+    assert!(get(&app, &token, &format!("/hiring/jobs/{other}")).await["experienceMin"].is_null());
     let time =
         |key: &str| chrono::DateTime::parse_from_rfc3339(card[key].as_str().unwrap()).unwrap();
     assert_eq!(

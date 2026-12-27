@@ -1,23 +1,29 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../shared/models/job_post.dart';
+import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
-import '../business/hiring_location_pay.dart'
-    show hiringSalaryUnitLabel, workModeListLabel, workScheduleListLabel;
-import 'match_explanation.dart';
+import 'job_requirements.dart';
 import 'matched_job_actions.dart';
 
 class MatchedJobDetailScreen extends StatefulWidget {
   final JobPost job;
   final DateTime Function() now;
   final VoidCallback? onOpenApplications;
-  const MatchedJobDetailScreen(
-      {super.key,
-      required this.job,
-      this.now = DateTime.now,
-      this.onOpenApplications});
+  final bool? initiallySaved;
+  final ValueChanged<bool>? onSavedChanged;
+
+  const MatchedJobDetailScreen({
+    super.key,
+    required this.job,
+    this.now = DateTime.now,
+    this.onOpenApplications,
+    this.initiallySaved,
+    this.onSavedChanged,
+  });
 
   @override
   State<MatchedJobDetailScreen> createState() => _MatchedJobDetailScreenState();
@@ -25,6 +31,8 @@ class MatchedJobDetailScreen extends StatefulWidget {
 
 class _MatchedJobDetailScreenState extends State<MatchedJobDetailScreen> {
   Timer? _expiry;
+  late bool _saved = widget.initiallySaved ?? widget.job.isSaved;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -39,121 +47,126 @@ class _MatchedJobDetailScreenState extends State<MatchedJobDetailScreen> {
     super.dispose();
   }
 
+  Future<void> _save() async {
+    final save = !_saved;
+    final onSavedChanged = widget.onSavedChanged;
+    setState(() => _saving = true);
+    try {
+      await saveMatchedJob(context, widget.job, save);
+      onSavedChanged?.call(save);
+      if (mounted) setState(() => _saved = save);
+    } catch (_) {
+      if (mounted) {
+        showGxSnack(context, 'Could not update saved jobs. Please try again.',
+            type: GxSnackType.error);
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _share() async {
+    // An offer URL is private to the recipient. Share only the published summary.
+    try {
+      await Clipboard.setData(ClipboardData(text: widget.job.shareSummary));
+      if (mounted) {
+        showGxSnack(context, 'Job details copied. Paste them to share.',
+            type: GxSnackType.success);
+      }
+    } on PlatformException {
+      if (mounted) {
+        showGxSnack(context, 'Could not copy job details. Please try again.',
+            type: GxSnackType.error);
+      }
+    }
+  }
+
+  Future<void> _interested() async {
+    final shared = await showJobResponseSheet(
+      context,
+      job: widget.job,
+      interested: true,
+      now: widget.now,
+      onOpenApplications: widget.onOpenApplications,
+    );
+    if (mounted && shared) Navigator.pop(context, true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final job = widget.job;
     final expired = job.remainingAt(widget.now()) <= Duration.zero;
     final matched = job.matchedProfileId?.isNotEmpty == true;
+    const width = BoxConstraints(maxWidth: 684);
     return Scaffold(
       backgroundColor: context.gx.card,
-      appBar:
-          AppBar(title: const Text('Job'), backgroundColor: context.gx.card),
+      appBar: AppBar(
+        title: const FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text('Job Details',
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800))),
+        centerTitle: true,
+        titleSpacing: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: context.gx.card,
+        actions: expired
+            ? null
+            : [
+                IconButton(
+                  tooltip: _saved ? 'Remove from saved jobs' : 'Save job',
+                  isSelected: _saved,
+                  icon: _saving
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.bookmark_border_rounded),
+                  selectedIcon:
+                      _saving ? null : const Icon(Icons.bookmark_rounded),
+                  color: _saved ? context.gxSuccessInk : context.gx.ink,
+                  onPressed: _saving ? null : _save,
+                ),
+                IconButton(
+                    tooltip: 'Share job',
+                    onPressed: _share,
+                    icon: const Icon(Icons.share_outlined)),
+              ],
+      ),
       body: expired
           ? const Center(child: Text('This job is no longer available.'))
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-              children: [
-                Text(job.position,
-                    style: const TextStyle(
-                        fontSize: 22, fontWeight: FontWeight.w900)),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                        child: Text(job.company,
-                            style: TextStyle(color: context.gxMutedInk))),
-                    if (job.businessVerified)
-                      Text('Verified',
-                          style: TextStyle(
-                              color: context.gxSuccessInk,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 12)),
-                  ],
-                ),
-                if (job.location.isNotEmpty) Text(job.location),
-                const SizedBox(height: 14),
-                Text(_pay(job),
-                    style: TextStyle(
-                        color: context.gxSuccessInk,
-                        fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                Text([
-                  if (job.workModes.isNotEmpty) workModeListLabel(job.workModes),
-                  job.jobType,
-                ].join(' · ')),
-                Text(job.openings == 1
-                    ? '1 vacancy'
-                    : '${job.openings} vacancies'),
-                if (job.experience.trim().isNotEmpty)
-                  Text('Experience: ${job.experience}'),
-                if (job.qualificationLabel?.isNotEmpty == true)
-                  Text(
-                      '${job.qualificationRequired ? 'Minimum qualification' : 'Preferred qualification'}: ${job.qualificationLabel}'),
-                if (workScheduleListLabel(job.workSchedules)
-                    case final String schedule)
-                  Text(schedule),
-                if (job.distanceExact && job.distanceKm != null)
-                  Text('${job.distanceKm!.toStringAsFixed(1)} km away'),
-                const SizedBox(height: 16),
-                Text(job.description),
-                const SizedBox(height: 16),
-                if (job.requiredSkills.isNotEmpty)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final skill in job.requiredSkills)
-                        Chip(label: Text(skill)),
-                    ],
-                  ),
-                if (matched) ...[
-                  const SizedBox(height: 18),
-                  Text('Matching profile: ${job.profileLabel}',
-                      style: const TextStyle(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  MatchExplanationBlock(
-                    score: job.matchScore,
-                    reasons: job.matchReasons,
-                    warnings: job.matchWarnings,
-                    verified: job.businessVerified,
-                  ),
-                ],
-              ],
+          : SafeArea(
+              top: false,
+              bottom: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                child: Center(
+                    child: ConstrainedBox(
+                        constraints: width, child: JobRequirements(job: job))),
+              ),
             ),
       bottomNavigationBar: expired
           ? null
           : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: !matched
-                    ? const Text(
-                        'You need an active matching profile to apply.')
-                    : FilledButton(
-                        style: jobButtonStyle(context),
-                        onPressed: () async {
-                          final shared = await showJobResponseSheet(
-                            context,
-                            job: job,
-                            interested: true,
-                            now: widget.now,
-                            onOpenApplications: widget.onOpenApplications,
-                          );
-                          if (context.mounted && shared) {
-                            Navigator.pop(context, true);
-                          }
-                        },
-                        child: const Text('Interested'),
-                      ),
+              top: false,
+              minimum: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+              child: Center(
+                heightFactor: 1,
+                child: ConstrainedBox(
+                  constraints: width,
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: !matched
+                        ? const Text(
+                            'You need an active matching profile to apply.')
+                        : FilledButton(
+                            style: jobButtonStyle(context),
+                            onPressed: _interested,
+                            child: const Text('Interested',
+                                style: TextStyle(fontSize: 18)),
+                          ),
+                  ),
+                ),
               ),
             ),
     );
   }
-
-  String _pay(JobPost job) {
-    final label = job.payLabel;
-    if (label == null) return 'Pay not listed';
-    final unit = hiringSalaryUnitLabel(job.salaryPeriod);
-    return unit.isEmpty ? label : '$label / $unit';
-  }
-
 }

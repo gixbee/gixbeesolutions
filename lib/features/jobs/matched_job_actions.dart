@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/hiring_repository.dart';
 import '../../repositories/matching_repository.dart';
+import '../../repositories/talent_repository.dart';
 import '../../services/hiring_offer_refresh.dart';
 import '../../shared/models/job_post.dart';
 import '../../shared/widgets/module_route.dart';
@@ -27,6 +28,16 @@ extension MatchedJobInfo on JobPost {
     final end = expiry != null && expiry.isBefore(cutoff) ? expiry : cutoff;
     return end.difference(now);
   }
+}
+
+Future<void> saveMatchedJob(BuildContext context, JobPost job, bool saved) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final request = job.requestId;
+  return request == null
+      ? container.read(talentRepositoryProvider).toggleSavedJob(job.id)
+      : container
+          .read(matchingRepositoryProvider)
+          .setOfferSaved(request, saved: saved);
 }
 
 ButtonStyle jobButtonStyle(BuildContext context, {bool outlined = false}) =>

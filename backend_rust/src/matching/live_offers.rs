@@ -14,21 +14,29 @@ pub(crate) async fn cards(
     request: Option<Uuid>,
     saved_only: bool,
 ) -> AppResult<Vec<(Uuid, Value)>> {
+    let types = crate::hiring::specialization_labels_sql("hr");
     sqlx::query_as(&format!(
         r#"SELECT hi."preferenceId", jsonb_build_object(
             'id', hi.id, 'requestId', hr.id, 'matchedProfileId', hi."preferenceId",
             'matchedProfileName', COALESCE(NULLIF(btrim(profile."seekerDetails"->>'profileName'),''), profile."jobType"),
             'matchedPosition', hr."jobType", 'title', hr."jobType", 'positionId', hr."positionId",
-            'sectorId', hr."sectorId", 'description', hr.description, 'requiredSkills', hr.skills,
-            'employerId', hr."employerId", 'businessName', hr."businessName", 'businessVerified', true,
+            'sectorId', hr."sectorId", 'description', hr.description,
+            'typeLabel', pos."typeLabel", 'specializationLabels', {types},
+            'requiredSkills', COALESCE((SELECT array_agg(k.label ORDER BY v.n)
+                FROM unnest(string_to_array(hr."skillIds", ',')) WITH ORDINALITY v(id,n)
+                JOIN hiring_skills k ON k.id=btrim(v.id)), string_to_array(hr.skills, ',')),
+            'employerId', hr."employerId", 'businessName', hr."businessName", 'businessVerified', hr."businessVerified",
             'location', hr."displayLocation", 'salaryMin', hr."salaryMin",
             'salaryMax', COALESCE(NULLIF(hr."salaryMax",0),hr."salaryOffered"), 'salaryPeriod', hr."salaryPeriod",
+            'salaryNegotiable', hr."salaryNegotiable", 'internshipPay', hr."hiringTerms"->>'internshipPay',
+            'joiningDate', hr."hiringTerms"->>'joiningDate',
             'jobType', CASE hr."employmentType"::text WHEN 'FT' THEN 'Full Time' WHEN 'PT' THEN 'Part Time'
                 WHEN 'INTERN' THEN 'Intern' WHEN 'CONTRACT' THEN 'Contract' WHEN 'GIG' THEN 'Gig'
                 ELSE COALESCE(hr."employmentType"::text,'') END,
             'experienceMin', hr."experienceMinYears",
             'experience', CASE WHEN hr."experienceMinYears">0 THEN hr."experienceMinYears"||'+ years' ELSE '' END,
             'qualificationLabel', q.label, 'qualificationId', hr."qualificationId",
+            'minimumMarksBps', hr."minimumMarksBps", 'qualificationCourseStatus', hr."qualificationCourseStatus",
             'qualificationRequired', hr."qualificationRequired", 'openings', hr.vacancies,
             'workSchedules', hiring_work_schedules(hr."hiringTerms"),
             'isWorkModeApplicable', hr.mode_applicable,
@@ -41,6 +49,7 @@ pub(crate) async fn cards(
         FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
         JOIN job_preferences profile ON profile.id=hi."preferenceId" AND profile."userId"=hi."candidateId"
         LEFT JOIN hiring_qualifications q ON q.id=hr."qualificationId"
+        LEFT JOIN hiring_positions pos ON pos.id=hr."positionId"
         WHERE hi."candidateId"=$1 AND ($2::uuid IS NULL OR hr.id=$2)
           AND (NOT $3 OR hi."savedOfferUntil">NOW())
           AND {OFFER_OPEN} AND {SAME_EMPLOYER} AND {PENDING_PROFILE_MATCH}

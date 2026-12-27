@@ -8,47 +8,30 @@ class HiringWizardChip extends StatelessWidget {
     super.key,
     required this.label,
     required this.selected,
-    required this.onTap,
+    required this.onSelected,
   });
 
   final String label;
   final bool selected;
-  final VoidCallback onTap;
+  final ValueChanged<bool> onSelected;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: selected ? GixbeeTheme.greenAction : context.gx.card,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: selected ? GixbeeTheme.greenAction : context.gx.border,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (selected) ...[
-                const Icon(Icons.check, size: 14, color: Colors.white),
-                const SizedBox(width: 5),
-              ],
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: selected ? Colors.white : context.gx.ink.withValues(alpha: 0.85),
-                ),
-              ),
-            ],
-          ),
-        ),
+    final gx = context.gx;
+    return FilterChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: onSelected,
+      shape: const StadiumBorder(),
+      side: BorderSide(color: selected ? GixbeeTheme.greenAction : gx.border),
+      backgroundColor: gx.card,
+      selectedColor: GixbeeTheme.greenAction,
+      showCheckmark: true,
+      checkmarkColor: gx.onAccent,
+      labelStyle: TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w700,
+        color: selected ? gx.onAccent : gx.ink.withValues(alpha: 0.85),
       ),
     );
   }

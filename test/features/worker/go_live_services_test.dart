@@ -201,6 +201,7 @@ class _Store {
       if (request.path == '/talent/pro-registration/jobs/beautician/resubmit') {
         expect(request.method, 'POST');
         resubmission = request.data;
+        jobs.last['hourlyRate'] = request.data['hourlyRate'];
         jobs.last['status'] = 'PENDING';
         payload = {'professionalStatus': 'VERIFIED'};
       }
@@ -279,6 +280,11 @@ Future<void> _tap(WidgetTester tester, Finder button) async {
 
 Finder _service(String id) => find.byKey(ValueKey('activate-$id'));
 
+Finder _serviceRate(String id, int rate) => find.descendant(
+      of: find.byKey(ValueKey(id)),
+      matching: find.text('₹$rate / hour'),
+    );
+
 SwitchListTile _mainSwitch(WidgetTester tester) => tester
     .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Go Live'));
 
@@ -356,6 +362,36 @@ void main() {
     expect(shouldShowAvailabilityControl(dashboard), isFalse);
   });
 
+  testWidgets('only approved, unrestricted jobs show their own saved rates',
+      (tester) async {
+    final store = _Store([
+      {..._job('Driver', 'APPROVED'), 'hourlyRate': 179},
+      {..._job('Electrician', 'APPROVED', active: true), 'hourlyRate': 200.0},
+      {..._job('Security', 'PENDING'), 'hourlyRate': 179},
+      {..._job('Cleaner', 'REJECTED'), 'hourlyRate': 210},
+      {..._job('Painter', 'DOCUMENTS_REQUIRED'), 'hourlyRate': 230},
+      {..._job('Beautician', 'APPROVED'), 'hourlyRate': 250, 'enabled': false},
+      _job('Carpenter', 'APPROVED'),
+    ]);
+    await _open(tester, store, size: const Size(320, 480));
+
+    void expectRates() {
+      expect(find.textContaining(' / hour'), findsNWidgets(2));
+      expect(_serviceRate('driver', 179), findsOneWidget);
+      expect(_serviceRate('electrician', 200), findsOneWidget);
+    }
+
+    expectRates();
+    expect(find.text(_restriction), findsOneWidget);
+    expect(tester.widget<Switch>(_service('driver')).value, isFalse);
+    await _tap(tester, _service('driver'));
+    expect(tester.widget<Switch>(_service('driver')).value, isTrue);
+    await _tap(tester, _service('electrician'));
+    expect(tester.widget<Switch>(_service('electrician')).value, isFalse);
+    expectRates();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a restricted service stays off while other jobs remain live',
       (tester) async {
     final store = _Store([
@@ -405,15 +441,17 @@ void main() {
     final socket = _Socket();
     final store = _Store([
       _job('Driver', 'APPROVED', active: true),
-      _job('Carpenter', 'APPROVED'),
+      {..._job('Carpenter', 'APPROVED'), 'hourlyRate': '225.00'},
     ], online: true);
     await _open(tester, store, socket: socket);
+    expect(_serviceRate('carpenter', 225), findsOneWidget);
     for (final job in store.jobs) {
       job['enabled'] = false;
     }
     socket.accessChanged(['Driver', 'Carpenter'], enabled: false);
     await _settle(tester);
     expect(find.text(_restriction), findsNWidgets(2));
+    expect(_serviceRate('carpenter', 225), findsNothing);
     final summary = find.textContaining('0 active services.');
     expect(summary, findsOneWidget);
     final message = tester.widget<Text>(summary).data!;
@@ -427,6 +465,7 @@ void main() {
     socket.accessChanged(['Carpenter'], enabled: true);
     await _settle(tester);
     expect(find.text(_restriction), findsOneWidget);
+    expect(_serviceRate('carpenter', 225), findsOneWidget);
     final restored = tester.widget<Switch>(_service('carpenter'));
     expect(restored.onChanged, isNotNull);
     expect(restored.value, isFalse);
@@ -672,6 +711,7 @@ void main() {
     await _settle(tester);
     expect(find.text('Pending Review'), findsNothing);
     expect(find.text('Verification in Progress'), findsOneWidget);
+    expect(_serviceRate('beautician', 250), findsNothing);
     expect(tester.widget<Switch>(_service('beautician')).onChanged, isNull);
     expect(_mainSwitch(tester).value, isTrue);
     expect(store.presence.online, isTrue);
@@ -681,6 +721,7 @@ void main() {
     await _settle(tester);
     expect(store.reads, previous + 1);
     final approved = tester.widget<Switch>(_service('beautician'));
+    expect(_serviceRate('beautician', 250), findsOneWidget);
     expect(approved.value, isFalse);
     expect(approved.onChanged, isNotNull);
     await _tap(tester, _service('beautician'));
@@ -690,10 +731,11 @@ void main() {
     expect(store.presence.online, isTrue);
 
     // A reviewer can ask for new documents even with no pending jobs.
-    store.jobs.last = _job('Beautician', 'DOCUMENTS_REQUIRED');
+    store.jobs.last['status'] = 'DOCUMENTS_REQUIRED';
     await tester.pump(const Duration(minutes: 1));
     await _settle(tester);
     expect(find.text('Additional documents required'), findsOneWidget);
+    expect(_serviceRate('beautician', 250), findsNothing);
     expect(tester.widget<Switch>(_service('beautician')).onChanged, isNull);
     expect(find.textContaining('You are live for 3 services.'), findsOneWidget);
     expect(store.presence.online, isTrue);

@@ -22,7 +22,7 @@ class JobPost {
   final List<String> matchWarnings;
   final double? distanceKm;
   final bool distanceExact;
-  final bool businessVerified;
+  final bool? businessVerified;
   final String? businessName;
   final String? businessLogoUrl;
   final String? businessCategory;
@@ -36,7 +36,12 @@ class JobPost {
   final DateTime? expiresAt;
   final int openings;
   final bool isWorkModeApplicable;
-  final List<String> workModes;
+  final List<String> publishedWorkModes;
+  // Legacy matching assumes Onsite. Never present this fallback as a
+  // requirement selected by the employer.
+  List<String> get workModes => isWorkModeApplicable && publishedWorkModes.isEmpty
+      ? const ['ONSITE']
+      : publishedWorkModes;
   String? get workMode => workModes.firstOrNull;
   final List<String> workSchedules;
   String? get workSchedule => workSchedules.firstOrNull;
@@ -49,6 +54,13 @@ class JobPost {
   final String? qualificationId;
   final String? qualificationLabel;
   final bool qualificationRequired;
+  final int? minimumMarksBps;
+  final String? qualificationCourseStatus;
+  final List<String> specializationLabels;
+  final String typeLabel;
+  final bool? salaryNegotiable;
+  final String? internshipPay;
+  final String? joiningDate;
   final List<String> skillIds;
   final String? locationId;
   final String? addressText;
@@ -74,7 +86,7 @@ class JobPost {
     this.matchWarnings = const [],
     this.distanceKm,
     this.distanceExact = false,
-    this.businessVerified = false,
+    this.businessVerified,
     this.businessName,
     this.businessLogoUrl,
     this.businessCategory,
@@ -85,13 +97,13 @@ class JobPost {
     this.matchedProfileName,
     this.matchedPosition,
     this.expiresAt,
-    this.openings = 1,
+    this.openings = 0,
     this.isWorkModeApplicable = true,
-    String workMode = 'ONSITE',
+    String workMode = '',
     List<String>? workModes,
     String? workSchedule,
     List<String>? workSchedules,
-    this.salaryPeriod = 'MONTHLY',
+    this.salaryPeriod = '',
     this.lat,
     this.lng,
     this.sectorId,
@@ -100,10 +112,17 @@ class JobPost {
     this.qualificationId,
     this.qualificationLabel,
     this.qualificationRequired = false,
+    this.minimumMarksBps,
+    this.qualificationCourseStatus,
+    this.specializationLabels = const [],
+    this.typeLabel = 'Type',
+    this.salaryNegotiable,
+    this.internshipPay,
+    this.joiningDate,
     this.skillIds = const [],
     this.locationId,
     this.addressText,
-  }) : workModes = isWorkModeApplicable
+  }) : publishedWorkModes = isWorkModeApplicable
            ? readWorkModes({'workModes': workModes, 'workMode': workMode})
            : const [],
        workSchedules = readWorkSchedules({
@@ -119,7 +138,7 @@ class JobPost {
     final match = json['match'];
     dynamic field(String key) =>
         json[key] ?? (match is Map ? match[key] : null);
-    final openings = _num(field('openings'))?.toInt() ?? 1;
+    final openings = _num(field('openings'))?.toInt();
     final schedules = field('workSchedules');
     final modes = field('workModes');
     final applicable =
@@ -129,18 +148,25 @@ class JobPost {
       id: json['id']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
-      requiredSkills: _stringList(json['requiredSkills']),
+      requiredSkills: _stringList(json['requiredSkills']).toSet().toList(),
       sectorId: json['sectorId']?.toString(),
       positionId: json['positionId']?.toString(),
       drivingPreferences: _stringList(json['drivingPreferences']),
       qualificationId: json['qualificationId']?.toString(),
       qualificationLabel: json['qualificationLabel']?.toString(),
       qualificationRequired: json['qualificationRequired'] == true,
+      minimumMarksBps: _num(json['minimumMarksBps'])?.toInt(),
+      qualificationCourseStatus: json['qualificationCourseStatus'] as String?,
+      specializationLabels: _stringList(json['specializationLabels']),
+      typeLabel: json['typeLabel'] as String? ?? 'Type',
+      salaryNegotiable: json['salaryNegotiable'] as bool?,
+      internshipPay: json['internshipPay'] as String?,
+      joiningDate: json['joiningDate'] as String?,
       skillIds: _stringList(json['skillIds']),
       salaryMin: min != null && min > 0 ? min : null,
       salaryMax: max != null && max > 0 ? max : null,
-      jobType: json['jobType'] ?? 'Full Time',
-      experience: json['experience'] ?? 'Fresher',
+      jobType: json['jobType']?.toString().trim() ?? '',
+      experience: json['experience']?.toString().trim() ?? '',
       experienceMin: _num(json['experienceMin']),
       location: workLocationLabel(json['location'], applicable: applicable),
       isActive: json['isActive'] ?? true,
@@ -152,7 +178,7 @@ class JobPost {
       createdAt:
           json['createdAt'] != null ? DateTime.parse(json['createdAt']) : null,
       expiresAt: DateTime.tryParse(field('expiresAt')?.toString() ?? ''),
-      openings: openings > 0 ? openings : 1,
+      openings: openings ?? 0,
       matchScore: _num(field('matchScore'))?.toInt(),
       matchReasons: _stringList(field('reasons')),
       matchWarnings: _stringList(field('warnings')),
@@ -162,21 +188,21 @@ class JobPost {
       matchedPosition: field('matchedPosition'),
       distanceKm: _num(field('distanceKm')),
       distanceExact: field('distanceExact') == true,
-      businessVerified: json['businessVerified'] == true,
+      businessVerified: json['businessVerified'] as bool?,
       businessName: json['businessName'] as String?,
       businessLogoUrl: json['businessLogoUrl'] as String?,
       businessCategory: json['businessCategory'] as String?,
       businessDescription: json['businessDescription'] as String?,
       businessLocation: json['businessLocation'] as String?,
       isWorkModeApplicable: applicable,
-      workMode: field('workMode')?.toString() ?? 'ONSITE',
+      workMode: field('workMode')?.toString() ?? '',
       workModes: modes is List ? modes.whereType<String>().toList() : null,
       locationId: json['locationId']?.toString(),
       addressText: json['addressText']?.toString(),
       workSchedule: field('workSchedule')?.toString(),
       workSchedules:
           schedules is List ? schedules.whereType<String>().toList() : null,
-      salaryPeriod: json['salaryPeriod']?.toString() ?? 'MONTHLY',
+      salaryPeriod: json['salaryPeriod']?.toString().trim() ?? '',
       lat: (json['lat'] as num?)?.toDouble(),
       lng: (json['lng'] as num?)?.toDouble(),
     );
@@ -195,7 +221,8 @@ class JobPost {
   static List<String> _stringList(dynamic raw) {
     if (raw is List) {
       return raw
-          .map((e) => e.toString().trim())
+          .whereType<String>()
+          .map((e) => e.trim())
           .where((s) => s.isNotEmpty)
           .toList();
     }

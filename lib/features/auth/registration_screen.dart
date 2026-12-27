@@ -12,7 +12,10 @@ import '../../shared/widgets/gx_snackbar.dart';
 import 'auth_chrome.dart';
 
 class RegistrationScreen extends ConsumerStatefulWidget {
-  const RegistrationScreen({super.key});
+  const RegistrationScreen(
+      {super.key, this.pickPhoto = pickWhatsAppProfilePhoto});
+
+  final Future<Uint8List?> Function(BuildContext context) pickPhoto;
 
   @override
   ConsumerState<RegistrationScreen> createState() => _RegistrationScreenState();
@@ -26,7 +29,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
   bool _pickingPhoto = false;
   DateTime? _birthDate;
   String? _gender;
-  bool _confirmed = false;
+  bool _validationStarted = false;
   bool _saving = false;
 
   @override
@@ -39,7 +42,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
     if (_pickingPhoto || _saving) return;
     setState(() => _pickingPhoto = true);
     try {
-      final photo = await pickWhatsAppProfilePhoto(context);
+      final photo = await widget.pickPhoto(context);
       if (!mounted || !field.mounted || photo == null) return;
       _photo = photo;
       _uploadedPhotoUrl = null;
@@ -72,11 +75,9 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
   }
 
   Future<void> _continue() async {
-    if (_saving || _pickingPhoto || !_formKey.currentState!.validate()) return;
-    if (!_confirmed) {
-      showGxSnack(context, 'Confirm that your details match your document.');
-      return;
-    }
+    if (_saving || _pickingPhoto) return;
+    if (!_validationStarted) setState(() => _validationStarted = true);
+    if (!_formKey.currentState!.validate()) return;
     final date = _birthDate!;
     final dateOfBirth = [
       date.year.toString(),
@@ -120,6 +121,9 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
             padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
             child: Form(
               key: _formKey,
+              autovalidateMode: _validationStarted
+                  ? AutovalidateMode.onUserInteraction
+                  : AutovalidateMode.disabled,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -230,15 +234,28 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
                         : null,
                   ),
                   const SizedBox(height: 12),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: const Text(
-                        'I confirm these details match my document.'),
-                    value: _confirmed,
-                    onChanged: _saving
+                  FormField<bool>(
+                    initialValue: false,
+                    validator: (confirmed) => confirmed == true
                         ? null
-                        : (value) => setState(() => _confirmed = value == true),
+                        : 'Confirm that your details match your document.',
+                    builder: (field) => CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: const Text(
+                          'I confirm these details match my document.'),
+                      subtitle: field.hasError
+                          ? Text(
+                              field.errorText!,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            )
+                          : null,
+                      isError: field.hasError,
+                      value: field.value!,
+                      onChanged: _saving ? null : field.didChange,
+                    ),
                   ),
                   const SizedBox(height: 16),
                   AuthPrimaryButton(

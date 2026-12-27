@@ -101,7 +101,7 @@ class _LiveOfferDetailScreenState extends ConsumerState<LiveOfferDetailScreen>
           return MatchedJobDetailScreen(job: job, now: widget.now);
         }
         return Scaffold(
-            appBar: AppBar(title: const Text('Job')),
+            appBar: AppBar(title: const Text('Job Details'), centerTitle: true),
             body: Center(child: body));
       },
     );

@@ -7,8 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../repositories/hiring_repository.dart';
-import '../../repositories/matching_repository.dart';
-import '../../repositories/talent_repository.dart';
 import '../../services/hiring_offer_refresh.dart';
 import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -189,10 +187,14 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
   // it by request ID against the signed-in candidate's current eligibility.
   Future<void> _openOffer(String requestId) async {
     await openLiveOfferDetail(context, requestId, now: widget.now);
-    if (mounted) _load();
+    if (!mounted) return;
+    // The detail can also change the bookmark. Trust the refreshed offer.
+    _savedChanges.removeWhere((id, _) => _jobs[id]?.requestId == requestId);
+    _load();
   }
 
   Future<void> _details(JobPost job) async {
+    if (_saving.contains(job.id)) return;
     final request = job.requestId;
     if (request != null) return _openOffer(request);
     final shared = await Navigator.push<bool>(
@@ -200,6 +202,12 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
       ModuleRoute.findJob(
           builder: (_) => MatchedJobDetailScreen(
               job: job,
+              initiallySaved: _isSaved(job),
+              onSavedChanged: (saved) {
+                if (!mounted) return;
+                setState(() => _savedChanges[job.id] = saved);
+                if (_savedOnly) _load();
+              },
               now: widget.now,
               onOpenApplications: widget.onOpenApplications)),
     );
@@ -230,14 +238,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
     final save = !_isSaved(job);
     setState(() => _saving.add(job.id));
     try {
-      final request = job.requestId;
-      if (request != null) {
-        await ref
-            .read(matchingRepositoryProvider)
-            .setOfferSaved(request, saved: save);
-      } else {
-        await ref.read(talentRepositoryProvider).toggleSavedJob(job.id);
-      }
+      await saveMatchedJob(context, job, save);
       if (!mounted) return;
       _savedChanges[job.id] = save;
       if (_savedOnly && (_needsRecount || _generation != generation)) _load();
@@ -546,7 +547,7 @@ class _MatchedJobCard extends StatelessWidget {
         Text(pay ?? 'Pay not listed',
             style: TextStyle(
                 color: green, fontSize: 19, fontWeight: FontWeight.w800)),
-        if (pay != null)
+        if (pay != null && job.salaryPeriod.isNotEmpty)
           Text(unit, style: TextStyle(color: context.gxMutedInk, fontSize: 13)),
       ],
     );

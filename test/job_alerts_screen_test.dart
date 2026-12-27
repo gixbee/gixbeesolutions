@@ -145,6 +145,7 @@ class _DriverApi extends _JobsApi {
         ...super.job(id),
         if (id == 'driver') ...{
           'id': 'interest-1',
+          'title': 'Car Driver',
           'requestId': 'request-1',
           'businessName': 'City Cabs',
           'isActive': !closed,
@@ -281,7 +282,8 @@ void main() {
         screen: const FindJobModule(focusRequestId: 'request-1'));
     expect(api.requests.singleWhere((r) => r.path == _DriverApi.offer).method,
         'GET');
-    expect(find.text('Matching profile: Car Driver'), findsOneWidget);
+    expect(find.text('Job Details'), findsOneWidget);
+    expect(find.text('City Cabs'), findsOneWidget);
     await _tap(tester, 'Interested');
     expect(find.text('Share my contact details'), findsNothing);
     await _tap(tester, 'Cancel');
@@ -290,7 +292,8 @@ void main() {
     await _tap(tester, 'Share Profile');
     expect(api.actions.single.path, '${_DriverApi.offer}/respond');
     expect(api.actions.single.data, {'interested': true});
-    expect(find.text('Matching profile: Car Driver'), findsNothing);
+    expect(find.text('Job Details'), findsNothing);
+    expect(find.text('City Cabs'), findsNothing);
   });
 
   testWidgets('a closure disables an open offer detail and removes its listing',
@@ -298,7 +301,8 @@ void main() {
     final api = _DriverApi();
     await _open(tester, api);
     await _tap(tester, 'Car Driver');
-    expect(find.text('Matching profile: Car Driver'), findsOneWidget);
+    expect(find.text('Job Details'), findsOneWidget);
+    expect(find.text('Car Driver'), findsOneWidget);
     api.closed = true;
     api.available.clear();
     _offerHint(tester, closed: true);
@@ -531,12 +535,40 @@ void main() {
     });
   }
 
+  for (final smart in [true, false]) {
+    testWidgets(
+        'bookmarks stay in sync between details and the feed (offer $smart)',
+        (tester) async {
+      final api = smart ? _DriverApi() : _JobsApi();
+      final title = smart ? 'Car Driver' : 'Electrician';
+      await _open(tester, api);
+      await _tap(tester, title);
+      await tester.tap(find.byTooltip('Save job'));
+      await tester.pumpAndSettle();
+      expect(api.actions.single.path,
+          smart ? '${_DriverApi.offer}/saved' : '/talent/saved-jobs/toggle');
+      expect(find.byTooltip('Remove from saved jobs'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Remove from saved jobs'), findsOneWidget);
+      await _tap(tester, title);
+      await tester.tap(find.byTooltip('Remove from saved jobs'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(api.saved, isEmpty);
+      expect(find.byTooltip('Remove from saved jobs'), findsNothing);
+    });
+  }
+
   testWidgets('job details share only after a fresh consent decision',
       (tester) async {
     final api = _JobsApi();
     await _open(tester, api);
     await _tap(tester, 'Electrician');
-    expect(find.text('Matching profile: Electrician'), findsOneWidget);
+    expect(find.text('Job Details'), findsOneWidget);
+    expect(find.text('Original vacancy title'), findsOneWidget);
+    expect(find.text('GreenBuild'), findsOneWidget);
     await _tap(tester, 'Interested');
     await _tap(tester, 'Share my contact details');
     await _tap(tester, 'Cancel');

@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 
 import '../../core/config/app_config.dart';
@@ -102,8 +103,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   Set<String> _workModes = {'ONSITE'};
   bool _workModeApplicable = true;
   String _typeLabel = 'Type';
-  String _fieldPattern = 'typeChips';
-  bool get _allowsMultipleTypes => _fieldPattern == 'specializationMulti';
+  static const _visibleTypeCount = 6;
   List<Map<String, dynamic>> _specializationChoices = [];
   List<Map<String, dynamic>> _skillChoices = [];
   bool _skillSheetShowAll = false;
@@ -120,7 +120,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           if (_locationCtrl.text.trim().isNotEmpty) _locationCtrl.text.trim(),
         ].join(' · ')
       : 'Remote';
-  final List<String> _specializationIds = [];
+  final _specializationIds = <String>{};
   bool _drivingPreferencesEnabled = false;
   Set<String> _drivingPreferences = {};
   final List<String> _skillIds = [];
@@ -133,6 +133,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   final Set<String> _skills = {};
   int _vacancies = 1;
   bool _salaryNegotiable = false;
+  String? _joiningDate;
   final List<String> _languageIds = ['en', 'ml'];
   int _experienceYears = 0;
   int _positionDetailGen = 0;
@@ -160,6 +161,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
 
   Map<String, Object?> get _hiringTerms => {
         if (_isIntern) 'internshipPay': _paidInternship ? 'PAID' : 'UNPAID',
+        if (_joiningDate != null) 'joiningDate': _joiningDate,
         'workSchedule': _workSchedules.first,
         'workSchedules': _workSchedules.toList(),
         'genders': _preferredGenders.toList(),
@@ -335,7 +337,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         skills: _skills.toList(),
         sectorId: _sectorId,
         positionId: _positionId,
-        specializationIds: _specializationIds,
+        specializationIds: _specializationIds.toList(),
         drivingPreferences: _drivingPreferences.toList(),
         skillIds: _skillIds,
         qualificationId: _qualificationId,
@@ -418,7 +420,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       if (_sectorId != null) 'sectorId': _sectorId,
       if (_positionId != null) 'positionId': _positionId,
       if (_specializationIds.isNotEmpty)
-        'specializationIds': _specializationIds,
+        'specializationIds': _specializationIds.toList(),
       if (_drivingPreferencesEnabled)
         'drivingPreferences': _drivingPreferences.toList(),
       if (_skillIds.isNotEmpty) 'skillIds': _skillIds,
@@ -959,10 +961,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     );
   }
 
-  Widget _chip(String label, bool selected, VoidCallback onTap) {
-    return HiringWizardChip(label: label, selected: selected, onTap: onTap);
-  }
-
   // ── hj1: employment type + category catalog ─────────────────────────────
   Widget _stepSector() {
     final catalogue = ref.watch(hiringCatalogueSnapshotProvider);
@@ -1067,15 +1065,13 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       setState(() {
         _positionLabel = detail['label'] as String? ?? _positionLabel;
         _typeLabel = '${detail['typeLabel'] ?? 'Type'}';
-        _fieldPattern = '${detail['fieldPattern'] ?? 'typeChips'}';
         _workModeApplicable = workModeApplicable(detail);
         _drivingPreferencesEnabled =
             detail['drivingPreferencesEnabled'] == true;
         if (!_drivingPreferencesEnabled) _drivingPreferences = {};
         _specializationChoices = specializations;
         _skillChoices = skills;
-        _specializationIds
-            .retainWhere(specializations.map((s) => s['id']).toSet().contains);
+        _specializationIds.retainAll(specializations.map((s) => s['id']));
         _skillIds.retainWhere(skills.map((s) => s['id']).toSet().contains);
         _skills
           ..clear()
@@ -1169,7 +1165,11 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         if (_drivingPreferencesEnabled && _specializationChoices.isNotEmpty)
           const SizedBox(height: 12),
         if (!_drivingPreferencesEnabled || _specializationChoices.isNotEmpty)
-          _sectionTitle(_typeLabel, 'Choices come from the selected position.'),
+          _sectionTitle(
+              _typeLabel,
+              _specializationChoices.isEmpty
+                  ? 'Choices come from the selected position.'
+                  : 'Select all that apply to this position.'),
         if (_positionId == null) const Text('Select a position first.'),
         if (_specializationChoices.isNotEmpty) ...[
           Text(
@@ -1182,35 +1182,24 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final spec in _specializationChoices.take(6))
-                _chip(
-                    '${spec['label']}', _specializationIds.contains(spec['id']),
-                    () {
-                  final id = '${spec['id']}';
-                  _startQualification();
-                  setState(() {
-                    if (_specializationIds.contains(id)) {
-                      _specializationIds.remove(id);
-                    } else {
-                      if (!_allowsMultipleTypes) _specializationIds.clear();
-                      _specializationIds.add(id);
-                    }
-                  });
-                  _scheduleEstimate();
-                }),
-              for (final spec in _specializationChoices.skip(6))
-                if (_specializationIds.contains('${spec['id']}'))
-                  InputChip(
-                    label: Text('${spec['label']}'),
-                    onDeleted: () {
-                      setState(
-                          () => _specializationIds.remove('${spec['id']}'));
+              for (final (index, spec) in _specializationChoices.indexed)
+                if (index < _visibleTypeCount ||
+                    _specializationIds.contains(spec['id']))
+                  HiringWizardChip(
+                    label: '${spec['label']}',
+                    selected: _specializationIds.contains(spec['id']),
+                    onSelected: (selected) {
+                      final id = '${spec['id']}';
+                      _startQualification();
+                      setState(() => selected
+                          ? _specializationIds.add(id)
+                          : _specializationIds.remove(id));
                       _scheduleEstimate();
                     },
                   ),
             ],
           ),
-          if (_allowsMultipleTypes || _specializationChoices.length > 6)
+          if (_specializationChoices.length > _visibleTypeCount)
             TextButton(
                 onPressed: _openSpecializationSheet,
                 child: const Text('Show more')),
@@ -1547,16 +1536,11 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                           CheckboxListTile(
                             value: draft.contains('${spec['id']}'),
                             title: Text('${spec['label']}'),
-                            onChanged: (v) {
-                              setSheet(() {
-                                final id = '${spec['id']}';
-                                if (v == true) {
-                                  if (!_allowsMultipleTypes) draft.clear();
-                                  draft.add(id);
-                                } else {
-                                  draft.remove(id);
-                                }
-                              });
+                            onChanged: (selected) {
+                              final id = '${spec['id']}';
+                              setSheet(() => selected == true
+                                  ? draft.add(id)
+                                  : draft.remove(id));
                             },
                           ),
                       ],
@@ -1591,6 +1575,53 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   // ── step 4/5: location, pay, live estimate ───────────────────────────────
+  String? get _joiningDateLabel => switch (_joiningDate) {
+        null => null,
+        'IMMEDIATE' => 'Immediately',
+        final date => DateFormat('d MMM yyyy').format(DateTime.parse(date)),
+      };
+
+  Future<void> _pickJoiningDate() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final saved = DateTime.tryParse(_joiningDate ?? '');
+    final date = await showDatePicker(
+      context: context,
+      firstDate: today,
+      lastDate: DateTime(2100, 12, 31),
+      initialDate: saved == null || saved.isBefore(today) ? today : saved,
+    );
+    if (!mounted || date == null) return;
+    setState(() => _joiningDate = date.toIso8601String().split('T').first);
+  }
+
+  Widget _joiningDateOptions() {
+    final dated = _joiningDate != null && _joiningDate != 'IMMEDIATE';
+    return Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ChoiceChip(
+          label: const Text('Immediately'),
+          selected: _joiningDate == 'IMMEDIATE',
+          onSelected: (selected) =>
+              setState(() => _joiningDate = selected ? 'IMMEDIATE' : null),
+        ),
+        ChoiceChip(
+          avatar: const Icon(Icons.calendar_today_outlined, size: 16),
+          label: Text(dated ? _joiningDateLabel! : 'Choose date'),
+          selected: dated,
+          onSelected: (_) => _pickJoiningDate(),
+        ),
+        if (_joiningDate != null)
+          IconButton(
+            tooltip: 'Clear joining date',
+            icon: const Icon(Icons.clear),
+            onPressed: () => setState(() => _joiningDate = null),
+          ),
+      ],
+    );
+  }
+
   Widget _hj3Compensation(int? due, int creditApplied) {
     final catalogue = ref.watch(hiringCatalogueSnapshotProvider);
     final salaryUnit =
@@ -1810,6 +1841,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                   ),
                 ),
             ],
+            const SizedBox(height: 16),
+            const HiringFieldCaption('Joining date (optional)'),
+            _joiningDateOptions(),
             const SizedBox(height: 16),
             const HiringFieldCaption('Preferred gender'),
             Wrap(
@@ -2093,6 +2127,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               if (location.isNotEmpty) _summaryRow('Location', location),
               _summaryRow(_isIntern ? 'Stipend' : 'Salary',
                   '$salaryLabel${!_unpaidInternship && _salaryNegotiable ? ' (negotiable)' : ''}'),
+              if (_joiningDateLabel case final date?)
+                _summaryRow('Joining date', date),
               _summaryRow('Work schedule', schedules.join(', ')),
               _summaryRow(
                   'Preferred gender',

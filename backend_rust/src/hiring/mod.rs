@@ -32,9 +32,20 @@ pub(crate) const ELIGIBLE_EMPLOYERS: &str = if crate::businesses::STAFFING_ENABL
         AND "hiringProfile"->>'employerKind'='DIRECT')"#
 };
 
+// Job posts and live requests store the selected catalogue IDs in order.
+pub(crate) fn specialization_labels_sql(job: &'static str) -> String {
+    format!(
+        r#"ARRAY(SELECT a.label FROM unnest(string_to_array({job}."specializationIds", ','))
+            WITH ORDINALITY v(id,n) JOIN hiring_specializations a
+            ON a.id=btrim(v.id) AND a."positionId"={job}."positionId" ORDER BY v.n)"#
+    )
+}
+
 fn employer_jobs() -> String {
+    let types = specialization_labels_sql("j");
     format!(
         r#"(SELECT j.*, b.name AS "businessName", q.label AS "qualificationLabel",
+                   b.status='VERIFIED' AS "businessVerified", p."typeLabel", {types} AS "specializationLabels",
                    COALESCE(p.is_work_mode_applicable, TRUE) AS "isWorkModeApplicable"
             FROM (SELECT {JOB_POST_COLS} FROM job_posts) j
             JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=j."businessId" AND b."ownerId"=j."employerId"
@@ -479,7 +490,7 @@ fn post_json(row: &sqlx::postgres::PgRow, owner: bool) -> Value {
         "description": row.get::<String, _>("description"),
         "businessId":row.get::<Option<Uuid>,_>("businessId"),
         "businessName":row.get::<String,_>("businessName"),
-        "businessVerified":true,
+        "businessVerified": row.get::<bool, _>("businessVerified"),
         "requiredSkills": crate::common::pg::string_list(row,"requiredSkills"),
         "sectorId": row.get::<Option<String>, _>("sectorId"),
         "positionId": row.get::<Option<String>, _>("positionId"),
@@ -487,6 +498,8 @@ fn post_json(row: &sqlx::postgres::PgRow, owner: bool) -> Value {
         "qualificationLabel": row.get::<Option<String>, _>("qualificationLabel"),
         "qualificationRequired": row.get::<bool, _>("qualificationRequired"),
         "specializationIds": crate::common::pg::string_list(row, "specializationIds"),
+        "typeLabel": row.get::<Option<String>, _>("typeLabel"),
+        "specializationLabels": row.get::<Vec<String>, _>("specializationLabels"),
         "drivingPreferences": row.get::<Vec<String>, _>("drivingPreferences"),
         "skillIds": crate::common::pg::string_list(row, "skillIds"),
         "jobType": row.get::<Option<String>, _>("jobType"),

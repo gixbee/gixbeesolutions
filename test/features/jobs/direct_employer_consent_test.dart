@@ -82,7 +82,9 @@ void main() {
     final repo = _Offers();
     await open(tester, repo);
     await press(tester, 'View job');
-    expect(find.text('Matching profile: Electrician'), findsOneWidget);
+    expect(find.text('Job Details'), findsOneWidget);
+    expect(find.text('Electrician'), findsWidgets);
+    expect(find.text('Example Co'), findsOneWidget);
     expect(repo.actions, isEmpty);
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -149,14 +151,19 @@ void main() {
       'Example Co',
       'Electrician',
       'Kollam',
-      '4 vacancies',
-      'Minimum qualification: Diploma',
-      'Experience: 1 year',
+      '4 Vacancies',
+      'Qualifications & Skills',
+      'Qualification',
+      'Diploma',
+      'Minimum Experience',
+      '1 year',
       'Interested'
     ]) {
       expect(find.text(label), findsWidgets);
     }
-    expect(find.textContaining('25000'), findsOneWidget);
+    expect(find.text('₹25,000'), findsNWidgets(2));
+    expect(find.text('Salary Negotiable'), findsNothing);
+    expect(find.text('Available to Join'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

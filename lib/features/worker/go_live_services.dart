@@ -13,6 +13,7 @@ class GoLiveService {
     required this.selected,
     this.enabled = true,
     this.id,
+    this.hourlyRate,
     this.reviewNote,
     this.icon,
   });
@@ -22,6 +23,7 @@ class GoLiveService {
   final String status;
   final bool selected;
   final bool enabled;
+  final int? hourlyRate;
   final String? reviewNote;
   final String? icon;
 
@@ -29,6 +31,11 @@ class GoLiveService {
   bool get canActivate => approved && enabled;
   bool get active => canActivate && selected;
   bool get needsDocuments => status == 'DOCUMENTS_REQUIRED';
+
+  static int? _readHourlyRate(Object? value) {
+    final rate = value is num ? value : num.tryParse('$value');
+    return rate != null && rate > 0 && rate % 1 == 0 ? rate.toInt() : null;
+  }
 
   static bool hasExplicitSelection(Map<String, dynamic> dashboard) =>
       dashboard['serviceJobs'] is List || dashboard['disabledSkills'] is List;
@@ -50,6 +57,7 @@ class GoLiveService {
               id: job['id'],
               name: job['name'],
               status: job['status'] ?? 'PENDING',
+              hourlyRate: _readHourlyRate(job['hourlyRate']),
               enabled: job['enabled'] != false && !restricted(job['name']),
               selected:
                   selected?.contains(job['name']) ?? job['active'] == true,
@@ -171,6 +179,23 @@ class GoLiveServiceCard extends StatelessWidget {
                               color: color,
                               fontSize: 13,
                               fontWeight: FontWeight.w700)),
+                    if (job.canActivate && job.hourlyRate != null)
+                      Container(
+                        margin: const EdgeInsets.only(top: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: context.gxSuccessSurface,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          '₹${job.hourlyRate} / hour',
+                          style: TextStyle(
+                              color: green,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800),
+                        ),
+                      ),
                   ],
                 ),
               ),

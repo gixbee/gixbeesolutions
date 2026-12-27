@@ -50,6 +50,7 @@ const BOARD_PROFILES: &str = r#"
 // Preserve a precise pin when present. Place-only posts use catalogue
 // coordinates, including for jobs created before location pins were added.
 fn board_jobs(conditions: &str) -> String {
+    let types = crate::hiring::specialization_labels_sql("j");
     format!(
         r#"
     SELECT j.id, j.title, j.description, j."requiredSkills", j."jobType", j.experience,
@@ -60,6 +61,7 @@ fn board_jobs(conditions: &str) -> String {
            hiring_post_schedules(j."workSchedules", j."workSchedule") AS "workSchedules",
            j."salaryPeriod", j."experienceMin", j.openings, j.status,
            j."createdAt", j."positionId", b.name AS "businessName",
+           pos."typeLabel", {types} AS "specializationLabels",
            CASE WHEN pos."drivingPreferencesEnabled" THEN j."drivingPreferences" END AS "drivingPreferences",
            j."qualificationId", j."qualificationRequired", q.label AS "qualificationLabel",
            (b.status::text = 'VERIFIED') AS business_ok,
@@ -188,6 +190,9 @@ struct JobView {
     employment: String,
     experience_label: String,
     experience_min: f32,
+    published_experience_min: Option<f64>,
+    type_label: Option<String>,
+    specialization_labels: Vec<String>,
     qualification_id: Option<String>,
     qualification_label: Option<String>,
     qualification_required: bool,
@@ -912,8 +917,12 @@ fn job_card(job: &JobView, card: &Card, seeker: &Seeker) -> Value {
         "title": job.title,
         "description": job.description,
         "requiredSkills": job.skills,
-        "jobType": job.employment,
+        "jobType": job.category,
+        "positionId": job.position_id,
+        "typeLabel": job.type_label,
+        "specializationLabels": job.specialization_labels,
         "experience": job.experience_label,
+        "experienceMin": job.published_experience_min,
         "qualificationId": job.qualification_id,
         "qualificationLabel": job.qualification_label,
         "qualificationRequired": job.qualification_required,
@@ -1066,11 +1075,10 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
         .ok()
         .flatten()
         .unwrap_or_default();
-    let experience_min =
-        row.try_get::<Option<f64>, _>("experienceMin")
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| skills::parse_years(&experience_label) as f64) as f32;
+    let published_experience_min: Option<f64> = row.get("experienceMin");
+    let experience_min = published_experience_min
+        .map(|years| years as f32)
+        .unwrap_or_else(|| skills::parse_years(&experience_label));
     JobView {
         work_schedules: row.get("workSchedules"),
         id: row.get("id"),
@@ -1091,6 +1099,9 @@ fn job_from_row(row: &sqlx::postgres::PgRow) -> JobView {
             .unwrap_or_else(|| "Full Time".into()),
         experience_label,
         experience_min,
+        published_experience_min,
+        type_label: row.get("typeLabel"),
+        specialization_labels: row.get("specializationLabels"),
         qualification_id: row.get("qualificationId"),
         qualification_label: row.get("qualificationLabel"),
         qualification_required: row.get("qualificationRequired"),
