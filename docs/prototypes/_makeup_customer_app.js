@@ -1,6 +1,6 @@
 /** Gixbee makeup customer flow — search, packages first, individual services, interest. */
 
-const MC_BUILD = 'makeup-customer-flow-v3';
+const MC_BUILD = 'makeup-customer-flow-v4';
 const MC_BUDGET_CAP = 500000;
 
 const MC_EVENTS = {
@@ -225,6 +225,8 @@ const state = {
   eventId: '',
   budgetMin: 0,
   budgetMax: 150000,
+  serviceBudgetMin: 0,
+  serviceBudgetMax: 150000,
   salonId: '',
   menuTab: 'packages',
   menuNeed: 'wedding_related',
@@ -347,7 +349,7 @@ function selectedServiceDefs() {
 function salonMatchesSearch(salon) {
   if (!salonServesLocation(salon)) return false;
   if (state.offerType === 'services') {
-    return state.selectedServiceIds.length > 0 && salonOffersSelectedServices(salon);
+    return state.selectedServiceIds.length > 0 && salonOffersSelectedServices(salon) && serviceBudgetMatches(salon);
   }
   return searchPackages(salon).length > 0;
 }
@@ -388,6 +390,57 @@ function paintBudgetRange() {
   const lo = state.budgetMin || 0;
   const hi = state.budgetMax || 0;
   if (!lo && !hi) host.textContent = 'Any package budget';
+  else if (lo && hi) host.textContent = inr(lo) + ' to ' + budgetHiLabel(hi);
+  else host.textContent = 'Up to ' + budgetHiLabel(hi || lo);
+}
+function salonServiceTotal(salon) {
+  return selectedServicesForSalon(salon).reduce(function (sum, svc) {
+    return sum + Math.round(+svc.price || 0);
+  }, 0);
+}
+function serviceBudgetMatches(salon) {
+  const minB = state.serviceBudgetMin || 0;
+  const maxB = state.serviceBudgetMax || 0;
+  if (!minB && !maxB) return true;
+  const total = salonServiceTotal(salon);
+  if (minB && total < minB) return false;
+  if (maxB && total > maxB) return false;
+  return true;
+}
+function syncServiceBudgetFromInputs(fromUi) {
+  const minEl = el('mcSvcBudgetMin');
+  const maxEl = el('mcSvcBudgetMax');
+  if (!minEl || !maxEl) return;
+  let lo = Math.round(+minEl.value || 0);
+  let hi = Math.round(+maxEl.value || 0);
+  if (hi < lo) {
+    if (fromUi === true && document.activeElement === minEl) hi = lo;
+    else lo = hi;
+  }
+  minEl.value = lo;
+  maxEl.value = hi;
+  state.serviceBudgetMin = lo;
+  state.serviceBudgetMax = hi;
+  paintServiceBudgetTrack();
+  paintServiceBudgetRange();
+}
+function paintServiceBudgetTrack() {
+  const minEl = el('mcSvcBudgetMin');
+  const maxEl = el('mcSvcBudgetMax');
+  const fill = el('mcSvcBudgetFill');
+  if (!minEl || !maxEl || !fill) return;
+  const cap = MC_BUDGET_CAP;
+  const lo = (+minEl.value / cap) * 100;
+  const hi = (+maxEl.value / cap) * 100;
+  fill.style.left = lo + '%';
+  fill.style.width = Math.max(0, hi - lo) + '%';
+}
+function paintServiceBudgetRange() {
+  const host = el('mcSvcBudgetRangeVal');
+  if (!host) return;
+  const lo = state.serviceBudgetMin || 0;
+  const hi = state.serviceBudgetMax || 0;
+  if (!lo && !hi) host.textContent = 'Any services budget';
   else if (lo && hi) host.textContent = inr(lo) + ' to ' + budgetHiLabel(hi);
   else host.textContent = 'Up to ' + budgetHiLabel(hi || lo);
 }
@@ -507,7 +560,7 @@ function renderResults() {
     el('mcResultList').innerHTML =
       '<div class="empty">' +
       (state.offerType === 'services'
-        ? 'No salon in this area offers the selected services.'
+        ? 'No salon matches this area or budget. Widen the budget or change the services.'
         : 'No salon matches this area or budget. Widen the budget or try another event.') +
       '</div>';
     return;
@@ -516,9 +569,7 @@ function renderResults() {
     .map(function (salon) {
       let priceLine = '';
       if (state.offerType === 'services') {
-        const total = selectedServicesForSalon(salon).reduce(function (sum, svc) {
-          return sum + Math.round(+svc.price || 0);
-        }, 0);
+        const total = salonServiceTotal(salon);
         const n = state.selectedServiceIds.length;
         priceLine = n + ' service' + (n === 1 ? '' : 's') + ' · ' + inr(total);
       } else {
@@ -860,10 +911,15 @@ function bootMakeupCustomer() {
   if (!el('mcSearch')) throw new Error('Open GIXBEE-MAKEUP-CUSTOMER-FINALFLOW5.html');
   renderSearchChoices();
   syncBudgetFromInputs(false);
+  syncServiceBudgetFromInputs(false);
   const minEl = el('mcBudgetMin');
   const maxEl = el('mcBudgetMax');
   if (minEl) minEl.oninput = function () { syncBudgetFromInputs(true); };
   if (maxEl) maxEl.oninput = function () { syncBudgetFromInputs(true); };
+  const svcMinEl = el('mcSvcBudgetMin');
+  const svcMaxEl = el('mcSvcBudgetMax');
+  if (svcMinEl) svcMinEl.oninput = function () { syncServiceBudgetFromInputs(true); };
+  if (svcMaxEl) svcMaxEl.oninput = function () { syncServiceBudgetFromInputs(true); };
   document.querySelectorAll('[data-offer]').forEach(function (btn) {
     btn.onclick = function () {
       const next = btn.getAttribute('data-offer');
@@ -894,6 +950,7 @@ function bootMakeupCustomer() {
     state.location = el('mcLocation').value.trim();
     state.date = el('mcDate').value;
     syncBudgetFromInputs(true);
+    syncServiceBudgetFromInputs(true);
     if (!state.location) return toast('Enter a location');
     if (!state.date) return toast('Choose a date');
     if (state.offerType === 'services') {

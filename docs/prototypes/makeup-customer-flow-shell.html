@@ -151,6 +151,18 @@ button.svc-row{font:inherit;color:inherit;cursor:pointer;text-align:left}
         <p class="count" id="mcSearchServiceCount" style="padding-left:0"></p>
         <div id="mcSearchServices"></div>
       </div>
+      <div class="fld">
+        <label>Individual services budget <span class="opt">(Optional · total ₹)</span></label>
+        <div class="budget-sliders">
+          <div class="dual-range" id="mcSvcBudgetDual">
+            <div class="dual-range-track" aria-hidden="true"><span id="mcSvcBudgetFill"></span></div>
+            <input id="mcSvcBudgetMin" type="range" min="0" max="500000" step="5000" value="0" aria-label="Minimum individual services budget">
+            <input id="mcSvcBudgetMax" type="range" min="0" max="500000" step="5000" value="150000" aria-label="Maximum individual services budget">
+          </div>
+          <div class="range-ends"><span>₹ 0</span><span>₹ 5,00,000</span></div>
+        </div>
+        <div class="budget-val" id="mcSvcBudgetRangeVal">Up to ₹1,50,000</div>
+      </div>
     </div>
   </div>
   <div class="pad" style="padding-bottom:16px"><button type="button" class="btn" id="mcSearchBtn">Search Makeup Artists</button></div>
