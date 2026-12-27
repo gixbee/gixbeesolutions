@@ -120,7 +120,7 @@ body{margin:0;background:#FDF2F8;font-family:Inter,system-ui,sans-serif;color:va
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#831843;color:#fff;padding:10px 14px;border-radius:12px;font-size:13px;font-weight:800;display:none;z-index:20}
 .count{padding:8px 16px;font-size:12px;font-weight:800;color:#64748B}
 .gender-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 16px 10px}
-.gender-row[hidden],#mcPackageFilters[hidden],.select-bar[hidden],#mcPackageBlock[hidden],#mcServiceBlock[hidden],#mcSearchServiceWrap[hidden]{display:none!important}
+.gender-row[hidden],#mcPackageFilters[hidden],.select-bar[hidden],#mcPackageBlock[hidden],#mcServiceBlock[hidden],#mcSearchServiceWrap[hidden],#mcCustomise[hidden]{display:none!important}
 .hint{margin:0 0 10px;font-size:12px;font-weight:700;color:#64748B;line-height:1.4}
 .search-svc .svc-row{width:100%;margin-left:0;margin-right:0}
 button.svc-row{font:inherit;color:inherit;cursor:pointer;text-align:left}
@@ -243,7 +243,10 @@ button.svc-row{font:inherit;color:inherit;cursor:pointer;text-align:left}
 <section class="scr" id="mcDetail">
   <div class="top"><button type="button" class="back" id="mcDetailBack">←</button><h1 id="mcDetailTitle">Package</h1><span style="width:36px"></span></div>
   <div id="mcDetailBody"></div>
-  <div class="btn-row"><button type="button" class="btn" id="mcInitiate">Send Interest</button></div>
+  <div class="btn-row">
+    <button type="button" class="btn ghost" id="mcCustomise">Customise Requirement</button>
+    <button type="button" class="btn" id="mcInitiate">Initiate Interest</button>
+  </div>
 </section>
 
 <section class="scr" id="mcInterest">
@@ -1756,6 +1759,8 @@ const state = {
   svcGender: 'female',
   selectedServiceIds: [],
   detail: null,
+  interestMode: 'interest',
+  selectedAddons: [],
   note: '',
   sent: false,
 };
@@ -2482,6 +2487,7 @@ function openPackage(id) {
   })[0];
   if (!pkg) return;
   state.detail = { kind: 'package', item: pkg };
+  state.selectedAddons = [];
   renderDetail();
   show('mcDetail');
 }
@@ -2554,9 +2560,21 @@ function renderDetail() {
     }
   }
   el('mcDetailBody').innerHTML = html;
-  el('mcInitiate').textContent = detail.kind === 'service' ? 'Add and send interest' : 'Send Interest';
+  const customise = el('mcCustomise');
+  const initiate = el('mcInitiate');
+  if (detail.kind === 'package') {
+    customise.hidden = false;
+    customise.style.display = '';
+    customise.textContent = 'Customise Requirement';
+    initiate.textContent = 'Initiate Interest';
+  } else {
+    customise.hidden = true;
+    customise.style.display = 'none';
+    initiate.textContent = 'Add and send interest';
+  }
 }
-function openInterest() {
+function openInterest(mode) {
+  state.interestMode = mode || 'interest';
   state.sent = false;
   renderInterest();
   show('mcInterest');
@@ -2571,21 +2589,61 @@ function renderInterest() {
     '</b></div><div><span>Location</span><b>' +
     esc(state.location) +
     '</b></div></div>';
-  if (state.detail && state.detail.kind === 'package' && !state.selectedServiceIds.length) {
+  if (state.detail && state.detail.kind === 'package') {
     html +=
       '<div class="kv"><div><span>' +
       esc(state.detail.item.name) +
       '</span><b>' +
       priceHtml(state.detail.item) +
       '</b></div></div>';
+    if (state.interestMode === 'customise') {
+      const addons = state.detail.item.addons || [];
+      html += '<p class="sec">Add-ons you want</p>';
+      if (!addons.length) html += '<p class="count">This package has no extra add-ons. Write the change in the note.</p>';
+      addons.forEach(function (addon, index) {
+        const on = state.selectedAddons.indexOf(index) >= 0;
+        html +=
+          '<button type="button" class="svc-row' +
+          (on ? ' on' : '') +
+          '" data-addon="' +
+          index +
+          '"><span class="svc-add' +
+          (on ? ' on' : '') +
+          '">' +
+          (on ? '✓' : '+') +
+          '</span><span class="svc-body"><b>' +
+          esc(addon.label) +
+          '</b><span class="price">' +
+          inr(addon.price) +
+          '</span></span></button>';
+      });
+    }
   } else {
     selectedServices().forEach(function (svc) {
       html += '<div class="kv"><div><span>' + esc(svc.name) + '</span><b>' + inr(svc.price) + '</b></div></div>';
     });
   }
-  html += '<textarea class="note" id="mcNote" maxlength="400" placeholder="Venue, timing, or anything the studio should know">' + esc(state.note) + '</textarea>';
+  html +=
+    '<textarea class="note" id="mcNote" maxlength="400" placeholder="' +
+    (state.interestMode === 'customise'
+      ? 'What would you like to change in this package?'
+      : 'Venue, timing, or anything the studio should know') +
+    '">' +
+    esc(state.note) +
+    '</textarea>';
   if (state.sent) html += '<div class="sent">Interest sent. The studio will contact you on Gixbee.</div>';
   el('mcInterestBody').innerHTML = html;
+  el('mcInterestBody').querySelectorAll('[data-addon]').forEach(function (btn) {
+    btn.onclick = function () {
+      const note = el('mcNote');
+      state.note = note ? note.value : state.note;
+      const index = +btn.getAttribute('data-addon');
+      const at = state.selectedAddons.indexOf(index);
+      if (at >= 0) state.selectedAddons.splice(at, 1);
+      else state.selectedAddons.push(index);
+      renderInterest();
+    };
+  });
   el('mcSend').disabled = state.sent;
   el('mcSend').textContent = state.sent ? 'Interest sent' : 'Send Interest';
 }
@@ -2681,11 +2739,20 @@ function bootMakeupCustomer() {
     openInterest();
   };
   el('mcDetailBack').onclick = function () { show('mcMenu'); };
+  el('mcCustomise').onclick = function () {
+    if (!state.detail || state.detail.kind !== 'package') return;
+    state.selectedAddons = [];
+    state.note = '';
+    openInterest('customise');
+  };
   el('mcInitiate').onclick = function () {
     if (state.detail && state.detail.kind === 'service') {
       if (state.selectedServiceIds.indexOf(state.detail.item.id) < 0) state.selectedServiceIds.push(state.detail.item.id);
+      openInterest('interest');
+      return;
     }
-    openInterest();
+    state.selectedAddons = [];
+    openInterest('interest');
   };
   el('mcInterestBack').onclick = function () {
     show(state.detail ? 'mcDetail' : 'mcMenu');
