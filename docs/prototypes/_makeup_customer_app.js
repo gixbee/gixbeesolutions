@@ -363,7 +363,6 @@ const state = {
   selectedServiceIds: [],
   detail: null,
   interestMode: 'interest',
-  selectedAddons: [],
   note: '',
   sent: false,
 };
@@ -1090,7 +1089,6 @@ function openPackage(id) {
   })[0];
   if (!pkg) return;
   state.detail = { kind: 'package', item: pkg };
-  state.selectedAddons = [];
   renderDetail();
   show('mcDetail');
 }
@@ -1199,54 +1197,23 @@ function renderInterest() {
       '</span><b>' +
       priceHtml(state.detail.item) +
       '</b></div></div>';
-    if (state.interestMode === 'customise') {
-      const addons = state.detail.item.addons || [];
-      html += '<p class="sec">Add-ons you want</p>';
-      if (!addons.length) html += '<p class="count">This package has no extra add-ons. Write the change in the note.</p>';
-      addons.forEach(function (addon, index) {
-        const on = state.selectedAddons.indexOf(index) >= 0;
-        html +=
-          '<button type="button" class="svc-row' +
-          (on ? ' on' : '') +
-          '" data-addon="' +
-          index +
-          '"><span class="svc-add' +
-          (on ? ' on' : '') +
-          '">' +
-          (on ? '✓' : '+') +
-          '</span><span class="svc-body"><b>' +
-          esc(addon.label) +
-          '</b><span class="price">' +
-          inr(addon.price) +
-          '</span></span></button>';
-      });
-    }
   } else {
     selectedServices().forEach(function (svc) {
       html += '<div class="kv"><div><span>' + esc(svc.name) + '</span><b>' + inr(svc.price) + '</b></div></div>';
     });
   }
-  html +=
-    '<textarea class="note" id="mcNote" maxlength="400" placeholder="' +
-    (state.interestMode === 'customise'
-      ? 'What would you like to change in this package?'
-      : 'Venue, timing, or anything the studio should know') +
-    '">' +
-    esc(state.note) +
-    '</textarea>';
+  if (state.sent && state.note) {
+    html += '<div class="kv"><div><span>Requirements</span><b>' + esc(state.note) + '</b></div></div>';
+  } else if (state.interestMode === 'customise' || !(state.detail && state.detail.kind === 'package')) {
+    html +=
+      '<textarea class="note" id="mcNote" maxlength="400" placeholder="' +
+      (state.interestMode === 'customise' ? 'Type your custom requirements' : 'Venue, timing, or anything the studio should know') +
+      '">' +
+      esc(state.note) +
+      '</textarea>';
+  }
   if (state.sent) html += '<div class="sent">Interest sent. The studio will contact you on Gixbee.</div>';
   el('mcInterestBody').innerHTML = html;
-  el('mcInterestBody').querySelectorAll('[data-addon]').forEach(function (btn) {
-    btn.onclick = function () {
-      const note = el('mcNote');
-      state.note = note ? note.value : state.note;
-      const index = +btn.getAttribute('data-addon');
-      const at = state.selectedAddons.indexOf(index);
-      if (at >= 0) state.selectedAddons.splice(at, 1);
-      else state.selectedAddons.push(index);
-      renderInterest();
-    };
-  });
   el('mcSend').disabled = state.sent;
   el('mcSend').textContent = state.sent ? 'Interest sent' : 'Send Interest';
 }
@@ -1344,7 +1311,6 @@ function bootMakeupCustomer() {
   el('mcDetailBack').onclick = function () { show('mcMenu'); };
   el('mcCustomise').onclick = function () {
     if (!state.detail || state.detail.kind !== 'package') return;
-    state.selectedAddons = [];
     state.note = '';
     openInterest('customise');
   };
@@ -1354,7 +1320,6 @@ function bootMakeupCustomer() {
       openInterest('interest');
       return;
     }
-    state.selectedAddons = [];
     openInterest('interest');
   };
   el('mcInterestBack').onclick = function () {
@@ -1362,7 +1327,11 @@ function bootMakeupCustomer() {
   };
   el('mcSend').onclick = function () {
     const note = el('mcNote');
-    state.note = note ? note.value : '';
+    state.note = note ? note.value.trim() : '';
+    if (state.interestMode === 'customise' && !state.note) {
+      toast('Type your custom requirements');
+      return;
+    }
     state.sent = true;
     renderInterest();
     toast('Interest sent');
