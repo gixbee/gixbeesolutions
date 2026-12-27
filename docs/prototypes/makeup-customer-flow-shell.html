@@ -133,6 +133,11 @@ button.svc-row{font:inherit;color:inherit;cursor:pointer;text-align:left}
         <button type="button" class="choice" data-gender="female"><b>Women</b><small>Bridal and studio services</small></button>
         <button type="button" class="choice" data-gender="male"><b>Men</b><small>Groom and grooming services</small></button>
       </div>
+      <div id="mcEventBlock" hidden>
+        <p class="lbl">Event *</p>
+        <p class="hint">Select one or more events.</p>
+        <div class="chips" id="mcEventChips"></div>
+      </div>
       <div class="fld">
         <label>Package budget <span class="opt">(Optional · total ₹)</span></label>
         <div class="budget-sliders">
@@ -144,11 +149,6 @@ button.svc-row{font:inherit;color:inherit;cursor:pointer;text-align:left}
           <div class="range-ends"><span>₹ 0</span><span>₹ 5,00,000</span></div>
         </div>
         <div class="budget-val" id="mcBudgetRangeVal">Up to ₹1,50,000</div>
-      </div>
-      <div id="mcEventBlock" hidden>
-        <p class="lbl">Event *</p>
-        <p class="hint">Select one or more events.</p>
-        <div class="chips" id="mcEventChips"></div>
       </div>
     </div>
     <div id="mcServiceBlock" hidden>
