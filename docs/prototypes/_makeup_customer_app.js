@@ -1,0 +1,767 @@
+/** Gixbee makeup customer flow — search, packages first, individual services, interest. */
+
+const MC_BUILD = 'makeup-customer-flow-v1';
+
+const MC_EVENTS = {
+  female: [
+    { id: 'bride_wedding', label: 'Bride — Wedding' },
+    { id: 'bride_engagement', label: 'Bride — Engagement' },
+    { id: 'bride_reception', label: 'Bride — Reception' },
+    { id: 'bride_haldi_mehendi_sangeet', label: 'Bride — Haldi / Mehendi / Sangeet' },
+    { id: 'female_family_guest', label: 'Family / Bridesmaid / Guest' },
+  ],
+  male: [
+    { id: 'groom_wedding', label: 'Groom — Wedding' },
+    { id: 'groom_engagement', label: 'Groom — Engagement' },
+    { id: 'groom_reception', label: 'Groom — Reception' },
+    { id: 'groom_haldi_sangeet', label: 'Groom — Haldi / Sangeet' },
+    { id: 'male_family_guest', label: 'Family / Guest' },
+  ],
+};
+
+const MC_LEVELS = [
+  { id: 'all', label: 'All' },
+  { id: 'basic', label: 'Basic' },
+  { id: 'standard', label: 'Standard' },
+  { id: 'premium', label: 'Premium' },
+];
+
+const MC_LEVEL_LABEL = { basic: 'Basic', standard: 'Standard', premium: 'Premium' };
+
+function mcSvc(id) {
+  return (MAKEUP_INDIVIDUAL_SERVICE_DEFS || []).filter(function (row) {
+    return row.id === id;
+  })[0];
+}
+
+function mcSalonServices(priceAdjust) {
+  return (MAKEUP_INDIVIDUAL_SERVICE_DEFS || []).map(function (row) {
+    const price = Math.max(50, Math.round((row.suggestedPrice || 500) + (priceAdjust || 0)));
+    return {
+      id: row.id,
+      name: row.name,
+      blurb: row.blurb,
+      emoji: row.emoji,
+      audience: row.audience,
+      price: price,
+      gstTreatment: 'Included',
+    };
+  });
+}
+
+function mcPkg(spec) {
+  return {
+    id: spec.id,
+    name: spec.name,
+    section: spec.section,
+    gender: spec.gender,
+    level: spec.level,
+    events: spec.events || [],
+    price: spec.price,
+    offerEnabled: !!spec.offerEnabled,
+    discountPercent: spec.discountPercent || 0,
+    gstTreatment: spec.gstTreatment || 'Included',
+    included: spec.included || [],
+    addons: spec.addons || [],
+    flags: spec.flags || [],
+  };
+}
+
+const SALONS = [
+  {
+    id: 'glow-studio',
+    name: 'Glow Studio',
+    area: 'Thiruvalla',
+    serves: ['Thiruvalla', 'Pathanamthitta', 'Chengannur'],
+    rating: 4.8,
+    reviews: 64,
+    emoji: '💄',
+    color: 'linear-gradient(145deg,#9D174D,#DB2777)',
+    about: 'Bridal makeup and everyday salon services. Package prices and individual service prices are listed as one amount.',
+    packages: [
+      mcPkg({
+        id: 'glow-bride-standard',
+        name: 'HD Bridal Standard',
+        section: 'wedding_related',
+        gender: 'female',
+        level: 'standard',
+        events: ['bride_wedding', 'bride_reception'],
+        price: 18000,
+        offerEnabled: true,
+        discountPercent: 10,
+        included: [
+          { group: 'Makeup & Draping', emoji: '💄', items: ['HD bridal makeup', 'Eyelashes', 'Saree / manthrakodi draping'] },
+          { group: 'Hair & Styling', emoji: '💇‍♀️', items: ['Bridal / event hairstyling'] },
+          { group: 'Skin & Facial', emoji: '✨', items: ['Basic cleanup', 'Bleach or de-tan (face and neck)'] },
+          { group: 'Hands, Feet & Massage', emoji: '💅', items: ['Manicure', 'Pedicure'] },
+        ],
+        addons: [{ label: 'Long hair extra', price: 800 }, { label: 'Bridal trial session', price: 2000 }],
+        flags: ['Venue travel charges extra'],
+      }),
+      mcPkg({
+        id: 'glow-bride-basic',
+        name: 'Classic Bridal Basic',
+        section: 'wedding_related',
+        gender: 'female',
+        level: 'basic',
+        events: ['bride_wedding'],
+        price: 9500,
+        included: [
+          { group: 'Makeup & Draping', emoji: '💄', items: ['Classic bridal makeup', 'Saree / manthrakodi draping'] },
+          { group: 'Hair & Styling', emoji: '💇‍♀️', items: ['Bridal / event hairstyling'] },
+          { group: 'Hair Removal', emoji: '🕯️', items: ['Eyebrow or upper-lip threading'] },
+        ],
+      }),
+      mcPkg({
+        id: 'glow-groom-standard',
+        name: 'Groom Standard',
+        section: 'wedding_related',
+        gender: 'male',
+        level: 'standard',
+        events: ['groom_wedding', 'groom_reception'],
+        price: 4500,
+        included: [
+          { group: 'Makeup & Draping', emoji: '💄', items: ['Camera-ready / HD groom makeup'] },
+          { group: 'Hair & Styling', emoji: '💇‍♂️', items: ['Haircut', 'Hair wash and styling'] },
+          { group: 'Beard & Shave', emoji: '✂️', items: ['Beard trim or shaping'] },
+          { group: 'Skin & Facial', emoji: '✨', items: ['Fruit or pearl facial'] },
+        ],
+      }),
+      mcPkg({
+        id: 'glow-beauty-women',
+        name: 'Care & Glow Standard',
+        section: 'beauty_grooming',
+        gender: 'female',
+        level: 'standard',
+        price: 3200,
+        included: [
+          { group: 'Skin & Facial', emoji: '✨', items: ['Fruit or pearl facial'] },
+          { group: 'Hair Removal', emoji: '🕯️', items: ['Waxing — full arms', 'Waxing — underarms', 'Eyebrow or upper-lip threading'] },
+          { group: 'Hair & Styling', emoji: '💇‍♀️', items: ['Hair wash and blow-dry'] },
+        ],
+        addons: [{ label: 'Rica / chocolate wax upgrade', price: 400 }],
+      }),
+      mcPkg({
+        id: 'glow-beauty-men',
+        name: 'Groom & Facial Standard',
+        section: 'beauty_grooming',
+        gender: 'male',
+        level: 'standard',
+        price: 1600,
+        included: [
+          { group: 'Hair & Styling', emoji: '💇‍♂️', items: ['Haircut', 'Hair wash and styling'] },
+          { group: 'Beard & Shave', emoji: '✂️', items: ['Beard trim or shaping'] },
+          { group: 'Skin & Facial', emoji: '✨', items: ['Fruit or pearl facial'] },
+        ],
+      }),
+    ],
+    services: mcSalonServices(0),
+  },
+  {
+    id: 'rose-parlour',
+    name: 'Rose Parlour',
+    area: 'Pathanamthitta',
+    serves: ['Pathanamthitta', 'Adoor', 'Thiruvalla'],
+    rating: 4.6,
+    reviews: 41,
+    emoji: '🌸',
+    color: 'linear-gradient(145deg,#BE185D,#F472B6)',
+    about: 'Wedding makeup and salon packages for women and men, with separate individual service prices.',
+    packages: [
+      mcPkg({
+        id: 'rose-bride-premium',
+        name: 'Airbrush Bridal Premium',
+        section: 'wedding_related',
+        gender: 'female',
+        level: 'premium',
+        events: ['bride_wedding', 'bride_engagement'],
+        price: 28000,
+        included: [
+          { group: 'Makeup & Draping', emoji: '💄', items: ['Airbrush / glass-skin bridal makeup', 'Bridal trial session', 'Eyelashes', 'Saree / manthrakodi draping'] },
+          { group: 'Hair & Styling', emoji: '💇‍♀️', items: ['Bridal / event hairstyling', 'Hair spa'] },
+          { group: 'Skin & Facial', emoji: '✨', items: ['Gold or specialized facial'] },
+          { group: 'Hands, Feet & Massage', emoji: '💅', items: ['Manicure', 'Pedicure'] },
+        ],
+        addons: [{ label: 'Long hair extra', price: 1000 }],
+      }),
+      mcPkg({
+        id: 'rose-groom-basic',
+        name: 'Groom Basic',
+        section: 'wedding_related',
+        gender: 'male',
+        level: 'basic',
+        events: ['groom_wedding'],
+        price: 2800,
+        included: [
+          { group: 'Hair & Styling', emoji: '💇‍♂️', items: ['Haircut', 'Hair wash and styling'] },
+          { group: 'Beard & Shave', emoji: '✂️', items: ['Beard trim or shaping'] },
+          { group: 'Makeup & Draping', emoji: '💄', items: ['Light oil-control groom base'] },
+        ],
+      }),
+      mcPkg({
+        id: 'rose-beauty-women',
+        name: 'Everyday Fresh-Up Basic',
+        section: 'beauty_grooming',
+        gender: 'female',
+        level: 'basic',
+        price: 900,
+        included: [
+          { group: 'Skin & Facial', emoji: '✨', items: ['Basic cleanup', 'Bleach or de-tan (face and neck)'] },
+          { group: 'Hair Removal', emoji: '🕯️', items: ['Eyebrow or upper-lip threading'] },
+        ],
+      }),
+    ],
+    services: mcSalonServices(-50),
+  },
+];
+
+const state = {
+  location: 'Thiruvalla',
+  date: '2026-12-28',
+  need: '',
+  gender: '',
+  eventId: '',
+  salonId: '',
+  menuTab: 'packages',
+  menuNeed: 'wedding_related',
+  level: 'all',
+  svcGender: 'female',
+  selectedServiceIds: [],
+  detail: null,
+  note: '',
+  sent: false,
+};
+
+function el(id) {
+  return document.getElementById(id);
+}
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+function inr(n) {
+  return '₹' + Math.max(0, Math.round(+n || 0)).toLocaleString('en-IN');
+}
+function show(id) {
+  document.querySelectorAll('.scr').forEach(function (s) {
+    s.classList.toggle('on', s.id === id);
+  });
+  const scr = el(id);
+  if (scr) scr.scrollTop = 0;
+}
+function toast(msg) {
+  const t = el('mcToast');
+  if (!t) return;
+  t.textContent = msg;
+  t.style.display = 'block';
+  setTimeout(function () {
+    t.style.display = 'none';
+  }, 2400);
+}
+function salonById(id) {
+  return SALONS.filter(function (s) {
+    return s.id === id;
+  })[0];
+}
+function priceInfo(item) {
+  const base = Math.round(+item.price || 0);
+  const pct = item.offerEnabled ? Math.min(90, Math.max(0, Math.round(+item.discountPercent || 0))) : 0;
+  const offer = pct ? Math.round(base * (1 - pct / 100)) : base;
+  return { base: base, pct: pct, offer: offer };
+}
+function priceHtml(item) {
+  const q = priceInfo(item);
+  if (q.pct) return '<span class="was">' + inr(q.base) + '</span>' + inr(q.offer) + '<span class="off">-' + q.pct + '%</span>';
+  return inr(q.base);
+}
+function gstLine(treatment) {
+  if (treatment === 'Additional') return 'GST additional (as applicable)';
+  if (treatment === 'Not Applicable') return '';
+  return 'GST included in price';
+}
+function sectionLabel(section) {
+  return section === 'beauty_grooming' ? 'Beauty & Grooming' : 'Wedding & Related';
+}
+function genderLabel(gender) {
+  return gender === 'male' ? 'Men' : 'Women';
+}
+function eventLabel(gender, id) {
+  const hit = (MC_EVENTS[gender] || []).filter(function (ev) {
+    return ev.id === id;
+  })[0];
+  return hit ? hit.label : id;
+}
+function packageMatches(pkg, need, gender, eventId, level) {
+  if (need && pkg.section !== need) return false;
+  if (gender && pkg.gender !== gender) return false;
+  if (level && level !== 'all' && pkg.level !== level) return false;
+  if (pkg.section === 'wedding_related' && eventId && (pkg.events || []).indexOf(eventId) < 0) return false;
+  return true;
+}
+function salonMatchesSearch(salon) {
+  const loc = (state.location || '').trim().toLowerCase();
+  const serves = (salon.serves || []).concat([salon.area]).map(function (x) {
+    return String(x).toLowerCase();
+  });
+  if (loc && serves.indexOf(loc) < 0 && salon.area.toLowerCase().indexOf(loc) < 0) return false;
+  return (salon.packages || []).some(function (pkg) {
+    return packageMatches(pkg, state.need, state.gender, state.eventId, 'all');
+  });
+}
+function renderSearchChoices() {
+  document.querySelectorAll('[data-need]').forEach(function (btn) {
+    btn.classList.toggle('on', btn.getAttribute('data-need') === state.need);
+  });
+  document.querySelectorAll('[data-gender]').forEach(function (btn) {
+    btn.classList.toggle('on', btn.getAttribute('data-gender') === state.gender);
+  });
+  const block = el('mcEventBlock');
+  const chips = el('mcEventChips');
+  const showEvents = state.need === 'wedding_related' && !!state.gender;
+  block.hidden = !showEvents;
+  if (!showEvents) return;
+  const events = MC_EVENTS[state.gender] || [];
+  if (state.eventId && !events.some(function (ev) { return ev.id === state.eventId; })) state.eventId = '';
+  chips.innerHTML = events
+    .map(function (ev) {
+      return (
+        '<button type="button" class="chip' +
+        (state.eventId === ev.id ? ' on' : '') +
+        '" data-event="' +
+        esc(ev.id) +
+        '">' +
+        esc(ev.label) +
+        '</button>'
+      );
+    })
+    .join('');
+  chips.querySelectorAll('[data-event]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.eventId = btn.getAttribute('data-event');
+      renderSearchChoices();
+    };
+  });
+}
+function renderResults() {
+  const list = SALONS.filter(salonMatchesSearch);
+  el('mcResultsCtx').textContent =
+    state.location +
+    ' · ' +
+    sectionLabel(state.need) +
+    ' · ' +
+    genderLabel(state.gender) +
+    (state.eventId ? ' · ' + eventLabel(state.gender, state.eventId) : '') +
+    ' · ' +
+    list.length +
+    ' salon' +
+    (list.length === 1 ? '' : 's');
+  if (!list.length) {
+    el('mcResultList').innerHTML = '<div class="empty">No salon matches this search. Try another area or event.</div>';
+    return;
+  }
+  el('mcResultList').innerHTML = list
+    .map(function (salon) {
+      const prices = salon.packages
+        .filter(function (pkg) {
+          return packageMatches(pkg, state.need, state.gender, state.eventId, 'all');
+        })
+        .map(function (pkg) {
+          return priceInfo(pkg).offer;
+        });
+      const from = prices.length ? Math.min.apply(null, prices) : 0;
+      return (
+        '<button type="button" class="salon" data-salon="' +
+        esc(salon.id) +
+        '"><span class="thumb" style="background:' +
+        salon.color +
+        '">' +
+        salon.emoji +
+        '</span><span><b>' +
+        esc(salon.name) +
+        '</b><p class="meta">' +
+        esc(salon.area) +
+        ' · ★ ' +
+        salon.rating +
+        ' · ' +
+        salon.reviews +
+        ' reviews</p><p class="price">Packages from ' +
+        inr(from) +
+        '</p></span></button>'
+      );
+    })
+    .join('');
+  el('mcResultList').querySelectorAll('[data-salon]').forEach(function (btn) {
+    btn.onclick = function () {
+      openProfile(btn.getAttribute('data-salon'));
+    };
+  });
+}
+function openProfile(id) {
+  state.salonId = id;
+  const salon = salonById(id);
+  el('mcProfileTitle').textContent = salon.name;
+  el('mcProfileBody').innerHTML =
+    '<div class="hero" style="background:' +
+    salon.color +
+    '">' +
+    salon.emoji +
+    '</div><div class="pad"><h2 style="margin:0;color:#831843">' +
+    esc(salon.name) +
+    '</h2><p class="meta">' +
+    esc(salon.area) +
+    ' · ★ ' +
+    salon.rating +
+    '</p></div><p class="about">' +
+    esc(salon.about) +
+    '</p>';
+  show('mcProfile');
+}
+function openMenu() {
+  state.menuTab = 'packages';
+  state.menuNeed = state.need || 'wedding_related';
+  state.level = 'all';
+  state.svcGender = state.gender || 'female';
+  state.selectedServiceIds = [];
+  renderMenu();
+  show('mcMenu');
+}
+function renderMenu() {
+  const salon = salonById(state.salonId);
+  if (!salon) return;
+  el('mcMenuTitle').textContent = salon.name;
+  el('mcTabPackages').classList.toggle('on', state.menuTab === 'packages');
+  el('mcTabServices').classList.toggle('on', state.menuTab === 'services');
+  el('mcPackageFilters').hidden = state.menuTab !== 'packages';
+  el('mcSvcGender').hidden = state.menuTab !== 'services';
+  document.querySelectorAll('[data-menu-need]').forEach(function (btn) {
+    btn.classList.toggle('on', btn.getAttribute('data-menu-need') === state.menuNeed);
+  });
+  document.querySelectorAll('[data-svc-gender]').forEach(function (btn) {
+    btn.classList.toggle('on', btn.getAttribute('data-svc-gender') === state.svcGender);
+  });
+  el('mcLevelChips').innerHTML = MC_LEVELS.map(function (lv) {
+    return (
+      '<button type="button" class="chip' +
+      (state.level === lv.id ? ' on' : '') +
+      '" data-level="' +
+      lv.id +
+      '">' +
+      lv.label +
+      '</button>'
+    );
+  }).join('');
+  el('mcLevelChips').querySelectorAll('[data-level]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.level = btn.getAttribute('data-level');
+      renderMenu();
+    };
+  });
+  if (state.menuTab === 'packages') renderPackageList(salon);
+  else renderServiceList(salon);
+  renderServiceBar();
+}
+function renderPackageList(salon) {
+  const list = (salon.packages || []).filter(function (pkg) {
+    const eventId = state.menuNeed === 'wedding_related' && state.need === 'wedding_related' ? state.eventId : '';
+    return packageMatches(pkg, state.menuNeed, state.gender, eventId, state.level);
+  });
+  el('mcMenuCount').textContent = list.length + ' package' + (list.length === 1 ? '' : 's');
+  if (!list.length) {
+    el('mcMenuList').innerHTML = '<div class="empty">No package in this category for the selected search.</div>';
+    return;
+  }
+  el('mcMenuList').innerHTML = list
+    .map(function (pkg) {
+      const events =
+        pkg.section === 'wedding_related'
+          ? (pkg.events || []).map(function (id) { return eventLabel(pkg.gender, id); }).join(', ')
+          : 'Salon package';
+      return (
+        '<button type="button" class="pkg" data-pkg="' +
+        esc(pkg.id) +
+        '"><span class="thumb" style="background:' +
+        salon.color +
+        '">💄</span><span><span class="lv">' +
+        esc(MC_LEVEL_LABEL[pkg.level]) +
+        '</span><span class="cat-chip">' +
+        esc(sectionLabel(pkg.section)) +
+        '</span><b>' +
+        esc(pkg.name) +
+        '</b><p class="meta">' +
+        esc(genderLabel(pkg.gender)) +
+        ' · ' +
+        esc(events) +
+        '</p><p class="price">' +
+        priceHtml(pkg) +
+        '</p><p class="gst">' +
+        esc(gstLine(pkg.gstTreatment)) +
+        '</p></span></button>'
+      );
+    })
+    .join('');
+  el('mcMenuList').querySelectorAll('[data-pkg]').forEach(function (btn) {
+    btn.onclick = function () {
+      openPackage(btn.getAttribute('data-pkg'));
+    };
+  });
+}
+function renderServiceList(salon) {
+  const audience = state.svcGender === 'male' ? 'men' : 'women';
+  const list = (salon.services || []).filter(function (svc) {
+    return svc.audience === audience;
+  });
+  el('mcMenuCount').textContent = list.length + ' services';
+  el('mcMenuList').innerHTML = list
+    .map(function (svc) {
+      const on = state.selectedServiceIds.indexOf(svc.id) >= 0;
+      return (
+        '<div class="svc-row' +
+        (on ? ' on' : '') +
+        '"><button type="button" class="svc-add' +
+        (on ? ' on' : '') +
+        '" data-add-svc="' +
+        esc(svc.id) +
+        '">' +
+        (on ? '✓' : '+') +
+        '</button><button type="button" class="svc-body" data-svc="' +
+        esc(svc.id) +
+        '"><b>' +
+        esc(svc.emoji + ' ' + svc.name) +
+        '</b><small>' +
+        esc(svc.blurb) +
+        '</small><span class="price">' +
+        inr(svc.price) +
+        '</span></button></div>'
+      );
+    })
+    .join('');
+  el('mcMenuList').querySelectorAll('[data-add-svc]').forEach(function (btn) {
+    btn.onclick = function () {
+      toggleService(btn.getAttribute('data-add-svc'));
+    };
+  });
+  el('mcMenuList').querySelectorAll('[data-svc]').forEach(function (btn) {
+    btn.onclick = function () {
+      openService(btn.getAttribute('data-svc'));
+    };
+  });
+}
+function toggleService(id) {
+  const i = state.selectedServiceIds.indexOf(id);
+  if (i >= 0) state.selectedServiceIds.splice(i, 1);
+  else state.selectedServiceIds.push(id);
+  renderMenu();
+}
+function selectedServices() {
+  const salon = salonById(state.salonId);
+  if (!salon) return [];
+  return (salon.services || []).filter(function (svc) {
+    return state.selectedServiceIds.indexOf(svc.id) >= 0;
+  });
+}
+function renderServiceBar() {
+  const bar = el('mcSvcBar');
+  const n = state.selectedServiceIds.length;
+  const showBar = state.menuTab === 'services' && n > 0;
+  bar.hidden = !showBar;
+  if (!showBar) return;
+  const total = selectedServices().reduce(function (sum, svc) {
+    return sum + Math.round(+svc.price || 0);
+  }, 0);
+  el('mcSvcBarText').textContent = n + ' selected · ' + inr(total);
+}
+function openPackage(id) {
+  const salon = salonById(state.salonId);
+  const pkg = (salon.packages || []).filter(function (row) {
+    return row.id === id;
+  })[0];
+  if (!pkg) return;
+  state.detail = { kind: 'package', item: pkg };
+  renderDetail();
+  show('mcDetail');
+}
+function openService(id) {
+  const salon = salonById(state.salonId);
+  const svc = (salon.services || []).filter(function (row) {
+    return row.id === id;
+  })[0];
+  if (!svc) return;
+  state.detail = { kind: 'service', item: svc };
+  renderDetail();
+  show('mcDetail');
+}
+function renderDetail() {
+  const salon = salonById(state.salonId);
+  const detail = state.detail;
+  if (!salon || !detail) return;
+  const item = detail.item;
+  el('mcDetailTitle').textContent = detail.kind === 'package' ? 'Package' : 'Service';
+  let html =
+    '<div class="hero" style="background:' +
+    salon.color +
+    '">' +
+    (detail.kind === 'package' ? '💄' : item.emoji || '✨') +
+    '</div><div class="pad"><h2 style="margin:0;color:#831843">' +
+    esc(item.name) +
+    '</h2>';
+  if (detail.kind === 'package') {
+    html +=
+      '<p class="meta">' +
+      esc(MC_LEVEL_LABEL[item.level]) +
+      ' · ' +
+      esc(sectionLabel(item.section)) +
+      ' · ' +
+      esc(genderLabel(item.gender)) +
+      '</p>';
+  } else {
+    html += '<p class="meta">' + esc(item.blurb || '') + '</p>';
+  }
+  html += '</div><div class="detail-price"><span>Price</span><b>' + priceHtml(item) + '</b>';
+  if (gstLine(item.gstTreatment)) html += '<p class="gst">' + esc(gstLine(item.gstTreatment)) + '</p>';
+  html += '</div>';
+  if (detail.kind === 'package') {
+    const count = (item.included || []).reduce(function (n, group) {
+      return n + (group.items || []).length;
+    }, 0);
+    html += '<p class="sec">Included in package (' + count + ')</p>';
+    (item.included || []).forEach(function (group) {
+      html += '<div class="inc"><b>' + esc((group.emoji || '') + ' ' + group.group) + '</b><ul>';
+      (group.items || []).forEach(function (label) {
+        html += '<li>' + esc(label) + '</li>';
+      });
+      html += '</ul></div>';
+    });
+    html += '<p class="sec">Optional add-ons (' + (item.addons || []).length + ')</p>';
+    if (!(item.addons || []).length) html += '<p class="count">No extra add-ons.</p>';
+    else {
+      html += '<div class="inc"><ul>';
+      item.addons.forEach(function (addon) {
+        html += '<li>' + esc(addon.label) + ' — ' + inr(addon.price) + '</li>';
+      });
+      html += '</ul></div>';
+    }
+    if ((item.flags || []).length) {
+      html += '<p class="sec">Extra charges</p><div class="inc"><ul>';
+      item.flags.forEach(function (flag) {
+        html += '<li>' + esc(flag) + '</li>';
+      });
+      html += '</ul></div>';
+    }
+  }
+  el('mcDetailBody').innerHTML = html;
+  el('mcInitiate').textContent = detail.kind === 'service' ? 'Add and send interest' : 'Send Interest';
+}
+function openInterest() {
+  state.sent = false;
+  renderInterest();
+  show('mcInterest');
+}
+function renderInterest() {
+  const salon = salonById(state.salonId);
+  let html =
+    '<div class="kv"><div><span>Salon</span><b>' +
+    esc(salon ? salon.name : '') +
+    '</b></div><div><span>Date</span><b>' +
+    esc(state.date) +
+    '</b></div><div><span>Location</span><b>' +
+    esc(state.location) +
+    '</b></div></div>';
+  if (state.detail && state.detail.kind === 'package' && !state.selectedServiceIds.length) {
+    html +=
+      '<div class="kv"><div><span>' +
+      esc(state.detail.item.name) +
+      '</span><b>' +
+      priceHtml(state.detail.item) +
+      '</b></div></div>';
+  } else {
+    selectedServices().forEach(function (svc) {
+      html += '<div class="kv"><div><span>' + esc(svc.name) + '</span><b>' + inr(svc.price) + '</b></div></div>';
+    });
+  }
+  html += '<textarea class="note" id="mcNote" maxlength="400" placeholder="Venue, timing, or anything the artist should know">' + esc(state.note) + '</textarea>';
+  if (state.sent) html += '<div class="sent">Interest sent. The salon will contact you on Gixbee.</div>';
+  el('mcInterestBody').innerHTML = html;
+  el('mcSend').disabled = state.sent;
+  el('mcSend').textContent = state.sent ? 'Interest sent' : 'Send Interest';
+}
+function bootMakeupCustomer() {
+  if (!el('mcSearch')) throw new Error('Open GIXBEE-MAKEUP-CUSTOMER-FINALFLOW5.html');
+  renderSearchChoices();
+  document.querySelectorAll('[data-need]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.need = btn.getAttribute('data-need');
+      state.eventId = '';
+      renderSearchChoices();
+    };
+  });
+  document.querySelectorAll('[data-gender]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.gender = btn.getAttribute('data-gender');
+      state.eventId = '';
+      renderSearchChoices();
+    };
+  });
+  el('mcSearchBtn').onclick = function () {
+    state.location = el('mcLocation').value.trim();
+    state.date = el('mcDate').value;
+    if (!state.location) return toast('Enter a location');
+    if (!state.date) return toast('Choose a date');
+    if (!state.need) return toast('Select Wedding & Related or Beauty & Grooming');
+    if (!state.gender) return toast('Select Women or Men');
+    if (state.need === 'wedding_related' && !state.eventId) return toast('Select the event');
+    renderResults();
+    show('mcResults');
+  };
+  el('mcResultsBack').onclick = function () { show('mcSearch'); };
+  el('mcProfileBack').onclick = function () { show('mcResults'); };
+  el('mcShowMenu').onclick = openMenu;
+  el('mcMenuBack').onclick = function () { show('mcProfile'); };
+  el('mcTabPackages').onclick = function () {
+    state.menuTab = 'packages';
+    renderMenu();
+  };
+  el('mcTabServices').onclick = function () {
+    state.menuTab = 'services';
+    renderMenu();
+  };
+  document.querySelectorAll('[data-menu-need]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.menuNeed = btn.getAttribute('data-menu-need');
+      renderMenu();
+    };
+  });
+  document.querySelectorAll('[data-svc-gender]').forEach(function (btn) {
+    btn.onclick = function () {
+      state.svcGender = btn.getAttribute('data-svc-gender');
+      renderMenu();
+    };
+  });
+  el('mcSvcContinue').onclick = function () {
+    if (!state.selectedServiceIds.length) return toast('Select a service');
+    state.detail = null;
+    openInterest();
+  };
+  el('mcDetailBack').onclick = function () { show('mcMenu'); };
+  el('mcInitiate').onclick = function () {
+    if (state.detail && state.detail.kind === 'service') {
+      if (state.selectedServiceIds.indexOf(state.detail.item.id) < 0) state.selectedServiceIds.push(state.detail.item.id);
+    }
+    openInterest();
+  };
+  el('mcInterestBack').onclick = function () {
+    show(state.detail ? 'mcDetail' : 'mcMenu');
+  };
+  el('mcSend').onclick = function () {
+    const note = el('mcNote');
+    state.note = note ? note.value : '';
+    state.sent = true;
+    renderInterest();
+    toast('Interest sent');
+  };
+  if (typeof console !== 'undefined' && console.info) console.info('[Gixbee makeup customer]', MC_BUILD);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootMakeupCustomer);
+else bootMakeupCustomer();

@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gixbee — Makeup &amp; Beauty (Customer)</title>
+<style>
+:root{--pink:#BE185D;--pink2:#DB2777;--ink:#111827;--mut:#64748B;--line:#E5E7EB;--soft:#FFF1F2;--shadow:0 10px 28px rgba(15,23,42,.08)}
+*{box-sizing:border-box}
+body{margin:0;background:#FDF2F8;font-family:Inter,system-ui,sans-serif;color:var(--ink)}
+.stage{min-height:100vh;display:flex;justify-content:center;padding:12px 8px 24px}
+.phone{width:min(100%,430px);background:#fff;min-height:920px;border-radius:36px;box-shadow:var(--shadow);overflow:hidden;position:relative;border:8px solid #111;display:flex;flex-direction:column}
+.notch{height:28px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:12px;font-weight:700}
+.scr{display:none;flex:1;overflow:auto;padding:0 0 24px;background:#fff}
+.scr.on{display:block}
+.top{display:flex;align-items:center;gap:8px;padding:8px 12px 10px;background:#fff;position:sticky;top:0;z-index:5}
+.top h1{margin:0;flex:1;text-align:center;font-size:17px;font-weight:900;color:#831843}
+.back,.icon-btn{border:0;background:#fff;width:36px;height:36px;border-radius:50%;font-size:20px;cursor:pointer;color:#831843}
+.banner{margin:0 16px 14px;height:132px;border-radius:18px;background:linear-gradient(120deg,#9D174D 0%,#BE185D 48%,#F472B6 100%);color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:16px}
+.banner b{font-size:22px;font-weight:900;line-height:1.15}
+.banner span{font-size:12px;font-weight:600;opacity:.95}
+.pad{padding:0 16px}
+.fld{margin:0 0 14px}
+.fld label,.lbl{display:block;font-size:13px;font-weight:800;margin:0 0 6px;color:#831843}
+.box{display:flex;align-items:center;gap:8px;border:1.5px solid #FBCFE8;background:#FFFBFC;border-radius:14px;padding:12px}
+.box input,.box select{border:0;background:transparent;flex:1;font:inherit;font-weight:800;font-size:15px;color:#831843;outline:none;min-width:0}
+.btn{width:100%;border:0;border-radius:999px;background:#DB2777;color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit}
+.btn.ghost{background:#fff;color:#BE185D;border:1.5px solid #F9A8D4}
+.btn-row{display:flex;flex-direction:column;gap:10px;padding:8px 16px 16px}
+.choice-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
+.choice{border:1.5px solid #E5E7EB;background:#fff;border-radius:16px;padding:14px 10px;text-align:center;cursor:pointer;font:inherit;color:inherit}
+.choice b{display:block;font-size:13px;color:#831843}
+.choice small{display:block;margin-top:4px;font-size:11px;font-weight:700;color:#64748B;line-height:1.35}
+.choice.on{border-color:#2563EB;background:#EFF6FF}
+.choice.on b{color:#1D4ED8}
+.chips{display:flex;gap:8px;flex-wrap:wrap;padding:0 0 12px}
+.chip{border:1.5px solid #FBCFE8;background:#fff;color:#9D174D;border-radius:999px;padding:8px 12px;font-weight:800;font-size:12px;cursor:pointer;font:inherit}
+.chip.on{background:#DB2777;color:#fff;border-color:#DB2777}
+.salon{display:flex;gap:12px;width:calc(100% - 32px);margin:0 16px 12px;padding:10px;border:1px solid #E5E7EB;border-radius:18px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit}
+.thumb{width:84px;height:84px;border-radius:14px;flex-shrink:0;display:grid;place-items:center;font-size:32px;color:#fff}
+.salon b,.pkg b{display:block;font-size:15px;color:#831843}
+.meta{font-size:12px;font-weight:700;color:#64748B;margin-top:3px;line-height:1.4}
+.price{margin-top:6px;font-size:13px;font-weight:900;color:#BE185D}
+.tabs{display:flex;gap:18px;padding:8px 16px 0;border-bottom:1px solid #E5E7EB}
+.tabs button{border:0;background:none;font:inherit;font-weight:800;color:#64748B;padding:10px 0;cursor:pointer;border-bottom:3px solid transparent}
+.tabs button.on{color:#BE185D;border-color:#DB2777}
+.pkg{display:flex;gap:12px;width:calc(100% - 32px);margin:0 16px 12px;padding:10px;border:1px solid #E5E7EB;border-radius:18px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit}
+.lv{display:inline-block;font-size:10px;font-weight:800;padding:3px 7px;border-radius:8px;background:#DBEAFE;color:#1D4ED8;margin-right:6px}
+.cat-chip{display:inline-block;font-size:10px;font-weight:800;padding:3px 7px;border-radius:8px;background:#FFF1F2;color:#9D174D}
+.hero{height:148px;margin:0 16px 12px;border-radius:18px;display:grid;place-items:center;font-size:48px;color:#fff}
+.detail-price{margin:12px 16px;padding:12px;border-radius:16px;background:#FFF1F2}
+.detail-price b{display:block;font-size:20px;color:#BE185D}
+.detail-price span,.gst{font-size:12px;font-weight:700;color:#9D174D}
+.sec{margin:14px 16px 8px;font-size:13px;font-weight:900;color:#831843}
+.inc{margin:0 16px 8px;padding:12px;border:1px solid #E5E7EB;border-radius:14px;background:#FAFAFA}
+.inc b{display:block;font-size:13px;color:#831843}
+.inc ul{margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.45;color:#374151}
+.about{padding:14px 16px;font-size:14px;line-height:1.5;color:#374151;font-weight:600}
+.sticky-cta{position:sticky;bottom:0;padding:12px 16px 16px;background:linear-gradient(transparent,#fff 28%)}
+.svc-row{display:flex;gap:10px;align-items:center;width:calc(100% - 32px);margin:0 16px 8px;padding:10px;border:1px solid #E5E7EB;border-radius:14px;background:#fff}
+.svc-row.on{border-color:#F9A8D4;background:#FFF1F2}
+.svc-add{width:40px;height:40px;border:0;border-radius:12px;background:#FFF1F2;color:#BE185D;font-size:20px;font-weight:900;cursor:pointer}
+.svc-add.on{background:#DB2777;color:#fff}
+.svc-body{flex:1;border:0;background:none;text-align:left;font:inherit;cursor:pointer;padding:0}
+.svc-body b{display:block;font-size:13px;color:#831843}
+.svc-body small{display:block;margin-top:2px;font-size:11px;font-weight:700;color:#64748B}
+.select-bar{position:sticky;bottom:0;padding:10px 16px 16px;background:#fff;border-top:1px solid #E5E7EB}
+.select-bar[hidden]{display:none!important}
+.kv{margin:0 16px 12px;padding:12px;border:1px solid #E5E7EB;border-radius:14px}
+.kv div{display:flex;justify-content:space-between;gap:8px;padding:6px 0;font-size:13px;font-weight:700}
+.kv span{color:#64748B}
+.note{width:calc(100% - 32px);margin:0 16px 12px;min-height:84px;border:1.5px solid #FBCFE8;border-radius:14px;padding:12px;font:inherit}
+.sent{margin:0 16px 12px;padding:12px;border-radius:14px;background:#ECFDF5;color:#047857;font-weight:800;font-size:13px}
+.was{color:#94A3B8;text-decoration:line-through;font-weight:700;margin-right:4px}
+.off{display:inline-block;margin-left:4px;background:#FBCFE8;color:#BE185D;font-size:10px;font-weight:800;padding:2px 6px;border-radius:999px}
+.empty{margin:16px;padding:18px;border:1px dashed #F9A8D4;border-radius:16px;text-align:center;color:#9D174D;font-weight:800}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#831843;color:#fff;padding:10px 14px;border-radius:12px;font-size:13px;font-weight:800;display:none;z-index:20}
+.count{padding:8px 16px;font-size:12px;font-weight:800;color:#64748B}
+.gender-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 16px 10px}
+.gender-row[hidden],#mcPackageFilters[hidden],.select-bar[hidden]{display:none!important}
+.gender-row button{border:1.5px solid #E5E7EB;background:#fff;border-radius:12px;padding:10px;font:inherit;font-weight:800;cursor:pointer}
+.gender-row button.on{background:#2563EB;border-color:#2563EB;color:#fff}
+</style>
+</head>
+<body>
+<div class="stage"><div class="phone">
+<div class="notch"><span>9:41</span><span>●●●</span></div>
+
+<section class="scr on" id="mcSearch">
+  <div class="banner"><b>Find Makeup Artists</b><span>Wedding looks and salon services</span></div>
+  <div class="pad">
+    <div class="fld"><label>Location / Area</label><div class="box">📍<input id="mcLocation" value="Thiruvalla" placeholder="Town or area"></div></div>
+    <div class="fld"><label>Date</label><div class="box">📅<input id="mcDate" type="date" value="2026-12-28"></div></div>
+    <p class="lbl">What do you need? *</p>
+    <div class="choice-grid" id="mcNeedGrid">
+      <button type="button" class="choice" data-need="wedding_related"><b>Wedding &amp; Related</b><small>Bride, groom, engagement, reception</small></button>
+      <button type="button" class="choice" data-need="beauty_grooming"><b>Beauty &amp; Grooming</b><small>Haircut, facial, waxing, grooming</small></button>
+    </div>
+    <p class="lbl">For *</p>
+    <div class="choice-grid">
+      <button type="button" class="choice" data-gender="female"><b>Women</b><small>Bridal and salon services</small></button>
+      <button type="button" class="choice" data-gender="male"><b>Men</b><small>Groom and grooming services</small></button>
+    </div>
+    <div id="mcEventBlock" hidden>
+      <p class="lbl">Event *</p>
+      <div class="chips" id="mcEventChips"></div>
+    </div>
+  </div>
+  <div class="pad" style="padding-bottom:16px"><button type="button" class="btn" id="mcSearchBtn">Search Makeup Artists</button></div>
+</section>
+
+<section class="scr" id="mcResults">
+  <div class="top"><button type="button" class="back" id="mcResultsBack">←</button><h1>Makeup Artists</h1><span style="width:36px"></span></div>
+  <p class="count" id="mcResultsCtx"></p>
+  <div id="mcResultList"></div>
+</section>
+
+<section class="scr" id="mcProfile">
+  <div class="top"><button type="button" class="back" id="mcProfileBack">←</button><h1 id="mcProfileTitle">Salon</h1><span style="width:36px"></span></div>
+  <div id="mcProfileBody"></div>
+  <div class="sticky-cta"><button type="button" class="btn" id="mcShowMenu">View Packages</button></div>
+</section>
+
+<section class="scr" id="mcMenu">
+  <div class="top"><button type="button" class="back" id="mcMenuBack">←</button><h1 id="mcMenuTitle">Salon</h1><span style="width:36px"></span></div>
+  <div class="tabs">
+    <button type="button" id="mcTabPackages" class="on">Packages</button>
+    <button type="button" id="mcTabServices">Individual Services</button>
+  </div>
+  <div id="mcPackageFilters">
+    <p class="count">Package category</p>
+    <div class="choice-grid pad" id="mcMenuNeedGrid">
+      <button type="button" class="choice" data-menu-need="wedding_related"><b>Wedding &amp; Related</b><small>Event packages</small></button>
+      <button type="button" class="choice" data-menu-need="beauty_grooming"><b>Beauty &amp; Grooming</b><small>Salon packages</small></button>
+    </div>
+    <p class="count">Package level</p>
+    <div class="chips pad" id="mcLevelChips"></div>
+  </div>
+  <div class="gender-row" id="mcSvcGender" hidden>
+    <button type="button" data-svc-gender="female">Women</button>
+    <button type="button" data-svc-gender="male">Men</button>
+  </div>
+  <p class="count" id="mcMenuCount"></p>
+  <div id="mcMenuList"></div>
+  <div class="select-bar" id="mcSvcBar" hidden>
+    <p class="count" id="mcSvcBarText" style="padding-left:0"></p>
+    <button type="button" class="btn" id="mcSvcContinue">Continue</button>
+  </div>
+</section>
+
+<section class="scr" id="mcDetail">
+  <div class="top"><button type="button" class="back" id="mcDetailBack">←</button><h1 id="mcDetailTitle">Package</h1><span style="width:36px"></span></div>
+  <div id="mcDetailBody"></div>
+  <div class="btn-row"><button type="button" class="btn" id="mcInitiate">Send Interest</button></div>
+</section>
+
+<section class="scr" id="mcInterest">
+  <div class="top"><button type="button" class="back" id="mcInterestBack">←</button><h1>Send Interest</h1><span style="width:36px"></span></div>
+  <div id="mcInterestBody"></div>
+  <div class="pad"><button type="button" class="btn" id="mcSend">Send Interest</button></div>
+</section>
+
+<div class="toast" id="mcToast" role="status"></div>
+</div></div>
+<!-- APP_START -->
+<div style="margin:16px;padding:16px;border:2px solid #DC2626;border-radius:12px"><b>Not the demo file.</b> Open GIXBEE-MAKEUP-CUSTOMER-FINALFLOW5.html</div>
+<!-- APP_END -->
+</body>
+</html>
