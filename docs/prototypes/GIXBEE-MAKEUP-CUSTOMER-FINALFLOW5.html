@@ -1366,7 +1366,21 @@ function defaultMakeupStore() {
 
 /** Gixbee makeup customer flow — search, packages first, individual services, interest. */
 
-const MC_BUILD = 'makeup-customer-flow-v4';
+const MC_BUILD = 'makeup-customer-flow-v5';
+const MC_WOMEN_WEDDING_EVENTS = [
+  'bride_wedding',
+  'bride_engagement',
+  'bride_reception',
+  'bride_haldi_mehendi_sangeet',
+  'female_family_guest',
+];
+const MC_MEN_WEDDING_EVENTS = [
+  'groom_wedding',
+  'groom_engagement',
+  'groom_reception',
+  'groom_haldi_sangeet',
+  'male_family_guest',
+];
 const MC_BUDGET_CAP = 500000;
 
 const MC_EVENTS = {
@@ -1459,7 +1473,7 @@ const SALONS = [
         section: 'wedding_related',
         gender: 'female',
         level: 'standard',
-        events: ['bride_wedding', 'bride_reception'],
+        events: MC_WOMEN_WEDDING_EVENTS.slice(),
         price: 18000,
         offerEnabled: true,
         discountPercent: 10,
@@ -1492,7 +1506,7 @@ const SALONS = [
         section: 'wedding_related',
         gender: 'male',
         level: 'standard',
-        events: ['groom_wedding', 'groom_reception'],
+        events: MC_MEN_WEDDING_EVENTS.slice(),
         price: 4500,
         included: [
           { group: 'Makeup & Draping', emoji: '💄', items: ['Camera-ready / HD groom makeup'] },
@@ -1555,7 +1569,7 @@ const SALONS = [
         section: 'wedding_related',
         gender: 'female',
         level: 'premium',
-        events: ['bride_wedding', 'bride_engagement'],
+        events: MC_WOMEN_WEDDING_EVENTS.slice(),
         price: 28000,
         included: [
           { group: 'Makeup & Draping', emoji: '💄', items: ['Airbrush / glass-skin bridal makeup', 'Bridal trial session', 'Eyelashes', 'Saree / manthrakodi draping'] },
@@ -1571,7 +1585,7 @@ const SALONS = [
         section: 'wedding_related',
         gender: 'male',
         level: 'basic',
-        events: ['groom_wedding'],
+        events: MC_MEN_WEDDING_EVENTS.slice(),
         price: 2800,
         included: [
           { group: 'Hair & Styling', emoji: '💇‍♂️', items: ['Haircut', 'Hair wash and styling'] },
@@ -1591,8 +1605,93 @@ const SALONS = [
           { group: 'Hair Removal', emoji: '🕯️', items: ['Eyebrow or upper-lip threading'] },
         ],
       }),
+      mcPkg({
+        id: 'rose-beauty-men',
+        name: 'Clean Cut Basic',
+        section: 'beauty_grooming',
+        gender: 'male',
+        level: 'basic',
+        price: 700,
+        included: [
+          { group: 'Hair & Styling', emoji: '💇‍♂️', items: ['Haircut', 'Hair wash and styling'] },
+          { group: 'Beard & Shave', emoji: '✂️', items: ['Beard trim or shaping'] },
+        ],
+      }),
     ],
     services: mcSalonServices(-50),
+  },
+  {
+    id: 'lotus-makeover',
+    name: 'Lotus Makeover Studio',
+    area: 'Thiruvalla',
+    serves: ['Thiruvalla', 'Chengannur', 'Pathanamthitta'],
+    rating: 4.7,
+    reviews: 53,
+    emoji: '🪷',
+    color: 'linear-gradient(145deg,#9D174D,#F472B6)',
+    about:
+      'Kerala wedding makeup and studio services with the same package and individual listings owners build on Gixbee — wedding packages for women and men, or standalone services like hair spa, facial, and grooming.',
+    specialities: ['Wedding packages', 'Hair and skin'],
+    photos: ['🪷', '💄', '💇‍♀️', '✨'],
+    reviewList: [
+      { name: 'Divya', stars: 5, text: 'Wedding package covered reception and wedding with one listed price and GST line.' },
+      { name: 'Sneha', stars: 5, text: 'Facial package price matched the studio listing before we sent interest.' },
+    ],
+    packages: [
+      mcPkg({
+        id: 'lotus-bride-standard',
+        name: 'Reception Glow Standard',
+        section: 'wedding_related',
+        gender: 'female',
+        level: 'standard',
+        events: MC_WOMEN_WEDDING_EVENTS.slice(),
+        price: 15000,
+        included: [
+          { group: 'Makeup & Draping', emoji: '💄', items: ['HD bridal makeup', 'Saree / manthrakodi draping'] },
+          { group: 'Hair & Styling', emoji: '💇‍♀️', items: ['Bridal / event hairstyling'] },
+          { group: 'Skin & Facial', emoji: '✨', items: ['Fruit or pearl facial'] },
+        ],
+      }),
+      mcPkg({
+        id: 'lotus-groom-standard',
+        name: 'Groom Reception Standard',
+        section: 'wedding_related',
+        gender: 'male',
+        level: 'standard',
+        events: MC_MEN_WEDDING_EVENTS.slice(),
+        price: 3800,
+        included: [
+          { group: 'Hair & Styling', emoji: '💇‍♂️', items: ['Haircut', 'Hair wash and styling'] },
+          { group: 'Beard & Shave', emoji: '✂️', items: ['Beard trim or shaping'] },
+          { group: 'Skin & Facial', emoji: '✨', items: ['Basic cleanup'] },
+        ],
+      }),
+      mcPkg({
+        id: 'lotus-beauty-women',
+        name: 'Hair & Facial Standard',
+        section: 'beauty_grooming',
+        gender: 'female',
+        level: 'standard',
+        price: 2400,
+        included: [
+          { group: 'Hair & Styling', emoji: '💇‍♀️', items: ['Hair spa', 'Hair wash and blow-dry'] },
+          { group: 'Skin & Facial', emoji: '✨', items: ['Fruit or pearl facial'] },
+        ],
+      }),
+      mcPkg({
+        id: 'lotus-beauty-men',
+        name: 'Grooming Standard',
+        section: 'beauty_grooming',
+        gender: 'male',
+        level: 'standard',
+        price: 1400,
+        included: [
+          { group: 'Hair & Styling', emoji: '💇‍♂️', items: ['Haircut', 'Hair wash and styling'] },
+          { group: 'Skin & Facial', emoji: '✨', items: ['Fruit or pearl facial'] },
+        ],
+      }),
+    ],
+    services: mcSalonServices(50),
   },
 ];
 

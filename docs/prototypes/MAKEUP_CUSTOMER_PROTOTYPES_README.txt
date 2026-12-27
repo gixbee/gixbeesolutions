@@ -9,6 +9,10 @@ Customer flow:
 
   Search → Studio results → Studio profile (Overview, Photos, Reviews, About Us) → Packages or Individual Services → Detail → Interest
 
+Sample studios in Thiruvalla search:
+
+  Glow Studio, Rose Parlour, Lotus Makeover Studio
+
 Search:
 
   Location, date
