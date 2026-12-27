@@ -22,6 +22,45 @@ class EventsRepository {
   EventsRepository(this._dio);
   final Dio _dio;
 
+  Future<List<Map<String, dynamic>>> makeupStudios({
+    required String cityId,
+    required String day,
+    String? vendorId,
+    String? category,
+    String? gender,
+    List<String> events = const [],
+    List<String> serviceIds = const [],
+    int minPrice = 0,
+    int? maxPrice,
+    int? limit,
+    int? offset,
+  }) async {
+    final response = await _dio.get('/events/catalogues', queryParameters: {
+      'serviceType': 'MAKEUP',
+      'cityId': cityId,
+      'day': day,
+      if (vendorId != null)
+        'vendorId': vendorId
+      else ...{
+        'choice': serviceIds.isEmpty ? 'PACKAGE' : 'ITEM',
+        'gender': gender,
+        if (serviceIds.isNotEmpty) 'serviceIds': serviceIds.join(','),
+        if (serviceIds.isEmpty) 'packageCategory': category,
+        if (events.isNotEmpty) 'events': events.join(','),
+        if (minPrice > 0) 'minPrice': minPrice,
+        if (maxPrice != null) 'maxPrice': maxPrice,
+        if (limit != null) 'limit': limit,
+        if (offset != null) 'offset': offset,
+      },
+    });
+    return List<Map<String, dynamic>>.from(response.data as List);
+  }
+
+  Future<void> reviewMakeup(String quoteId, int stars, String text) async {
+    await _dio.post('/events/quotes/$quoteId/makeup-review',
+        data: {'stars': stars, 'text': text});
+  }
+
   Future<List<Map<String, dynamic>>> makeupRequests(String businessId) async {
     final response = await _dio.get('/events/vendor/makeup/$businessId/requests');
     return List<Map<String, dynamic>>.from(response.data as List);
@@ -384,6 +423,8 @@ String eventDate(dynamic value) {
   return '${date.day}/${date.month}/${date.year} '
       '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
 }
+
+String eventGuests(dynamic count) => count == 1 ? '1 guest' : '$count guests';
 
 String eventMoney(dynamic value) =>
     '₹${(num.tryParse(value?.toString() ?? '') ?? 0).toStringAsFixed(2)}';

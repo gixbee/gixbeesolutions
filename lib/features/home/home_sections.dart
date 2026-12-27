@@ -17,6 +17,7 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../booking/book_services_split_screen.dart';
+import '../events/makeup_customer_screen.dart';
 import '../jobs/find_job_module.dart';
 import '../rentals/rentals_catalog_screen.dart';
 import 'advertisement_card.dart';
@@ -78,6 +79,11 @@ class EventPackagesStrip extends StatelessWidget {
                       ? const RentalsCatalogScreen()
                       : BookServicesSplitScreen(initialService: service)),
             ),
+          _EventTile(
+            icon: Icons.brush_rounded,
+            title: 'Makeup',
+            onTap: () => _push(context, MakeupCustomerSearchScreen.standalone()),
+          ),
         ]),
       ],
     );

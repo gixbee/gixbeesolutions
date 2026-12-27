@@ -214,7 +214,7 @@ async fn list(
              WHEN type::text = 'SERVICE' AND status::text = 'VERIFIED' THEN (
                SELECT count(*) FROM event_plans p
                WHERE p."targetBusinessId" = businesses.id AND p."customerId" <> $1
-                 AND p."cancelledAt" IS NULL AND p."startTime" > NOW()
+                 AND p."cancelledAt" IS NULL AND {enquiry_deadline} > NOW()
                  AND NOT EXISTS (
                    SELECT 1 FROM event_makeup_declines d
                    WHERE d."planId"=p.id AND d."businessId"=businesses.id
@@ -226,7 +226,8 @@ async fn list(
              )
              ELSE 0
            END AS "pendingActionCount"
-           FROM businesses WHERE "ownerId" = $1 AND "deletedAt" IS NULL ORDER BY "createdAt" DESC"#
+           FROM businesses WHERE "ownerId" = $1 AND "deletedAt" IS NULL ORDER BY "createdAt" DESC"#,
+        enquiry_deadline = crate::events::ENQUIRY_DEADLINE
     ))
     .bind(uid)
     .bind(options.include_pending_actions)

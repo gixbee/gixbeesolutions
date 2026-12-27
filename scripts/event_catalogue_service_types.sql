@@ -27,5 +27,14 @@ CREATE TABLE IF NOT EXISTS event_makeup_declines (
   PRIMARY KEY ("businessId","planId")
 );
 
+-- A completed quote identifies both the studio and the booking customer.
+-- Never copy contact information into the public review.
+CREATE TABLE IF NOT EXISTS event_makeup_reviews (
+  "quoteId" uuid PRIMARY KEY REFERENCES event_quotes(id) ON DELETE CASCADE,
+  stars smallint NOT NULL CHECK (stars BETWEEN 1 AND 5),
+  body text NOT NULL DEFAULT '' CHECK (char_length(body) <= 500),
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+
 ALTER TYPE businesses_status_enum ADD VALUE IF NOT EXISTS 'ARCHIVED';
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS "deletedAt" timestamptz;

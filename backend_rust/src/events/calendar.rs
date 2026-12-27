@@ -403,7 +403,7 @@ fn parse_day(date: &str) -> AppResult<chrono::NaiveDate> {
         .map_err(|_| AppError::BadRequest("A valid date is required".into()))
 }
 
-fn ist_day(day: chrono::NaiveDate) -> AppResult<(DateTime<Utc>, DateTime<Utc>)> {
+pub(super) fn ist_day(day: chrono::NaiveDate) -> AppResult<(DateTime<Utc>, DateTime<Utc>)> {
     use chrono::TimeZone;
     let offset = chrono::FixedOffset::east_opt(19800).unwrap();
     let next = day

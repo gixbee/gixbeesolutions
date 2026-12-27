@@ -10,6 +10,8 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
 import '../../theme.dart';
 import 'decoration_customer_model.dart' show decorRequirements;
+import 'makeup_customer_model.dart' show makeupRequestDate, makeupRequirements;
+import 'makeup_customer_review.dart';
 import 'event_quote_milestones.dart';
 import 'photography_discussion.dart';
 import '../business/business_unit_dashboard.dart';
@@ -139,6 +141,21 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
           accent: GixbeeTheme.accentPink,
           onTap: _busy ? null : action));
 
+  Future<void> _reviewMakeup(String quoteId) async {
+    final sent = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      isDismissible: false,
+      enableDrag: false,
+      builder: (_) => MakeupReviewSheet(quoteId: quoteId),
+    );
+    if (sent == true && mounted) {
+      showGxSnack(context, 'Thank you for reviewing this studio.');
+      await _refresh();
+    }
+  }
+
   Widget _quote(Map<String, dynamic> quote, bool customer) {
     final status = quote['status'] as String;
     final offered = status == 'OFFERED' && quote['expired'] != true;
@@ -180,6 +197,12 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
                 ? 'Quote expired'
                 : labels[status] ?? status),
             if (offered) Text('Valid until ${eventDate(quote['expiresAt'])}'),
+            if (customer && status == 'COMPLETED' && quote['serviceType'] == 'MAKEUP') ...[
+              if (quote['makeupReview'] case final Map review)
+                Text('Your rating: ${review['stars']}/5')
+              else if (quote['canReviewMakeup'] == true)
+                _button('Review this studio', () => _reviewMakeup(quote['id'])),
+            ],
             const SizedBox(height: 12),
             const Text('Included',
                 style: TextStyle(fontWeight: FontWeight.w700)),
@@ -326,10 +349,14 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
     final services =
         (plan?['services'] as List? ?? []).map((s) => s.toString()).toList();
     final request = plan?['serviceRequest'] as Map?;
+    final makeupDay = makeupRequestDate(request);
+    final declined = plan?['makeupDeclined'] == true;
+    final deadline = plan?[makeupDay == null ? 'startTime' : 'endTime'];
     final discussion = plan?['photographyDiscussion'] as Map?;
     final active = plan != null &&
+        !declined &&
         plan['cancelledAt'] == null &&
-        (DateTime.tryParse('${plan['startTime']}')?.isAfter(DateTime.now()) ??
+        (DateTime.tryParse('$deadline')?.isAfter(DateTime.now()) ??
             false);
     final business = widget.business;
     final supported = {
@@ -372,11 +399,11 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
                   Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: Text(_error!)),
-                Text(
+                Text(makeupDay ??
                     '${eventDate(plan['startTime'])} – ${eventDate(plan['endTime'])}',
                     style: const TextStyle(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
-                Text('${plan['guestCount']} guests · ${plan['location']}'),
+                Text('${eventGuests(plan['guestCount'])} · ${plan['location']}'),
                 if (request != null) ...[
                   const SizedBox(height: 12),
                   if (request['providerName'] case final String name)
@@ -393,6 +420,8 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
                   for (final requirement
                       in decorRequirements(request, plan['notes'] ?? ''))
                     Text(requirement),
+                  if (makeupRequirements(request) case final requirements?)
+                    Text('Requirements: $requirements'),
                 ],
                 if (plan['cancelledAt'] != null) const Text('Event cancelled'),
                 if (discussion != null)
@@ -472,11 +501,19 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
                     style: const TextStyle(
                         fontSize: 18, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 12),
-                if (quotes.isEmpty)
+                if (declined)
+                  const Text('The studio declined this request.')
+                else if (quotes.isEmpty && makeupDay != null && active)
+                  const Text('Waiting for the studio to send a quote.')
+                else if (quotes.isEmpty && makeupDay != null)
+                  const Text('This request is closed.')
+                else if (quotes.isEmpty)
                   const Text(
                       'No quotes yet. Matching businesses can review the enquiry and send their price and terms.'),
                 ...quotes.map((q) => _quote(q, customer)),
                 if (customer &&
+                    !declined &&
+                    (makeupDay == null || active) &&
                     plan['cancelledAt'] == null &&
                     !quotes.any((q) => [
                           'CONFIRMED',
@@ -540,8 +577,13 @@ class _QuoteFormState extends State<_QuoteForm> {
         body: Form(
             key: _key,
             child: ListView(padding: const EdgeInsets.all(20), children: [
-              const Text(
-                  'Quote for the full event schedule and guest count. Include all applicable charges. Quotes expire after 24 hours or when the event starts, whichever is earlier. Updating replaces your previous open quote.'),
+              if (makeupRequestDate(widget.request) case final day?) ...[
+                Text('Makeup on $day. Include all applicable charges. Your quote expires in 24 hours or at the end of that day (IST), whichever comes first. Updating replaces your previous open quote.'),
+                if (makeupRequirements(widget.request) case final requirements?)
+                  Text('Requirements: $requirements'),
+              ] else
+                const Text(
+                    'Quote for the full event schedule and guest count. Include all applicable charges. Quotes expire after 24 hours or when the event starts, whichever is earlier. Updating replaces your previous open quote.'),
               const SizedBox(height: 20),
               GxTextField(
                   controller: _price,

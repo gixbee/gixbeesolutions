@@ -7,6 +7,7 @@ import '../../shared/models/business.dart';
 import '../hall_owner/hall_access.dart';
 import 'event_plan_detail_screen.dart';
 import 'event_vendor_calendar_screen.dart';
+import 'makeup_customer_model.dart' show makeupRequestDate;
 
 class EventPlansScreen extends ConsumerStatefulWidget {
   const EventPlansScreen({
@@ -48,12 +49,15 @@ class _EventPlansScreenState extends ConsumerState<EventPlansScreen> {
   }
 
   bool _isPast(Map<String, dynamic> plan) {
-    if (plan['cancelledAt'] != null) return true;
+    if (plan['cancelledAt'] != null || plan['makeupDeclined'] == true) {
+      return true;
+    }
     final end = DateTime.tryParse(plan['endTime']?.toString() ?? '');
     return end?.isBefore(DateTime.now()) ?? false;
   }
 
   String _interestStatus(Map<String, dynamic> plan) {
+    if (plan['makeupDeclined'] == true) return 'Declined by studio';
     if (plan['cancelledAt'] != null) return 'Cancelled';
     final completed = (plan['completedServices'] as num?)?.toInt() ?? 0;
     final confirmed = (plan['confirmedServices'] as num?)?.toInt() ?? 0;
@@ -69,7 +73,8 @@ class _EventPlansScreenState extends ConsumerState<EventPlansScreen> {
 
   Widget _planCard(Map<String, dynamic> plan) {
     final request = plan['serviceRequest'] as Map?;
-    final customerInterest = widget.interestService != null;
+    final customerInterest = widget.interestService != null ||
+        (widget.business == null && request?['kind'] == 'MAKEUP');
     final label = request?['providerName']?.toString() ??
         plan['eventType']?.toString() ??
         'Event';
@@ -119,9 +124,9 @@ class _EventPlansScreenState extends ConsumerState<EventPlansScreen> {
                         fontSize: 15,
                         fontWeight: FontWeight.w800)),
                 const SizedBox(height: 7),
-                Text(eventDate(plan['startTime'])),
+                Text(makeupRequestDate(request) ?? eventDate(plan['startTime'])),
                 const SizedBox(height: 3),
-                Text('${plan['guestCount']} guests · ${plan['location']}'),
+                Text('${eventGuests(plan['guestCount'])} · ${plan['location']}'),
                 const SizedBox(height: 8),
                 Text(status,
                     style: TextStyle(
@@ -131,7 +136,7 @@ class _EventPlansScreenState extends ConsumerState<EventPlansScreen> {
                           : status.contains('confirmed') ||
                                   status == 'Completed'
                               ? const Color(0xFF047857)
-                              : plan['cancelledAt'] != null
+                              : plan['cancelledAt'] != null || plan['makeupDeclined'] == true
                                   ? Colors.red
                                   : const Color(0xFFB45309),
                     )),

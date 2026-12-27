@@ -9,6 +9,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/module_route.dart';
 import 'event_plan_detail_screen.dart';
 import 'event_plans_screen.dart';
+import 'makeup_customer_model.dart' show makeupRequestDate, makeupRequirements;
 
 final makeupRequestsProvider = FutureProvider.autoDispose
     .family<List<Map<String, dynamic>>, String>(
@@ -32,12 +33,14 @@ class _MakeupRequestsState extends ConsumerState<MakeupRequests> {
     try {
       final repo = ref.read(eventsRepositoryProvider);
       if (decline) {
+        final date = makeupRequestDate(plan['serviceRequest'] as Map?) ??
+            eventDate(plan['startTime']);
         final yes = await showDialog<bool>(
             context: context,
             builder: (ctx) => AlertDialog(
                     title: const Text('Decline request?'),
                     content: Text(
-                        'Remove the request for ${plan["eventType"]} on ${eventDate(plan["startTime"])} from your inbox?'),
+                        'Decline the request for ${plan["eventType"]} on $date?'),
                     actions: [
                       TextButton(
                           onPressed: () => Navigator.pop(ctx),
@@ -82,12 +85,15 @@ class _MakeupRequestsState extends ConsumerState<MakeupRequests> {
                   Text(plan['eventType'] ?? 'Makeup & Beauty',
                       style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(height: 6),
-                  Text(
+                  Text(makeupRequestDate(request) ??
                       '${eventDate(plan["startTime"])} – ${eventDate(plan["endTime"])}'),
                   if (plan['location'] != null) Text(plan['location']),
                   if (plan['guestCount'] != null)
-                    Text('${plan["guestCount"]} guests'),
-                  if (plan['notes'] != null) Text(plan['notes']),
+                    Text(eventGuests(plan["guestCount"])),
+                  if (makeupRequirements(request) case final requirements?)
+                    Text('Requirements: $requirements'),
+                  if ('${plan['notes'] ?? ''}'.trim().isNotEmpty)
+                    Text(plan['notes']),
                   for (final line
                       in (request?['items'] as List? ?? []).whereType<Map>())
                     Text('${line["item"]?["name"]} × ${line["quantity"] ?? 1}'),

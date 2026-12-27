@@ -7,7 +7,6 @@ import 'package:gixbee/features/notifications/notifications_screen.dart';
 import 'package:gixbee/features/business/deleted_businesses_screen.dart';
 import 'package:gixbee/features/events/event_service_catalogue_screen.dart';
 import 'package:gixbee/features/events/event_service_browser.dart';
-import 'package:gixbee/features/events/event_plan_create_screen.dart';
 import 'package:gixbee/repositories/cities_repository.dart';
 import 'package:gixbee/features/events/makeup_dashboard.dart';
 import 'package:gixbee/features/events/makeup_hub.dart';
@@ -106,6 +105,9 @@ void main() {
       'published makeup is discoverable by day and sends the chosen estimate to the request',
       (tester) async {
     final day = DateTime.now().add(const Duration(days: 5));
+    final date = day.toIso8601String().split('T').first;
+    final sent = <Map>[];
+    final searches = <Map>[];
     await _show(
         tester,
         EventServiceBrowser(
@@ -113,26 +115,50 @@ void main() {
             eventType: 'Wedding',
             date: day,
             guests: 25), (o) {
+      if (o.path == '/events' && o.method == 'POST') {
+        sent.add(o.data as Map);
+        return {'id': 'sent'};
+      }
       expect(o.path, '/events/catalogues');
-      expect(o.queryParameters, {
-        'day': day.toIso8601String().split('T').first,
-        'serviceType': 'MAKEUP',
-        'cityId': 'tvm'
-      });
+      searches.add(o.queryParameters);
       return [
         {'name': 'Glow Beauty', 'businessId': 'studio', 'catalogue': _catalogue}
       ];
     });
+    expect(searches, isEmpty);
+    await _tap(tester, 'Wedding & Related');
+    await _tap(tester, 'Women');
+    await _tap(tester, 'Bride — Wedding');
+    await _tap(tester, 'Search Beauty Salons & Makeover Studios');
+    expect(searches.single, {
+      'day': date,
+      'serviceType': 'MAKEUP',
+      'cityId': 'tvm',
+      'gender': 'female',
+      'choice': 'PACKAGE',
+      'packageCategory': 'wedding_related',
+      'events': 'bride_wedding',
+      'maxPrice': 150000,
+      'limit': 21,
+      'offset': 0,
+    });
     await _tap(tester, 'Glow Beauty');
     expect(find.text('Haircut or trim'), findsNothing);
+    await _tap(tester, 'View Packages');
     await tester.scrollUntilVisible(find.text('Bridal bundle'), 150,
         scrollable: find.byType(Scrollable).first);
     await _tap(tester, 'Bridal bundle');
-    await _tap(tester, 'Review interest');
-    final screen = tester
-        .widget<EventPlanCreateScreen>(find.byType(EventPlanCreateScreen));
-    expect(screen.selection?.businessId, 'studio');
-    expect(screen.selection?.request, {
+    await _tap(tester, 'Initiate Interest');
+    await _tap(tester, 'Send Interest');
+    expect(find.text('View My Interests'), findsOneWidget);
+    expect(sent.single['targetBusinessId'], 'studio');
+    expect(sent.single['eventType'], 'Wedding');
+    expect(sent.single['guestCount'], 25);
+    expect(sent.single['cityId'], 'tvm');
+    expect(sent.single['services'], ['MAKEUP']);
+    expect(sent.single['clientRequestId'], isNotEmpty);
+    expect(sent.single['serviceRequest'], {
+      'day': date,
       'itemIds': ['pkg'],
       'expectedEstimate': 3500
     });
@@ -276,7 +302,16 @@ void main() {
   testWidgets('operator must confirm decline and cannot enter owner quotes',
       (tester) async {
     final pending = <Map<String, dynamic>>[
-      {'id': 'abc', 'eventType': 'Wedding', 'location': 'Kerala'}
+      {
+        'id': 'abc',
+        'eventType': 'Wedding',
+        'location': 'Kerala',
+        'serviceRequest': {
+          'kind': 'MAKEUP',
+          'day': '2027-02-01',
+          'customization': {'requirements': 'Bring a hair accessory'}
+        },
+      }
     ];
     await _show(tester, MakeupRequests(business: _studio(), isOperator: true),
         (o) {
@@ -287,7 +322,10 @@ void main() {
       return {'status': 'DECLINED'};
     });
     expect(find.text('Quotes and bookings'), findsNothing);
+    expect(find.text('1 Feb 2027'), findsOneWidget);
+    expect(find.text('Requirements: Bring a hair accessory'), findsOneWidget);
     await _tap(tester, 'Decline');
+    expect(find.textContaining('on 1 Feb 2027?'), findsOneWidget);
     await _tap(tester, 'Cancel');
     expect(pending, hasLength(1));
     await _tap(tester, 'Decline');

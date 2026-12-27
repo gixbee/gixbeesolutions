@@ -3,6 +3,7 @@ use sqlx::PgConnection;
 
 mod decoration;
 mod makeup;
+mod makeup_search;
 
 // Package choices are shared across caterers. They are never independently
 // priced items in a vendor's catalogue. Keep published dish IDs stable.
@@ -28,6 +29,9 @@ struct Browse {
     vendor_id: Option<Uuid>,
     package_category: Option<String>,
     choice: Option<String>,
+    gender: Option<String>,
+    events: Option<String>,
+    service_ids: Option<String>,
     min_price: Option<i64>,
     max_price: Option<i64>,
     limit: Option<u32>,
@@ -59,14 +63,15 @@ async fn discover(
     Query(query): Query<Browse>,
 ) -> AppResult<Json<Vec<Value>>> {
     validate_service(&query.service_type)?;
-    let decoration = query.service_type == "DECORATION";
-    let day = query
-        .day
-        .filter(|_| decoration || query.service_type == "MAKEUP");
     let minimum = query.min_price.unwrap_or(0);
     if minimum < 0 || query.max_price.is_some_and(|max| max < minimum) {
         return Err(AppError::BadRequest("Check the package budget".into()));
     }
+    if query.service_type == "MAKEUP" {
+        return makeup_search::discover(&state.db, Uuid::parse_str(&user.user_id)?, query).await;
+    }
+    let decoration = query.service_type == "DECORATION";
+    let day = query.day.filter(|_| decoration);
     // Named lookups refresh a vendor's entire menu, independently of the
     // original search budget. Both paths still enforce ownership and dates.
     let search = decoration && query.vendor_id.is_none();
@@ -75,14 +80,14 @@ async fn discover(
         r#"
         SELECT jsonb_build_object('businessId', b.id, 'name', b.name,
                'location', b.location, 'catalogue',
-               CASE WHEN $1 IN ('DECORATION','MAKEUP') THEN jsonb_set(c.catalogue,'{items}',
+               CASE WHEN $1 = 'DECORATION' THEN jsonb_set(c.catalogue,'{items}',
                   (SELECT jsonb_agg(item ORDER BY ord)
                    FROM jsonb_array_elements(c.catalogue->'items') WITH ORDINALITY AS t(item,ord)
                    WHERE item->'active' IS DISTINCT FROM 'false'::jsonb))
                ELSE c.catalogue END)
            FROM covered c JOIN businesses b ON b.id=c.id
            CROSS JOIN (SELECT $3::date AS day) requested
-           WHERE ($1 NOT IN ('DECORATION','MAKEUP') OR b."ownerId" <> $4)
+           WHERE ($1 <> 'DECORATION' OR b."ownerId" <> $4)
            AND ($5::uuid IS NULL OR b.id = $5)
            AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.catalogue->'items') item
                          WHERE item->'active' IS DISTINCT FROM 'false'::jsonb
@@ -758,6 +763,7 @@ fn selected_items(
     let mut estimate = 0;
     let mut decoration_packages = 0;
     let mut decoration_regular_items = 0;
+    let mut makeup_categories = std::collections::HashSet::new();
     for id in ids {
         let item = catalogue["items"]
             .as_array()
@@ -771,6 +777,20 @@ fn selected_items(
             return Err(AppError::BadRequest(
                 "Select distinct catalogue entries".into(),
             ));
+        }
+        if service == "MAKEUP" {
+            if item["kind"] == "PACKAGE" && ids.len() != 1 {
+                return Err(AppError::BadRequest(
+                    "Choose one makeup package or individual services".into(),
+                ));
+            }
+            if let Some(category) = item["categoryId"].as_str() {
+                if !makeup_categories.insert(category) {
+                    return Err(AppError::BadRequest(
+                        "Choose only one option per individual service".into(),
+                    ));
+                }
+            }
         }
         if service == "DECORATION" {
             if item["kind"] == "PACKAGE" {

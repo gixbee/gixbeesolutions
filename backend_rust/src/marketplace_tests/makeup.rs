@@ -31,6 +31,263 @@ async fn ok(app: &Router, token: &str, method: &str, path: &str, body: Value) ->
 
 #[tokio::test]
 #[ignore = "Requires a disposable contract database"]
+async fn makeup_customer_discovery_interest_same_day_booking_and_review() {
+    let (state, app) = fixture().await;
+    let (owner_id, owner) = user(&state).await;
+    let (_, customer) = user(&state).await;
+    let (_, stranger) = user(&state).await;
+    let (id, city): (Uuid, Uuid) = sqlx::query_as(
+        r#"WITH c AS (
+               INSERT INTO cities (name,state,lat,lng,"isActive") VALUES ($1,'Kerala',10,76,true) RETURNING id)
+           INSERT INTO businesses ("ownerId",name,type,location,status,"eventServices","cityId",description,specialty)
+           SELECT $2,'Studio','SERVICE','Village','VERIFIED','["MAKEUP"]',id,'Near the church','Bridal' FROM c
+           RETURNING id,"cityId""#,
+    ).bind(Uuid::new_v4().to_string()).bind(owner_id).fetch_one(&state.db).await.unwrap();
+    let cut = salon_item();
+    let mut premium = salon_item();
+    premium["listPrice"] = json!(600);
+    premium["price"] = json!(540);
+    let mut spa = salon_item();
+    spa["categoryId"] = json!("ind_w_spa");
+    spa["name"] = json!("Hair spa");
+    spa["category"] = json!("Hair spa");
+    let mut bridal = draft_package();
+    bridal["active"] = json!(true);
+    bridal["eventsCovered"] = json!(["bride_wedding", "bride_engagement"]);
+    let draft = draft_package();
+    let catalogue = json!({"revision":0,"catalogue":{
+        "items":[premium,cut,spa,bridal,draft],"photos":["/uploads/cover.jpg"],
+        "minNoticeDays":0,"maxBookingsPerDay":1}});
+    ok(
+        &app,
+        &owner,
+        "PUT",
+        &format!("/events/catalogues/{id}/MAKEUP"),
+        catalogue,
+    )
+    .await;
+
+    let day = (chrono::Utc::now() + chrono::Duration::minutes(330)).date_naive();
+    let browse = format!("/events/catalogues?serviceType=MAKEUP&cityId={city}&day={day}");
+    let individual =
+        format!("{browse}&choice=ITEM&gender=female&serviceIds=ind_w_haircut,ind_w_spa");
+    let package = format!("{browse}&choice=PACKAGE&packageCategory=wedding_related&gender=female&events=bride_wedding");
+    let studios = ok(
+        &app,
+        &customer,
+        "GET",
+        &format!("{individual}&minPrice=900&maxPrice=900"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(studios[0]["businessId"], json!(id));
+    assert_eq!(studios[0]["description"], "Near the church");
+    assert_eq!(studios[0]["reviewCount"], 0);
+    assert_eq!(
+        studios[0]["catalogue"]["items"],
+        json!([premium, cut, spa, bridal])
+    );
+    for path in [
+        format!("{individual}&maxPrice=899"),
+        format!("{individual}&minPrice=901"),
+        format!("{individual},ind_w_colour"),
+        format!("{package},bride_reception"),
+        format!("{package}&maxPrice=4499"),
+        package.replace("female", "male"),
+    ] {
+        assert_eq!(
+            ok(&app, &customer, "GET", &path, Value::Null).await,
+            json!([]),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        ok(
+            &app,
+            &customer,
+            "GET",
+            &format!("{package},bride_engagement&maxPrice=4500"),
+            Value::Null
+        )
+        .await,
+        studios
+    );
+    assert_eq!(
+        ok(
+            &app,
+            &customer,
+            "GET",
+            &format!("{browse}&vendorId={id}&maxPrice=1"),
+            Value::Null
+        )
+        .await,
+        studios
+    );
+    assert_eq!(
+        ok(&app, &owner, "GET", &browse, Value::Null).await,
+        json!([])
+    );
+
+    let interest = json!({
+        "eventType":"Wedding","guestCount":1,"location":"Village","cityId":city,
+        "services":["MAKEUP"],"targetBusinessId":id,"clientRequestId":Uuid::new_v4(),
+        "serviceRequest":{"day":day,"itemIds":[bridal["id"]],"expectedEstimate":4500,
+            "customization":{"requirements":"  Evening look  "}}
+    });
+    for (key, value, status) in [
+        ("day", json!("not-a-date"), 400),
+        ("customization", json!({"requirements":" "}), 400),
+        (
+            "customization",
+            json!({"requirements":"A".repeat(401)}),
+            400,
+        ),
+        (
+            "customization",
+            json!({"requirements":"New","price":1}),
+            400,
+        ),
+        ("itemIds", json!([cut["id"], premium["id"]]), 400),
+        ("itemIds", json!([cut["id"], bridal["id"]]), 400),
+        ("itemIds", json!([draft["id"]]), 409),
+        ("expectedEstimate", json!(1), 409),
+    ] {
+        let mut invalid = interest.clone();
+        invalid["serviceRequest"][key] = value;
+        assert_eq!(
+            api(&app, &customer, "POST", "/events", invalid).await.0,
+            status,
+            "{key}"
+        );
+    }
+    let plan = ok(&app, &customer, "POST", "/events", interest.clone()).await;
+    assert_eq!(plan["serviceRequest"]["day"], json!(day));
+    assert_eq!(plan["serviceRequest"]["estimate"], 4500);
+    assert_eq!(
+        plan["serviceRequest"]["customization"]["requirements"],
+        "Evening look"
+    );
+    assert_eq!(
+        ok(&app, &customer, "POST", "/events", interest).await["id"],
+        plan["id"]
+    );
+    let inbox = format!("/events/vendor/makeup/{id}/requests");
+    let pending = ok(&app, &owner, "GET", &inbox, Value::Null).await;
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    assert_eq!(pending[0]["serviceRequest"], plan["serviceRequest"]);
+    let plan_url = format!("/events/{}", plan["id"].as_str().unwrap());
+    let quote = ok(
+        &app,
+        &owner,
+        "POST",
+        &format!("{plan_url}/quotes"),
+        json!({
+            "businessId":id,"serviceType":"MAKEUP","amount":4500,
+            "inclusions":"Bridal look","cancellationTerms":"Full refund"
+        }),
+    )
+    .await;
+    let quote_url = format!("/events/quotes/{}", quote["id"].as_str().unwrap());
+    ok(
+        &app,
+        &customer,
+        "POST",
+        &format!("{quote_url}/accept"),
+        json!({"updatedAt":quote["updatedAt"]}),
+    )
+    .await;
+    assert_eq!(
+        ok(&app, &customer, "GET", &browse, Value::Null).await,
+        json!([])
+    );
+    let review_url = format!("{quote_url}/makeup-review");
+    let review = json!({"stars":4,"text":"Great work"});
+    assert_eq!(
+        api(&app, &customer, "POST", &review_url, review.clone())
+            .await
+            .0,
+        403
+    );
+    for action in ["payment", "complete"] {
+        for token in [&customer, &owner] {
+            ok(
+                &app,
+                token,
+                "POST",
+                &format!("{quote_url}/{action}"),
+                json!({}),
+            )
+            .await;
+        }
+    }
+    let completed = ok(&app, &customer, "GET", &plan_url, Value::Null).await;
+    assert_eq!(completed["quotes"][0]["canReviewMakeup"], true);
+    assert_eq!(
+        api(&app, &owner, "POST", &review_url, review.clone())
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        api(&app, &stranger, "POST", &review_url, review.clone())
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        api(&app, &customer, "POST", &review_url, json!({"stars":6}))
+            .await
+            .0,
+        400
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            ok(&app, &customer, "POST", &review_url, review.clone()).await,
+            review
+        );
+    }
+    assert_eq!(
+        api(&app, &customer, "POST", &review_url, json!({"stars":1}))
+            .await
+            .0,
+        409
+    );
+    let reviewed = ok(&app, &customer, "GET", &plan_url, Value::Null).await;
+    assert_eq!(reviewed["quotes"][0]["canReviewMakeup"], false);
+    assert_eq!(reviewed["quotes"][0]["makeupReview"], review);
+    let mut services = json!({
+        "eventType":"Salon","guestCount":1,"location":"Village","cityId":city,
+        "services":["MAKEUP"],"targetBusinessId":id,"clientRequestId":Uuid::new_v4(),
+        "notes":"Afternoon visit",
+        "serviceRequest":{"day":day,"itemIds":[cut["id"],spa["id"]],"expectedEstimate":900}
+    });
+    assert_eq!(
+        api(&app, &customer, "POST", "/events", services.clone())
+            .await
+            .0,
+        409
+    );
+    let tomorrow = day.succ_opt().unwrap();
+    services["serviceRequest"]["day"] = json!(tomorrow);
+    let salon = ok(&app, &customer, "POST", "/events", services).await;
+    assert_eq!(salon["serviceRequest"]["estimate"], 900);
+    assert_eq!(salon["serviceRequest"]["items"][0]["item"], cut);
+    assert_eq!(salon["serviceRequest"]["items"][1]["item"], spa);
+    let pending = ok(&app, &owner, "GET", &inbox, Value::Null).await;
+    assert_eq!(pending[0]["id"], salon["id"]);
+    assert_eq!(pending[0]["notes"], "Afternoon visit");
+    let next = browse.replace(&day.to_string(), &tomorrow.to_string());
+    let public = ok(&app, &stranger, "GET", &next, Value::Null).await;
+    assert_eq!(public[0]["reviewCount"], 1);
+    assert_eq!(public[0]["rating"].as_f64(), Some(4.0));
+    assert_eq!(
+        public[0]["reviewList"],
+        json!([{"name":"Verified customer","stars":4,"text":"Great work"}])
+    );
+}
+
+#[tokio::test]
+#[ignore = "Requires a disposable contract database"]
 async fn makeup_archive_protects_verification_catalogue_and_operator_membership() {
     let (state, app) = fixture().await;
     let (uid, owner) = user(&state).await;
@@ -237,6 +494,17 @@ async fn makeup_published_services_and_requests_respect_scope_capacity_and_conse
         json!({}),
     )
     .await;
+    let mine = ok(&app, &customer, "GET", "/events", Value::Null).await;
+    assert_eq!(mine[0]["makeupDeclined"], true);
+    let detail = ok(
+        &app,
+        &customer,
+        "GET",
+        &format!("/events/{first}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(detail["makeupDeclined"], true);
     assert_eq!(
         ok(&app, &owner, "GET", &inbox, Value::Null).await,
         json!([])

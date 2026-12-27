@@ -29,6 +29,22 @@ mod payment_evidence;
 pub(crate) mod photography_discussion;
 mod quotes;
 mod settlement;
+
+// A makeup customer may choose just a calendar day. Keep that enquiry open
+// until the end of the IST day, including when the studio allows same-day work.
+pub(crate) const ENQUIRY_DEADLINE: &str = r#"CASE
+    WHEN p."serviceRequest"->>'kind'='MAKEUP' AND p."serviceRequest" ? 'day'
+    THEN p."endTime" ELSE p."startTime" END"#;
+
+// A named studio is the sole recipient. A decline on a broadcast must
+// never close the request for a different studio or a different service.
+const MAKEUP_DECLINE: &str = r#"CASE
+    WHEN p."targetBusinessId" IS NOT NULL AND p.services='["MAKEUP"]'::jsonb
+    THEN jsonb_build_object('makeupDeclined', EXISTS (
+      SELECT FROM event_makeup_declines d
+      WHERE d."planId"=p.id AND d."businessId"=p."targetBusinessId"
+    )) ELSE '{}'::jsonb END"#;
+
 pub const SERVICES: [&str; 8] = [
     "HALL",
     "CATERING",
@@ -84,7 +100,9 @@ pub fn routes() -> Router<AppState> {
 #[serde(rename_all = "camelCase")]
 struct PlanInput {
     event_type: String,
+    #[serde(default)]
     start_time: String,
+    #[serde(default)]
     end_time: String,
     guest_count: i32,
     location: String,
@@ -100,6 +118,19 @@ struct PlanInput {
 /// Only bounded, non-priced preferences are accepted. The server still
 /// recalculates estimates from stored catalogue items / hall slots.
 fn validate_customization(service: &str, raw: &Value) -> AppResult<Value> {
+    if service == "MAKEUP" {
+        let requirements = raw["requirements"]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| {
+                raw.as_object().is_some_and(|object| object.len() == 1)
+                    && (1..=400).contains(&text.chars().count())
+            })
+            .ok_or_else(|| {
+                AppError::BadRequest("Enter requirements in 1 to 400 characters".into())
+            })?;
+        return Ok(json!({"requirements": requirements}));
+    }
     let fields: &[&str] = match service {
         "CATERING" => &["servingStyle", "dietaryNeeds", "menuChanges"],
         "PHOTOGRAPHY" => &["functions", "coverage", "team", "deliverables", "extras"],
@@ -167,11 +198,35 @@ async fn create_plan(
     user: AuthUser,
     Json(mut input): Json<PlanInput>,
 ) -> AppResult<Json<Value>> {
-    let start = parse_time(&input.start_time)?;
-    let end = parse_time(&input.end_time)?;
     input.services.sort();
     input.services.dedup();
-    if start <= Utc::now()
+    let day = if input.services == ["MAKEUP"] && input.target_business_id.is_some() {
+        input
+            .service_request
+            .as_ref()
+            .and_then(|r| r.get("day"))
+            .map(|day| {
+                day.as_str()
+                    .filter(|d| {
+                        d.len() == 10 && input.start_time.is_empty() && input.end_time.is_empty()
+                    })
+                    .and_then(|d| d.parse::<chrono::NaiveDate>().ok())
+                    .ok_or_else(|| {
+                        AppError::BadRequest(
+                            "Choose a valid makeup date without a time slot".into(),
+                        )
+                    })
+            })
+            .transpose()?
+    } else {
+        None
+    };
+    let (start, end) = match day {
+        Some(day) => calendar::ist_day(day)?,
+        None => (parse_time(&input.start_time)?, parse_time(&input.end_time)?),
+    };
+    let deadline = if day.is_some() { end } else { start };
+    if deadline <= Utc::now()
         || end <= start
         || end - start > chrono::Duration::days(14)
         || start > Utc::now() + chrono::Duration::days(730)
@@ -269,6 +324,9 @@ async fn create_plan(
             ));
         }
         selection["providerName"] = json!(provider_name);
+        if let Some(day) = day {
+            selection["day"] = json!(day);
+        }
         if let Some(extra) = request.get("customization") {
             selection["customization"] = validate_customization(service, extra)?;
         }
@@ -331,12 +389,12 @@ async fn create_plan(
 }
 
 async fn my_plans(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
-    let rows=sqlx::query(r#"SELECT to_jsonb(p) || jsonb_build_object('confirmedServices',
+    let rows=sqlx::query(&format!(r#"SELECT to_jsonb(p) || {MAKEUP_DECLINE} || jsonb_build_object('confirmedServices',
         (SELECT count(*) FROM event_quotes q WHERE q."planId"=p.id AND q.status IN ('CONFIRMED','COMPLETED')),
         'completedServices',(SELECT count(*) FROM event_quotes q WHERE q."planId"=p.id AND q.status='COMPLETED'),
         'offeredServices',(SELECT count(*) FROM event_quotes q WHERE q."planId"=p.id
             AND q.status='OFFERED' AND q."expiresAt" > NOW())) AS data
-        FROM event_plans p WHERE p."customerId"=$1 ORDER BY p."startTime" DESC LIMIT 100"#)
+        FROM event_plans p WHERE p."customerId"=$1 ORDER BY p."startTime" DESC LIMIT 100"#))
         .bind(Uuid::parse_str(&user.user_id)?).fetch_all(&state.db).await?;
     Ok(Json(rows.iter().map(|r| r.get("data")).collect()))
 }
@@ -391,7 +449,7 @@ async fn vendor_inbox(
         AND NOT (p.services='["MAKEUP"]'::jsonb AND EXISTS (
           SELECT FROM event_makeup_declines d WHERE d."planId"=p.id AND d."businessId"=$2))
         AND (EXISTS(SELECT 1 FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=$2 AND {vendor_visible})
-        OR (b.status='VERIFIED' AND p."cancelledAt" IS NULL AND p."startTime">NOW()
+        OR (b.status='VERIFIED' AND p."cancelledAt" IS NULL AND {ENQUIRY_DEADLINE}>NOW()
           AND (p."cityId" IS NULL OR p."cityId"=$3 OR p."targetBusinessId"=$2) AND p.services ?| $4))
         ORDER BY p."startTime" DESC LIMIT 100"#))
         .bind(uid).bind(q.business_id).bind(business.get::<Option<Uuid>,_>("cityId")).bind(services).fetch_all(&state.db).await?;
@@ -422,11 +480,11 @@ async fn detail(
     let uid = Uuid::parse_str(&user.user_id)?;
     let id = Uuid::parse_str(&id)?;
     let vendor_visible = vendor_quote_visible_sql();
-    let row=sqlx::query(&format!(r#"SELECT to_jsonb(p) AS data FROM event_plans p WHERE p.id=$1 AND (p."customerId"=$2
+    let row=sqlx::query(&format!(r#"SELECT to_jsonb(p) || {MAKEUP_DECLINE} AS data FROM event_plans p WHERE p.id=$1 AND (p."customerId"=$2
         OR EXISTS(SELECT 1 FROM businesses b WHERE b."ownerId"=$2 AND b.type='SERVICE'
             AND (p."targetBusinessId" IS NULL OR p."targetBusinessId"=b.id)
             AND (EXISTS(SELECT 1 FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=b.id AND {vendor_visible})
-                OR (b.status='VERIFIED' AND p."cancelledAt" IS NULL AND p."startTime">NOW()
+                OR (b.status='VERIFIED' AND p."cancelledAt" IS NULL AND {ENQUIRY_DEADLINE}>NOW()
                     AND (p."cityId" IS NULL OR p."cityId"=b."cityId" OR p."targetBusinessId"=b.id)
                     AND (p.services ? b."serviceType"::text OR p.services ?| ARRAY(SELECT jsonb_array_elements_text(b."eventServices")))))))"#))
         .bind(id).bind(uid).fetch_optional(&state.db).await?.ok_or_else(||AppError::NotFound("Event not found".into()))?;
@@ -439,10 +497,24 @@ async fn detail(
         FROM event_quotes q JOIN businesses b ON b.id=q."businessId"
         WHERE q."planId"=$1 AND ($2 OR (b."ownerId"=$3 AND {vendor_visible})) ORDER BY q."createdAt" DESC"#))
         .bind(id).bind(is_customer).bind(uid).fetch_all(&state.db).await?;
-    plan["quotes"] = json!(quotes
+    let mut quotes = quotes
         .iter()
         .map(|r| r.get::<Value, _>("data"))
-        .collect::<Vec<_>>());
+        .collect::<Vec<_>>();
+    if is_customer && plan["cancelledAt"].is_null() {
+        for quote in &mut quotes {
+            if quote["serviceType"] == "MAKEUP"
+                && quote["status"] == "COMPLETED"
+                && quote["vendorId"] != plan["customerId"]
+            {
+                let id = Uuid::parse_str(quote["id"].as_str().unwrap_or_default())?;
+                let review = makeup_requests::saved_review(&state.db, id).await?;
+                quote["canReviewMakeup"] = json!(review.is_none());
+                quote["makeupReview"] = json!(review);
+            }
+        }
+    }
+    plan["quotes"] = Value::Array(quotes);
     plan["isCustomer"] = json!(is_customer);
     if plan["services"].as_array().is_some_and(|services| {
         services

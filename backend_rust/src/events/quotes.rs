@@ -44,15 +44,17 @@ pub(super) async fn offer(
     let plan_id = Uuid::parse_str(&id)?;
     let mut tx = state.db.begin().await?;
     // Event, then business, then (for a hall offer) venue and halls, then quote rows.
-    let plan = sqlx::query(r#"SELECT * FROM event_plans WHERE id=$1 FOR UPDATE"#)
-        .bind(plan_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Conflict("This event is no longer accepting quotes".into()))?;
+    let plan = sqlx::query(&format!(
+        "SELECT p.*, {ENQUIRY_DEADLINE} AS deadline FROM event_plans p WHERE p.id=$1 FOR UPDATE"
+    ))
+    .bind(plan_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("This event is no longer accepting quotes".into()))?;
     if plan
         .get::<Option<DateTime<Utc>>, _>("cancelledAt")
         .is_some()
-        || plan.get::<DateTime<Utc>, _>("startTime") <= Utc::now()
+        || plan.get::<DateTime<Utc>, _>("deadline") <= Utc::now()
     {
         return Err(AppError::Conflict(
             "This event is no longer accepting quotes".into(),
@@ -213,7 +215,7 @@ pub(super) async fn offer(
         .bind(price)
         .bind(input.inclusions.trim())
         .bind(input.cancellation_terms.trim())
-        .bind(plan.get::<DateTime<Utc>, _>("startTime"))
+        .bind(plan.get::<DateTime<Utc>, _>("deadline"))
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::Conflict("A confirmed quote cannot be replaced".into()))?
@@ -490,11 +492,13 @@ pub(super) async fn action(
     let plan_id: Uuid = located.get("planId");
     let business_id: Uuid = located.get("businessId");
     // Event, then business, then venue and halls when this is a hall quote, then the quote row.
-    let plan = sqlx::query(r#"SELECT * FROM event_plans WHERE id=$1 FOR UPDATE"#)
-        .bind(plan_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Quote not found".into()))?;
+    let plan = sqlx::query(&format!(
+        "SELECT p.*, {ENQUIRY_DEADLINE} AS deadline FROM event_plans p WHERE p.id=$1 FOR UPDATE"
+    ))
+    .bind(plan_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Quote not found".into()))?;
     if let Err(err) = lock_business_rows(&mut *tx, &[business_id]).await {
         return Err(match err {
             AppError::NotFound(_) => AppError::NotFound("Quote not found".into()),
@@ -574,6 +578,23 @@ pub(super) async fn action(
     }
 
     match action.as_str() {
+        "makeup-review" => {
+            if !is_customer
+                || is_vendor
+                || service_type != "MAKEUP"
+                || status != "COMPLETED"
+                || plan
+                    .get::<Option<DateTime<Utc>>, _>("cancelledAt")
+                    .is_some()
+            {
+                return Err(AppError::Forbidden(
+                    "Only the customer can review a completed makeup booking".into(),
+                ));
+            }
+            let review = super::makeup_requests::review(&mut tx, quote_id, &body).await?;
+            tx.commit().await?;
+            return Ok(Json(review));
+        }
         "accept" => {
             if !is_customer {
                 return Err(AppError::Forbidden(
@@ -586,7 +607,7 @@ pub(super) async fn action(
                 || plan
                     .get::<Option<DateTime<Utc>>, _>("cancelledAt")
                     .is_some()
-                || plan.get::<DateTime<Utc>, _>("startTime") <= Utc::now()
+                || plan.get::<DateTime<Utc>, _>("deadline") <= Utc::now()
                 || business.get::<String, _>("status") != "VERIFIED"
             {
                 return Err(AppError::Conflict(
