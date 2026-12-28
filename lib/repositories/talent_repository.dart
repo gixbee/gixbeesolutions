@@ -42,6 +42,23 @@ class TalentRepository {
     return status as String;
   }
 
+  Future<String?> updateProJobRate(
+      String id, String? revision, int hourlyRate) async {
+    final response = await _dio.patch(
+      '/talent/pro-registration/jobs/${Uri.encodeComponent(id)}/rate',
+      data: {'revision': revision, 'hourlyRate': hourlyRate},
+    );
+    final data = response.data;
+    if (data is! Map ||
+        data['id'] != id ||
+        data['status'] != 'APPROVED' ||
+        data['hourlyRate'] != hourlyRate ||
+        (revision != null && data['revision'] is! String)) {
+      throw const FormatException('Missing rate update confirmation');
+    }
+    return data['revision'] as String?;
+  }
+
   Future<void> resubmitProJob(
       String id, String revision, Map<String, dynamic> job) async {
     final response = await _dio.post(

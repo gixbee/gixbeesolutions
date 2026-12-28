@@ -136,7 +136,7 @@
           <th scope="col">Name</th>
           <th scope="col">Worker Status</th>
           <th scope="col">Age</th>
-          <th scope="col">Job types</th>
+          <th scope="col">Jobs &amp; rates</th>
           <th scope="col">Jobs added</th>
           <th scope="col">Aadhaar</th>
           @if (canViewContact) { <th scope="col">Contact</th> }
@@ -166,7 +166,18 @@
               </span>
             </td>
             <td data-label="Age">{{ worker.age ?? '—' }}</td>
-            <td data-label="Job types">{{ worker.jobTypes.join(', ') }}</td>
+            <td class="job-rates" data-label="Jobs &amp; rates">
+              @for (job of worker.jobs; track job.name) {
+                <div>
+                  {{ job.name }}
+                  @if (job.hourlyRate != null) {
+                    <strong class="text-primary text-nowrap gx-money">{{ job.hourlyRate | currency:'INR':'symbol':'1.0-2' }}/hr</strong>
+                  }
+                </div>
+              } @empty {
+                {{ worker.jobTypes.join(', ') || '—' }}
+              }
+            </td>
             <td data-label="Jobs added">{{ worker.jobCount }}</td>
             <td data-label="Aadhaar">
               @if (worker.aadhaarStatus === 'VERIFIED') {
@@ -181,7 +192,7 @@
               <td data-label="Contact"><ng-container *ngTemplateOutlet="contact; context: { $implicit: worker }" /></td>
             }
             <td class="gx-record-actions text-end">
-              <button class="btn btn-outline-primary btn-sm view-profile" (click)="selected = worker"
+              <button class="btn btn-outline-primary btn-sm view-profile" (click)="openProfile(worker)"
                       aria-haspopup="dialog" [attr.aria-label]="'View profile for ' + (worker.name || 'unnamed worker')">
                 <span>View profile</span>
                 <i class="bi bi-chevron-right" aria-hidden="true"></i>
@@ -203,6 +214,7 @@
 
 @if (selected; as worker) {
   <app-worker-details [worker]="worker" (closed)="closeProfile()" (changed)="updateWorker($event)"
+                      [refreshFailed]="profileRefreshFailed" (refresh)="refreshProfile()"
                       (reload)="load(page, $event ? worker.id : undefined)">
     <ng-container *ngTemplateOutlet="contact; context: { $implicit: worker }" />
   </app-worker-details>

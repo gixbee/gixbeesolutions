@@ -11,6 +11,17 @@ class Worker {
   final int reviewCount;
   final bool isFeatured;
   final double hourlyRate;
+
+  /// Rates for the individual services visible on this profile. Older
+  /// directory responses only contain a single representative hourly rate.
+  final Map<String, double> hourlyRates;
+
+  String get rateSummary => hourlyRates.isEmpty
+      ? '₹${hourlyRate.toStringAsFixed(0)}/hr'
+      : hourlyRates.entries
+          .map((e) => '${e.key} ₹${e.value.toStringAsFixed(0)}/hr')
+          .join(' · ');
+
   final List<String> skills;
   final List<String> availabilityTags;
   final SkillType primaryType;
@@ -32,6 +43,7 @@ class Worker {
     required this.reviewCount,
     required this.isFeatured,
     required this.hourlyRate,
+    this.hourlyRates = const {},
     required this.skills,
     required this.availabilityTags,
     required this.primaryType,
@@ -63,6 +75,7 @@ class Worker {
         );
 
   factory Worker.fromMap(Map<String, dynamic> map) {
+    final rates = map['hourlyRates'] as Map? ?? const {};
     return Worker(
       id: map['id'],
       name: map['name'],
@@ -74,6 +87,11 @@ class Worker {
       reviewCount: map['review_count'] ?? 0,
       isFeatured: map['is_featured'] ?? false,
       hourlyRate: (map['hourly_rate'] as num).toDouble(),
+      hourlyRates: {
+        for (final entry in rates.entries)
+          if (entry.value is num)
+            entry.key as String: (entry.value as num).toDouble(),
+      },
       skills: List<String>.from(map['skills'] ?? []),
       availabilityTags: List<String>.from(map['availability_tags'] ?? []),
       primaryType: SkillType.values.firstWhere(
@@ -97,6 +115,7 @@ class Worker {
       'review_count': reviewCount,
       'is_featured': isFeatured,
       'hourly_rate': hourlyRate,
+      if (hourlyRates.isNotEmpty) 'hourlyRates': hourlyRates,
       'skills': skills,
       'availability_tags': availabilityTags,
       'primary_type': primaryType.toString().split('.').last,

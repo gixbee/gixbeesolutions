@@ -27,6 +27,10 @@
     <div class="jobs-heading">
       <h3 class="fs-5 m-0">Jobs Added ({{ worker.jobCount }})</h3>
       <div class="d-flex gap-2 flex-wrap">
+        <button class="btn btn-outline-secondary" [disabled]="saving || !!error" (click)="refresh.emit()"
+                aria-label="Refresh jobs and rates" title="Refresh jobs and rates">
+          <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+        </button>
         <button class="btn btn-outline-danger" [disabled]="!canChangeAll(false)" (click)="bulk = false">
           <i class="bi bi-ban me-1"></i>Disable All
         </button>
@@ -36,6 +40,9 @@
       </div>
     </div>
 
+    @if (refreshFailed) {
+      <p role="alert" class="alert alert-warning">Could not refresh the profile. Jobs and rates may be out of date.</p>
+    }
     <div [attr.aria-busy]="saving">
       @for (job of worker.jobs; track job.name) {
         <article class="job" [attr.aria-label]="job.name">

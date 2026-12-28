@@ -125,6 +125,45 @@ const _profile = {
   'bio': 'Certified — local, experienced',
 };
 
+Dio _approvedEditorApi(Object? Function(RequestOptions) write,
+        {String? revision = 'r1', String status = 'APPROVED'}) =>
+    _api((request) {
+      if (request.method != 'GET') return write(request);
+      if (request.path == '/talent/pro-registration') {
+        return {
+          ..._profile,
+          'revision': revision,
+          if (revision == null) 'location': null,
+          'submitted': revision != null,
+          'professionalStatus': 'VERIFIED',
+          'professionalSkills': [
+            {
+              'id': 'job-one',
+              'name': 'Baker',
+              'status': status,
+              'hourlyRate': 200,
+              'subSkillIds': ['bread'],
+              'documentIds': ['proof-one'],
+            },
+          ],
+        };
+      }
+      if (request.path == '/master-entries') {
+        if (request.queryParameters['type'] == 'PRO_TRADE') {
+          return [
+            {'id': 'trade', 'type': 'PRO_TRADE', 'label': 'Baker'}
+          ];
+        }
+        return [_skill('bread', 'Bread'), _skill('cake', 'Cakes')];
+      }
+      return {};
+    });
+
+Future<void> _setRate(WidgetTester tester, double rate) async {
+  tester.widget<Slider>(find.byType(Slider)).onChanged!(rate);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   test('catalogue scopes active skills by trade and caps unique choices at six',
       () async {
@@ -509,6 +548,141 @@ void main() {
             .where((e) => e.event == 'skill_added')
             .map((e) => e.selection),
         ['bread', 'cake', 'leaks']);
+  });
+
+  testWidgets('approved rate updates immediately and uses the new revision',
+      (tester) async {
+    _screen(tester, const Size(360, 720));
+    final writes = <RequestOptions>[];
+    await _openEditor(tester, _approvedEditorApi((request) {
+      writes.add(request);
+      return {
+        'id': 'job-one',
+        'hourlyRate': request.data['hourlyRate'],
+        'status': 'APPROVED',
+        'revision': 'r${writes.length + 1}',
+      };
+    }));
+    for (final price in [279, 174]) {
+      await _tap(tester, 'Edit');
+      expect(find.text('Save Job'), findsNothing);
+      await _setRate(tester, price.toDouble());
+      await _tap(tester, 'Update Job');
+      expect(writes.last.method, 'PATCH');
+      expect(writes.last.path, '/talent/pro-registration/jobs/job-one/rate');
+      expect(writes.last.data,
+          {'revision': 'r${writes.length}', 'hourlyRate': price});
+      expect(find.text('Job details updated successfully.'), findsOneWidget);
+      expect(find.text('₹$price / hour'), findsOneWidget);
+      expect(find.text('Verify & Continue'), findsNothing);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    }
+    await _tap(tester, 'Done');
+    expect(find.byType(RegisterProScreen), findsNothing);
+    expect(writes, hasLength(2));
+  });
+
+  testWidgets('an immediate rate update keeps other unsaved profile edits',
+      (tester) async {
+    var updates = 0;
+    await _openEditor(tester, _approvedEditorApi((request) {
+      expect(request.method, 'PATCH');
+      expect(request.data, {'hourlyRate': 179, 'revision': 'r1'});
+      updates++;
+      return {
+        'id': 'job-one',
+        'status': 'APPROVED',
+        'hourlyRate': 179,
+        'revision': 'r2',
+      };
+    }));
+    await _tap(tester, 'Back');
+    await tester.enterText(find.byType(TextField).first, 'Updated worker');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Edit');
+    await _setRate(tester, 179);
+    await _tap(tester, 'Update Job');
+    expect(updates, 1);
+    expect(find.text('Done'), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Continue');
+    expect(find.text('Verify & Continue'), findsOneWidget);
+    await _tap(tester, 'Back');
+    await _tap(tester, 'Back');
+    expect(find.text('Updated worker'), findsOneWidget);
+  });
+
+  testWidgets('failed rate update retains the draft, including legacy jobs',
+      (tester) async {
+    var attempts = 0;
+    await _openEditor(
+        tester,
+        _approvedEditorApi((request) {
+          expect(request.method, 'PATCH');
+          expect(request.data, {'revision': null, 'hourlyRate': 500});
+          if (++attempts == 1) return null;
+          return {
+            'id': 'job-one',
+            'hourlyRate': 500,
+            'status': 'APPROVED',
+            'revision': null
+          };
+        }, revision: null));
+    await _tap(tester, 'Edit');
+    await _setRate(tester, 500);
+    await _tap(tester, 'Update Job');
+    expect(find.text('Job details updated successfully.'), findsNothing);
+    expect(tester.widget<Slider>(find.byType(Slider)).value, 500);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Update Job');
+    expect(find.text('₹500 / hour'), findsOneWidget);
+    expect(find.text('Job details updated successfully.'), findsOneWidget);
+    expect(attempts, 2);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
+  for (final change in ['skills', 'documents']) {
+    testWidgets(
+        'a staged $change change still needs verification with a new rate',
+        (tester) async {
+      await _openEditor(tester, _approvedEditorApi((request) {
+        fail('Unexpected immediate write: ${request.path}');
+      }));
+      await _tap(tester, 'Edit');
+      if (change == 'skills') {
+        await _tap(tester, 'Cakes');
+      } else {
+        final remove = find.byTooltip('Remove Saved document 1');
+        await tester.ensureVisible(remove);
+        await tester.tap(remove);
+        await tester.pumpAndSettle();
+      }
+      await _tap(tester, 'Update Job');
+      await _tap(tester, 'Edit');
+      await _setRate(tester, 250);
+      await _tap(tester, 'Update Job');
+      expect(find.text('Done'), findsNothing);
+      await _tap(tester, 'Continue');
+      expect(find.text('Verify & Continue'), findsOneWidget);
+    });
+  }
+
+  testWidgets('an unapproved job on a verified profile keeps Save Job',
+      (tester) async {
+    await _openEditor(
+        tester,
+        _approvedEditorApi((request) {
+          fail('Unexpected write for a pending job');
+        }, status: 'PENDING'));
+    await _tap(tester, 'Edit');
+    await _setRate(tester, 100);
+    await _tap(tester, 'Save Job');
+    await _tap(tester, 'Continue');
+    expect(find.text('Verify & Continue'), findsOneWidget);
   });
 
   testWidgets(

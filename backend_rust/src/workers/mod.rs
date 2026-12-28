@@ -287,10 +287,20 @@ async fn job_credits(state: &AppState, user_id: Uuid) -> AppResult<i32> {
     )
 }
 
+// Fetch rates in the directory query, then apply the same visibility list as
+// the service names so inactive and restricted jobs don't leak through prices.
+const APPROVED_RATES: &str = r#"COALESCE((
+    SELECT jsonb_object_agg(ps.name, ps."hourlyRate")
+    FROM professional_skills ps
+    JOIN talent_profiles tp ON tp.id=ps."talentProfileId"
+    WHERE tp."userId"=w."userId" AND ps.status='APPROVED'
+), '{}'::jsonb) AS "hourlyRates""#;
+
 async fn get_all(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
-        r#"SELECT w.id, w."userId", worker_offered_skills(w."userId",w.skills,w."activeSkills",pr.user_id IS NOT NULL) AS skills,
+        r#"SELECT w.id, w."userId", {APPROVED_RATES},
+                  worker_offered_skills(w."userId",w.skills,w."activeSkills",pr.user_id IS NOT NULL) AS "visibleSkills",
                   w."hourlyRate", w."isActive", w.rating, w."completedJobs",
                   w."reviewCount", w.bio, w.title, COALESCE(pr.full_name,u.name) AS name,
                   COALESCE(pr.photo_url,u."profileImageUrl") AS "profileImageUrl"
@@ -697,7 +707,8 @@ async fn get_nearby(
         .filter_map(|w| Uuid::parse_str(&w.id).ok())
         .collect();
     let rows = sqlx::query(&format!(
-        r#"SELECT w."userId", worker_offered_skills(w."userId",w.skills,w."activeSkills",pr.user_id IS NOT NULL) AS skills,
+        r#"SELECT w."userId", {APPROVED_RATES},
+                  worker_offered_skills(w."userId",w.skills,w."activeSkills",pr.user_id IS NOT NULL) AS "visibleSkills",
                   COALESCE((
                     SELECT ps."hourlyRate"::numeric FROM professional_skills ps
                     JOIN talent_profiles tp ON tp.id=ps."talentProfileId"
@@ -1528,7 +1539,7 @@ async fn get_by_id(
     let uid = Uuid::parse_str(&id)?;
     let cols = worker_profile_cols("w");
     let row = sqlx::query(&format!(
-        r#"SELECT {cols}, worker_enabled_skills(w."userId",
+        r#"SELECT {cols}, {APPROVED_RATES}, worker_enabled_skills(w."userId",
                     CASE WHEN pr.user_id IS NOT NULL AND w."isActive" THEN w."activeSkills" ELSE w.skills END
                   ) AS "visibleSkills", COALESCE(pr.full_name,u.name) AS name,
                   COALESCE(pr.photo_url,u."profileImageUrl") AS "profileImageUrl"
@@ -1547,7 +1558,6 @@ async fn get_by_id(
     // Preserve the original public detail keys alongside the directory
     // model used by saved profiles. Private review data stays admin-only.
     let mut details = worker_list_json(&row);
-    details["skills"] = json!(parse_skills(row.get("visibleSkills")));
     details["userId"] = json!(uid);
     details["verificationStatus"] = json!("VERIFIED");
     details["isActive"] = json!(row.get::<bool, _>("isActive"));
@@ -1595,6 +1605,11 @@ fn worker_json(row: &sqlx::postgres::PgRow) -> Value {
 }
 
 fn worker_list_json(row: &sqlx::postgres::PgRow) -> Value {
+    let skills = parse_skills(row.get("visibleSkills"));
+    let mut rates: Value = row.get("hourlyRates");
+    if let Some(by_name) = rates.as_object_mut() {
+        by_name.retain(|name, _| skills.contains(name));
+    }
     let user_id = row
         .try_get::<Uuid, _>("userId")
         .ok()
@@ -1622,7 +1637,8 @@ fn worker_list_json(row: &sqlx::postgres::PgRow) -> Value {
         "review_count": row.try_get::<i32, _>("reviewCount").ok().unwrap_or(0),
         "is_featured": false,
         "hourly_rate": hourly_rate,
-        "skills": parse_skills(row.try_get::<Option<String>, _>("skills").ok().flatten()),
+        "hourlyRates": rates,
+        "skills": skills,
         "availability_tags": [],
         "primary_type": "manual",
         "status": if row.try_get::<bool, _>("isActive").ok().unwrap_or(false) { "available" } else { "offline" },

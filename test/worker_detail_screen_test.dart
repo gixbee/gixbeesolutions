@@ -2,11 +2,8 @@
 //
 // Extends the ProviderScope-override seam proven in Passes 117–127 to the last
 // named uncovered composed screen: `WorkerDetailScreen` (search → tap-a-pro
-// detail page reached from the worker list). Unlike the loading/data/error
-// screens covered earlier, this one is a `StatelessWidget` that renders a
-// `Worker` model passed to its constructor directly — so there is no async
-// main-content branch to drive; the tests assert the composed profile UI
-// against a seeded `Worker`.
+// detail page reached from the worker list). Seed both the directory snapshot
+// and the profile read to check that rate changes replace cached values.
 //
 // TWO seams are handled:
 //
@@ -41,6 +38,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/search/worker_detail_screen.dart';
 import 'package:gixbee/repositories/favourites_repository.dart';
+import 'package:gixbee/repositories/worker_repository.dart';
 import 'package:gixbee/shared/models/worker.dart';
 
 // ---------------------------------------------------------------------------
@@ -150,6 +148,7 @@ Worker _worker({
   double rating = 4.7,
   int reviewCount = 18,
   double hourlyRate = 300,
+  Map<String, double> hourlyRates = const {},
   List<String> skills = const ['Electrician', 'Wiring'],
   List<String> availabilityTags = const ['Weekdays'],
   String status = 'available',
@@ -166,6 +165,7 @@ Worker _worker({
       reviewCount: reviewCount,
       isFeatured: false,
       hourlyRate: hourlyRate,
+      hourlyRates: hourlyRates,
       skills: skills,
       availabilityTags: availabilityTags,
       primaryType: SkillType.manual,
@@ -179,11 +179,13 @@ Worker _worker({
 /// without pulling in google_fonts' runtime font fetch.
 Widget _host(
   Worker worker, {
+  Worker? refreshed,
   bool isInstant = true,
   bool favInitial = false,
 }) =>
     ProviderScope(
       overrides: [
+        workerDetailsProvider(worker.id).overrideWith((_) async => refreshed ?? worker),
         favouritesRepositoryProvider
             .overrideWithValue(_FakeFavRepo(initial: favInitial)),
       ],
@@ -221,6 +223,23 @@ void main() {
       tester.view.devicePixelRatio = 3.0;
       addTearDown(tester.view.reset);
     }
+
+    testWidgets('opening a profile refreshes each visible job price',
+        (tester) async {
+      phone(tester);
+      await tester.pumpWidget(_host(
+        _worker(hourlyRates: const {'Electrician': 200, 'Driver': 179}),
+        refreshed: _worker(
+          skills: const ['Electrician', 'Driver'],
+          hourlyRates: const {'Electrician': 279, 'Driver': 179},
+        ),
+      ));
+      await settle(tester);
+      expect(find.text('₹279/hr'), findsOneWidget);
+      expect(find.text('₹179/hr'), findsOneWidget);
+      expect(find.text('₹200/hr'), findsNothing);
+      expect(find.text('₹300'), findsNothing);
+    });
 
     testWidgets('renders the worker profile fields', (tester) async {
       phone(tester);

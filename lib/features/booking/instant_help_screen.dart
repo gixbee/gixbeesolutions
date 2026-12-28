@@ -21,10 +21,12 @@ class InstantHelpScreen extends ConsumerStatefulWidget {
     super.key,
     this.tradeHints = const [],
     this.suggestedRate = 0,
+    this.serviceRates = const {},
   });
 
   final List<String> tradeHints;
   final double suggestedRate;
+  final Map<String, double> serviceRates;
 
   @override
   ConsumerState<InstantHelpScreen> createState() => _InstantHelpScreenState();
@@ -69,7 +71,7 @@ class _InstantHelpScreenState extends ConsumerState<InstantHelpScreen> {
         return InstantRequestScreen(
           key: ValueKey(trade.name),
           skill: trade.name,
-          suggestedRate: widget.suggestedRate,
+          suggestedRate: widget.serviceRates[trade.name] ?? widget.suggestedRate,
         );
       }
     }

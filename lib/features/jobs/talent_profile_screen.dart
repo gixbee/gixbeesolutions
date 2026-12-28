@@ -84,6 +84,8 @@ class _TalentProfileScreenState extends ConsumerState<TalentProfileScreen> {
       for (final entry in pro)
         [
           tradeDisplayName('${entry['name']}'),
+          if (entry['status'] == 'APPROVED' && entry['hourlyRate'] is num)
+            '₹${(entry['hourlyRate'] as num).toStringAsFixed(0)}/hr',
           for (final label in entry['subSkillLabels'] as List? ?? const [])
             if (label is String && label.isNotEmpty) label,
         ].join(' · '),

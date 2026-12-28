@@ -1,5 +1,5 @@
-import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
-import { Component, DestroyRef, inject, OnInit } from '@angular/core';
+import { CurrencyPipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import { Component, DestroyRef, HostListener, inject, OnInit, ViewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -34,11 +34,12 @@ type WorkerRow = EarnHourlyWorker & { jobStatus: ReturnType<typeof jobStatus> };
 @Component({
   selector: 'app-earn-hourly',
   standalone: true,
-  imports: [FormsModule, RouterLink, DecimalPipe, NgTemplateOutlet, WorkerDetailsComponent],
+  imports: [FormsModule, RouterLink, CurrencyPipe, DecimalPipe, NgTemplateOutlet, WorkerDetailsComponent],
   templateUrl: './earn-hourly.component.html',
   styleUrl: './earn-hourly.component.css',
 })
 export class EarnHourlyComponent implements OnInit {
+  @ViewChild(WorkerDetailsComponent) private profile?: WorkerDetailsComponent;
   private readonly api = inject(EarnHourlyService);
   private readonly auth = inject(AuthService);
   private readonly destroy = inject(DestroyRef);
@@ -68,6 +69,7 @@ export class EarnHourlyComponent implements OnInit {
   total = 0;
   items: WorkerRow[] = [];
   selected: WorkerRow | null = null;
+  profileRefreshFailed = false;
 
   get first() { return (this.page - 1) * this.limit + 1; }
   get canViewJobs() { return this.auth.canAccess('bookings'); }
@@ -75,6 +77,13 @@ export class EarnHourlyComponent implements OnInit {
 
   ngOnInit() {
     this.refresh();
+  }
+
+  @HostListener('document:visibilitychange')
+  refreshOnReturn() {
+    if (document.hidden || this.loading) return;
+    if (this.selected) this.refreshProfile();
+    else this.load(this.page);
   }
 
   refresh() {
@@ -129,14 +138,49 @@ export class EarnHourlyComponent implements OnInit {
     this.apply();
   }
 
+  openProfile(worker: WorkerRow) {
+    this.selected = worker;
+    this.refreshProfile();
+  }
+
+  refreshProfile() {
+    const current = this.selected;
+    const busy = () => this.profile?.saving || this.profile?.bulk != null || this.profile?.error;
+    if (!current || busy() || this.listRequest?.closed === false) return;
+    this.profileRefreshFailed = false;
+    // The directory is the workers-authorized read. Keep the dialog mounted during the refresh.
+    this.listRequest = this.api.list(this.page, this.limit, this.applied).pipe(takeUntilDestroyed(this.destroy)).subscribe({
+      next: result => {
+        // A decision made since the request started must win over this snapshot.
+        if (this.selected !== current || busy()) return;
+        const latest = result.items.find(worker => worker.id === current.id);
+        this.profileRefreshFailed = !latest;
+        if (!latest) return;
+        this.canViewContact = result.canViewContact && this.auth.canAccess('users');
+        this.updateWorker(latest);
+      },
+      error: () => { this.profileRefreshFailed = this.selected === current; },
+    });
+  }
+
+  private toRow(worker: EarnHourlyWorker): WorkerRow {
+    return {
+      ...worker,
+      jobStatus: jobStatus(worker),
+      phoneNumber: this.canViewContact ? worker.phoneNumber?.trim() : null,
+      age: worker.aadhaarStatus === 'VERIFIED' ? worker.age : null,
+    };
+  }
+
   updateWorker(worker: EarnHourlyWorker) {
     if (this.selected?.id !== worker.id) return;
-    const row = { ...worker, jobStatus: jobStatus(worker) };
+    const row = this.toRow(worker);
     this.items = this.items.map(item => item.id === worker.id ? row : item);
     this.selected = row;
   }
 
   closeProfile() {
+    this.listRequest?.unsubscribe();
     const status = this.selected?.jobStatus.filter;
     this.selected = null;
     // Let admins finish editing before removing a worker who left the filtered set.
@@ -153,6 +197,7 @@ export class EarnHourlyComponent implements OnInit {
     this.canViewContact = false;
     this.loading = true;
     this.failed = false;
+    this.profileRefreshFailed = false;
     this.page = page;
     this.listRequest = this.api.list(page, this.limit, this.applied).pipe(takeUntilDestroyed(this.destroy)).subscribe({
       next: result => {
@@ -163,12 +208,7 @@ export class EarnHourlyComponent implements OnInit {
           return;
         }
         this.canViewContact = result.canViewContact && this.auth.canAccess('users');
-        this.items = result.items.map(worker => ({
-          ...worker,
-          jobStatus: jobStatus(worker),
-          phoneNumber: this.canViewContact ? worker.phoneNumber?.trim() : null,
-          age: worker.aadhaarStatus === 'VERIFIED' ? worker.age : null,
-        }));
+        this.items = result.items.map(worker => this.toRow(worker));
         if (reopenId) this.selected = this.items.find(worker => worker.id === reopenId) ?? null;
         this.loading = false;
       },

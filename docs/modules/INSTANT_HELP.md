@@ -25,7 +25,11 @@ The server checks submitted IDs against the active category. It records a readab
 
 Use `GET /talent/pro-registration` to load the current professional profile and any legacy jobs. Submit the complete job list with `fullName`, `location`, `identityType`, the applicable `identityDocumentId` and the current `revision` when editing. Both `photoUrl` and **About You** (`bio`, up to 250 characters) are optional. Omitted or blank descriptions are saved as an empty string.
 
-Omitting a previously saved job removes it. New or changed jobs enter review. Unchanged jobs keep their decisions and activation choices. Changing the shared name or identity proof requires fresh review. Existing bookings, credits and legacy certificates are preserved.
+Omitting a previously saved job removes it. New jobs and changes to skills or supporting documents enter review. Changing the shared name or identity proof requires fresh review. Existing bookings, credits and legacy certificates are preserved.
+
+For a rate-only edit to an approved job, **Update Job** sends `PATCH /talent/pro-registration/jobs/{jobId}/rate` with only `hourlyRate` (₹100–₹500 in whole rupees) and the current application `revision`. Only the job owner can change the rate. Use the returned revision for the next edit. For approved jobs that predate application records, the revision is null. On a revision conflict, reload the application before editing again.
+
+The change takes effect immediately and preserves approval, documents, activation and administrative restrictions. The same approval rule applies when an older client submits the full application. Worker listings and details expose `hourlyRates` keyed by visible approved trade name. Use that trade's price for a service request. The single `hourly_rate` on an unfiltered directory result is a legacy summary.
 
 Upload proof using the multipart field `file` at `POST /talent/pro-documents`. The response contains a private `id`. Use the returned UUID for identity or supporting documents. PDF, JPEG, PNG and WebP files up to 5 MB are accepted. Unsubmitted uploads expire after 24 hours. Owners can fetch their own documents at `GET /talent/pro-documents/{id}`. Staff with **Verifications** access can fetch only submitted documents.
 

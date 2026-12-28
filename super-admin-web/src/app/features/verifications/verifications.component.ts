@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, inject } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -181,6 +181,11 @@ export class VerificationsComponent implements OnInit, OnDestroy {
 
   ngOnInit() {
     this.load();
+  }
+
+  @HostListener('document:visibilitychange')
+  refreshOnReturn() {
+    if (!document.hidden && !this.loading && !this.saving && !this.reviewing && !this.previewUrl) this.load();
   }
 
   private jobCounts(row: WorkerVerification) {

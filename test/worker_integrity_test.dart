@@ -98,6 +98,30 @@ void main() {
       home: Scaffold(body: WorkerProfileCard(worker: worker)),
     ));
     expect(find.text('A'), findsOneWidget);
+    expect(find.text('₹100/hr'), findsOneWidget);
     expect(find.byType(Image), findsNothing);
+  });
+
+  testWidgets('directory cards show saved job rates instead of their average',
+      (tester) async {
+    final worker = Worker.fromMap({
+      'id': 'worker',
+      'name': 'Arun',
+      'title': 'Electrician',
+      'bio': '',
+      'rating': 4,
+      'hourly_rate': 229,
+      'skills': ['Driver', 'Electrician'],
+      'hourlyRates': {'Driver': 179, 'Electrician': 279.0},
+    });
+    expect(Worker.fromMap(worker.toMap()).hourlyRates, worker.hourlyRates);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+          body: SizedBox(width: 320, child: WorkerProfileCard(worker: worker))),
+    ));
+    expect(find.textContaining('Electrician ₹279/hr'), findsOneWidget);
+    expect(find.textContaining('Driver ₹179/hr'), findsOneWidget);
+    expect(find.textContaining('₹229'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -58,12 +58,19 @@ describe('Earn Hourly directory', () => {
     return list();
   }
 
-  function openProfile() {
+  function openProfile(updatedRate?: number) {
     fixture.detectChanges();
     root.querySelector<HTMLButtonElement>('.view-profile')!.click();
     fixture.detectChanges();
     const dialog = root.querySelector('dialog');
     expect(dialog).not.toBeNull();
+    const fresh = http.expectOne(r => r.method === 'GET' && r.url === api);
+    const items = updatedRate == null ? view.items : [{
+      ...worker, jobs: [{ ...worker.jobs[0], hourlyRate: updatedRate }, worker.jobs[1]],
+    }];
+    fresh.flush({ ...page, canViewContact: view.canViewContact, items });
+    fixture.detectChanges();
+    expect(root.querySelector('dialog')).toBe(dialog);
     return dialog!;
   }
 
@@ -80,6 +87,59 @@ describe('Earn Hourly directory', () => {
   function statusBadges() {
     return Array.from(root.querySelectorAll('.gx-records .worker-status'), badge => badge.textContent?.trim());
   }
+
+  it('refreshes the edited job rate in the directory and open profile without changing job access', () => {
+    open().flush(page);
+    const profile = openProfile(385);
+    const rate = (selector: string) =>
+      Array.from(root.querySelectorAll(selector), el => el.textContent?.trim());
+    const check = (first: string) => {
+      expect(rate('.job-rates strong')).toEqual([first, '₹275/hr']);
+      expect(rate('dialog .rate')).toEqual([first, '₹275/hr']);
+      expect(access(trade).getAttribute('aria-checked')).toBe('true');
+      expect(access('Electrician').getAttribute('aria-checked')).toBe('false');
+      expect(statusBadges()).toEqual(['Some Jobs Disabled']);
+    };
+    const updated = (hourlyRate: number) => ({
+      ...page, items: [{ ...worker, jobs: [{ ...worker.jobs[0], hourlyRate }, worker.jobs[1]] }],
+    });
+    check('₹385/hr');
+    spyOnProperty(document, 'hidden').and.returnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    fixture.detectChanges();
+    expect(root.querySelector('dialog')).toBe(profile);
+    list().flush(updated(400));
+    fixture.detectChanges();
+    check('₹400/hr');
+    root.querySelector<HTMLButtonElement>('[aria-label="Refresh jobs and rates"]')!.click();
+    list().flush(updated(170));
+    fixture.detectChanges();
+    check('₹170/hr');
+    click('Disable All');
+    document.dispatchEvent(new Event('visibilitychange'));
+    http.expectNone(r => r.url === api);
+    click('Cancel');
+    check('₹170/hr');
+  });
+
+  it('ignores stale profile data if an admin changes access during a refresh', () => {
+    open().flush(page);
+    openProfile();
+    view.refreshProfile();
+    view.refreshProfile();
+    const stale = list();
+    access(trade).click();
+    http.expectOne(jobsUrl).flush({ jobs: worker.jobs.map(job => ({ ...job, enabled: false })) });
+    stale.flush(page);
+    fixture.detectChanges();
+    expect(access(trade).getAttribute('aria-checked')).toBe('false');
+    expect(statusBadges()).toEqual(['All Jobs Disabled']);
+    view.refreshProfile();
+    list().flush(null, { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Jobs and rates may be out of date');
+    expect(access(trade).disabled).toBeFalse();
+  });
 
   it('links to the instant job queue only with Bookings access', () => {
     open().flush(page);
@@ -274,7 +334,7 @@ describe('Earn Hourly directory', () => {
     expect(root.querySelector('a[href^="tel:"]')).toBeNull();
   });
 
-  it('offers permitted dialing and shows jobs, subskills and prices without another profile request', () => {
+  it('offers permitted dialing and shows jobs, subskills and prices using only directory access', () => {
     open().flush(page);
     const dialog = openProfile();
     expect(root.querySelector('a[href^="tel:"]')?.getAttribute('href')).toBe('tel:' + worker.phoneNumber);
@@ -350,6 +410,9 @@ describe('Earn Hourly directory', () => {
         expect(box.right).toBeLessThanOrEqual(width);
       }
       const name = doc.querySelector('.gx-record-title')!;
+      const rates = doc.querySelector<HTMLElement>('[data-label="Jobs & rates"]')!;
+      expect(rates.clientHeight).toBeGreaterThan(0);
+      expect(rates.scrollWidth).toBeLessThanOrEqual(rates.clientWidth);
       name.scrollIntoView({ block: 'center' });
       const box = name.getBoundingClientRect();
       const middle = box.y + box.height / 2;

@@ -4,7 +4,7 @@ use axum::{
     extract::{DefaultBodyLimit, Multipart, Path, State},
     http::header,
     response::Response,
-    routing::{get, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use serde::Deserialize;
@@ -24,6 +24,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/pro-registration", get(mine).post(submit))
         .route("/pro-registration/{user_id}", get(review))
+        .route("/pro-registration/jobs/{job_id}/rate", patch(update_rate))
         .route("/pro-registration/jobs/{job_id}/resubmit", post(resubmit))
         .route(
             "/pro-documents",
@@ -196,16 +197,28 @@ struct Resubmission {
     job: Job,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RateUpdate {
+    revision: Option<Uuid>,
+    hourly_rate: f64,
+}
+
+fn validate_rate(rate: f64) -> AppResult<()> {
+    if !(100.0..=500.0).contains(&rate) || rate.fract() != 0.0 {
+        return Err(AppError::BadRequest(
+            "Set each hourly rate between ₹100 and ₹500 in whole rupees.".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl Job {
     fn validate(&self, identity_id: Option<Uuid>) -> AppResult<()> {
         if self.name.is_empty() || self.name.contains(',') {
             return Err(AppError::BadRequest("Choose a valid job.".into()));
         }
-        if !(100.0..=500.0).contains(&self.hourly_rate) || self.hourly_rate.fract() != 0.0 {
-            return Err(AppError::BadRequest(
-                "Set each hourly rate between ₹100 and ₹500 in whole rupees.".into(),
-            ));
-        }
+        validate_rate(self.hourly_rate)?;
         if self.document_ids.len() > 5
             || self.document_ids.iter().collect::<HashSet<_>>().len() != self.document_ids.len()
             || identity_id.is_some_and(|id| self.document_ids.contains(&id))
@@ -340,19 +353,16 @@ struct SavedJob {
 }
 
 impl SavedJob {
-    fn changed(&self, job: &Job) -> bool {
-        // The order of skills and files is only a display preference.
-        self.hourly_rate != job.hourly_rate
-            || self.sub_skill_ids.len() != job.sub_skill_ids.len()
-            || job
-                .sub_skill_ids
-                .iter()
-                .any(|id| !self.sub_skill_ids.contains(id))
-            || self.document_ids.len() != job.document_ids.len()
-            || job
-                .document_ids
-                .iter()
-                .any(|id| !self.document_ids.contains(id))
+    fn requires_review(&self, job: &Job, identity_changed: bool) -> bool {
+        // Skills and files are validated for uniqueness before comparison.
+        // Only the selection matters, not its display order.
+        let changed = |saved: &[Uuid], edited: &[Uuid]| {
+            saved.len() != edited.len() || saved.iter().any(|id| !edited.contains(id))
+        };
+        changed(&self.sub_skill_ids, &job.sub_skill_ids)
+            || changed(&self.document_ids, &job.document_ids)
+            || (identity_changed && self.status != "DOCUMENTS_REQUIRED")
+            || (self.status != "APPROVED" && self.hourly_rate != job.hourly_rate)
     }
 }
 
@@ -423,6 +433,88 @@ async fn replace_job(
 const JOB_COLUMNS: &str = r#"ps.id,ps.name,ps.status::text AS status,ps."hourlyRate"::float8 AS hourly_rate,
     ps."subSkillIds" AS sub_skill_ids,ps.document_ids"#;
 
+async fn lock_job(conn: &mut PgConnection, uid: Uuid, job_id: Uuid) -> AppResult<SavedJob> {
+    sqlx::query_as::<_, SavedJob>(&format!(
+        r#"SELECT {JOB_COLUMNS} FROM professional_skills ps
+           JOIN talent_profiles tp ON tp.id=ps."talentProfileId"
+           WHERE tp."userId"=$1 AND ps.id=$2 FOR UPDATE OF ps"#,
+    ))
+    .bind(uid)
+    .bind(job_id)
+    .fetch_optional(conn)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Job unavailable.".into()))
+}
+
+async fn save_rate(conn: &mut PgConnection, job_id: Uuid, rate: f64) -> AppResult<()> {
+    sqlx::query(
+        r#"UPDATE professional_skills SET "hourlyRate"=$2, "updatedAt"=NOW()
+           WHERE id=$1 AND status='APPROVED'"#,
+    )
+    .bind(job_id)
+    .bind(rate)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+async fn update_rate(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(job_id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let uid = Uuid::parse_str(&user.user_id)?;
+    let RateUpdate {
+        mut revision,
+        hourly_rate,
+    } = serde_json::from_value(body).map_err(|_| {
+        AppError::BadRequest("Provide only the hourly rate and current revision.".into())
+    })?;
+    validate_rate(hourly_rate)?;
+    let mut tx = begin_skill_write(&state, uid).await?;
+    // Legacy approved services can predate the registration record.
+    if current_application(&mut tx, uid, revision).await?.is_some() && revision.is_none() {
+        return Err(AppError::Conflict(
+            "Your application has changed. Refresh it and try again.".into(),
+        ));
+    }
+    let saved = lock_job(&mut tx, uid, job_id).await?;
+    if saved.status != "APPROVED" {
+        return Err(AppError::Conflict(
+            "Only an approved job can be repriced.".into(),
+        ));
+    }
+    if saved.hourly_rate != hourly_rate {
+        save_rate(&mut tx, job_id, hourly_rate).await?;
+        // Match the directory's aggregate without re-running the approval and
+        // presence projections. A price change cannot switch any service on or off.
+        sqlx::query(
+            r#"UPDATE worker_profiles SET "updatedAt"=NOW(), "hourlyRate"=(
+                   SELECT round(avg(ps."hourlyRate"))
+                   FROM professional_skills ps JOIN talent_profiles tp ON tp.id=ps."talentProfileId"
+                   WHERE tp."userId"=$1 AND ps.status='APPROVED'
+               ) WHERE "userId"=$1"#,
+        )
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
+        // A stale full-form save must not restore the old price. Keep the
+        // submission date and review notes untouched.
+        revision = sqlx::query_scalar(
+            "UPDATE pro_registrations SET revision=gen_random_uuid() WHERE user_id=$1 RETURNING revision",
+        )
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    let _ = crate::workers::refresh_worker_snapshot(&state, &user.user_id).await;
+    Ok(Json(
+        json!({"id":job_id, "status":saved.status, "hourlyRate":hourly_rate, "revision":revision}),
+    ))
+}
+
 async fn save_jobs(
     conn: &mut PgConnection,
     profile: Uuid,
@@ -443,8 +535,10 @@ async fn save_jobs(
     )).bind(profile).fetch_all(&mut *conn).await?;
     for job in &form.professional_skills {
         if let Some(saved) = existing.iter().find(|s| s.name == job.name) {
-            if saved.changed(job) || (identity_changed && saved.status != "DOCUMENTS_REQUIRED") {
+            if saved.requires_review(job, identity_changed) {
                 replace_job(conn, saved, job, drafts, form.bio()).await?;
+            } else if saved.hourly_rate != job.hourly_rate {
+                save_rate(conn, saved.id, job.hourly_rate).await?;
             }
         } else {
             sqlx::query(
@@ -497,16 +591,7 @@ async fn resubmit(
         .await?
         .ok_or_else(|| AppError::NotFound("Application unavailable.".into()))?;
     job.validate(current.identity_document_id)?;
-    let saved = sqlx::query_as::<_, SavedJob>(&format!(
-        r#"SELECT {JOB_COLUMNS} FROM professional_skills ps
-           JOIN talent_profiles tp ON tp.id=ps."talentProfileId"
-           WHERE tp."userId"=$1 AND ps.id=$2 FOR UPDATE OF ps"#,
-    ))
-    .bind(uid)
-    .bind(job_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Job unavailable.".into()))?;
+    let saved = lock_job(&mut tx, uid, job_id).await?;
     if saved.status != "DOCUMENTS_REQUIRED" || saved.name != job.name {
         return Err(AppError::Conflict(
             "This job does not have an open document request.".into(),
@@ -631,4 +716,82 @@ async fn submit(
         .execute(&mut *tx)
         .await?;
     finish(&state, tx, uid, revision).await
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+
+    #[test]
+    fn only_price_and_display_order_can_change_on_an_approved_job_without_review() {
+        let mut saved = SavedJob {
+            id: Uuid::new_v4(),
+            name: "Electrician".into(),
+            status: "APPROVED".into(),
+            hourly_rate: 200.0,
+            sub_skill_ids: vec![Uuid::new_v4(), Uuid::new_v4()],
+            document_ids: vec![Uuid::new_v4(), Uuid::new_v4()],
+        };
+        let mut edit = Job {
+            name: saved.name.clone(),
+            hourly_rate: 179.0,
+            sub_skill_ids: saved.sub_skill_ids.clone(),
+            document_ids: saved.document_ids.clone(),
+        };
+        assert!(!saved.requires_review(&edit, false));
+        edit.sub_skill_ids.reverse();
+        edit.document_ids.reverse();
+        assert!(!saved.requires_review(&edit, false));
+        assert!(saved.requires_review(&edit, true));
+        for status in ["PENDING", "REJECTED", "DOCUMENTS_REQUIRED"] {
+            saved.status = status.into();
+            assert!(saved.requires_review(&edit, false));
+        }
+        saved.status = "APPROVED".into();
+        edit.sub_skill_ids[0] = Uuid::new_v4();
+        assert!(saved.requires_review(&edit, false));
+        edit.sub_skill_ids[0] = edit.sub_skill_ids[1];
+        assert!(saved.requires_review(&edit, false));
+        edit.sub_skill_ids = saved.sub_skill_ids.clone();
+        edit.document_ids[0] = edit.document_ids[1];
+        assert!(edit.validate(None).is_err());
+        assert!(saved.requires_review(&edit, false));
+        edit.document_ids.clear();
+        assert!(saved.requires_review(&edit, false));
+    }
+
+    #[test]
+    fn rates_are_whole_rupees_in_the_slider_range() {
+        for rate in [100.0, 179.0, 500.0] {
+            assert!(validate_rate(rate).is_ok());
+        }
+        for rate in [99.0, 501.0, 190.5, f64::NAN, f64::INFINITY] {
+            assert!(validate_rate(rate).is_err());
+        }
+    }
+
+    #[test]
+    fn rate_update_cannot_include_any_other_job_edits() {
+        let body = json!({"hourlyRate":179, "revision":Uuid::new_v4()});
+        assert!(serde_json::from_value::<RateUpdate>(body.clone()).is_ok());
+        for field in [
+            "status",
+            "name",
+            "active",
+            "subSkillIds",
+            "documentIds",
+            "userId",
+        ] {
+            let mut extra = body.clone();
+            extra[field] = json!(null);
+            assert!(serde_json::from_value::<RateUpdate>(extra).is_err());
+        }
+        for bad in [
+            json!({}),
+            json!({"hourlyRate":"179"}),
+            json!({"hourlyRate":179,"revision":"invalid"}),
+        ] {
+            assert!(serde_json::from_value::<RateUpdate>(bad).is_err());
+        }
+    }
 }

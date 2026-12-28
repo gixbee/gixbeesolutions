@@ -49,7 +49,16 @@ app-worker-details .phone { color: #145dc8; }
     gap: 8px;
     padding: 8px 14px;
   }
-  .gx-records td[data-label], .view-profile span { display: none; }
+  .gx-records td[data-label]:not(.job-rates), .view-profile span { display: none; }
+  .gx-records .table td.job-rates {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    font-size: 13px;
+    color: var(--gx-text-muted);
+  }
   .gx-records .table td.gx-record-actions, .gx-records td.gx-record-title {
     grid-column: auto;
     padding: 0;

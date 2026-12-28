@@ -1,4 +1,5 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -51,6 +52,9 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
   final _name = TextEditingController();
   final _bio = TextEditingController();
   final _jobs = <ProJob>[];
+  final _savedJobs = <ProJob>[];
+  Record? _savedProfile;
+  bool _rateUpdated = false;
   final _identities = <String, ProDocument>{};
   _Page _page = _Page.landing;
   bool _loading = true;
@@ -69,6 +73,19 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
   ProTrade? _choice;
   ProJob? _draft;
   String? get _method => _aadhaar ? 'AADHAAR' : _alternative;
+  Record get _profileValues => (
+        _name.text.trim(),
+        _location,
+        _bio.text.trim(),
+        _photo,
+        _method,
+        _identities[_method]?.id,
+      );
+  // A price update is already saved. Keep Continue for any other drafts.
+  bool get _canFinishEdit =>
+      _rateUpdated &&
+      _savedProfile == _profileValues &&
+      listEquals(_jobs, _savedJobs);
   bool get _validIdentity =>
       (_aadhaar && _aadhaarVerified) || _identities.containsKey(_method);
   bool get _validProfile =>
@@ -189,8 +206,15 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
           await _restoreJobs(saved);
           if (!mounted) return;
         }
+        _savedJobs
+          ..clear()
+          ..addAll(_jobs);
+        _savedProfile = _profileValues;
+        _rateUpdated = false;
         _page = edit
-            ? _jobs.isNotEmpty && _validProfile
+            ? _jobs.isNotEmpty &&
+                    (_validProfile ||
+                        _jobs.any((job) => job.approvedId != null))
                 ? _Page.jobs
                 : _Page.profile
             : _Page.landing;
@@ -225,6 +249,8 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
         bio: data.bio,
         job: ProJob(
           trade: trade ?? ProTrade(name, Icons.warning_amber_rounded),
+          approvedId:
+              entry['status'] == 'APPROVED' ? entry['id'] as String? : null,
           hourlyRate: rate.toInt(),
           skills: data.skills,
           general: trade != null &&
@@ -356,7 +382,18 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
   }
 
   void _saveJob() {
+    if (_busy) return;
     final job = _draft!;
+    // Compare to the server snapshot. Reopening a staged skills or document
+    // change must not turn it into a rate-only edit.
+    if (!_singleJob && job.approvedId != null && job.rateValid) {
+      final saved =
+          _savedJobs.indexWhere((j) => j.approvedId == job.approvedId);
+      if (saved >= 0 && job.sameRequirements(_savedJobs[saved])) {
+        _updateRate(job, saved);
+        return;
+      }
+    }
     final options = ref.read(subSkillsProvider(job.trade.name)).asData?.value;
     if (options == null || !job.valid || !job.matches(options)) {
       _message(!job.rateValid
@@ -374,6 +411,39 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
     } else {
       _jobs[index] = job;
     }
+    _go(_Page.jobs);
+  }
+
+  Future<void> _updateRate(ProJob job, int saved) async {
+    final index = _jobs.indexWhere((j) => j.approvedId == job.approvedId);
+    if (_savedJobs[saved].hourlyRate != job.hourlyRate) {
+      setState(() => _busy = true);
+      try {
+        final revision = await ref
+            .read(talentRepositoryProvider)
+            .updateProJobRate(job.approvedId!, _revision, job.hourlyRate);
+        if (!mounted) return;
+        _revision = revision;
+        _savedJobs[saved] = job;
+        ref.invalidate(talentProfileProvider);
+        ref.invalidate(goLiveDashboardProvider);
+        ref.invalidate(workerShellDashboardProvider);
+        ref.invalidate(workersProvider);
+        ref.invalidate(nearbyWorkersProvider);
+        showGxSnack(context, 'Job details updated successfully.',
+            type: GxSnackType.success);
+      } catch (e) {
+        if (mounted) {
+          _message(apiErrorMessage(e,
+              fallback: 'Could not update the hourly charge. Please retry.'));
+        }
+        return;
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+    _jobs[index] = _savedJobs[saved];
+    _rateUpdated = true;
     _go(_Page.jobs);
   }
 
@@ -523,6 +593,14 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
       case _Page.editor:
         _saveJob();
       case _Page.jobs:
+        if (_canFinishEdit) {
+          if (widget.editJobs) {
+            Navigator.pop(context, true);
+          } else {
+            _load();
+          }
+          return;
+        }
         if (_jobs.isEmpty) {
           _choice = null;
           _go(_Page.picker);
@@ -684,7 +762,12 @@ class _RegisterProScreenState extends ConsumerState<RegisterProScreen>
     final (label, icon) = switch (_page) {
       _Page.landing => ('Register as Pro', Icons.arrow_forward_rounded),
       _Page.editor when _singleJob => ('Resubmit Documents', Icons.upload_file),
+      _Page.editor when _draft?.approvedId != null => (
+          'Update Job',
+          Icons.check_rounded
+        ),
       _Page.editor => ('Save Job', Icons.check_rounded),
+      _Page.jobs when _canFinishEdit => ('Done', Icons.check_rounded),
       _Page.verify => ('Verify & Continue', Icons.verified_user_outlined),
       _Page.review => _status == 'REJECTED'
           ? ('Update application', Icons.edit_outlined)

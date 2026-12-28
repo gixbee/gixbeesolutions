@@ -10,14 +10,32 @@ import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../repositories/favourites_repository.dart';
+import '../../repositories/worker_repository.dart';
 import '../booking/instant_help_screen.dart';
 import '../messages/chat_thread_screen.dart';
 
-class WorkerDetailScreen extends StatelessWidget {
+class WorkerDetailScreen extends ConsumerWidget {
   final Worker worker;
   final bool isInstant;
 
   const WorkerDetailScreen({super.key, required this.worker, this.isInstant = true});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // A directory or saved profile can be open while the pro changes prices.
+    final latest = ref.watch(workerDetailsProvider(worker.id)).value;
+    return _WorkerDetails(
+      worker: latest ?? worker,
+      distanceKm: latest?.distanceKm ?? worker.distanceKm,
+    );
+  }
+}
+
+class _WorkerDetails extends StatelessWidget {
+  const _WorkerDetails({required this.worker, this.distanceKm});
+
+  final Worker worker;
+  final double? distanceKm;
 
   /// Dependency-free "share": copies a readable profile summary to the
   /// clipboard (no share_plus dep) and confirms via the app snackbar.
@@ -25,7 +43,7 @@ class WorkerDetailScreen extends StatelessWidget {
     final text = '${worker.name} — ${worker.title} on Gixbee\n'
         '⭐ ${worker.rating.toStringAsFixed(1)} · '
         '${worker.completedJobs} jobs done · '
-        '₹${worker.hourlyRate.toStringAsFixed(0)}/hr';
+        '${worker.rateSummary}';
     Clipboard.setData(ClipboardData(text: text));
     showGxSnack(context, 'Profile copied — share it anywhere',
         type: GxSnackType.success);
@@ -111,7 +129,7 @@ class WorkerDetailScreen extends StatelessWidget {
                             // Real straight-line distance from /workers/nearby
                             // (haversine). Hidden when the backend didn't supply
                             // it (e.g. reached without a selected location).
-                            if (worker.distanceKm != null) ...[
+                            if (distanceKm != null) ...[
                               const SizedBox(height: 6),
                               Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -121,7 +139,7 @@ class WorkerDetailScreen extends StatelessWidget {
                                       color: context.gx.accent),
                                   const SizedBox(width: 4),
                                   Text(
-                                    '${worker.distanceKm!.toStringAsFixed(1)} km away',
+                                  '${distanceKm!.toStringAsFixed(1)} km away',
                                     style: TextStyle(
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.w600,
@@ -162,27 +180,43 @@ class WorkerDetailScreen extends StatelessWidget {
                   const SizedBox(height: 16),
 
                   // Pricing
-                  Row(
-                    children: [
-                      Text(
-                        '₹${worker.hourlyRate.toInt()}',
-                        style: Theme.of(context)
-                            .textTheme
-                            .headlineMedium
-                            ?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              color: context.gx.accent,
-                            ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'per hour',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                      ),
-                    ],
-                  ),
+                  if (worker.hourlyRates.isNotEmpty)
+                    for (final rate in worker.hourlyRates.entries)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(child: Text(rate.key)),
+                            const SizedBox(width: 8),
+                            Text('₹${rate.value.toStringAsFixed(0)}/hr',
+                                style: TextStyle(
+                                    color: context.gx.accent,
+                                    fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      )
+                  else
+                    Row(
+                      children: [
+                        Text(
+                          '₹${worker.hourlyRate.toInt()}',
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineMedium
+                              ?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: context.gx.accent,
+                              ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'per hour',
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ],
+                    ),
 
                   const SizedBox(height: 24),
 
@@ -328,7 +362,8 @@ class WorkerDetailScreen extends StatelessWidget {
       ModuleRoute.instantHelp(
         builder: (_) => InstantHelpScreen(
           tradeHints: [...worker.skills, worker.title],
-          suggestedRate: worker.hourlyRate,
+          serviceRates: worker.hourlyRates,
+          suggestedRate: worker.hourlyRates.isEmpty ? worker.hourlyRate : 0,
         ),
       ),
     );

@@ -67,7 +67,8 @@ async fn load_profile(state: &AppState, user_id: Uuid, user: &AuthUser) -> AppRe
     let row = sqlx::query(
         r#"SELECT tp.id, tp."userId",
                   COALESCE(NULLIF(tp."photoUrl", ''), NULLIF(u."profileImageUrl", '')) AS "photoUrl",
-                  tp.certificates, tp.experience, tp."hourlyRate",
+                  tp.certificates, tp.experience,
+                  COALESCE(w."hourlyRate"::float8, tp."hourlyRate") AS "hourlyRate",
                   COALESCE(p.available, true) AS "jobAlertsEnabled", tp."savedJobIds",
                   tp.skills, tp."preferredRoles", tp."preferredLocations", tp."expectedSalary",
                   tp."expectedSalaryPeriod", tp."employmentTypes", tp.education,
@@ -84,6 +85,7 @@ async fn load_profile(state: &AppState, user_id: Uuid, user: &AuthUser) -> AppRe
                   u.name, u."profileImageUrl", u."approvalStatus"::text AS "approvalStatus"
            FROM talent_profiles tp
            JOIN users u ON u.id = tp."userId"
+           LEFT JOIN worker_profiles w ON w."userId"=tp."userId"
            CROSS JOIN LATERAL (
                SELECT coalesce(bool_or(is_work_mode_applicable), true) AS applicable
                FROM hiring_positions WHERE id = ANY(string_to_array(tp."positionIds", ','))

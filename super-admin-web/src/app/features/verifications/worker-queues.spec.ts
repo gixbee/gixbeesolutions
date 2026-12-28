@@ -18,6 +18,25 @@ describe('Worker review queues', () => {
   const queue = '/api/workers/admin/verification-queue?status=PENDING';
   const details = '/api/talent/pro-registration/pro';
   const verify = '/api/workers/admin/pro/verification';
+
+  it('reads the current price on return and keeps an in-progress review tied to its revision', () => {
+    const fixture = TestBed.createComponent(VerificationsComponent);
+    const row = { userId: 'pro', revision: 'initial', skills: ['Electrician'], hourlyRate: 200, languages: [], certificates: [] };
+    fixture.componentInstance.filter = 'VERIFIED';
+    const approved = '/api/workers/admin/verification-queue?status=VERIFIED';
+    fixture.detectChanges();
+    http.expectOne(approved).flush([row]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('₹200/hr');
+    spyOnProperty(document, 'hidden').and.returnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    http.expectOne(approved).flush([{ ...row, revision: 'updated', hourlyRate: 350 }]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('₹350/hr');
+    fixture.componentInstance.reviewing = fixture.componentInstance.queue[0];
+    document.dispatchEvent(new Event('visibilitychange'));
+    http.expectNone(approved);
+  });
   const mixed = {
     revision: 'submitted', fullName: 'Test Pro', professionalStatus: 'VERIFIED', location: 'Kochi',
     identityType: 'PAN', identityDocumentId: 'proof',

@@ -15,6 +15,8 @@ import {
 })
 export class WorkerDetailsComponent {
   @Input({ required: true }) worker!: EarnHourlyWorker;
+  @Input() refreshFailed = false;
+  @Output() refresh = new EventEmitter<void>();
   @Output() closed = new EventEmitter<void>();
   @Output() changed = new EventEmitter<EarnHourlyWorker>();
   @Output() reload = new EventEmitter<boolean>();

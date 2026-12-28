@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,6 +18,7 @@ class ProDocument {
 class ProJob {
   const ProJob({
     required this.trade,
+    this.approvedId,
     this.skills = const [],
     this.hourlyRate = 200,
     this.documents = const [],
@@ -24,6 +26,8 @@ class ProJob {
   });
 
   final ProTrade trade;
+  // Only populated for a job explicitly approved by the server.
+  final String? approvedId;
   final List<ProSkill> skills;
   final int hourlyRate;
   final List<ProDocument> documents;
@@ -34,6 +38,14 @@ class ProJob {
   static const maxDocuments = 5;
 
   bool get rateValid => hourlyRate >= minRate && hourlyRate <= maxRate;
+
+  bool sameRequirements(ProJob other) =>
+      trade.name == other.trade.name &&
+      general == other.general &&
+      setEquals(skills.map((s) => s.id).toSet(),
+          other.skills.map((s) => s.id).toSet()) &&
+      setEquals(documents.map((d) => d.id).toSet(),
+          other.documents.map((d) => d.id).toSet());
 
   bool get valid =>
       rateValid &&
@@ -61,6 +73,7 @@ class ProJob {
   }) =>
       ProJob(
         trade: trade,
+        approvedId: approvedId,
         skills: skills ?? this.skills,
         hourlyRate: hourlyRate ?? this.hourlyRate,
         documents: documents ?? this.documents,

@@ -245,6 +245,11 @@ class _WorkerDirectoryScreenState extends ConsumerState<WorkerDirectoryScreen> {
                 const SizedBox(height: 4),
                 Text(worker.title),
                 const SizedBox(height: 4),
+                Text(worker.rateSummary,
+                    style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
                 Row(
                   children: [
                     Icon(Icons.location_on, size: 14, color: Theme.of(context).colorScheme.primary),
@@ -274,7 +279,9 @@ class _WorkerDirectoryScreenState extends ConsumerState<WorkerDirectoryScreen> {
               showModalBottomSheet(
                 context: context,
                 backgroundColor: Colors.transparent,
-                builder: (context) => WorkerProfileCard(worker: worker),
+                builder: (context) => SingleChildScrollView(
+                  child: WorkerProfileCard(worker: worker),
+                ),
               );
             },
             ),

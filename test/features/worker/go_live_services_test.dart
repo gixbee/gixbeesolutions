@@ -163,13 +163,15 @@ class _Store {
         expect(request.method, 'GET');
         payload = {
           'professionalStatus': 'VERIFIED',
+          'fullName': 'Registered Worker',
+          'location': 'Kochi',
           'submitted': true,
           'revision': 'revision-1',
           'professionalSkills': [
             for (final job in jobs)
               {
                 ...job,
-                'hourlyRate': 200,
+                'hourlyRate': job['hourlyRate'] ?? 200,
                 'subSkillIds': ['facial'],
                 'documentIds': ['previous-proof'],
               }
@@ -197,6 +199,12 @@ class _Store {
         expect((request.data as FormData).files.single.value.filename,
             'licence.pdf');
         payload = {'id': 'licence-id'};
+      }
+      if (request.path == '/talent/pro-registration/jobs/beautician/rate') {
+        expect(request.method, 'PATCH');
+        expect(request.data, {'revision': 'revision-1', 'hourlyRate': 279});
+        jobs.single['hourlyRate'] = request.data['hourlyRate'];
+        payload = {...jobs.single, 'revision': 'revision-2'};
       }
       if (request.path == '/talent/pro-registration/jobs/beautician/resubmit') {
         expect(request.method, 'POST');
@@ -360,6 +368,34 @@ void main() {
     expect(jobs.every((job) => !job.canActivate && !job.active), isTrue);
     expect(isWorkerLive(dashboard), isFalse);
     expect(shouldShowAvailabilityControl(dashboard), isFalse);
+  });
+
+  testWidgets(
+      'editing an hourly rate returns to Go Live with the service still active',
+      (tester) async {
+    final store = _Store([
+      {..._job('Beautician', 'APPROVED', active: true), 'hourlyRate': 200},
+    ], online: true);
+    await _open(tester, store);
+    expect(_serviceRate('beautician', 200), findsOneWidget);
+    await _tap(tester, find.text('Add / Edit'));
+    await _tap(tester, find.text('Edit'));
+    tester.widget<Slider>(find.byType(Slider)).onChanged!(279);
+    await _settle(tester);
+    await _tap(tester, find.text('Update Job'));
+    expect(store.jobs.single['hourlyRate'], 279);
+    await tester.pump(const Duration(seconds: 4));
+    await _settle(tester);
+    await _tap(tester, find.text('Done'));
+    await _settle(tester);
+    expect(_serviceRate('beautician', 279), findsOneWidget);
+    expect(_serviceRate('beautician', 200), findsNothing);
+    expect(tester.widget<Switch>(_service('beautician')).value, isTrue);
+    expect(_mainSwitch(tester).value, isTrue);
+    expect(store.presence.online, isTrue);
+    expect(store.changes, isEmpty);
+    expect(store.resubmission, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('only approved, unrestricted jobs show their own saved rates',

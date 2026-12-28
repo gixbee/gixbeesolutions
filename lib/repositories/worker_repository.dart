@@ -10,10 +10,15 @@ final workerRepositoryProvider = Provider((ref) {
   return WorkerRepository(dio);
 });
 
-final workersProvider = FutureProvider<List<Worker>>((ref) async {
+final workersProvider = FutureProvider.autoDispose<List<Worker>>((ref) async {
   final repository = ref.watch(workerRepositoryProvider);
   return repository.getWorkers();
 });
+
+final workerDetailsProvider = FutureProvider.autoDispose.family<Worker, String>(
+  (ref, id) => ref.watch(workerRepositoryProvider).getWorkerById(id),
+  retry: (_, __) => null,
+);
 
 /// Holds the user's selected location for discovering nearby workers (OLX-style)
 final selectedLocationProvider =

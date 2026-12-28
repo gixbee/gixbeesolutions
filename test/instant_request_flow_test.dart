@@ -280,6 +280,21 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the matched profile service supplies the suggested rate',
+      (tester) async {
+    final form = _Request(tester);
+    await form.open(
+        home: const InstantHelpScreen(
+      tradeHints: ['Driver', 'Electrician'],
+      suggestedRate: 229,
+      serviceRates: {'Driver': 179, 'Electrician': 279},
+    ));
+    final request =
+        tester.widget<InstantRequestScreen>(find.byType(InstantRequestScreen));
+    expect(request.skill, 'Electrician');
+    expect(request.suggestedRate, 279);
+  });
+
   testWidgets('new categories can select six skills and reject retired options',
       (tester) async {
     final form = _Request(tester, trade: 'Solar maintenance')

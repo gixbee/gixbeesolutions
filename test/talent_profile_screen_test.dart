@@ -112,6 +112,22 @@ void main() {
       expect(chip.onDeleted, isNull);
     });
 
+    testWidgets('each approved service shows its current hourly rate',
+        (tester) async {
+      await tester.pumpWidget(_host(() async => {
+            'professionalSkills': [
+              {'name': 'Driver', 'status': 'APPROVED', 'hourlyRate': 179.0},
+              {'name': 'Electrician', 'status': 'APPROVED', 'hourlyRate': 279},
+              {'name': 'Carpenter', 'status': 'PENDING', 'hourlyRate': 300},
+            ],
+          }));
+      await tester.pumpAndSettle();
+      expect(find.text('Driver · ₹179/hr'), findsOneWidget);
+      expect(find.text('Electrician · ₹279/hr'), findsOneWidget);
+      expect(find.text('Carpenter'), findsOneWidget);
+      expect(find.textContaining('₹300'), findsNothing);
+    });
+
     testWidgets('data with no skills → shows the complete-registration CTA',
         (tester) async {
       await tester.pumpWidget(_host(() async => {

@@ -749,15 +749,15 @@ class _SavedWorkerCard extends StatelessWidget {
                               fontWeight: FontWeight.w700,
                               color: context.gx.ink),
                         ),
-                        SizedBox(width: 10),
-                        Text(
-                          '₹${worker.hourlyRate.toInt()}/hr',
-                          style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              color: context.gx.accent),
-                        ),
                       ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      worker.rateSummary,
+                      style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: context.gx.accent),
                     ),
                   ],
                 ),
