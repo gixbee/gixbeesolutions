@@ -1,7 +1,7 @@
 /** Shared Gixbee shop owner prototype UI. */
 
 const SO_BUILD = 'shop-owner-flow-v2';
-const SO_KEY = 'gixbee_shop_owner_v1_';
+const SO_KEY = 'gixbee_shop_owner_v2_';
 const SO_CLOCK_KEY = 'gixbee_shop_owner_clock_offset';
 
 const ui = {
@@ -38,16 +38,23 @@ function clockOffset() { return +(kvStore.get(SO_CLOCK_KEY) || 0); }
 function now() { return Date.now() + clockOffset(); }
 function today() { return soIstDate(now()); }
 
+let unsaved = false;
+function readStore() {
+  try { return JSON.parse(kvStore.get(SO_KEY + ui.slug) || 'null'); } catch (e) { return null; }
+}
 function loadStore() {
-  let data = null;
-  try { data = JSON.parse(kvStore.get(SO_KEY + ui.slug) || 'null'); } catch (e) { data = null; }
-  store = data && data.version === 2 ? data : soSeedStore(ui.slug, now());
-  soCloseEndedDays(store, now());
-  saveStore();
+  if (unsaved && store && store.business.category === ui.slug) {
+    soCloseEndedDays(store, now());
+    return;
+  }
+  const data = readStore();
+  const valid = data && data.version === 2;
+  store = valid ? data : soSeedStore(ui.slug, now());
+  if (soCloseEndedDays(store, now()) || !valid) saveStore();
 }
 function saveStore() {
-  try { kvStore.set(SO_KEY + ui.slug, JSON.stringify(store)); }
-  catch (e) { toast('Storage is full. Remove a photo and try again.'); }
+  try { kvStore.set(SO_KEY + ui.slug, JSON.stringify(store)); unsaved = false; }
+  catch (e) { unsaved = true; toast('Storage is full. Remove a photo and try again.'); }
 }
 function toast(msg) {
   const t = el('toast');
@@ -794,6 +801,7 @@ const ACTIONS = {
     toast('It is now 12:00 AM IST');
   },
   demoReset: function () {
+    unsaved = false;
     kvStore.keys().forEach(function (k) { if (k.indexOf(SO_KEY) === 0) kvStore.remove(k); });
     kvStore.remove(SO_CLOCK_KEY);
     ui.actor = 'owner_1';
@@ -871,7 +879,10 @@ function bootShopOwner() {
   });
   window.addEventListener('storage', function (e) {
     if (e.key !== SO_KEY + ui.slug && e.key !== SO_CLOCK_KEY) return;
-    loadStore();
+    const incoming = readStore();
+    if (!incoming || incoming.version !== 2) return;
+    store = incoming;
+    soCloseEndedDays(store, now());
     if (!soActorActive(store, ui.actor)) return render();
     ui.lastDay = today();
     if (ui.screen === 'taken' && el('claimList')) el('claimList').innerHTML = claimRows();
