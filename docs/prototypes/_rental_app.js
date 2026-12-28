@@ -99,6 +99,27 @@ function selectField(label, key, value, opts, bind) {
     list.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(value) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></div>';
 }
 function kv(k, v) { return '<div class="kv"><span>' + esc(k) + '</span><b>' + esc(v) + '</b></div>'; }
+
+function bufferOwnerHelp(item) {
+  const buf = num(item.buffer_minutes);
+  const ex = bufferTurnaroundLabel(item, istIso(istMs(todayIst(), '17:00')));
+  return '<div class="note" style="margin:10px 0 12px"><p style="margin:0 0 6px;font-weight:800">Buffer minutes = turnaround time (not billed)</p>' +
+    '<p class="mut" style="margin:0 0 8px">After the <b>rental end time</b>, Gixbee keeps this unit blocked so your crew can switch off, disconnect, load, refuel, and travel. ' +
+    'The <b>customer app uses the same rule</b> — they cannot book inside this gap. Calendar colours, Accept/Confirm, and Simulate Request all include buffer.</p>' +
+    '<p class="mut" style="margin:0 0 6px"><b>Example today — ' + esc(item.name) + ':</b> ' + esc(ex) + '</p>' +
+    (buf >= 90 ? '<p class="mut" style="margin:0">Large sets (e.g. 500 kVA) often use <b>90 min</b> because cable recovery and truck load take longer.</p>' : '') +
+    '</div>';
+}
+
+function customerFlowBanner() {
+  return '<div class="card" style="background:#F8FAFC;border-style:dashed"><p style="margin:0 0 8px;font-weight:800">Customer request flow (production)</p>' +
+    '<ol class="flow-steps">' +
+    '<li><b>Pending</b> — customer (or Simulate) asks for a slot; price estimate uses frozen catalogue terms when you confirm.</li>' +
+    '<li><b>Confirmed</b> — you accept; overlap check includes <b>buffer minutes</b> after each active booking.</li>' +
+    '<li><b>Dispatched</b> — hour-meter / odometer out; asset is on site.</li>' +
+    '<li><b>Returned</b> — final bill (overtime / extra km); qty freed — buffer still applies until end time + turnaround.</li>' +
+    '</ol><p class="mut" style="margin:8px 0 0">Use <b>Simulate Request</b> to rehearse exactly what a Gixbee customer sees before go-live.</p></div>';
+}
 function st(s, label) { return '<span class="st ' + s + '">' + esc(label || s) + '</span>'; }
 function mask(r) { return r.phone_last4 ? '•••• ' + r.phone_last4 : 'No phone'; }
 function opName(id) { const o = db.operators.find(function (x) { return x.id === id; }); return o ? o.name : 'Unassigned'; }
@@ -361,7 +382,8 @@ function viewWizard() {
       field('Overtime rate ₹ / hr', 'overtime_rate', d.overtime_rate, { type: 'number' }) +
       selectField('Minimum billing', 'min_billing_mode', d.min_billing_mode, [['none', 'No minimum'], ['min_hours', 'Minimum hours'], ['min_half_day', 'Minimum half-day']]) +
       (d.min_billing_mode === 'min_hours' ? field('Minimum hours', 'min_hours', d.min_hours, { type: 'number', min: 1 }) : '') +
-      field('Buffer between bookings (minutes)', 'buffer_minutes', d.buffer_minutes, { type: 'number', step: 15 }) + '</div>' +
+      field('Buffer between bookings (minutes)', 'buffer_minutes', d.buffer_minutes, { type: 'number', step: 15 }) +
+      '<p class="mut" style="margin:-4px 0 0">Turnaround after rental <b>end</b> — blocks the next customer slot; same rule in the Gixbee app.</p></div>' +
       '<div class="card"><span class="fl">Live test estimate</span>' + field('Test hours', 'test', w.test, { type: 'number', min: 1, bind: 'test' }) + '<div id="testOut">' + testBox() + '</div></div>';
   } else if (w.step === 3 && isVehicle(d)) {
     h += '<div class="card">' + field('Pickup / garage hub *', 'garage_hub', d.garage_hub, { ph: 'e.g., Thiruvalla Bypass Junction' }) +
@@ -409,8 +431,9 @@ function viewCalendar() {
   }
   if (c.tab === 'settings') {
     if (!item) return h + '<div class="empty">Select an item above to edit its buffer time.</div>';
-    return h + '<div class="card"><h3>' + esc(item.name) + '</h3><p class="mut" style="margin-bottom:10px">Buffer time is kept free after each booking for turnaround.</p>' +
+    return h + '<div class="card"><h3>' + esc(item.name) + '</h3>' + bufferOwnerHelp(item) +
       inp('Buffer (minutes)', 'bufInput', item.buffer_minutes, 'number', 'min="0" step="15"') +
+      '<p class="mut" style="margin:6px 0 10px">Typical: 45–60 min for mikes/pumps; <b>90 min</b> for large DG (500 kVA) and tempo travellers.</p>' +
       '<button type="button" class="btn" data-act="saveBuffer" data-id="' + item.id + '">Save buffer</button></div>';
   }
   const first = c.month + '-01';
@@ -439,15 +462,20 @@ function viewCalendar() {
     }
     h += '<button type="button" class="cell ' + state + (date === today ? ' today' : '') + '" data-act="day" data-date="' + date + '"><b>' + i + '</b><small>' + esc(label) + '</small></button>';
   }
-  return h + '</div><div class="legend">' + Object.keys(STATE_LABEL).map(function (k) {
+  return h + '</div><p class="mut" style="margin-top:8px">Partial/Full uses rental end + buffer minutes — same as customer search.</p><div class="legend">' + Object.keys(STATE_LABEL).map(function (k) {
     const col = { open: 'var(--open)', partial: 'var(--pending)', full: 'var(--full)', disabled: 'var(--off)' }[k];
     return '<span><i style="background:' + col + '"></i>' + STATE_LABEL[k] + '</span>';
   }).join('') + '</div><p class="mut" style="margin-top:6px">Tap the month name to jump to another month.</p></div>';
 }
 
 function slotCard(r) {
+  const item = findItem(r.item_id);
+  let buf = '';
+  if (item && isActiveBooking(r)) {
+    buf = '<p class="mut">🔒 ' + esc(bufferTurnaroundLabel(item, r.end_at)) + '</p>';
+  }
   return '<div class="card"><div class="between"><span class="code">' + r.code + '</span>' + st(r.status) + '</div>' +
-    '<h3>' + esc(r.snapshot_terms.name) + ' × ' + r.qty + '</h3><p class="mut">' + fmtSlot(r.start_at, r.end_at) + '</p>' +
+    '<h3>' + esc(r.snapshot_terms.name) + ' × ' + r.qty + '</h3><p class="mut">' + fmtSlot(r.start_at, r.end_at) + '</p>' + buf +
     '<p class="mut">' + esc(r.customer_first_name) + ' · Source: ' + r.source + ' · Operator: ' + esc(opName(r.assigned_operator_id)) + '</p>' +
     (r.notes ? '<p class="mut">' + esc(r.notes) + '</p>' : '') + '</div>';
 }
@@ -486,7 +514,13 @@ function reqCard(r, owner) {
   const t = r.snapshot_terms;
   let h = '<article class="card" data-req="' + r.code + '"><div class="between"><span><span class="code">' + r.code + '</span> <b>' + esc(r.customer_first_name) + '</b> <span class="mut">' + mask(r) + '</span></span>' + st(r.status) + '</div>' +
     '<h3>' + esc(t.name) + ' × ' + r.qty + '</h3><p class="mut">🕒 ' + fmtSlot(r.start_at, r.end_at) + '</p>' +
+    (function () {
+      const item = findItem(r.item_id);
+      if (!item || r.status === 'returned' || r.status === 'cancelled' || r.status === 'expired') return '';
+      return '<p class="mut">🔒 ' + esc(bufferTurnaroundLabel(item, r.end_at)) + '</p>';
+    })() +
     '<p class="mut">' + r.requested_hours + ' hr(s) requested · ' + esc(r.billable_label) + '</p>' +
+    (r.source === 'gixbee' && r.status === 'pending' ? '<div class="note good">Customer waiting — confirm or decline before start time (Run Expired Sweep after).</div>' : '') +
     (r.rule_applied ? '<div class="note warn">' + esc(r.rule_applied) + '</div>' : '') +
     (r.site_landmark ? '<p class="mut">📍 ' + esc(r.site_landmark) + '</p>' : '') +
     '<p class="mut">Terms: ' + esc(rateSummary(t)) + ' · ' + esc([t.fuel_policy, t.operator_policy, t.delivery_policy].filter(Boolean).join(' · ')) + '</p>' +
@@ -521,8 +555,10 @@ function viewRequests() {
   if (scoped) h += seg('reqScope', [['item', 'Item → Requests'], ['all', 'All Requests']], f.item === scoped ? 'item' : 'all');
   h += itemChips('reqItem', f.item);
   h += chips('reqStatus', ['all', 'pending', 'confirmed', 'dispatched', 'returned', 'cancelled', 'expired'].map(function (s) { return [s, s[0].toUpperCase() + s.slice(1)]; }), f.status);
+  h += customerFlowBanner();
   h += '<input class="in" id="reqSearch" type="search" placeholder="Search RN-XX, first name, or last 4 digits" value="' + esc(f.q) + '" style="margin-bottom:8px">' +
-    '<div class="between" style="margin-bottom:10px"><span class="mut">Acting as ' + esc(currentActorName()) + '</span><button type="button" class="sm" data-act="sweep">Run Expired Sweep</button></div>';
+    '<div class="between" style="margin-bottom:10px"><span class="mut">Acting as ' + esc(currentActorName()) + '</span>' +
+    '<span><button type="button" class="sm" data-act="helpBuffer">Buffer help</button> <button type="button" class="sm" data-act="sweep">Run Expired Sweep</button></span></div>';
   return h + '<div id="reqList">' + reqList() + '</div>';
 }
 
@@ -798,6 +834,15 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     if (ownerWrite(function () { delete db.calendar_overrides[overrideKey(item, date)]; }, 'Override cleared')) { render(); daySheet(date); }
   },
 
+  helpBuffer: function () {
+    const item = ui.reqs.item !== 'all' ? findItem(ui.reqs.item) : (db.items[0] || null);
+    let body = '<h2>Buffer minutes</h2>';
+    if (item) body += bufferOwnerHelp(item);
+    else {
+      body += '<div class="note"><p class="mut" style="margin:0">Select an item chip above, or open <b>Calendar → Settings</b> per item. Buffer is the unpaid gap after rental end before the next customer can book.</p></div>';
+    }
+    openSheet(body + '<button type="button" class="btn ghost" data-act="close">Close</button>', true);
+  },
   sweep: function () {
     load();
     if (!assertActiveActor()) return;
@@ -818,7 +863,8 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     const item = findItem(r.item_id);
     const veh = item && isVehicle(item);
     const free = getAvailableQty(r.item_id, r.start_at, r.end_at, r.id);
-    openSheet('<h2>Accept ' + r.code + '</h2><p class="mut" style="margin-bottom:10px">' + esc(r.snapshot_terms.name) + ' × ' + r.qty + ' · ' + free + ' free for this slot</p>' +
+    openSheet('<h2>Accept ' + r.code + '</h2><p class="mut" style="margin-bottom:10px">' + esc(r.snapshot_terms.name) + ' × ' + r.qty + ' · <b>' + free + ' free</b> for this slot (includes ' + (item ? item.buffer_minutes : '—') + ' min buffer after each booking).</p>' +
+      '<p class="mut" style="margin-bottom:10px">Rates and terms freeze at confirm — what the customer was quoted is what you dispatch against.</p>' +
       inp('Transport ₹ (optional)', 'aTrans', '', 'number', 'min="0"') + inp((veh ? 'Driver batta ₹ (optional)' : 'Operator ₹ (optional)'), 'aOper', '', 'number', 'min="0"') +
       sheetBtns('Confirm', 'doAccept', r.id, 'ok'));
   },

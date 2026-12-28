@@ -70,6 +70,20 @@ function fmtTime(ms, seconds) {
 function fmtDate(date) {
   return new Date(date + 'T12:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
+function bufferFreeMs(endIso, itemOrMinutes) {
+  const buf = typeof itemOrMinutes === 'number' ? itemOrMinutes : num(itemOrMinutes.buffer_minutes);
+  return Date.parse(endIso) + buf * 60000;
+}
+
+/** Plain-language line for owners: when the unit is bookable again after rental end. */
+function bufferTurnaroundLabel(item, endIso) {
+  const buf = num(item.buffer_minutes);
+  if (!buf) return 'No buffer — the next booking may start as soon as this rental ends.';
+  const endMs = Date.parse(endIso);
+  const freeMs = endMs + buf * 60000;
+  return 'Rental ends ' + fmtTime(endMs) + ' → unit free for next customer from ' + fmtTime(freeMs) + ' IST (' + buf + ' min turnaround, not billed).';
+}
+
 function fmtSlot(startIso, endIso) {
   const s = Date.parse(startIso);
   const e = Date.parse(endIso);

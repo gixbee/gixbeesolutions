@@ -17,7 +17,7 @@ function simSheetHtml() {
   const modes = item ? availableModes(item) : [];
   const veh = item && isVehicle(item);
   const landLabel = veh ? 'Pickup / site landmark *' : 'Site landmark *';
-  let h = '<h2>Simulate request</h2><p class="mut" style="margin-bottom:10px">Creates a pending request on this business (demo only).</p>';
+  let h = '<h2>Simulate request</h2><p class="mut" style="margin-bottom:10px">Rehearses the <b>Gixbee customer app</b>: same overlap rules, buffer, and minimum-hours callout your owner queue receives.</p>';
   h += '<div class="fld"><label for="simItem">' + (businessTrack(db) === TRACK_VEHICLE ? 'Vehicle' : 'Item') + '</label><select class="in" id="simItem" data-sim-key="item_id">' +
     items.map(function (i) { return '<option value="' + esc(i.id) + '"' + (i.id === s.item_id ? ' selected' : '') + '>' + esc(i.name) + '</option>'; }).join('') +
     '</select></div>';
@@ -66,8 +66,12 @@ function simOut() {
   const st = simState();
   const i = st.item;
   if (!i) return '<p class="mut">Select an item.</p>';
-  let h = '<p class="mut">Available for this slot: <b>' + st.free + ' of ' + i.total_qty + '</b> (includes ' + i.buffer_minutes + ' min buffer)</p>';
+  let h = '<p class="mut">Customer availability: <b>' + st.free + ' of ' + i.total_qty + '</b> unit(s) for this slot.</p>';
+  if (Number.isFinite(st.end)) h += '<p class="mut">🔒 ' + esc(bufferTurnaroundLabel(i, istIso(st.end))) + '</p>';
+  else h += '<p class="mut">🔒 Turnaround buffer: <b>' + i.buffer_minutes + ' min</b> after rental end (not billed).</p>';
   if (Number.isFinite(st.start) && st.hours > 0) h += '<p class="mut">' + fmtSlot(istIso(st.start), istIso(st.end)) + '</p>';
+  if (st.err && st.err.indexOf('buffer') >= 0) h += '<div class="note bad">Customer app would show: not available — ' + esc(st.err) + '</div>';
+  else if (st.free === 0 && !st.err) h += '<div class="note bad">Customer app would show: fully booked for this time.</div>';
   h += '<p class="rate" style="font-size:18px">Estimate: ' + inr(st.est.base) + '</p><p class="mut">' + esc(st.est.billableLabel) + '</p>';
   if (st.est.ruleApplied) h += '<div class="note warn">' + esc(st.est.ruleApplied) + '</div>';
   if (st.err) h += '<div class="note bad">' + esc(st.err) + '</div>';
