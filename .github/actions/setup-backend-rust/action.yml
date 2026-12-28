@@ -1,0 +1,21 @@
+name: Set up backend Rust
+description: Use the backend's pinned toolchain for Cargo and the build cache
+runs:
+  using: composite
+  steps:
+    - name: Install backend Rust toolchain
+      shell: bash
+      working-directory: backend_rust
+      run: |
+        rustup toolchain install --no-self-update
+        # Root-level cargo --manifest-path commands do not discover nested toolchain files.
+        toolchain=$(rustup show active-toolchain)
+        echo "RUSTUP_TOOLCHAIN=${toolchain%% *}" >> "$GITHUB_ENV"
+    - name: Check backend Rust versions
+      shell: bash
+      run: |
+        rustc --version
+        cargo --version
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: backend_rust

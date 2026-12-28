@@ -10,6 +10,23 @@ cp deploy/.env.example deploy/.env
 make dev
 ```
 
+## Rust toolchain
+
+Run Cargo from this directory so rustup uses the compiler, rustfmt and Clippy
+pinned in `rust-toolchain.toml`. Docker and CI read the same file.
+
+```bash
+cd backend_rust
+rustup toolchain install
+rustc --version
+cargo fmt --all --check
+cargo test --locked --bin gixbee-backend
+```
+
+On Windows with the isolated GNU tools, run
+`./scripts/cargo-local.ps1 test --locked --bin gixbee-backend` from this directory.
+See [the contract test setup](tests/README.md) for database tests.
+
 ## Layout
 
 Modules under `src/`: `auth`, `bookings`, `payments`, `hiring`, `matching`, `workers`, `worker_engine`, …

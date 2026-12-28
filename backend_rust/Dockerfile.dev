@@ -1,11 +1,15 @@
-FROM rust:1.88-bookworm
+# Bootstrap rustup on Bookworm. The project file selects the compiler.
+FROM rust:1.100.1-bookworm
 
 WORKDIR /app
+
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install --no-self-update && rustc --version
 
 RUN cargo install cargo-watch
 
 COPY Cargo.toml Cargo.lock* ./
-RUN mkdir src && echo "fn main() {}" > src/main.rs && cargo build && rm -rf src
+RUN mkdir src && echo "fn main() {}" > src/main.rs && cargo build --locked && rm -rf src
 
 COPY . .
 

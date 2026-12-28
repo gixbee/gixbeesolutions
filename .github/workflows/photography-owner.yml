@@ -3,6 +3,8 @@ name: Photography Owner validation
 on:
   pull_request:
     paths:
+      - 'backend_rust/rust-toolchain.toml'
+      - '.github/actions/setup-backend-rust/action.yml'
       - 'lib/features/events/photography_*'
       - 'lib/features/events/event_service_catalogue_screen.dart'
       - 'lib/features/events/event_vendor_calendar_screen.dart'
@@ -63,9 +65,6 @@ jobs:
     name: Rust photo catalogue and calendar tests
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: backend_rust
-      - run: cargo check --manifest-path backend_rust/Cargo.toml
-      - run: cargo test --manifest-path backend_rust/Cargo.toml catalogue_metadata_tests
+      - uses: ./.github/actions/setup-backend-rust
+      - run: cargo check --locked --manifest-path backend_rust/Cargo.toml
+      - run: cargo test --locked --manifest-path backend_rust/Cargo.toml catalogue_metadata_tests

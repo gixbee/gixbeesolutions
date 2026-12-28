@@ -1,7 +1,12 @@
 # ─── Stage 1: Builder ────────────────────────────────────────────────────────
-FROM rust:bookworm AS builder
+# Bootstrap rustup on Bookworm. The project file selects the compiler.
+FROM rust:1.100.1-bookworm AS builder
 
 WORKDIR /app
+ENV CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0
+
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install --no-self-update && rustc --version
 
 # Cache dependencies
 COPY Cargo.toml Cargo.lock* ./

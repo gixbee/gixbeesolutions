@@ -1,10 +1,17 @@
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$CargoArguments)
 $ErrorActionPreference = 'Stop'
+$backend = Split-Path -Parent $PSScriptRoot
 $isolatedCargo = Join-Path $env:USERPROFILE '.codex\toolchains\gixbee-cargo'
-$isolatedRustup = Join-Path $env:USERPROFILE '.codex\toolchains\gixbee-rustup'
 if (Test-Path -LiteralPath (Join-Path $isolatedCargo 'bin\cargo.exe')) {
   $env:CARGO_HOME = $isolatedCargo
-  $env:RUSTUP_HOME = $isolatedRustup
+  if (-not $env:RUSTUP_HOME) {
+    $localRustup = Join-Path $backend 'target\rustup'
+    $env:RUSTUP_HOME = if (Test-Path -LiteralPath (Join-Path $localRustup 'settings.toml')) {
+      $localRustup
+    } else {
+      Join-Path $env:USERPROFILE '.codex\toolchains\gixbee-rustup'
+    }
+  }
   $env:PATH = (Join-Path $isolatedCargo 'bin') + ';' + $env:PATH
 }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -12,7 +19,12 @@ $devkitBin = Join-Path $env:USERPROFILE '.codex\toolchains\w64devkit\bin'
 $cargoToolchain = @()
 if (Test-Path -LiteralPath (Join-Path $devkitBin 'gcc.exe')) {
   $env:PATH = $devkitBin + ';' + $env:PATH
-  $cargoToolchain = @('+stable-x86_64-pc-windows-gnu')
+  # The explicit GNU host overrides rustup's automatic toolchain file lookup.
+  $toolchain = Get-Content -LiteralPath (Join-Path $backend 'rust-toolchain.toml') -Raw
+  if ($toolchain -notmatch '(?m)^\s*channel\s*=\s*"(\d+\.\d+\.\d+)"\s*$') {
+    throw 'Expected a pinned Rust version in rust-toolchain.toml.'
+  }
+  $cargoToolchain = @("+$($Matches[1])-x86_64-pc-windows-gnu")
 } elseif (Test-Path -LiteralPath $vswhere) {
   $vsRoot = & $vswhere -latest -products '*' -property installationPath
   if ($vsRoot) {
@@ -32,7 +44,7 @@ if (Test-Path -LiteralPath (Join-Path $devkitBin 'gcc.exe')) {
     }
   }
 }
-Push-Location (Split-Path -Parent $PSScriptRoot)
+Push-Location $backend
 try {
   & cargo @cargoToolchain @CargoArguments
   exit $LASTEXITCODE

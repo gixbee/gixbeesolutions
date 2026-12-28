@@ -349,10 +349,10 @@ async fn create(
         } else if sqlx::query_scalar::<_, bool>(
             "SELECT user_access_blocked($1, 'earn_hourly') OR NOT worker_job_enabled($1,$2)",
         )
-            .bind(worker)
-            .bind(trade)
-            .fetch_one(&mut *tx)
-            .await?
+        .bind(worker)
+        .bind(trade)
+        .fetch_one(&mut *tx)
+        .await?
         {
             return Err(AppError::Conflict("This worker is unavailable.".into()));
         }

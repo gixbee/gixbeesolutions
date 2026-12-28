@@ -3,6 +3,9 @@ name: Decoration and Makeup owner and customer validation
 on:
   pull_request:
     paths:
+      - 'backend_rust/rust-toolchain.toml'
+      - '.github/actions/setup-backend-rust/action.yml'
+      - '.github/scripts/contract-db.sh'
       - 'lib/features/events/decoration_*'
       - 'lib/features/events/makeup_*'
       - 'lib/features/events/service_areas_flow_screen.dart'
@@ -96,22 +99,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: backend_rust
-      - run: cargo check --manifest-path backend_rust/Cargo.toml
-      - run: cargo test --manifest-path backend_rust/Cargo.toml decoration
+      - uses: ./.github/actions/setup-backend-rust
+      - run: cargo check --locked --manifest-path backend_rust/Cargo.toml
+      - run: cargo test --locked --manifest-path backend_rust/Cargo.toml decoration
       - name: Test verification, availability and discovery with isolated PostgreSQL
         run: |
-          # The contract schema requires a loopback connection on the server too.
-          export PATH="$(pg_config --bindir):$PATH"
-          cluster="$(mktemp -d)"
-          password="$(openssl rand -hex 24)"
-          initdb -D "$cluster/data" -U postgres --auth=scram-sha-256 --pwfile=<(echo "$password") --no-sync
-          pg_ctl -D "$cluster/data" -l "$cluster/server.log" -o "-h 127.0.0.1 -k $cluster -p 55432" -w start
-          trap 'pg_ctl -D "$cluster/data" -m fast -w stop' EXIT
-          export GIXBEE_TEST_DATABASE_URL="postgresql://postgres:$password@127.0.0.1:55432/gixbee_contract_decoration"
-          node backend_rust/tests/setup-database.cjs
-          cargo test --manifest-path backend_rust/Cargo.toml decoration_ -- --ignored --test-threads=1
-          cargo test --manifest-path backend_rust/Cargo.toml marketplace_tests::makeup -- --ignored --test-threads=1
+          source .github/scripts/contract-db.sh
+          cargo test --locked --manifest-path backend_rust/Cargo.toml decoration_ -- --ignored --test-threads=1
+          cargo test --locked --manifest-path backend_rust/Cargo.toml marketplace_tests::makeup -- --ignored --test-threads=1

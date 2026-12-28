@@ -3,6 +3,8 @@ name: Catering Owner validation
 on:
   pull_request:
     paths:
+      - 'backend_rust/rust-toolchain.toml'
+      - '.github/actions/setup-backend-rust/action.yml'
       - 'lib/features/events/catering_*'
       - 'lib/features/events/event_service_catalogue_screen.dart'
       - 'backend_rust/src/events/catalogues.rs'
@@ -52,11 +54,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: backend_rust
+      - uses: ./.github/actions/setup-backend-rust
       - name: Check Rust compilation
-        run: cargo check --manifest-path backend_rust/Cargo.toml
+        run: cargo check --locked --manifest-path backend_rust/Cargo.toml
       - name: Run catalogue validation tests
-        run: cargo test --manifest-path backend_rust/Cargo.toml catalogue_metadata_tests
+        run: cargo test --locked --manifest-path backend_rust/Cargo.toml catalogue_metadata_tests

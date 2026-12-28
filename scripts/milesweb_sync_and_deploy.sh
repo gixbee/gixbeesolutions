@@ -116,9 +116,6 @@ if [[ "$use_tls" -eq 1 ]]; then
   staged=(docker compose --project-name gixbeesolutions --env-file "$ROOT_ENV_CANDIDATE"
     -f /root/gixbeesolutions_new/docker-compose.yml -f /root/gixbeesolutions_new/docker-compose.production.yml)
   "${staged[@]}" config --quiet
-  if ! grep -q CARGO_BUILD_JOBS /root/gixbeesolutions_new/backend_rust/Dockerfile; then
-    sed -i 's/FROM rust:bookworm AS builder/FROM rust:bookworm AS builder\nENV CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0/' /root/gixbeesolutions_new/backend_rust/Dockerfile
-  fi
   docker exec -i gixbee_postgres psql -U postgres -d gixbee_db -v ON_ERROR_STOP=1 \
     -f - < /root/gixbeesolutions_new/scripts/runtime_database_role.sql
   "${staged[@]}" build backend_rust admin
@@ -184,10 +181,6 @@ if [[ "$use_tls" -eq 1 ]]; then
   docker exec -i gixbee_postgres psql -U postgres -d gixbee_db -v ON_ERROR_STOP=1 -f - < scripts/runtime_database_role.sql
 fi
 echo SCHEMA_OK
-
-if ! grep -q CARGO_BUILD_JOBS "$ROOT/backend_rust/Dockerfile"; then
-  sed -i 's/FROM rust:bookworm AS builder/FROM rust:bookworm AS builder\nENV CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0/' "$ROOT/backend_rust/Dockerfile"
-fi
 
 if [[ "$use_tls" -ne 1 ]]; then
   "${compose[@]}" build backend_rust admin
