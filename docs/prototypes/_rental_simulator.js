@@ -5,19 +5,28 @@ const KERALA_FIRST_NAMES = [
   'Meera', 'Naveen', 'Omana', 'Pradeep', 'Rahul', 'Sneha', 'Thomas', 'Vimal', 'Zubair', 'Asha',
 ];
 
+function simVehOpts(s) {
+  return { night_halt: !!s.night_halt, trip_type: s.trip_type || 'local' };
+}
+
 function simSheetHtml() {
   const s = ui.sim;
   if (!s) return '';
-  const items = db.items.filter(function (i) { return i.status === 'available' && i.category === db.primary_category_slug; });
+  const items = db.items.filter(function (i) { return i.status === 'available'; });
   const item = findItem(s.item_id);
   const modes = item ? availableModes(item) : [];
   const veh = item && isVehicle(item);
-  let h = '<h2>Simulate request</h2><p class="mut" style="margin-bottom:10px">Creates a pending Gixbee request on this business (demo only).</p>';
-  h += '<div class="fld"><label for="simItem">Item</label><select class="in" id="simItem" data-sim-key="item_id">' +
+  const landLabel = veh ? 'Pickup / site landmark *' : 'Site landmark *';
+  let h = '<h2>Simulate request</h2><p class="mut" style="margin-bottom:10px">Creates a pending request on this business (demo only).</p>';
+  h += '<div class="fld"><label for="simItem">' + (businessTrack(db) === TRACK_VEHICLE ? 'Vehicle' : 'Item') + '</label><select class="in" id="simItem" data-sim-key="item_id">' +
     items.map(function (i) { return '<option value="' + esc(i.id) + '"' + (i.id === s.item_id ? ' selected' : '') + '>' + esc(i.name) + '</option>'; }).join('') +
     '</select></div>';
-  if (!item) return h + '<p class="mut">No available items in this category.</p>';
-  h += '<span class="fl">' + (veh ? 'Package' : 'Pricing') + '</span>' + chips('simMode', modes.map(function (m) { return [m.id, m.label]; }), s.mode, true);
+  if (!item) return h + '<p class="mut">No available items.</p>';
+  h += '<span class="fl">' + (veh ? 'Package slab' : 'Pricing mode') + '</span>' + chips('simMode', modes.map(function (m) { return [m.id, m.label]; }), s.mode, true);
+  if (veh) {
+    h += '<span class="fl">Trip type</span>' + chips('simTrip', [['local', 'Local'], ['outstation', 'Outstation']], s.trip_type || 'local', true);
+    h += '<label class="check" style="margin:8px 0 12px"><input type="checkbox" id="simNight"' + (s.night_halt ? ' checked' : '') + ' data-act="simNightToggle"> Night halt (+' + inr(item.night_halt_inr) + ')</label>';
+  }
   h += field('Start (IST) *', 'start', s.start, { type: 'datetime-local', bind: 'sim' });
   if (!veh) h += field('Requested hours *', 'hours', s.hours, { type: 'number', min: 1, step: 0.5, bind: 'sim' });
   h += field('Quantity *', 'qty', s.qty, { type: 'number', min: 1, step: 1, bind: 'sim' });
@@ -25,7 +34,7 @@ function simSheetHtml() {
   h += '<span class="fl">Source</span>' + chips('simSource', [['gixbee', 'Gixbee app request'], ['offline', 'Offline phone / walk-in']], s.source || 'gixbee', true);
   h += '<div class="card">' + field('First name *', 'first_name', s.first_name, { bind: 'sim' }) +
     field('Phone *', 'phone', s.phone, { type: 'tel', bind: 'sim', ph: '10-digit mobile' }) +
-    field('Site / landmark *', 'landmark', s.landmark, { bind: 'sim' }) +
+    field(landLabel, 'landmark', s.landmark, { bind: 'sim', ph: 'e.g. Kuttapuzha Junction, Thiruvalla' }) +
     '<button type="button" class="btn ghost" data-act="simRandomName">Random Kerala name</button></div>';
   h += sheetBtns('Submit simulated request', 'submitSim');
   return h;
@@ -49,7 +58,7 @@ function simState() {
   const valid = Number.isFinite(start) && hours > 0;
   const free = valid ? getAvailableQty(item.id, istIso(start), istIso(end)) : 0;
   if (!err) err = slotBlock(item.id, istIso(start), istIso(end), qty);
-  const est = estimateFor(item, s.mode, hours, qty);
+  const est = estimateFor(item, s.mode, hours, qty, veh ? simVehOpts(s) : {});
   return { item: item, start: start, end: end, hours: hours, qty: qty, free: free, err: err, est: est };
 }
 
@@ -68,8 +77,8 @@ function simOut() {
 function openSimulator(prefItemId) {
   load();
   if (!db || db.deleted_at) return toast('Open an active business first.', true);
-  const items = db.items.filter(function (i) { return i.status === 'available' && i.category === db.primary_category_slug; });
-  if (!items.length) return toast('No available items in this category.', true);
+  const items = db.items.filter(function (i) { return i.status === 'available'; });
+  if (!items.length) return toast('No available items for this business.', true);
   const pick = prefItemId && items.some(function (i) { return i.id === prefItemId; }) ? prefItemId : items[0].id;
   const item = findItem(pick);
   const modes = availableModes(item);
@@ -80,6 +89,8 @@ function openSimulator(prefItemId) {
     hours: 3,
     qty: 1,
     source: 'gixbee',
+    trip_type: 'local',
+    night_halt: false,
     first_name: '',
     phone: '',
     landmark: '',
@@ -112,6 +123,11 @@ const SIM_ACT = {
     ui.sim.first_name = KERALA_FIRST_NAMES[Math.floor(Math.random() * KERALA_FIRST_NAMES.length)];
     $('sheet').innerHTML = simSheetHtml();
   },
+  simNightToggle: function (b) {
+    if (!ui.sim) return;
+    ui.sim.night_halt = b.checked;
+    refreshSimSheet();
+  },
   submitSim: function () {
     if (!ui.sim) return;
     const s = ui.sim;
@@ -122,11 +138,13 @@ const SIM_ACT = {
     const landmark = String(s.landmark).trim();
     if (!name) return toast('Enter a first name.', true);
     if (!/^[6-9]\d{9}$/.test(phone)) return toast('Enter a valid 10-digit mobile number.', true);
-    if (!landmark) return toast('Enter the site or landmark.', true);
+    if (!landmark) return toast('Enter the pickup / site landmark.', true);
+    const veh = isVehicle(st.item);
     const ok = ownerWrite(function () {
       const r = buildRequest(st.item, {
         first_name: name, phone: phone, landmark: landmark, qty: st.qty,
         start: st.start, end: st.end, hours: st.hours, mode: s.mode, source: s.source || 'gixbee', status: 'pending',
+        night_halt: veh && s.night_halt, trip_type: veh ? (s.trip_type || 'local') : 'local',
       });
       appendAudit(r, 'Simulated request created');
       db.requests.push(r);

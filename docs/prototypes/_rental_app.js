@@ -134,13 +134,15 @@ function viewDash() {
   const a = currentActor();
   const pending = countReq('pending');
   const cat = category(db.primary_category_slug);
+  const track = businessTrack(db);
+  const itemLabel = track === TRACK_VEHICLE ? 'Vehicles' : 'Items';
   const tiles = [
-    ['items', '📦', 'Items'], ['calendar', '📅', 'Calendar & Bookings'], ['requests', '📥', 'Item Requests', pending],
+    ['items', track === TRACK_VEHICLE ? '🚗' : '📦', itemLabel], ['calendar', '📅', 'Calendar & Bookings'], ['requests', '📥', 'Item Requests', pending],
     ['areas', '📍', 'Service Areas'], ['gallery', '🖼️', 'Photos & Gallery'], ['operators', '👥', 'Operators'],
     ['profile', '🏢', 'Business profile'], ['deleted', '🗑️', 'Deleted business', db.deleted_at ? 1 : 0],
   ];
   return '<button type="button" class="link" data-act="allBiz" style="margin-bottom:8px">← All Businesses</button>' +
-    '<div class="card hero"><span class="tag" style="margin-bottom:6px">' + cat.icon + ' ' + esc(cat.display_label) + '</span>' +
+    '<div class="card hero"><span class="tag" style="margin-bottom:6px">' + esc(trackLabel(track)) + (track === TRACK_EQUIPMENT ? ' · ' + cat.icon + ' ' + esc(cat.display_label) : '') + '</span>' +
     '<h3>' + esc(db.name) + ' 🔒</h3><p class="mut">' + esc(db.address) + '</p>' +
     '<p class="mut">Service areas: ' + esc(db.service_areas.districts.join(', ') || 'None') + '</p>' +
     '<button type="button" class="link" data-act="go" data-to="areas">Manage service areas →</button></div>' +
@@ -148,9 +150,9 @@ function viewDash() {
     '<div class="card"><label class="fl" for="actorSel">Acting as</label>' + actorSelect() +
     (a && a.status !== 'active' ? '<div class="note bad">This operator is disabled. Changes will be blocked.</div>' : '') + '</div>' +
     '<div class="strip">' +
-    '<button type="button" class="stat" data-act="go" data-to="items"><b>' + db.items.filter(function (i) { return i.status === 'available'; }).length + '</b><span>Active Items</span></button>' +
+    '<button type="button" class="stat" data-act="go" data-to="items"><b>' + db.items.filter(function (i) { return i.status === 'available'; }).length + '</b><span>' + esc(itemLabel) + '</span></button>' +
     '<button type="button" class="stat" data-act="go" data-to="requests" data-status="pending"><b>' + pending + '</b><span>Pending Requests</span></button>' +
-    '<button type="button" class="stat" data-act="go" data-to="requests" data-status="dispatched"><b>' + countReq('dispatched') + '</b><span>Dispatched Now</span></button></div>' +
+    '<button type="button" class="stat" data-act="go" data-to="requests" data-status="dispatched"><b>' + countReq('dispatched') + '</b><span>Active Out</span></button></div>' +
     '<div class="grid2">' + tiles.map(function (t) {
       return '<button type="button" class="tile" data-act="go" data-to="' + t[0] + '">' + (t[3] ? '<span class="badge">' + t[3] + '</span>' : '') + '<i>' + t[1] + '</i><b>' + esc(t[2]) + '</b></button>';
     }).join('') + '</div>';
@@ -160,19 +162,21 @@ function viewDash() {
 
 function viewItems() {
   const f = ui.items;
+  const track = businessTrack(db);
   const slug = db.primary_category_slug;
   const cat = category(slug);
   const list = db.items.filter(function (i) {
-    return i.category === slug && (f.status === 'all' || i.status === f.status);
+    return f.status === 'all' || i.status === f.status;
   });
-  let h = '<button type="button" class="btn" data-act="addItem" style="margin-bottom:10px">+ Add Item</button>';
-  h += '<p class="mut" style="margin-bottom:8px">' + cat.icon + ' ' + esc(cat.display_label) + ' items only</p>';
+  const addLabel = track === TRACK_VEHICLE ? '+ Add Vehicle' : '+ Add Item';
+  let h = '<button type="button" class="btn" data-act="addItem" style="margin-bottom:10px">' + addLabel + '</button>';
+  h += '<p class="mut" style="margin-bottom:8px">' + esc(trackLabel(track)) + ' · templates from <b>' + esc(cat.display_label) + '</b> master when adding new</p>';
   h += chips('itemStatus', [['all', 'All'], ['available', 'Available'], ['maintenance', 'Maintenance']], f.status);
   if (!list.length) h += '<div class="empty">No items match these filters.</div>';
   list.forEach(function (i) {
     const p = countReq('pending', i.id);
     h += '<article class="card" data-item="' + i.id + '"><div class="swatch" style="background:' + esc(i.accent_color) + '"></div>' +
-      '<div class="between"><span class="tag">' + cat.icon + ' ' + esc(cat.display_label) + '</span>' + st(i.status) + '</div>' +
+      '<div class="between"><span class="tag">' + (category(i.category) ? category(i.category).icon + ' ' + esc(category(i.category).display_label) : '') + '</span>' + st(i.status) + '</div>' +
       '<h3>' + esc(i.name) + '</h3><p class="mut">' + esc(cat.spec_label) + ': ' + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
       '<p class="rate">' + esc(rateSummary(i)) + '</p>' +
       '<div class="acts"><button type="button" class="sm" data-act="go" data-to="requests" data-item="' + i.id + '">Requests' + (p ? ' (' + p + ')' : '') + '</button>' +
@@ -189,7 +193,8 @@ function blankItem() {
     hourly_rate: 0, half_day_rate: 0, full_day_rate: 0, full_day_hours: 8, per_unit_per_day: 0, overtime_rate: 0,
     min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60,
     rental_mode: 'with_driver', black_plate_confirmed: false, pkg_4h_40km_inr: 0, pkg_8h_80km_inr: 0, per_day_inr: 0,
-    extra_km_rate_inr: 0, driver_batta_inr: 0, tolls_note: 'Tolls, parking & permit extra',
+    extra_km_rate_inr: 0, extra_hr_rate_inr: 0, driver_batta_inr: 0, night_halt_inr: 0,
+    tolls_note: 'Tolls, parking & interstate permit extra', garage_hub: '', ac_note: 'AC', dl_check_note: '',
     fuel_policy: 'Not applicable', operator_policy: 'Self-operated', delivery_policy: 'Quoted by distance', deposit_inr: 0,
     accent_color: ACCENTS[0], photo_label: '',
   };
@@ -225,11 +230,11 @@ function startWizard(item) {
 function wizItem() {
   const d = clone(ui.wiz.d);
   ['total_qty', 'hourly_rate', 'half_day_rate', 'full_day_rate', 'full_day_hours', 'per_unit_per_day', 'overtime_rate', 'min_hours', 'buffer_minutes',
-    'deposit_inr', 'pkg_4h_40km_inr', 'pkg_8h_80km_inr', 'per_day_inr', 'extra_km_rate_inr', 'driver_batta_inr'].forEach(function (k) { d[k] = num(d[k]); });
+    'deposit_inr', 'pkg_4h_40km_inr', 'pkg_8h_80km_inr', 'per_day_inr', 'extra_km_rate_inr', 'extra_hr_rate_inr', 'driver_batta_inr', 'night_halt_inr'].forEach(function (k) { d[k] = num(d[k]); });
   d.name = String(d.name).trim();
   d.variant_spec = String(d.variant_spec).trim();
   d.photo_label = String(d.photo_label || '').trim() || d.name;
-  const veh = ['rental_mode', 'black_plate_confirmed', 'pkg_4h_40km_inr', 'pkg_8h_80km_inr', 'per_day_inr', 'extra_km_rate_inr', 'driver_batta_inr', 'tolls_note'];
+  const veh = ['rental_mode', 'black_plate_confirmed', 'pkg_4h_40km_inr', 'pkg_8h_80km_inr', 'per_day_inr', 'extra_km_rate_inr', 'extra_hr_rate_inr', 'driver_batta_inr', 'night_halt_inr', 'tolls_note', 'garage_hub', 'ac_note', 'dl_check_note'];
   const eq = ['hourly_rate', 'half_day_rate', 'full_day_rate', 'full_day_hours', 'per_unit_per_day', 'min_billing_mode', 'min_hours'];
   if (isVehicle(d)) {
     eq.forEach(function (k) { delete d[k]; });
@@ -256,7 +261,7 @@ function wizError(step) {
     if (isVehicle(d)) {
       if (d.rental_mode === 'self_drive' && !d.black_plate_confirmed) return 'Confirm the commercial black-plate (Rent-a-Cab) registration before saving a self-drive vehicle.';
       if (!availableModes(d).length) return 'Enter at least one vehicle package rate.';
-      if ([d.extra_km_rate_inr, d.driver_batta_inr, d.buffer_minutes].some(function (x) { return x < 0; })) return 'Rates cannot be negative.';
+      if ([d.extra_km_rate_inr, d.extra_hr_rate_inr, d.driver_batta_inr, d.night_halt_inr, d.buffer_minutes].some(function (x) { return x < 0; })) return 'Rates cannot be negative.';
     } else {
       const missing = RATE_FIELDS.find(function (r) { return ui.wiz.on[r[0]] && !(d[r[0]] > 0); });
       if (missing) return 'Enter the ' + missing[1].replace(' ₹', '') + ' or turn it off.';
@@ -266,7 +271,10 @@ function wizError(step) {
       if (d.overtime_rate < 0 || d.buffer_minutes < 0) return 'Values cannot be negative.';
     }
   }
-  if (step === 3 && d.deposit_inr < 0) return 'Deposit cannot be negative.';
+  if (step === 3) {
+    if (d.deposit_inr < 0) return 'Deposit cannot be negative.';
+    if (isVehicle(d) && !String(d.garage_hub || '').trim()) return 'Enter the pickup / garage hub.';
+  }
   return '';
 }
 
@@ -301,7 +309,10 @@ function viewWizard() {
     if (d.rental_mode === 'self_drive') h += '<label class="check"><input type="checkbox" id="blackPlate"' + (d.black_plate_confirmed ? ' checked' : '') + '> Confirmed: commercial black-plate (Rent-a-Cab) registered vehicle</label>';
     h += '<div class="grid2">' + field('4h / 40 km ₹', 'pkg_4h_40km_inr', d.pkg_4h_40km_inr, { type: 'number' }) + field('8h / 80 km ₹', 'pkg_8h_80km_inr', d.pkg_8h_80km_inr, { type: 'number' }) +
       field('Per day ₹', 'per_day_inr', d.per_day_inr, { type: 'number' }) + field('Extra km ₹', 'extra_km_rate_inr', d.extra_km_rate_inr, { type: 'number' }) +
-      field('Driver batta ₹', 'driver_batta_inr', d.driver_batta_inr, { type: 'number', disabled: d.rental_mode !== 'with_driver' }) + field('Buffer (minutes)', 'buffer_minutes', d.buffer_minutes, { type: 'number', step: 15 }) + '</div>' +
+      field('Extra hour ₹', 'extra_hr_rate_inr', d.extra_hr_rate_inr, { type: 'number' }) +
+      field('Driver batta ₹', 'driver_batta_inr', d.driver_batta_inr, { type: 'number', disabled: d.rental_mode !== 'with_driver' }) +
+      field('Night halt ₹', 'night_halt_inr', d.night_halt_inr, { type: 'number' }) +
+      field('Buffer (minutes)', 'buffer_minutes', d.buffer_minutes, { type: 'number', step: 15 }) + '</div>' +
       field('Tolls note', 'tolls_note', d.tolls_note) + '</div>';
   } else if (w.step === 2) {
     h += '<div class="card">' + RATE_FIELDS.map(function (r) {
@@ -314,7 +325,16 @@ function viewWizard() {
       (d.min_billing_mode === 'min_hours' ? field('Minimum hours', 'min_hours', d.min_hours, { type: 'number', min: 1 }) : '') +
       field('Buffer between bookings (minutes)', 'buffer_minutes', d.buffer_minutes, { type: 'number', step: 15 }) + '</div>' +
       '<div class="card"><span class="fl">Live test estimate</span>' + field('Test hours', 'test', w.test, { type: 'number', min: 1, bind: 'test' }) + '<div id="testOut">' + testBox() + '</div></div>';
-  } else {
+  } else if (w.step === 3 && isVehicle(d)) {
+    h += '<div class="card">' + field('Pickup / garage hub *', 'garage_hub', d.garage_hub, { ph: 'e.g., Thiruvalla Bypass Junction' }) +
+      field('AC / comfort note', 'ac_note', d.ac_note) +
+      (d.rental_mode === 'self_drive' ? field('DL check note', 'dl_check_note', d.dl_check_note, { ph: 'Valid Indian DL · min 2 years' }) : '') +
+      field('Refundable security deposit ₹', 'deposit_inr', d.deposit_inr, { type: 'number' }) +
+      field('Photo label', 'photo_label', d.photo_label, { ph: d.name }) +
+      '<span class="fl">Card color</span><div class="wrap">' + ACCENTS.map(function (a) {
+        return '<button type="button" class="color' + (d.accent_color === a ? ' on' : '') + '" style="background:' + a + '" data-act="wizColor" data-val="' + a + '" aria-label="Color ' + a + '"></button>';
+      }).join('') + '</div></div>';
+  } else if (w.step === 3) {
     h += '<div class="card">' + selectField('Fuel policy', 'fuel_policy', d.fuel_policy, FUEL_POLICIES) +
       selectField('Operator policy', 'operator_policy', d.operator_policy, OPERATOR_POLICIES) +
       selectField('Delivery policy', 'delivery_policy', d.delivery_policy, DELIVERY_POLICIES) +
@@ -536,7 +556,8 @@ function viewDeleted() {
 /* ---------- Render ---------- */
 
 const VIEWS = {
-  types: ['Get started', viewTypes], pickCat: ['Rental category', viewPickCat], apply: ['Application', viewApply], businesses: ['Business Dashboard', viewBusinesses],
+  types: ['Get started', viewTypes], pickTrack: ['Rental track', viewPickTrack], pickEquipCat: ['Equipment category', viewPickEquipCat],
+  apply: ['Registration', viewApply], businesses: ['Business Dashboard', viewBusinesses],
   dash: ['Dashboard', viewDash], items: ['Items', viewItems], wizard: ['Item', viewWizard], calendar: ['Calendar & Bookings', viewCalendar],
   requests: ['Item Requests', viewRequests], areas: ['Service Areas', viewAreas], operators: ['Operators', viewOperators],
   profile: ['Business profile', viewProfile], gallery: ['Photos & Gallery', viewGallery], deleted: ['Deleted business', viewDeleted],
@@ -546,7 +567,10 @@ function render(top) {
   const c = cur();
   const v = VIEWS[c.s];
   let title = v[0];
-  if (c.s === 'wizard') title = ui.wiz.d.id ? 'Edit Item' : 'Add Item';
+  if (c.s === 'wizard') {
+    const veh = db && businessTrack(db) === TRACK_VEHICLE;
+    title = ui.wiz.d.id ? (veh ? 'Edit Vehicle' : 'Edit Item') : (veh ? 'Add Vehicle' : 'Add Item');
+  }
   if (c.s === 'cat') title = category(c.cat).display_label;
   $('title').innerHTML = '<em>Gixbee</em> | ' + esc(title);
   $('backBtn').disabled = ui.stacks.owner.length < 2;
@@ -603,6 +627,8 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     if (n === 'itemStatus') ui.items.status = v;
     if (n === 'simMode') { ui.sim.mode = v; refreshSimSheet(); return; }
     if (n === 'simSource') { ui.sim.source = v; return; }
+    if (n === 'simTrip') { ui.sim.trip_type = v; refreshSimSheet(); return; }
+    if (n === 'fleetMode') { ui.app.fleet_mode = v; ui.app.fleet_black_plate_confirmed = false; render(); return; }
     if (n === 'calItem') ui.cal.item = v;
     if (n === 'calTab') ui.cal.tab = v;
     if (n === 'reqItem') ui.reqs.item = v;
@@ -733,9 +759,11 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
   accept: function (b) {
     if (!canOpenWrite()) return;
     const r = findReq(b.dataset.id);
+    const item = findItem(r.item_id);
+    const veh = item && isVehicle(item);
     const free = getAvailableQty(r.item_id, r.start_at, r.end_at, r.id);
     openSheet('<h2>Accept ' + r.code + '</h2><p class="mut" style="margin-bottom:10px">' + esc(r.snapshot_terms.name) + ' × ' + r.qty + ' · ' + free + ' free for this slot</p>' +
-      inp('Transport ₹ (optional)', 'aTrans', '', 'number', 'min="0"') + inp('Operator ₹ (optional)', 'aOper', '', 'number', 'min="0"') +
+      inp('Transport ₹ (optional)', 'aTrans', '', 'number', 'min="0"') + inp((veh ? 'Driver batta ₹ (optional)' : 'Operator ₹ (optional)'), 'aOper', '', 'number', 'min="0"') +
       sheetBtns('Confirm', 'doAccept', r.id, 'ok'));
   },
   doAccept: function (b) {
@@ -772,33 +800,78 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
   dispatch: function (b) {
     if (!canOpenWrite()) return;
     const r = findReq(b.dataset.id);
-    openSheet('<h2>Dispatch ' + r.code + '</h2>' + inp('Start hour-meter / odometer (optional)', 'dMeter', '') + sheetBtns('Mark Dispatched', 'doDispatch', r.id));
+    const item = findItem(r.item_id);
+    const veh = item && isVehicle(item);
+    let body = '<h2>Dispatch ' + r.code + '</h2>';
+    if (veh) {
+      body += inp('Start odometer (km)', 'dOdo', '', 'number', 'min="0" step="1"') +
+        '<label class="check"><input type="checkbox" id="dWalk"> 4-side walkaround done (scratch / fuel check)</label>';
+    } else {
+      body += inp('Start hour-meter reading (optional)', 'dMeter', '') + inp('Dispatch condition note (optional)', 'dNote', '');
+    }
+    openSheet(body + sheetBtns('Mark Dispatched', 'doDispatch', r.id));
   },
   doDispatch: function (b) {
-    const m = val('dMeter');
-    transition(b.dataset.id, ['confirmed'], function (r) {
-      r.status = 'dispatched';
-      r.start_meter = m;
-      appendAudit(r, 'Dispatched' + (m ? ' · start meter ' + m : ''));
+    const r = findReq(b.dataset.id);
+    const item = findItem(r.item_id);
+    const veh = item && isVehicle(item);
+    transition(b.dataset.id, ['confirmed'], function (req) {
+      req.status = 'dispatched';
+      if (veh) {
+        req.start_meter = val('dOdo');
+        req.walkaround_ok = !!$('dWalk') && $('dWalk').checked;
+        if (!req.start_meter) return 'Enter the start odometer reading.';
+        if (!req.walkaround_ok) return 'Confirm the 4-side walkaround check.';
+        appendAudit(req, 'Dispatched · start odo ' + req.start_meter + ' km · walkaround OK');
+      } else {
+        req.start_meter = val('dMeter');
+        req.condition_note = val('dNote');
+        appendAudit(req, 'Dispatched' + (req.start_meter ? ' · start hour-meter ' + req.start_meter : '') + (req.condition_note ? ' · ' + req.condition_note : ''));
+      }
     }, 'Marked dispatched');
   },
   ret: function (b) {
     if (!canOpenWrite()) return;
     const r = findReq(b.dataset.id);
-    openSheet('<h2>Return ' + r.code + '</h2>' + inp('End meter reading (optional)', 'rMeter', '') +
-      inp('Overtime hours (optional)', 'rOver', '', 'number', 'min="0" step="0.5"') +
-      '<p class="mut">Overtime rate: ' + inr(r.snapshot_terms.overtime_rate) + '/hr</p>' + sheetBtns('Mark Returned', 'doReturn', r.id));
+    const item = findItem(r.item_id);
+    const veh = item && isVehicle(item);
+    let body = '<h2>Return ' + r.code + '</h2><p class="mut">Base estimate: ' + inr(r.base_inr) + ' + extras</p>';
+    if (veh) {
+      body += inp('End odometer (km)', 'rOdo', '', 'number', 'min="0"') +
+        inp('Extra km (beyond package)', 'rXkm', '', 'number', 'min="0"') +
+        inp('Extra hours (beyond package)', 'rXhr', '', 'number', 'min="0" step="0.5"') +
+        '<p class="mut">Extra km @ ' + inr(r.snapshot_terms.extra_km_rate_inr) + ' · extra hr @ ' + inr(r.snapshot_terms.extra_hr_rate_inr) + '</p>';
+    } else {
+      body += inp('End hour-meter reading (optional)', 'rMeter', '') +
+        inp('Overtime hours (optional)', 'rOver', '', 'number', 'min="0" step="0.5"') +
+        '<p class="mut">Overtime @ ' + inr(r.snapshot_terms.overtime_rate) + '/hr</p>';
+    }
+    openSheet(body + sheetBtns('Mark Returned', 'doReturn', r.id));
   },
   doReturn: function (b) {
-    const m = val('rMeter');
-    const o = num(val('rOver'));
     transition(b.dataset.id, ['dispatched'], function (r) {
-      if (o < 0) return 'Overtime hours cannot be negative.';
+      const item = findItem(r.item_id);
+      const veh = item && isVehicle(item);
       r.status = 'returned';
-      r.end_meter = m;
-      r.overtime_hours = o;
-      r.final_estimate_inr = finalEstimate(r);
-      appendAudit(r, 'Returned' + (o ? ' · ' + o + ' hr overtime' : '') + ' · final ' + inr(r.final_estimate_inr));
+      if (veh) {
+        r.end_meter = val('rOdo');
+        r.extra_km = num(val('rXkm'));
+        r.extra_hours = num(val('rXhr'));
+        if (r.extra_km < 0 || r.extra_hours < 0) return 'Extra km / hours cannot be negative.';
+        r.final_estimate_inr = finalEstimate(r);
+        appendAudit(r, 'Returned · final ' + inr(r.final_estimate_inr) + (r.extra_km ? ' · +' + r.extra_km + ' km' : '') + (r.extra_hours ? ' · +' + r.extra_hours + ' hr' : ''));
+      } else {
+        const m = val('rMeter');
+        let o = num(val('rOver'));
+        const sm = num(r.start_meter);
+        const em = num(m);
+        if (!o && sm && em && em > sm) o = Math.max(0, Math.round((em - sm - num(r.requested_hours)) * 2) / 2);
+        if (o < 0) return 'Overtime hours cannot be negative.';
+        r.end_meter = m;
+        r.overtime_hours = o;
+        r.final_estimate_inr = finalEstimate(r);
+        appendAudit(r, 'Returned' + (o ? ' · ' + o + ' hr overtime' : '') + ' · final ' + inr(r.final_estimate_inr));
+      }
     }, 'Marked returned');
   },
 
@@ -915,6 +988,8 @@ function bootRental() {
     else if (t.id === 'actorSel') { load(); db.active_actor_id = t.value; save(); render(); }
     else if (t.dataset.rate) { ui.wiz.on[t.dataset.rate] = t.checked; render(); }
     else if (t.id === 'blackPlate') ui.wiz.d.black_plate_confirmed = t.checked;
+    else if (t.id === 'fleetBlack') { if (ui.app) ui.app.fleet_black_plate_confirmed = t.checked; }
+    else if (t.id === 'simNight') { if (ui.sim) { ui.sim.night_halt = t.checked; refreshSimSheet(); } }
     else if (t.dataset.area) {
       const list = ui.area[t.dataset.area];
       const i = list.indexOf(t.value);

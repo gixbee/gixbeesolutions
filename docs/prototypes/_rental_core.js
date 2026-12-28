@@ -10,7 +10,15 @@ const CATEGORIES = [
   { slug: 'car_rentals', display_label: 'Car & Traveller Rentals', spec_label: 'Model + Mode', rate_engine: 'vehicle', examples: 'Swift Dzire, Innova Crysta, Tempo Traveller', icon: '🚗' },
 ];
 
-const STORE_KEY = 'gixbee_rental_v3';
+const STORE_KEY = 'gixbee_rental_v4';
+const TRACK_EQUIPMENT = 'equipment';
+const TRACK_VEHICLE = 'vehicle';
+
+function rentalTrackFromSlug(slug) { return slug === 'car_rentals' ? TRACK_VEHICLE : TRACK_EQUIPMENT; }
+function trackLabel(track) { return track === TRACK_VEHICLE ? 'Car & Traveller Rentals' : 'Equipment & Event'; }
+function equipmentCategories() { return CATEGORIES.filter(function (c) { return c.slug !== 'car_rentals'; }); }
+function businessTrack(b) { return b.rental_track || rentalTrackFromSlug(b.primary_category_slug); }
+function isEquipmentBusiness(b) { return businessTrack(b) === TRACK_EQUIPMENT; }
 const IST_MS = 330 * 60000;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -116,12 +124,15 @@ function calculateVehicleEstimate(item, opts) {
   const qty = num(opts.qty);
   const slabRate = num(item[slab.field]);
   const batta = item.rental_mode === 'with_driver' ? num(item.driver_batta_inr) * qty : 0;
+  const night = opts.night_halt ? num(item.night_halt_inr) * qty : 0;
+  const trip = opts.trip_type === 'outstation' ? ' · Outstation' : '';
   return {
-    base: slabRate * qty + batta,
+    base: slabRate * qty + batta + night,
     slabRate: slabRate,
     batta: batta,
+    night: night,
     hours: slab.hours,
-    billableLabel: slab.label + ' × ' + qty + (batta ? ' + driver batta ' + inr(batta) : ''),
+    billableLabel: slab.label + ' × ' + qty + trip + (batta ? ' + driver batta ' + inr(batta) : '') + (night ? ' + night halt ' + inr(night) : ''),
     ruleApplied: '',
   };
 }
@@ -130,9 +141,9 @@ function availableModes(item) {
   return (isVehicle(item) ? VEHICLE_SLABS : EQUIPMENT_MODES).filter(function (m) { return num(item[m.field]) > 0; });
 }
 
-function estimateFor(item, mode, hours, qty) {
+function estimateFor(item, mode, hours, qty, vehOpts) {
   return isVehicle(item)
-    ? calculateVehicleEstimate(item, { slab: mode, qty: qty })
+    ? calculateVehicleEstimate(item, Object.assign({ slab: mode, qty: qty }, vehOpts || {}))
     : calculateEquipmentEstimate(item, { requestedHours: hours, qty: qty, pricingMode: mode });
 }
 
@@ -295,12 +306,19 @@ function nextCode() {
 
 function finalEstimate(req) {
   const t = req.snapshot_terms;
-  return num(req.base_inr) + num(req.transport_inr) + num(req.operator_inr) + num(req.overtime_hours) * num(t.overtime_rate);
+  let total = num(req.base_inr) + num(req.transport_inr) + num(req.operator_inr);
+  if (isVehicle(t)) {
+    total += num(req.extra_km) * num(t.extra_km_rate_inr);
+    total += num(req.extra_hours) * num(t.extra_hr_rate_inr);
+  } else {
+    total += num(req.overtime_hours) * num(t.overtime_rate);
+  }
+  return total;
 }
 
 function buildRequest(item, f) {
   const snap = clone(item);
-  const est = estimateFor(snap, f.mode, f.hours, f.qty);
+  const est = estimateFor(snap, f.mode, f.hours, f.qty, { night_halt: f.night_halt, trip_type: f.trip_type });
   const code = nextCode();
   const req = {
     id: 'req_' + code.slice(3) + '_' + Date.now().toString(36),
@@ -323,6 +341,12 @@ function buildRequest(item, f) {
     transport_inr: 0,
     operator_inr: 0,
     overtime_hours: 0,
+    extra_km: 0,
+    extra_hours: 0,
+    night_halt_applied: !!f.night_halt,
+    trip_type: f.trip_type || 'local',
+    walkaround_ok: false,
+    condition_note: '',
     final_estimate_inr: est.base,
     assigned_operator_id: f.operator_id || null,
     notes: f.notes || '',
@@ -362,7 +386,8 @@ function demoOperators() {
 
 function makeBusiness(o) {
   return Object.assign({
-    id: 'biz_' + Date.now().toString(36), name: '', name_locked: true, primary_category_slug: '', brief_description: '',
+    id: 'biz_' + Date.now().toString(36), name: '', name_locked: true, rental_track: TRACK_EQUIPMENT, primary_category_slug: '', brief_description: '',
+    default_fleet_mode: 'with_driver', fleet_black_plate_confirmed: false,
     asset_types: [], phone: '', address: '', documents: [], status: 'submitted', hours: '6:00 AM – 10:00 PM IST',
     deleted_at: null, restore_days_left: 30,
     service_areas: { states: ['Kerala'], districts: ['Pathanamthitta', 'Alappuzha', 'Kottayam'] },
@@ -371,9 +396,14 @@ function makeBusiness(o) {
 }
 
 function seedData() {
-  const demoDocs = [
+  const equipDocs = [
     { type: 'GST / Trade Licence', filename: 'gst-trade-licence.pdf', size: 248000 },
-    { type: 'ID & Address Proof', filename: 'id-address-proof.pdf', size: 186000 },
+    { type: 'Owner ID & Yard Address Proof', filename: 'yard-id-proof.pdf', size: 186000 },
+  ];
+  const vehDocs = [
+    { type: 'Tourist / Taxi Permit or Rent-a-Cab Licence', filename: 'rent-a-cab-licence.pdf', size: 312000 },
+    { type: 'Commercial RC & Insurance', filename: 'commercial-rc-insurance.pdf', size: 428000 },
+    { type: 'Owner ID & Office Address Proof', filename: 'office-id-proof.pdf', size: 196000 },
   ];
   const devikaAssetNames = [
     'Wireless Dual UHF Mike Set',
@@ -382,37 +412,55 @@ function seedData() {
     'Stage LED Par Light Pack (8 Units)',
   ];
   const malabarAssetNames = ['250 kVA Silent DG Set', '500 kVA Silent DG Set', '62.5 kVA Silent DG Set'];
+  const malabarFurnNames = ['Molded Plastic Chairs', 'Waterproof Pagoda / Shamiyana Tent'];
+  const malabarItems = itemsFromMasterNames('power_generators', malabarAssetNames).concat(
+    itemsFromMasterNames('event_furniture_pandal', malabarFurnNames));
   const malabar = makeBusiness({
-    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', primary_category_slug: 'power_generators', status: 'active',
-    brief_description: 'Silent diesel generators for events, construction and backup power across Thiruvalla',
-    asset_types: malabarAssetNames.slice(), phone: '9847011223',
+    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', rental_track: TRACK_EQUIPMENT, primary_category_slug: 'power_generators', status: 'active',
+    brief_description: 'Silent diesel generators, event furniture and tents for weddings and stage events in Thiruvalla',
+    asset_types: malabarAssetNames.concat(malabarFurnNames), phone: '9847011223',
     address: 'MC Road, Near Private Bus Stand, Thiruvalla, Pathanamthitta, Kerala 689101',
-    documents: clone(demoDocs), operators: demoOperators(),
-    items: itemsFromMasterNames('power_generators', malabarAssetNames),
+    documents: clone(equipDocs), operators: demoOperators(),
+    items: malabarItems,
     gallery: [
       { id: 'g1', label: 'Thiruvalla yard', accent_color: ACCENTS[0] },
       { id: 'g2', label: 'Silent DG fleet', accent_color: ACCENTS[5] },
     ],
   });
   const devika = makeBusiness({
-    id: 'biz_devika', name: 'Devika Mike and Sounds', primary_category_slug: 'sound_mike_lighting', status: 'active',
+    id: 'biz_devika', name: 'Devika Mike and Sounds', rental_track: TRACK_EQUIPMENT, primary_category_slug: 'sound_mike_lighting', status: 'active',
     brief_description: 'Wireless mikes, PA systems, stage lighting and event sound setups across Thiruvalla',
     asset_types: devikaAssetNames.slice(), phone: '9847011223',
     address: 'MC Road, Thiruvalla, Pathanamthitta, Kerala 689101',
-    documents: clone(demoDocs), operators: demoOperators(),
+    documents: clone(equipDocs), operators: demoOperators(),
     items: itemsFromMasterNames('sound_mike_lighting', devikaAssetNames),
     gallery: [
       { id: 'g1', label: 'Stage sound setup', accent_color: ACCENTS[2] },
       { id: 'g2', label: 'LED par lighting', accent_color: ACCENTS[4] },
     ],
   });
+  const periyarNames = ['Toyota Innova Crysta (7+1 SUV)', 'AC Tempo Traveller (12-Seater)', 'Maruti Swift Dzire (4+1 Sedan)'];
+  const periyar = makeBusiness({
+    id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, primary_category_slug: 'car_rentals', status: 'active',
+    brief_description: 'Innova, Dzire and AC Tempo Traveller packages with driver across Pathanamthitta and Kottayam',
+    asset_types: periyarNames.slice(), phone: '9847055667', default_fleet_mode: 'with_driver',
+    address: 'Bypass Junction, Thiruvalla, Pathanamthitta, Kerala 689101',
+    documents: clone(vehDocs), operators: demoOperators(),
+    items: itemsFromMasterNames('car_rentals', periyarNames),
+    gallery: [
+      { id: 'g1', label: 'Tempo fleet yard', accent_color: ACCENTS[1] },
+      { id: 'g2', label: 'Innova Crysta', accent_color: ACCENTS[3] },
+    ],
+  });
   if (malabar.items[0]) malabar.items[0].id = 'item_dg250';
   if (malabar.items[1]) malabar.items[1].id = 'item_dg500';
   if (devika.items[0]) devika.items[0].id = 'item_devika_mike';
   if (devika.items[3]) devika.items[3].id = 'item_devika_led';
+  if (periyar.items[0]) periyar.items[0].id = 'item_innova';
+  if (periyar.items[1]) periyar.items[1].id = 'item_tt12';
   const prevRoot = root;
   const prev = db;
-  root = { businesses: [devika, malabar], active_business_id: 'biz_devika', next_code: 9 };
+  root = { businesses: [devika, malabar, periyar], active_business_id: 'biz_devika', next_code: 9 };
   scopeTo(devika);
   const today = todayIst();
   const tomorrow = addDays(today, 1);

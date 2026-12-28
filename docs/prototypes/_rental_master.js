@@ -1077,7 +1077,7 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "per_day_inr": 2500,
       "extra_km_rate_inr": 17,
       "driver_batta_inr": 500,
-      "tolls_note": "Tolls, parking & permit extra",
+      "tolls_note": "Tolls, parking & interstate permit extra",
       "buffer_minutes": 60,
       "total_qty": 1,
       "hourly_rate": 0,
@@ -1091,7 +1091,9 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "fuel_policy": "Not applicable",
       "operator_policy": "Self-operated",
       "delivery_policy": "Quoted by distance",
-      "deposit_inr": 0
+      "deposit_inr": 0,
+      "extra_hr_rate_inr": 180,
+      "night_halt_inr": 400
     },
     {
       "category_slug": "car_rentals",
@@ -1104,7 +1106,7 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "per_day_inr": 2800,
       "extra_km_rate_inr": 18,
       "driver_batta_inr": 500,
-      "tolls_note": "Tolls, parking & permit extra",
+      "tolls_note": "Tolls, parking & interstate permit extra",
       "buffer_minutes": 60,
       "total_qty": 1,
       "hourly_rate": 0,
@@ -1118,7 +1120,9 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "fuel_policy": "Not applicable",
       "operator_policy": "Self-operated",
       "delivery_policy": "Quoted by distance",
-      "deposit_inr": 0
+      "deposit_inr": 0,
+      "extra_hr_rate_inr": 200,
+      "night_halt_inr": 400
     },
     {
       "category_slug": "car_rentals",
@@ -1131,7 +1135,7 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "per_day_inr": 3500,
       "extra_km_rate_inr": 23,
       "driver_batta_inr": 500,
-      "tolls_note": "Tolls, parking & permit extra",
+      "tolls_note": "Tolls, parking & interstate permit extra",
       "buffer_minutes": 60,
       "total_qty": 1,
       "hourly_rate": 0,
@@ -1145,7 +1149,9 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "fuel_policy": "Not applicable",
       "operator_policy": "Self-operated",
       "delivery_policy": "Quoted by distance",
-      "deposit_inr": 0
+      "deposit_inr": 0,
+      "extra_hr_rate_inr": 250,
+      "night_halt_inr": 500
     },
     {
       "category_slug": "car_rentals",
@@ -1158,7 +1164,7 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "per_day_inr": 4500,
       "extra_km_rate_inr": 20,
       "driver_batta_inr": 600,
-      "tolls_note": "Tolls, parking & permit extra",
+      "tolls_note": "Tolls, parking & interstate permit extra",
       "buffer_minutes": 90,
       "total_qty": 1,
       "hourly_rate": 0,
@@ -1172,7 +1178,9 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "fuel_policy": "Not applicable",
       "operator_policy": "Self-operated",
       "delivery_policy": "Quoted by distance",
-      "deposit_inr": 0
+      "deposit_inr": 0,
+      "extra_hr_rate_inr": 300,
+      "night_halt_inr": 600
     },
     {
       "category_slug": "car_rentals",
@@ -1185,7 +1193,7 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "per_day_inr": 5400,
       "extra_km_rate_inr": 24,
       "driver_batta_inr": 700,
-      "tolls_note": "Tolls, parking & permit extra",
+      "tolls_note": "Tolls, parking & interstate permit extra",
       "buffer_minutes": 90,
       "total_qty": 1,
       "hourly_rate": 0,
@@ -1199,7 +1207,9 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "fuel_policy": "Not applicable",
       "operator_policy": "Self-operated",
       "delivery_policy": "Quoted by distance",
-      "deposit_inr": 0
+      "deposit_inr": 0,
+      "extra_hr_rate_inr": 350,
+      "night_halt_inr": 700
     },
     {
       "category_slug": "car_rentals",
@@ -1212,7 +1222,7 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "per_day_inr": 6800,
       "extra_km_rate_inr": 28,
       "driver_batta_inr": 800,
-      "tolls_note": "Tolls, parking & permit extra",
+      "tolls_note": "Tolls, parking & interstate permit extra",
       "buffer_minutes": 90,
       "total_qty": 1,
       "hourly_rate": 0,
@@ -1226,7 +1236,9 @@ const MASTER_ITEMS_BY_CATEGORY = {
       "fuel_policy": "Not applicable",
       "operator_policy": "Self-operated",
       "delivery_policy": "Quoted by distance",
-      "deposit_inr": 0
+      "deposit_inr": 0,
+      "extra_hr_rate_inr": 450,
+      "night_halt_inr": 800
     }
   ]
 };
@@ -1239,7 +1251,7 @@ function itemFromMaster(template, idx) {
     id: 'item_' + cat.slice(0, 4) + '_' + idx + '_' + Date.now().toString(36).slice(-4),
     category: cat, name: template.name, variant_spec: template.spec, status: 'available', photo_label: template.name, accent_color: accent,
   };
-  ['total_qty','hourly_rate','half_day_rate','full_day_rate','full_day_hours','per_unit_per_day','overtime_rate','min_billing_mode','min_hours','buffer_minutes','fuel_policy','operator_policy','delivery_policy','deposit_inr','rental_mode','black_plate_confirmed','pkg_4h_40km_inr','pkg_8h_80km_inr','per_day_inr','extra_km_rate_inr','driver_batta_inr','tolls_note'].forEach(function (k) { base[k] = template[k]; });
+  ['total_qty','hourly_rate','half_day_rate','full_day_rate','full_day_hours','per_unit_per_day','overtime_rate','min_billing_mode','min_hours','buffer_minutes','fuel_policy','operator_policy','delivery_policy','deposit_inr','rental_mode','black_plate_confirmed','pkg_4h_40km_inr','pkg_8h_80km_inr','per_day_inr','extra_km_rate_inr','extra_hr_rate_inr','driver_batta_inr','night_halt_inr','tolls_note'].forEach(function (k) { base[k] = template[k]; });
   return base;
 }
 function itemsFromMasterNames(slug, names) {
