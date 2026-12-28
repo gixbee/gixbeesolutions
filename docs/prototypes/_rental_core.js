@@ -10,7 +10,7 @@ const CATEGORIES = [
   { slug: 'car_rentals', display_label: 'Car & Traveller Rentals', spec_label: 'Model + Mode', rate_engine: 'vehicle', examples: 'Swift Dzire, Innova Crysta, Tempo Traveller', icon: '🚗' },
 ];
 
-const STORE_KEY = 'gixbee_rental_v4';
+const STORE_KEY = 'gixbee_rental_v5';
 const TRACK_EQUIPMENT = 'equipment';
 const TRACK_VEHICLE = 'vehicle';
 
@@ -416,7 +416,7 @@ function seedData() {
   const malabarItems = itemsFromMasterNames('power_generators', malabarAssetNames).concat(
     itemsFromMasterNames('event_furniture_pandal', malabarFurnNames));
   const malabar = makeBusiness({
-    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', rental_track: TRACK_EQUIPMENT, primary_category_slug: 'power_generators', status: 'active',
+    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', rental_track: TRACK_EQUIPMENT, primary_category_slug: '', status: 'active',
     brief_description: 'Silent diesel generators, event furniture and tents for weddings and stage events in Thiruvalla',
     asset_types: malabarAssetNames.concat(malabarFurnNames), phone: '9847011223',
     address: 'MC Road, Near Private Bus Stand, Thiruvalla, Pathanamthitta, Kerala 689101',
@@ -428,7 +428,7 @@ function seedData() {
     ],
   });
   const devika = makeBusiness({
-    id: 'biz_devika', name: 'Devika Mike and Sounds', rental_track: TRACK_EQUIPMENT, primary_category_slug: 'sound_mike_lighting', status: 'active',
+    id: 'biz_devika', name: 'Devika Mike and Sounds', rental_track: TRACK_EQUIPMENT, primary_category_slug: '', status: 'active',
     brief_description: 'Wireless mikes, PA systems, stage lighting and event sound setups across Thiruvalla',
     asset_types: devikaAssetNames.slice(), phone: '9847011223',
     address: 'MC Road, Thiruvalla, Pathanamthitta, Kerala 689101',
@@ -441,7 +441,7 @@ function seedData() {
   });
   const periyarNames = ['Toyota Innova Crysta (7+1 SUV)', 'AC Tempo Traveller (12-Seater)', 'Maruti Swift Dzire (4+1 Sedan)'];
   const periyar = makeBusiness({
-    id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, primary_category_slug: 'car_rentals', status: 'active',
+    id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, primary_category_slug: '', status: 'active',
     brief_description: 'Innova, Dzire and AC Tempo Traveller packages with driver across Pathanamthitta and Kottayam',
     asset_types: periyarNames.slice(), phone: '9847055667', default_fleet_mode: 'with_driver',
     address: 'Bypass Junction, Thiruvalla, Pathanamthitta, Kerala 689101',

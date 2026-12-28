@@ -2,7 +2,7 @@
 
 const ui = {
   stacks: { owner: [{ s: 'types' }] },
-  items: { status: 'all' },
+  items: { status: 'all', category: 'all' },
   cal: { item: 'all', tab: 'calendar', month: '' },
   reqs: { item: 'all', status: 'all', q: '' },
   wiz: null,
@@ -133,7 +133,6 @@ function actorSelect() {
 function viewDash() {
   const a = currentActor();
   const pending = countReq('pending');
-  const cat = category(db.primary_category_slug);
   const track = businessTrack(db);
   const itemLabel = track === TRACK_VEHICLE ? 'Vehicles' : 'Items';
   const tiles = [
@@ -142,7 +141,7 @@ function viewDash() {
     ['profile', '🏢', 'Business profile'], ['deleted', '🗑️', 'Deleted business', db.deleted_at ? 1 : 0],
   ];
   return '<button type="button" class="link" data-act="allBiz" style="margin-bottom:8px">← All Businesses</button>' +
-    '<div class="card hero"><span class="tag" style="margin-bottom:6px">' + esc(trackLabel(track)) + (track === TRACK_EQUIPMENT ? ' · ' + cat.icon + ' ' + esc(cat.display_label) : '') + '</span>' +
+    '<div class="card hero"><span class="tag" style="margin-bottom:6px">' + esc(trackLabel(track)) + '</span>' +
     '<h3>' + esc(db.name) + ' 🔒</h3><p class="mut">' + esc(db.address) + '</p>' +
     '<p class="mut">Service areas: ' + esc(db.service_areas.districts.join(', ') || 'None') + '</p>' +
     '<button type="button" class="link" data-act="go" data-to="areas">Manage service areas →</button></div>' +
@@ -160,24 +159,35 @@ function viewDash() {
 
 /* ---------- Items ---------- */
 
+function itemCategoryFilterChips() {
+  const track = businessTrack(db);
+  if (track === TRACK_VEHICLE) {
+    return chips('itemCat', [['all', 'All vehicles'], ['car_rentals', 'Car & Traveller']], ui.items.category || 'all', true);
+  }
+  return chips('itemCat', [['all', 'All categories']].concat(equipmentCategories().map(function (c) {
+    return [c.slug, c.display_label];
+  })), ui.items.category || 'all', true);
+}
+
 function viewItems() {
   const f = ui.items;
   const track = businessTrack(db);
-  const slug = db.primary_category_slug;
-  const cat = category(slug);
-  const list = db.items.filter(function (i) {
+  let list = db.items.filter(function (i) {
+    if (f.category && f.category !== 'all' && i.category !== f.category) return false;
     return f.status === 'all' || i.status === f.status;
   });
   const addLabel = track === TRACK_VEHICLE ? '+ Add Vehicle' : '+ Add Item';
   let h = '<button type="button" class="btn" data-act="addItem" style="margin-bottom:10px">' + addLabel + '</button>';
-  h += '<p class="mut" style="margin-bottom:8px">' + esc(trackLabel(track)) + ' · templates from <b>' + esc(cat.display_label) + '</b> master when adding new</p>';
+  h += '<p class="mut" style="margin-bottom:8px">' + esc(trackLabel(track)) + ' · pick a category when adding each item</p>';
+  h += itemCategoryFilterChips();
   h += chips('itemStatus', [['all', 'All'], ['available', 'Available'], ['maintenance', 'Maintenance']], f.status);
-  if (!list.length) h += '<div class="empty">No items match these filters.</div>';
+  if (!list.length) h += '<div class="empty">No items match these filters. Use ' + addLabel + ' to build your catalogue.</div>';
   list.forEach(function (i) {
+    const ic = category(i.category);
     const p = countReq('pending', i.id);
     h += '<article class="card" data-item="' + i.id + '"><div class="swatch" style="background:' + esc(i.accent_color) + '"></div>' +
-      '<div class="between"><span class="tag">' + (category(i.category) ? category(i.category).icon + ' ' + esc(category(i.category).display_label) : '') + '</span>' + st(i.status) + '</div>' +
-      '<h3>' + esc(i.name) + '</h3><p class="mut">' + esc(cat.spec_label) + ': ' + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
+      '<div class="between"><span class="tag">' + (ic ? ic.icon + ' ' + esc(ic.display_label) : '') + '</span>' + st(i.status) + '</div>' +
+      '<h3>' + esc(i.name) + '</h3><p class="mut">' + (ic ? esc(ic.spec_label) + ': ' : '') + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
       '<p class="rate">' + esc(rateSummary(i)) + '</p>' +
       '<div class="acts"><button type="button" class="sm" data-act="go" data-to="requests" data-item="' + i.id + '">Requests' + (p ? ' (' + p + ')' : '') + '</button>' +
       '<button type="button" class="sm" data-act="go" data-to="calendar" data-item="' + i.id + '">Calendar</button>' +
@@ -201,8 +211,14 @@ function blankItem() {
 }
 const RATE_FIELDS = [['hourly_rate', 'Hourly rate ₹'], ['half_day_rate', 'Half-day rate ₹ (4 hrs)'], ['full_day_rate', 'Full-day rate ₹'], ['per_unit_per_day', 'Per unit / day ₹']];
 
-function fillWizFromMaster(name) {
-  const slug = db.primary_category_slug;
+function wizCategorySlug() {
+  const w = ui.wiz;
+  if (!w) return '';
+  if (businessTrack(db) === TRACK_VEHICLE) return 'car_rentals';
+  return w.catSlug || w.d.category || '';
+}
+
+function fillWizFromMaster(slug, name) {
   const t = masterByName(slug, name);
   if (!t) return;
   const d = ui.wiz.d;
@@ -210,7 +226,9 @@ function fillWizFromMaster(name) {
   const keepStatus = d.status;
   Object.assign(d, itemFromMaster(t, 0));
   if (keepId) d.id = keepId;
+  else delete d.id;
   d.category = slug;
+  ui.wiz.catSlug = slug;
   d.status = keepStatus || 'available';
   const on = {};
   RATE_FIELDS.forEach(function (r) { on[r[0]] = num(d[r[0]]) > 0; });
@@ -219,11 +237,17 @@ function fillWizFromMaster(name) {
 }
 
 function startWizard(item) {
+  const track = businessTrack(db);
   const d = Object.assign(blankItem(), item ? clone(item) : {});
-  d.category = db.primary_category_slug;
+  if (item) d.category = item.category;
+  else if (track === TRACK_VEHICLE) d.category = 'car_rentals';
   const on = {};
   RATE_FIELDS.forEach(function (r) { on[r[0]] = item ? num(d[r[0]]) > 0 : r[0] === 'hourly_rate'; });
-  ui.wiz = { step: 1, d: d, on: on, test: 3, pickedTemplate: item ? item.name : '' };
+  ui.wiz = {
+    step: 1, d: d, on: on, test: 3,
+    catSlug: item ? item.category : (track === TRACK_VEHICLE ? 'car_rentals' : ''),
+    pickedTemplate: item ? item.name : '',
+  };
   push('wizard');
 }
 
@@ -251,7 +275,9 @@ function wizItem() {
 function wizError(step) {
   const d = wizItem();
   if (step === 1) {
-    d.category = db.primary_category_slug;
+    const slug = wizCategorySlug();
+    d.category = slug;
+    if (businessTrack(db) === TRACK_EQUIPMENT && !slug && !d.id) return 'Choose an equipment category.';
     if (!ui.wiz.pickedTemplate && !d.id) return 'Choose a master template.';
     if (d.name.length < 2) return 'Enter the item name.';
     if (!d.variant_spec) return 'Enter the variant spec.';
@@ -294,16 +320,28 @@ function viewWizard() {
   const c = category(d.category);
   let h = '<div class="prog">' + [1, 2, 3].map(function (i) { return '<i class="' + (i <= w.step ? 'on' : '') + '"></i>'; }).join('') + '</div><p class="mut" style="margin-bottom:10px">Step ' + w.step + ' of 3</p>';
   if (w.step === 1) {
-    const slug = db.primary_category_slug;
-    const catLbl = category(slug);
-    h += '<p class="mut" style="margin-bottom:8px">' + catLbl.icon + ' Pick from <b>' + esc(catLbl.display_label) + '</b> master catalogue</p>';
-    h += masterList(slug).map(function (m) {
-      return '<button type="button" class="opt' + (w.pickedTemplate === m.name ? ' on' : '') + '" data-act="wizTemplate" data-val="' + esc(m.name) + '"><span><b>' + esc(m.name) + '</b><small>' + esc(m.spec) + '</small></span></button>';
-    }).join('');
-    h += '<div class="card" style="margin-top:10px">' + field('Item name *', 'name', d.name) +
-      field('Variant spec' + (c ? ' · ' + c.spec_label : '') + ' *', 'variant_spec', d.variant_spec) +
-      field('Total quantity *', 'total_qty', d.total_qty, { type: 'number', min: 1, step: 1 }) +
-      '<span class="fl">Status</span>' + chips('wizStatus', [['available', 'Available'], ['maintenance', 'Maintenance']], d.status) + '</div>';
+    const track = businessTrack(db);
+    const slug = wizCategorySlug();
+    if (track === TRACK_EQUIPMENT && !slug && !d.id) {
+      h += '<p class="mut" style="margin-bottom:10px">Step 1 — Choose which equipment category this item belongs to.</p>';
+      h += equipmentCategories().map(function (cat) {
+        return '<button type="button" class="opt" data-act="wizPickCat" data-val="' + cat.slug + '"><span style="font-size:22px">' + cat.icon + '</span><span class="grow"><b>' + esc(cat.display_label) + '</b><small>' + esc(cat.examples) + '</small></span><span>›</span></button>';
+      }).join('');
+    } else {
+      const catLbl = category(slug);
+      if (track === TRACK_EQUIPMENT && !d.id) {
+        h += '<div class="between" style="margin-bottom:8px"><span class="tag">' + catLbl.icon + ' ' + esc(catLbl.display_label) + '</span><button type="button" class="link" data-act="wizClearCat">Change category</button></div>';
+      } else if (track === TRACK_VEHICLE) {
+        h += '<p class="mut" style="margin-bottom:8px">🚗 Car & Traveller master catalogue</p>';
+      }
+      h += masterList(slug).map(function (m) {
+        return '<button type="button" class="opt' + (w.pickedTemplate === m.name ? ' on' : '') + '" data-act="wizTemplate" data-val="' + esc(m.name) + '"><span><b>' + esc(m.name) + '</b><small>' + esc(m.spec) + '</small></span></button>';
+      }).join('');
+      h += '<div class="card" style="margin-top:10px">' + field('Item name *', 'name', d.name) +
+        field('Variant spec' + (c ? ' · ' + c.spec_label : '') + ' *', 'variant_spec', d.variant_spec) +
+        field('Total quantity *', 'total_qty', d.total_qty, { type: 'number', min: 1, step: 1 }) +
+        '<span class="fl">Status</span>' + chips('wizStatus', [['available', 'Available'], ['maintenance', 'Maintenance']], d.status) + '</div>';
+    }
   } else if (w.step === 2 && isVehicle(d)) {
     h += '<div class="card"><span class="fl">Rental mode</span>' + seg('rentalMode', [['with_driver', 'With driver'], ['self_drive', 'Self drive']], d.rental_mode);
     if (d.rental_mode === 'self_drive') h += '<label class="check"><input type="checkbox" id="blackPlate"' + (d.black_plate_confirmed ? ' checked' : '') + '> Confirmed: commercial black-plate (Rent-a-Cab) registered vehicle</label>';
@@ -526,10 +564,10 @@ function viewOperators() {
 }
 
 function viewProfile() {
-  const cat = category(db.primary_category_slug);
-  let h = '<div class="card"><span class="tag">' + cat.icon + ' ' + esc(cat.display_label) + '</span><h3>Application details</h3>';
+  const track = businessTrack(db);
+  let h = '<div class="card"><span class="tag">' + esc(trackLabel(track)) + '</span><h3>Application details</h3>';
   h += kv('Brief description', db.brief_description || '—');
-  h += kv('Asset types', (db.asset_types || []).join(', ') || '—');
+  h += kv('Catalogue', db.items.length ? db.items.length + ' item(s) across categories' : 'Add items from the Items tab');
   h += kv('Documents', (db.documents || []).map(function (d) { return d.type; }).join(', ') || '—');
   h += kv('Status', db.status) + '</div>';
   return h + '<div class="card">' + inp('Legal business name 🔒', 'pName', db.name, 'text', 'disabled') +
@@ -556,7 +594,7 @@ function viewDeleted() {
 /* ---------- Render ---------- */
 
 const VIEWS = {
-  types: ['Get started', viewTypes], pickTrack: ['Rental track', viewPickTrack], pickEquipCat: ['Equipment category', viewPickEquipCat],
+  types: ['Get started', viewTypes], pickTrack: ['Rental track', viewPickTrack],
   apply: ['Registration', viewApply], businesses: ['Business Dashboard', viewBusinesses],
   dash: ['Dashboard', viewDash], items: ['Items', viewItems], wizard: ['Item', viewWizard], calendar: ['Calendar & Bookings', viewCalendar],
   requests: ['Item Requests', viewRequests], areas: ['Service Areas', viewAreas], operators: ['Operators', viewOperators],
@@ -614,7 +652,7 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     useRoot(root);
     save();
     ui.stacks = { owner: [{ s: 'types' }] };
-    ui.items = { status: 'all' };
+    ui.items = { status: 'all', category: 'all' };
     ui.app = null;
     closeSheet();
     render(true);
@@ -625,6 +663,7 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     const n = b.dataset.name;
     const v = b.dataset.val;
     if (n === 'itemStatus') ui.items.status = v;
+    if (n === 'itemCat') ui.items.category = v;
     if (n === 'simMode') { ui.sim.mode = v; refreshSimSheet(); return; }
     if (n === 'simSource') { ui.sim.source = v; return; }
     if (n === 'simTrip') { ui.sim.trip_type = v; refreshSimSheet(); return; }
@@ -645,7 +684,24 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
 
   addItem: function () { if (canOpenWrite()) startWizard(null); },
   editItem: function (b) { if (canOpenWrite()) startWizard(findItem(b.dataset.id)); },
-  wizTemplate: function (b) { fillWizFromMaster(b.dataset.val); ui.wiz.pickedTemplate = b.dataset.val; render(); },
+  wizPickCat: function (b) {
+    ui.wiz.catSlug = b.dataset.val;
+    ui.wiz.d.category = b.dataset.val;
+    ui.wiz.pickedTemplate = '';
+    render();
+  },
+  wizClearCat: function () {
+    if (!ui.wiz || ui.wiz.d.id) return;
+    ui.wiz.catSlug = '';
+    ui.wiz.pickedTemplate = '';
+    render();
+  },
+  wizTemplate: function (b) {
+    const slug = wizCategorySlug();
+    if (!slug) return toast('Choose a category first.', true);
+    fillWizFromMaster(slug, b.dataset.val);
+    render();
+  },
   wizColor: function (b) { ui.wiz.d.accent_color = b.dataset.val; render(); },
   wizNext: function () {
     const err = wizError(ui.wiz.step);
@@ -657,7 +713,7 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     const err = wizError(1) || wizError(2) || wizError(3);
     if (err) return toast(err, true);
     const d = wizItem();
-    d.category = db.primary_category_slug;
+    d.category = wizCategorySlug() || d.category;
     const ok = ownerWrite(function () {
       if (d.id) {
         const idx = db.items.findIndex(function (i) { return i.id === d.id; });

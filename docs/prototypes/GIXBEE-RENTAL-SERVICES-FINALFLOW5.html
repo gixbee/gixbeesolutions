@@ -154,7 +154,7 @@ const CATEGORIES = [
   { slug: 'car_rentals', display_label: 'Car & Traveller Rentals', spec_label: 'Model + Mode', rate_engine: 'vehicle', examples: 'Swift Dzire, Innova Crysta, Tempo Traveller', icon: '🚗' },
 ];
 
-const STORE_KEY = 'gixbee_rental_v4';
+const STORE_KEY = 'gixbee_rental_v5';
 const TRACK_EQUIPMENT = 'equipment';
 const TRACK_VEHICLE = 'vehicle';
 
@@ -560,7 +560,7 @@ function seedData() {
   const malabarItems = itemsFromMasterNames('power_generators', malabarAssetNames).concat(
     itemsFromMasterNames('event_furniture_pandal', malabarFurnNames));
   const malabar = makeBusiness({
-    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', rental_track: TRACK_EQUIPMENT, primary_category_slug: 'power_generators', status: 'active',
+    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', rental_track: TRACK_EQUIPMENT, primary_category_slug: '', status: 'active',
     brief_description: 'Silent diesel generators, event furniture and tents for weddings and stage events in Thiruvalla',
     asset_types: malabarAssetNames.concat(malabarFurnNames), phone: '9847011223',
     address: 'MC Road, Near Private Bus Stand, Thiruvalla, Pathanamthitta, Kerala 689101',
@@ -572,7 +572,7 @@ function seedData() {
     ],
   });
   const devika = makeBusiness({
-    id: 'biz_devika', name: 'Devika Mike and Sounds', rental_track: TRACK_EQUIPMENT, primary_category_slug: 'sound_mike_lighting', status: 'active',
+    id: 'biz_devika', name: 'Devika Mike and Sounds', rental_track: TRACK_EQUIPMENT, primary_category_slug: '', status: 'active',
     brief_description: 'Wireless mikes, PA systems, stage lighting and event sound setups across Thiruvalla',
     asset_types: devikaAssetNames.slice(), phone: '9847011223',
     address: 'MC Road, Thiruvalla, Pathanamthitta, Kerala 689101',
@@ -585,7 +585,7 @@ function seedData() {
   });
   const periyarNames = ['Toyota Innova Crysta (7+1 SUV)', 'AC Tempo Traveller (12-Seater)', 'Maruti Swift Dzire (4+1 Sedan)'];
   const periyar = makeBusiness({
-    id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, primary_category_slug: 'car_rentals', status: 'active',
+    id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, primary_category_slug: '', status: 'active',
     brief_description: 'Innova, Dzire and AC Tempo Traveller packages with driver across Pathanamthitta and Kottayam',
     asset_types: periyarNames.slice(), phone: '9847055667', default_fleet_mode: 'with_driver',
     address: 'Bypass Junction, Thiruvalla, Pathanamthitta, Kerala 689101',
@@ -1890,7 +1890,7 @@ function itemsFromMasterNames(slug, names) {
     return t ? itemFromMaster(t, i) : null;
   }).filter(Boolean);
 }
-/** Owner onboarding: business type, rental track, category, application and dashboard. */
+/** Owner onboarding: business type, rental track, registration and dashboard. */
 
 const BIZ_TYPES = [
   { id: 'service', label: 'Service Business', icon: '🧰', info: 'Configured in Service module' },
@@ -1903,7 +1903,7 @@ const RENTAL_TRACKS = [
   {
     id: TRACK_EQUIPMENT,
     label: 'Equipment & Event Rentals',
-    subtitle: 'Generators, water pumps, pressure washers, mike & sound, furniture, tools & cooling',
+    subtitle: 'Generators, pumps, sound, furniture, tools & cooling — add categories inside Manage',
     icon: '🏗️',
   },
   {
@@ -1930,14 +1930,6 @@ function shortPlace(addr) {
   return parts.slice(-2).join(', ');
 }
 
-function applyBadge() {
-  const track = ui.selected_rental_track;
-  const slug = ui.selected_onboarding_category;
-  if (track === TRACK_VEHICLE) return trackLabel(TRACK_VEHICLE);
-  const c = category(slug);
-  return trackLabel(TRACK_EQUIPMENT) + ' · ' + (c ? c.display_label : '');
-}
-
 function viewTypes() {
   return '<h2>Choose your business type</h2><p class="mut" style="margin:-6px 0 12px">Select the type of business you want to list on Gixbee.</p><div class="grid2">' +
     BIZ_TYPES.map(function (t) {
@@ -1947,37 +1939,26 @@ function viewTypes() {
 }
 
 function viewPickTrack() {
-  return '<h2>Choose rental track</h2><p class="mut" style="margin:-6px 0 12px">Equipment yards and vehicle fleets use separate onboarding, documents and rate cards.</p>' +
+  return '<h2>Choose rental track</h2><p class="mut" style="margin:-6px 0 12px">Pick equipment/event or vehicle fleet. You choose categories when adding items in Manage.</p>' +
     RENTAL_TRACKS.map(function (t) {
       return '<button type="button" class="opt track" data-act="pickTrack" data-val="' + t.id + '"><span style="font-size:26px">' + t.icon + '</span><span class="grow"><b>' + esc(t.label) + '</b><small>' + esc(t.subtitle) + '</small></span><span>›</span></button>';
     }).join('');
 }
 
-function viewPickEquipCat() {
-  return '<h2>Select equipment category</h2><p class="mut" style="margin:-6px 0 10px">Six equipment categories. Cars and travellers use the vehicle track.</p>' +
-    equipmentCategories().map(function (c) {
-      return '<button type="button" class="opt' + (ui.selected_onboarding_category === c.slug ? ' on' : '') + '" data-act="pickEquipCat" data-val="' + c.slug + '"><span style="font-size:22px">' + c.icon + '</span><span class="grow"><b>' + esc(c.display_label) + '</b><small>' + esc(c.examples) + '</small></span><span>›</span></button>';
-    }).join('');
-}
-
 function viewApply() {
   const a = ui.app;
-  const slug = ui.selected_onboarding_category;
   const track = ui.selected_rental_track;
-  const tags = masterList(slug).map(function (m) { return m.name; });
   const docs = docTypesForTrack(track);
   const area = function (label, key, ph) {
     return '<div class="fld"><label for="f_' + key + '">' + label + '</label><textarea class="in" rows="2" id="f_' + key + '" data-bind="app" data-key="' + key + '" placeholder="' + esc(ph) + '">' + esc(a[key]) + '</textarea></div>';
   };
   const namePh = track === TRACK_VEHICLE ? 'e.g., Periyar Travels & Cabs' : 'e.g., Devika Mike and Sounds';
-  let h = '<div class="between card"><span class="tag" id="applyCat">' + esc(applyBadge()) + '</span><button type="button" class="link" data-act="changeApply" id="changeCat">Change</button></div>' +
-    '<div class="card">' + field('Company Name *', 'name', a.name, { bind: 'app', ph: namePh }) +
-    area('Brief Description *', 'brief_description', track === TRACK_VEHICLE ? 'Fleet packages with driver across central Kerala' : 'Equipment rental and event setups in your town') +
-    '<div class="fld"><span class="fl">Type of Assets *</span><div class="chips wrapped">' + tags.map(function (t) {
-      return '<button type="button" class="chip' + (a.asset_types.indexOf(t) >= 0 ? ' on' : '') + '" data-act="assetTag" data-val="' + esc(t) + '">' + esc(t) + '</button>';
-    }).join('') + '</div></div>' +
+  let h = '<div class="between card"><span class="tag" id="applyCat">' + esc(trackLabel(track)) + '</span><button type="button" class="link" data-act="changeApply" id="changeCat">Change track</button></div>' +
+    '<motion></motion><div class="card">' + field('Company Name *', 'name', a.name, { bind: 'app', ph: namePh }) +
+    area('Brief Description *', 'brief_description', track === TRACK_VEHICLE ? 'Fleet packages with driver across central Kerala' : 'Equipment and event rentals — add your catalogue after registration') +
     field('Contact Number *', 'phone', a.phone, { bind: 'app', type: 'tel', ph: 'e.g., 9847011223' }) +
     area('Address *', 'address', 'e.g., MC Road, Thiruvalla, Pathanamthitta, Kerala 689101') + '</div>';
+  h = h.replace('<motion></motion>', '');
   h += '<div class="card"><span class="fl">Documents *</span><div class="wrap">' + docs.map(function (d) {
     const on = a.documents.some(function (x) { return x.type === d; });
     return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-act="demoDoc" data-val="' + esc(d) + '">' + (on ? '✓ ' : '+ ') + esc(d) + '</button>';
@@ -1989,7 +1970,7 @@ function viewApply() {
   if (track === TRACK_VEHICLE) {
     h += '<div class="card"><span class="fl">Default fleet mode</span>' + chips('fleetMode', [['with_driver', 'With driver (default)'], ['self_drive', 'Commercial self-drive']], a.fleet_mode || 'with_driver', true);
     if ((a.fleet_mode || 'with_driver') === 'self_drive') {
-      h += '<label class="check"><input type="checkbox" id="fleetBlack"' + (a.fleet_black_plate_confirmed ? ' checked' : '') + ' data-act="fleetBlackToggle"> Confirmed: commercial black-plate (Rent-a-Cab Scheme, 1989) registered fleet</label>';
+      h += '<label class="check"><input type="checkbox" id="fleetBlack"' + (a.fleet_black_plate_confirmed ? ' checked' : '') + '> Confirmed: commercial black-plate (Rent-a-Cab Scheme, 1989) registered fleet</label>';
     }
     h += '</div>';
   }
@@ -2001,22 +1982,21 @@ function viewBusinesses() {
   let h = '<h2>Business Dashboard</h2><button type="button" class="btn ghost" data-act="registerAnother" style="margin-bottom:12px">+ Register Rental Business</button>';
   if (!root.businesses.length) return h + '<div class="empty">No rental businesses registered yet.</div>';
   return h + root.businesses.map(function (b) {
-    const c = category(b.primary_category_slug);
+    const track = businessTrack(b);
+    const icon = track === TRACK_VEHICLE ? '🚗' : '🏗️';
     const pending = b.requests.filter(function (r) { return r.status === 'pending'; }).length;
     const badge = b.deleted_at ? st('cancelled', 'Deleted') : b.status === 'submitted' ? st('pending', 'Application Submitted') : st('active', 'Application Active');
-    const trackBadge = trackLabel(businessTrack(b));
-    return '<article class="card" data-biz="' + b.id + '"><div class="row" style="align-items:flex-start"><div class="bizi">' + c.icon + '</div><div class="grow">' +
-      '<h3 style="margin-top:0">' + esc(b.name) + '</h3><p class="mut">' + esc(trackBadge) + (businessTrack(b) === TRACK_EQUIPMENT ? ' · ' + esc(c.display_label) : '') + '</p><p class="mut">📍 ' + esc(shortPlace(b.address)) + '</p>' +
-      '<div style="margin:6px 0">' + badge + '</div><p class="mut">' + b.items.length + ' item' + (b.items.length === 1 ? '' : 's') + ' · ' + pending + ' pending request' + (pending === 1 ? '' : 's') + '</p></div></div>' +
+    return '<article class="card" data-biz="' + b.id + '"><div class="row" style="align-items:flex-start"><div class="bizi">' + icon + '</div><div class="grow">' +
+      '<h3 style="margin-top:0">' + esc(b.name) + '</h3><p class="mut">' + esc(trackLabel(track)) + '</p><p class="mut">📍 ' + esc(shortPlace(b.address)) + '</p>' +
+      '<div style="margin:6px 0">' + badge + '</div><p class="mut">' + b.items.length + ' catalogue item' + (b.items.length === 1 ? '' : 's') + ' · ' + pending + ' pending request' + (pending === 1 ? '' : 's') + '</p></div></div>' +
       '<button type="button" class="btn" style="margin-top:10px" data-act="manage" data-id="' + b.id + '">Manage</button></article>';
   }).join('');
 }
 
-function newAppDefaults(track, slug) {
+function newAppDefaults(track) {
   return {
-    name: '', brief_description: '', asset_types: [], phone: '', address: '', documents: [],
+    name: '', brief_description: '', phone: '', address: '', documents: [],
     fleet_mode: 'with_driver', fleet_black_plate_confirmed: false,
-    _track: track, _slug: slug,
   };
 }
 
@@ -2026,48 +2006,21 @@ const ONBOARDING_ACT = {
     if (t.info) return openSheet('<h2>' + t.icon + ' ' + t.label + '</h2><p class="mut">' + t.info + '</p><div class="foot"><button type="button" class="btn" data-act="close">OK</button></div>');
     ui.app = null;
     ui.selected_rental_track = '';
-    ui.selected_onboarding_category = '';
     push('pickTrack');
   },
   registerAnother: function () {
     ui.app = null;
     ui.selected_rental_track = '';
-    ui.selected_onboarding_category = '';
     push('pickTrack');
   },
   allBiz: function () { ui.stacks.owner = [{ s: 'types' }, { s: 'businesses' }]; render(true); },
   pickTrack: function (b) {
     const track = b.dataset.val;
     ui.selected_rental_track = track;
-    if (track === TRACK_VEHICLE) {
-      ui.selected_onboarding_category = 'car_rentals';
-      if (!ui.app) ui.app = newAppDefaults(track, 'car_rentals');
-      push('apply');
-    } else {
-      push('pickEquipCat');
-    }
-  },
-  pickEquipCat: function (b) {
-    const slug = b.dataset.val;
-    if (!ui.app) ui.app = newAppDefaults(TRACK_EQUIPMENT, slug);
-    else if (slug !== ui.selected_onboarding_category) {
-      ui.app.asset_types = [];
-      ui.app.documents = ui.app.documents.filter(function (d) { return d.type === 'Uploaded document'; });
-    }
-    ui.selected_rental_track = TRACK_EQUIPMENT;
-    ui.selected_onboarding_category = slug;
+    if (!ui.app) ui.app = newAppDefaults(track);
     push('apply');
   },
-  changeApply: function () {
-    if (ui.selected_rental_track === TRACK_VEHICLE) replace('pickTrack');
-    else replace('pickEquipCat');
-  },
-  assetTag: function (b) {
-    const list = ui.app.asset_types;
-    const i = list.indexOf(b.dataset.val);
-    if (i >= 0) list.splice(i, 1); else list.push(b.dataset.val);
-    render();
-  },
+  changeApply: function () { replace('pickTrack'); },
   demoDoc: function (b) {
     const type = b.dataset.val;
     const docs = ui.app.documents;
@@ -2078,10 +2031,6 @@ const ONBOARDING_ACT = {
   },
   pickDoc: function () { $('docFile').click(); },
   rmDoc: function (b) { ui.app.documents.splice(+b.dataset.i, 1); render(); },
-  fleetBlackToggle: function (b) {
-    if (!ui.app) return;
-    ui.app.fleet_black_plate_confirmed = b.checked;
-  },
   submitApp: function () {
     const a = ui.app;
     const track = ui.selected_rental_track;
@@ -2089,7 +2038,6 @@ const ONBOARDING_ACT = {
     const phone = a.phone.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
     if (name.length < 2) return toast('Enter the company name.', true);
     if (!desc) return toast('Enter a brief description.', true);
-    if (!a.asset_types.length) return toast('Choose at least one type of asset.', true);
     if (!/^[6-9]\d{9}$/.test(phone)) return toast('Enter a valid 10-digit mobile number.', true);
     if (!addr) return toast('Enter the address.', true);
     if (!a.documents.length) return toast('Attach at least one document.', true);
@@ -2097,13 +2045,12 @@ const ONBOARDING_ACT = {
       return toast('Confirm commercial black-plate fleet registration for self-drive.', true);
     }
     load();
-    const slug = ui.selected_onboarding_category;
     const biz = makeBusiness({
-      name: name, name_locked: true, rental_track: track, primary_category_slug: slug, brief_description: desc,
-      asset_types: a.asset_types.slice(), phone: phone, address: addr, documents: clone(a.documents), status: 'active',
+      name: name, name_locked: true, rental_track: track, primary_category_slug: '',
+      brief_description: desc, asset_types: [], phone: phone, address: addr, documents: clone(a.documents), status: 'active',
+      items: [],
       default_fleet_mode: track === TRACK_VEHICLE ? (a.fleet_mode || 'with_driver') : 'with_driver',
       fleet_black_plate_confirmed: track === TRACK_VEHICLE ? !!a.fleet_black_plate_confirmed : false,
-      items: itemsFromMasterNames(slug, a.asset_types),
       operators: [{ id: 'op_1', name: name + ' Owner', phone: phone, status: 'active', is_owner: true }],
       active_actor_id: 'op_1',
     });
@@ -2112,10 +2059,9 @@ const ONBOARDING_ACT = {
     scopeTo(biz);
     save();
     ui.app = null;
-    ui.selected_onboarding_category = '';
     ui.selected_rental_track = '';
     ONBOARDING_ACT.allBiz();
-    toast('Business activated with catalogue items');
+    toast('Business registered — add items from Manage');
   },
   manage: function (b) {
     load();
@@ -2124,7 +2070,7 @@ const ONBOARDING_ACT = {
     root.active_business_id = biz.id;
     scopeTo(biz);
     save();
-    ui.items = { status: 'all' };
+    ui.items = { status: 'all', category: 'all' };
     push('dash');
   },
 };
@@ -2291,7 +2237,7 @@ const SIM_ACT = {
 
 const ui = {
   stacks: { owner: [{ s: 'types' }] },
-  items: { status: 'all' },
+  items: { status: 'all', category: 'all' },
   cal: { item: 'all', tab: 'calendar', month: '' },
   reqs: { item: 'all', status: 'all', q: '' },
   wiz: null,
@@ -2422,7 +2368,6 @@ function actorSelect() {
 function viewDash() {
   const a = currentActor();
   const pending = countReq('pending');
-  const cat = category(db.primary_category_slug);
   const track = businessTrack(db);
   const itemLabel = track === TRACK_VEHICLE ? 'Vehicles' : 'Items';
   const tiles = [
@@ -2431,7 +2376,7 @@ function viewDash() {
     ['profile', '🏢', 'Business profile'], ['deleted', '🗑️', 'Deleted business', db.deleted_at ? 1 : 0],
   ];
   return '<button type="button" class="link" data-act="allBiz" style="margin-bottom:8px">← All Businesses</button>' +
-    '<div class="card hero"><span class="tag" style="margin-bottom:6px">' + esc(trackLabel(track)) + (track === TRACK_EQUIPMENT ? ' · ' + cat.icon + ' ' + esc(cat.display_label) : '') + '</span>' +
+    '<div class="card hero"><span class="tag" style="margin-bottom:6px">' + esc(trackLabel(track)) + '</span>' +
     '<h3>' + esc(db.name) + ' 🔒</h3><p class="mut">' + esc(db.address) + '</p>' +
     '<p class="mut">Service areas: ' + esc(db.service_areas.districts.join(', ') || 'None') + '</p>' +
     '<button type="button" class="link" data-act="go" data-to="areas">Manage service areas →</button></div>' +
@@ -2449,24 +2394,35 @@ function viewDash() {
 
 /* ---------- Items ---------- */
 
+function itemCategoryFilterChips() {
+  const track = businessTrack(db);
+  if (track === TRACK_VEHICLE) {
+    return chips('itemCat', [['all', 'All vehicles'], ['car_rentals', 'Car & Traveller']], ui.items.category || 'all', true);
+  }
+  return chips('itemCat', [['all', 'All categories']].concat(equipmentCategories().map(function (c) {
+    return [c.slug, c.display_label];
+  })), ui.items.category || 'all', true);
+}
+
 function viewItems() {
   const f = ui.items;
   const track = businessTrack(db);
-  const slug = db.primary_category_slug;
-  const cat = category(slug);
-  const list = db.items.filter(function (i) {
+  let list = db.items.filter(function (i) {
+    if (f.category && f.category !== 'all' && i.category !== f.category) return false;
     return f.status === 'all' || i.status === f.status;
   });
   const addLabel = track === TRACK_VEHICLE ? '+ Add Vehicle' : '+ Add Item';
   let h = '<button type="button" class="btn" data-act="addItem" style="margin-bottom:10px">' + addLabel + '</button>';
-  h += '<p class="mut" style="margin-bottom:8px">' + esc(trackLabel(track)) + ' · templates from <b>' + esc(cat.display_label) + '</b> master when adding new</p>';
+  h += '<p class="mut" style="margin-bottom:8px">' + esc(trackLabel(track)) + ' · pick a category when adding each item</p>';
+  h += itemCategoryFilterChips();
   h += chips('itemStatus', [['all', 'All'], ['available', 'Available'], ['maintenance', 'Maintenance']], f.status);
-  if (!list.length) h += '<div class="empty">No items match these filters.</div>';
+  if (!list.length) h += '<div class="empty">No items match these filters. Use ' + addLabel + ' to build your catalogue.</div>';
   list.forEach(function (i) {
+    const ic = category(i.category);
     const p = countReq('pending', i.id);
     h += '<article class="card" data-item="' + i.id + '"><div class="swatch" style="background:' + esc(i.accent_color) + '"></div>' +
-      '<div class="between"><span class="tag">' + (category(i.category) ? category(i.category).icon + ' ' + esc(category(i.category).display_label) : '') + '</span>' + st(i.status) + '</div>' +
-      '<h3>' + esc(i.name) + '</h3><p class="mut">' + esc(cat.spec_label) + ': ' + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
+      '<div class="between"><span class="tag">' + (ic ? ic.icon + ' ' + esc(ic.display_label) : '') + '</span>' + st(i.status) + '</div>' +
+      '<h3>' + esc(i.name) + '</h3><p class="mut">' + (ic ? esc(ic.spec_label) + ': ' : '') + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
       '<p class="rate">' + esc(rateSummary(i)) + '</p>' +
       '<div class="acts"><button type="button" class="sm" data-act="go" data-to="requests" data-item="' + i.id + '">Requests' + (p ? ' (' + p + ')' : '') + '</button>' +
       '<button type="button" class="sm" data-act="go" data-to="calendar" data-item="' + i.id + '">Calendar</button>' +
@@ -2490,8 +2446,14 @@ function blankItem() {
 }
 const RATE_FIELDS = [['hourly_rate', 'Hourly rate ₹'], ['half_day_rate', 'Half-day rate ₹ (4 hrs)'], ['full_day_rate', 'Full-day rate ₹'], ['per_unit_per_day', 'Per unit / day ₹']];
 
-function fillWizFromMaster(name) {
-  const slug = db.primary_category_slug;
+function wizCategorySlug() {
+  const w = ui.wiz;
+  if (!w) return '';
+  if (businessTrack(db) === TRACK_VEHICLE) return 'car_rentals';
+  return w.catSlug || w.d.category || '';
+}
+
+function fillWizFromMaster(slug, name) {
   const t = masterByName(slug, name);
   if (!t) return;
   const d = ui.wiz.d;
@@ -2499,7 +2461,9 @@ function fillWizFromMaster(name) {
   const keepStatus = d.status;
   Object.assign(d, itemFromMaster(t, 0));
   if (keepId) d.id = keepId;
+  else delete d.id;
   d.category = slug;
+  ui.wiz.catSlug = slug;
   d.status = keepStatus || 'available';
   const on = {};
   RATE_FIELDS.forEach(function (r) { on[r[0]] = num(d[r[0]]) > 0; });
@@ -2508,11 +2472,17 @@ function fillWizFromMaster(name) {
 }
 
 function startWizard(item) {
+  const track = businessTrack(db);
   const d = Object.assign(blankItem(), item ? clone(item) : {});
-  d.category = db.primary_category_slug;
+  if (item) d.category = item.category;
+  else if (track === TRACK_VEHICLE) d.category = 'car_rentals';
   const on = {};
   RATE_FIELDS.forEach(function (r) { on[r[0]] = item ? num(d[r[0]]) > 0 : r[0] === 'hourly_rate'; });
-  ui.wiz = { step: 1, d: d, on: on, test: 3, pickedTemplate: item ? item.name : '' };
+  ui.wiz = {
+    step: 1, d: d, on: on, test: 3,
+    catSlug: item ? item.category : (track === TRACK_VEHICLE ? 'car_rentals' : ''),
+    pickedTemplate: item ? item.name : '',
+  };
   push('wizard');
 }
 
@@ -2540,7 +2510,9 @@ function wizItem() {
 function wizError(step) {
   const d = wizItem();
   if (step === 1) {
-    d.category = db.primary_category_slug;
+    const slug = wizCategorySlug();
+    d.category = slug;
+    if (businessTrack(db) === TRACK_EQUIPMENT && !slug && !d.id) return 'Choose an equipment category.';
     if (!ui.wiz.pickedTemplate && !d.id) return 'Choose a master template.';
     if (d.name.length < 2) return 'Enter the item name.';
     if (!d.variant_spec) return 'Enter the variant spec.';
@@ -2583,16 +2555,28 @@ function viewWizard() {
   const c = category(d.category);
   let h = '<div class="prog">' + [1, 2, 3].map(function (i) { return '<i class="' + (i <= w.step ? 'on' : '') + '"></i>'; }).join('') + '</div><p class="mut" style="margin-bottom:10px">Step ' + w.step + ' of 3</p>';
   if (w.step === 1) {
-    const slug = db.primary_category_slug;
-    const catLbl = category(slug);
-    h += '<p class="mut" style="margin-bottom:8px">' + catLbl.icon + ' Pick from <b>' + esc(catLbl.display_label) + '</b> master catalogue</p>';
-    h += masterList(slug).map(function (m) {
-      return '<button type="button" class="opt' + (w.pickedTemplate === m.name ? ' on' : '') + '" data-act="wizTemplate" data-val="' + esc(m.name) + '"><span><b>' + esc(m.name) + '</b><small>' + esc(m.spec) + '</small></span></button>';
-    }).join('');
-    h += '<div class="card" style="margin-top:10px">' + field('Item name *', 'name', d.name) +
-      field('Variant spec' + (c ? ' · ' + c.spec_label : '') + ' *', 'variant_spec', d.variant_spec) +
-      field('Total quantity *', 'total_qty', d.total_qty, { type: 'number', min: 1, step: 1 }) +
-      '<span class="fl">Status</span>' + chips('wizStatus', [['available', 'Available'], ['maintenance', 'Maintenance']], d.status) + '</div>';
+    const track = businessTrack(db);
+    const slug = wizCategorySlug();
+    if (track === TRACK_EQUIPMENT && !slug && !d.id) {
+      h += '<p class="mut" style="margin-bottom:10px">Step 1 — Choose which equipment category this item belongs to.</p>';
+      h += equipmentCategories().map(function (cat) {
+        return '<button type="button" class="opt" data-act="wizPickCat" data-val="' + cat.slug + '"><span style="font-size:22px">' + cat.icon + '</span><span class="grow"><b>' + esc(cat.display_label) + '</b><small>' + esc(cat.examples) + '</small></span><span>›</span></button>';
+      }).join('');
+    } else {
+      const catLbl = category(slug);
+      if (track === TRACK_EQUIPMENT && !d.id) {
+        h += '<div class="between" style="margin-bottom:8px"><span class="tag">' + catLbl.icon + ' ' + esc(catLbl.display_label) + '</span><button type="button" class="link" data-act="wizClearCat">Change category</button></div>';
+      } else if (track === TRACK_VEHICLE) {
+        h += '<p class="mut" style="margin-bottom:8px">🚗 Car & Traveller master catalogue</p>';
+      }
+      h += masterList(slug).map(function (m) {
+        return '<button type="button" class="opt' + (w.pickedTemplate === m.name ? ' on' : '') + '" data-act="wizTemplate" data-val="' + esc(m.name) + '"><span><b>' + esc(m.name) + '</b><small>' + esc(m.spec) + '</small></span></button>';
+      }).join('');
+      h += '<div class="card" style="margin-top:10px">' + field('Item name *', 'name', d.name) +
+        field('Variant spec' + (c ? ' · ' + c.spec_label : '') + ' *', 'variant_spec', d.variant_spec) +
+        field('Total quantity *', 'total_qty', d.total_qty, { type: 'number', min: 1, step: 1 }) +
+        '<span class="fl">Status</span>' + chips('wizStatus', [['available', 'Available'], ['maintenance', 'Maintenance']], d.status) + '</div>';
+    }
   } else if (w.step === 2 && isVehicle(d)) {
     h += '<div class="card"><span class="fl">Rental mode</span>' + seg('rentalMode', [['with_driver', 'With driver'], ['self_drive', 'Self drive']], d.rental_mode);
     if (d.rental_mode === 'self_drive') h += '<label class="check"><input type="checkbox" id="blackPlate"' + (d.black_plate_confirmed ? ' checked' : '') + '> Confirmed: commercial black-plate (Rent-a-Cab) registered vehicle</label>';
@@ -2815,10 +2799,10 @@ function viewOperators() {
 }
 
 function viewProfile() {
-  const cat = category(db.primary_category_slug);
-  let h = '<div class="card"><span class="tag">' + cat.icon + ' ' + esc(cat.display_label) + '</span><h3>Application details</h3>';
+  const track = businessTrack(db);
+  let h = '<div class="card"><span class="tag">' + esc(trackLabel(track)) + '</span><h3>Application details</h3>';
   h += kv('Brief description', db.brief_description || '—');
-  h += kv('Asset types', (db.asset_types || []).join(', ') || '—');
+  h += kv('Catalogue', db.items.length ? db.items.length + ' item(s) across categories' : 'Add items from the Items tab');
   h += kv('Documents', (db.documents || []).map(function (d) { return d.type; }).join(', ') || '—');
   h += kv('Status', db.status) + '</div>';
   return h + '<div class="card">' + inp('Legal business name 🔒', 'pName', db.name, 'text', 'disabled') +
@@ -2845,7 +2829,7 @@ function viewDeleted() {
 /* ---------- Render ---------- */
 
 const VIEWS = {
-  types: ['Get started', viewTypes], pickTrack: ['Rental track', viewPickTrack], pickEquipCat: ['Equipment category', viewPickEquipCat],
+  types: ['Get started', viewTypes], pickTrack: ['Rental track', viewPickTrack],
   apply: ['Registration', viewApply], businesses: ['Business Dashboard', viewBusinesses],
   dash: ['Dashboard', viewDash], items: ['Items', viewItems], wizard: ['Item', viewWizard], calendar: ['Calendar & Bookings', viewCalendar],
   requests: ['Item Requests', viewRequests], areas: ['Service Areas', viewAreas], operators: ['Operators', viewOperators],
@@ -2903,7 +2887,7 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     useRoot(root);
     save();
     ui.stacks = { owner: [{ s: 'types' }] };
-    ui.items = { status: 'all' };
+    ui.items = { status: 'all', category: 'all' };
     ui.app = null;
     closeSheet();
     render(true);
@@ -2914,6 +2898,7 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     const n = b.dataset.name;
     const v = b.dataset.val;
     if (n === 'itemStatus') ui.items.status = v;
+    if (n === 'itemCat') ui.items.category = v;
     if (n === 'simMode') { ui.sim.mode = v; refreshSimSheet(); return; }
     if (n === 'simSource') { ui.sim.source = v; return; }
     if (n === 'simTrip') { ui.sim.trip_type = v; refreshSimSheet(); return; }
@@ -2934,7 +2919,24 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
 
   addItem: function () { if (canOpenWrite()) startWizard(null); },
   editItem: function (b) { if (canOpenWrite()) startWizard(findItem(b.dataset.id)); },
-  wizTemplate: function (b) { fillWizFromMaster(b.dataset.val); ui.wiz.pickedTemplate = b.dataset.val; render(); },
+  wizPickCat: function (b) {
+    ui.wiz.catSlug = b.dataset.val;
+    ui.wiz.d.category = b.dataset.val;
+    ui.wiz.pickedTemplate = '';
+    render();
+  },
+  wizClearCat: function () {
+    if (!ui.wiz || ui.wiz.d.id) return;
+    ui.wiz.catSlug = '';
+    ui.wiz.pickedTemplate = '';
+    render();
+  },
+  wizTemplate: function (b) {
+    const slug = wizCategorySlug();
+    if (!slug) return toast('Choose a category first.', true);
+    fillWizFromMaster(slug, b.dataset.val);
+    render();
+  },
   wizColor: function (b) { ui.wiz.d.accent_color = b.dataset.val; render(); },
   wizNext: function () {
     const err = wizError(ui.wiz.step);
@@ -2946,7 +2948,7 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     const err = wizError(1) || wizError(2) || wizError(3);
     if (err) return toast(err, true);
     const d = wizItem();
-    d.category = db.primary_category_slug;
+    d.category = wizCategorySlug() || d.category;
     const ok = ownerWrite(function () {
       if (d.id) {
         const idx = db.items.findIndex(function (i) { return i.id === d.id; });
