@@ -145,11 +145,14 @@ function soOfferUsableToday(o, today) {
 
 const SO_OPERATOR_ALLOWED = ['edit_offer', 'create_coupon', 'pause_coupon', 'search_claims', 'mark_redeemed', 'cancel_coupon'];
 
+function soActorActive(store, actorId) {
+  if (actorId === store.business.owner_id) return true;
+  return store.operators.some(function (op) { return op.id === actorId && op.status === 'active'; });
+}
+
 function soCan(store, actorId, action) {
   if (actorId === store.business.owner_id) return true;
-  const op = store.operators.filter(function (x) { return x.id === actorId; })[0];
-  if (!op || op.status !== 'active') return false;
-  return SO_OPERATOR_ALLOWED.indexOf(action) >= 0;
+  return soActorActive(store, actorId) && SO_OPERATOR_ALLOWED.indexOf(action) >= 0;
 }
 
 function soActorName(store, id) {
@@ -159,6 +162,7 @@ function soActorName(store, id) {
 }
 
 function soGuard(store, actorId, action) {
+  if (!soActorActive(store, actorId)) return 'Your operator access has been disabled.';
   if (!soCan(store, actorId, action)) return 'Only the owner can do this.';
   if (store.business.deleted_at && action !== 'restore_business') return 'Restore the business to make changes.';
   return '';
@@ -209,13 +213,24 @@ function soValidCount(v) {
   return n != null && Number.isInteger(n) && n >= 1 ? n : null;
 }
 
+/* Cancelled claims are an audit counter only: their slots return to available. */
 function soBatchCounts(store, batch) {
   const c = { total: batch.total_count, claimed: 0, redeemed: 0, cancelled: 0, expired: 0, available: 0 };
   store.claims.forEach(function (cl) {
     if (cl.batch_id === batch.id && c[cl.status] != null) c[cl.status] += 1;
   });
-  c.available = Math.max(0, c.total - c.claimed - c.redeemed - c.expired);
+  c.available = batch.closed_at ? 0 : Math.max(0, c.total - (c.claimed + c.redeemed));
   return c;
+}
+
+function soSyncAvailable(store, batch) {
+  batch.available_count = soBatchCounts(store, batch).available;
+  return batch.available_count;
+}
+
+/* Terms frozen onto a batch at publish and onto each claim at claim time. */
+function soTermsSnapshot(src, title) {
+  return Object.assign(soCleanScenario(src), { offer_title: title != null ? title : (src.offer_title || '') });
 }
 
 function soTodayBatches(store, now) {
@@ -225,7 +240,9 @@ function soTodayBatches(store, now) {
 
 function soYesterdayBatches(store, now) {
   const y = soAddDays(soIstDate(now), -1);
-  return store.batches.filter(function (b) { return b.service_date === y; });
+  return store.batches
+    .filter(function (b) { return b.service_date === y; })
+    .sort(function (a, b) { return Date.parse(b.created_at) - Date.parse(a.created_at); });
 }
 
 function soCreateBatch(store, actorId, input, now) {
@@ -241,21 +258,36 @@ function soCreateBatch(store, actorId, input, now) {
   if (sErr) return { ok: false, error: sErr };
   const total = soValidCount(input.total_count);
   if (!total) return { ok: false, error: 'Enter a whole number of coupons, 1 or more.' };
-  const batch = Object.assign(soCleanScenario(source), {
+  const batch = Object.assign(soTermsSnapshot(source, input.offer_id ? source.title : (input.repeat_title || '')), {
     id: soUid('bat'),
-    offer_id: input.offer_id || null,
-    offer_title: input.offer_id ? source.title : '',
+    offer_id: input.offer_id || input.repeat_offer_id || null,
     service_date: today,
     expires_at: soExpiresAt(today),
     total_count: total,
     available_count: total,
+    status: 'live',
     claiming_paused: false,
     created_at: soIstIso(now),
     created_by: actorId,
     closed_at: null,
   });
+  if (input.repeated_from) batch.repeated_from = input.repeated_from;
   store.batches.unshift(batch);
   return { ok: true, batch: batch };
+}
+
+/* Fresh setup for today copied from yesterday's batch (latest one by default). */
+function soRepeatYesterdaySetup(store, batchId, now) {
+  const list = soYesterdayBatches(store, now);
+  const y = batchId ? list.filter(function (b) { return b.id === batchId; })[0] : list[0];
+  if (!y) return null;
+  return Object.assign(soCleanScenario(y), {
+    total_count: y.total_count,
+    repeated_from: y.id,
+    repeat_title: y.offer_title || '',
+    repeat_offer_id: y.offer_id || null,
+    repeat_summary: soSummary(y, true),
+  });
 }
 
 function soFindBatch(store, id) {
@@ -274,10 +306,10 @@ function soSetBatchTotal(store, actorId, id, value, now) {
   const n = soValidCount(value);
   if (!n) return { ok: false, error: 'Enter a whole number of coupons, 1 or more.' };
   const c = soBatchCounts(store, b);
-  const floor = c.claimed + c.redeemed;
-  if (n < floor) return { ok: false, error: 'Total cannot go below ' + floor + ' (claimed + redeemed).' };
+  const used = c.claimed + c.redeemed;
+  if (n < used) return { ok: false, error: 'Total cannot go below ' + used + ' (claimed + redeemed).' };
   b.total_count = n;
-  b.available_count = n - floor;
+  b.available_count = n - used;
   return { ok: true, batch: b };
 }
 
@@ -287,6 +319,7 @@ function soToggleBatchPause(store, actorId, id, now) {
   const b = soFindBatch(store, id);
   if (!soBatchOpen(b, now)) return { ok: false, error: 'This coupon batch has closed.' };
   b.claiming_paused = !b.claiming_paused;
+  b.status = b.claiming_paused ? 'paused' : 'live';
   return { ok: true, batch: b };
 }
 
@@ -319,7 +352,7 @@ function soClaimCoupon(store, batchId, customer, now) {
   if (soBatchCounts(store, b).available < 1) return { ok: false, error: 'No coupons left in this batch.' };
   const code = soClaimCode(store, b.service_date);
   if (!code) return { ok: false, error: 'Daily claim limit reached.' };
-  const claim = {
+  const claim = Object.assign(soTermsSnapshot(b), {
     id: soUid('clm'),
     batch_id: b.id,
     service_date: b.service_date,
@@ -327,7 +360,6 @@ function soClaimCoupon(store, batchId, customer, now) {
     customer_first_name: customer.first_name,
     phone_last4: String(customer.phone_last4).slice(-4),
     claim_code: code,
-    scenario_type: b.scenario_type,
     offer_summary: soSummary(b, true),
     claimed_at: soIstIso(now),
     status: 'claimed',
@@ -335,10 +367,10 @@ function soClaimCoupon(store, batchId, customer, now) {
     resolved_at: null,
     cancel_reason: null,
     handled_by_operator_id: null,
-  };
+  });
   store.claims.push(claim);
   store.coin_ledger.push({ claim_id: claim.id, customer_id: claim.customer_id, entry_type: 'coupon_claim', amount: -SO_CLAIM_COINS, created_at: claim.claimed_at });
-  b.available_count = soBatchCounts(store, b).available;
+  soSyncAvailable(store, b);
   return { ok: true, claim: claim };
 }
 
@@ -350,6 +382,7 @@ function soResolveClaim(store, actorId, claimId, status, reason, now) {
   const err = soGuard(store, actorId, status === 'redeemed' ? 'mark_redeemed' : 'cancel_coupon');
   if (err) return { ok: false, error: err };
   soCloseEndedDays(store, now);
+  if (status !== 'redeemed' && status !== 'cancelled') return { ok: false, error: 'Unknown coupon action.' };
   const claim = store.claims.filter(function (c) { return c.id === claimId; })[0];
   if (!claim) return { ok: false, error: 'Coupon not found.' };
   if (!soClaimActionable(claim, now)) return { ok: false, error: 'This coupon is already ' + claim.status + '.' };
@@ -371,9 +404,9 @@ function soResolveClaim(store, actorId, claimId, status, reason, now) {
         handled_by_operator_id: actorId,
       });
     }
-    const b = soFindBatch(store, claim.batch_id);
-    if (b) b.available_count = soBatchCounts(store, b).available;
   }
+  const b = soFindBatch(store, claim.batch_id);
+  if (b) soSyncAvailable(store, b);
   return { ok: true, claim: claim };
 }
 
@@ -384,6 +417,7 @@ function soCloseEndedDays(store, now) {
     if (!b.closed_at && b.service_date < today) {
       b.closed_at = soAddDays(b.service_date, 1) + 'T00:00:00+05:30';
       b.available_count = 0;
+      b.status = 'closed';
       changed = true;
     }
   });
@@ -485,7 +519,7 @@ function soSeedStore(slug, now) {
   const yesterday = soAddDays(today, -1);
   const owner = 'owner_1';
   const store = {
-    version: 1,
+    version: 2,
     seeded_on: soIstDate(Date.now()),
     business: {
       category: cat.slug,

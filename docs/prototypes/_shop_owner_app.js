@@ -1,6 +1,6 @@
 /** Shared Gixbee shop owner prototype UI. */
 
-const SO_BUILD = 'shop-owner-flow-v1';
+const SO_BUILD = 'shop-owner-flow-v2';
 const SO_KEY = 'gixbee_shop_owner_v1_';
 const SO_CLOCK_KEY = 'gixbee_shop_owner_clock_offset';
 
@@ -41,7 +41,7 @@ function today() { return soIstDate(now()); }
 function loadStore() {
   let data = null;
   try { data = JSON.parse(kvStore.get(SO_KEY + ui.slug) || 'null'); } catch (e) { data = null; }
-  store = data && data.version === 1 ? data : soSeedStore(ui.slug, now());
+  store = data && data.version === 2 ? data : soSeedStore(ui.slug, now());
   soCloseEndedDays(store, now());
   saveStore();
 }
@@ -100,6 +100,7 @@ function field(label, key, value, opts) {
 }
 function errHtml() { return '<p class="err" id="formErr"' + (ui.error ? '' : ' hidden') + '>' + esc(ui.error) + '</p>'; }
 function showErr(msg) {
+  if (!soActorActive(store, ui.actor)) return render();
   ui.error = msg;
   const e = el('formErr');
   if (e) { e.textContent = msg; e.hidden = !msg; if (msg) e.scrollIntoView({ block: 'nearest' }); }
@@ -211,6 +212,9 @@ function viewOfferForm() {
   let h = header(title, 'offerBack') + '<div class="body"><div class="prog">' +
     [1, 2, 3].map(function (i) { return '<i class="' + (i <= ui.step ? 'on' : '') + '"></i>'; }).join('') + '</div>' +
     '<p class="sub">Step ' + ui.step + ' of 3</p>';
+  if (d.id && soTodayBatches(store, now()).some(function (b) { return b.offer_id === d.id; })) {
+    h += '<div class="info" id="frozenNote">Today\'s coupons from this offer keep the terms they were published with. Changes here apply to new coupons only.</div>';
+  }
   let foot = '';
   if (ui.step === 1) {
     h += '<p class="lbl">Offer type *</p>' + scenarioPicker('draft', d);
@@ -268,10 +272,9 @@ function viewCouponForm() {
   let h = header('Today\'s Coupon', 'couponBack') + '<div class="body">';
   h += '<p class="sub">For ' + soDateLabel(today()) + ' · expires at 12:00 AM IST</p>';
   if (ys.length) {
-    ys.forEach(function (y) {
-      h += '<button type="button" class="opt" data-act="repeatYesterday" data-id="' + y.id + '"><i>🔁</i><span><b>Repeat yesterday\'s setup</b><small>' +
-        esc(soSummary(y, true)) + ' · ' + y.total_count + ' coupons</small></span></button>';
-    });
+    h += '<button type="button" class="opt" data-act="repeatYesterday"><i>🔁</i><span><b>Repeat yesterday\'s setup</b><small>' +
+      (ys.length > 1 ? 'Choose from yesterday\'s ' + ys.length + ' coupon batches' : esc(soSummary(ys[0], true)) + ' · ' + ys[0].total_count + ' coupons') +
+      '</small></span></button>';
   } else {
     h += '<p class="sub">No coupon setup from yesterday to repeat.</p>';
   }
@@ -305,7 +308,8 @@ function claimRows() {
     let h = '<article class="card" data-claim="' + c.id + '"><div class="claim-h"><b>' + esc(c.customer_first_name) +
       ' <span class="meta">•••• ' + esc(c.phone_last4) + '</span></b><span class="tag ' + c.status + '">' + c.status[0].toUpperCase() + c.status.slice(1) + '</span></div>' +
       '<p class="meta" style="margin:6px 0"><span class="code">' + esc(c.claim_code) + '</span> · Claimed ' + soTime(c.claimed_at) + '</p>' +
-      '<p class="reward">' + esc(c.offer_summary) + '</p>';
+      '<p class="reward">' + esc(c.offer_summary) + '</p>' +
+      (c.exclusion_note ? '<p class="excl">' + esc(c.exclusion_note) + '</p>' : '');
     if (c.status === 'redeemed' || c.status === 'cancelled') {
       h += '<p class="meta">' + (c.status === 'redeemed' ? 'Redeemed' : 'Cancelled') + ' at ' + soTime(c.resolved_at) + ' by ' + esc(soActorName(store, c.handled_by_operator_id)) +
         (reason ? ' · ' + esc(reason.label) : '') + (c.status === 'cancelled' ? ' · 2 coins refunded' : '') + '</p>';
@@ -412,6 +416,12 @@ const VIEWS = {
 function render(resetScroll) {
   const old = el('app').querySelector('.body');
   const y = old ? old.scrollTop : 0;
+  if (!soActorActive(store, ui.actor)) {
+    closeSheet();
+    el('app').innerHTML = header('Signed out') + '<div class="body"><div class="empty" id="signedOut">Your operator access has been disabled. Contact the business owner.</div></div>';
+    renderDemo();
+    return;
+  }
   el('app').innerHTML = VIEWS[ui.screen]();
   const body = el('app').querySelector('.body');
   if (body) body.scrollTop = resetScroll ? 0 : y;
@@ -426,7 +436,8 @@ function renderDemo() {
       return '<option value="' + c.slug + '"' + (c.slug === ui.slug ? ' selected' : '') + '>' + esc(c.label) + '</option>';
     }).join('') + '</select>' +
     '<label for="demoRole">Signed in as</label><select id="demoRole"><option value="' + store.business.owner_id + '">' + esc(store.business.owner_name) + ' (Owner)</option>' +
-    ops.map(function (o) { return '<option value="' + o.id + '"' + (o.id === ui.actor ? ' selected' : '') + '>' + esc(o.name) + ' (Operator)</option>'; }).join('') + '</select>' +
+    ops.map(function (o) { return '<option value="' + o.id + '"' + (o.id === ui.actor ? ' selected' : '') + '>' + esc(o.name) + ' (Operator)</option>'; }).join('') +
+    (soActorActive(store, ui.actor) ? '' : '<option value="' + ui.actor + '" selected>' + esc(soActorName(store, ui.actor)) + ' (Disabled)</option>') + '</select>' +
     '<button type="button" data-act="demoClaim">Simulate customer claim</button>' +
     '<button type="button" data-act="demoMidnight">Jump to next 12:00 AM IST</button>' +
     '<button type="button" data-act="demoReset">Reset demo data</button>' +
@@ -446,6 +457,7 @@ function sheetButtons(label, act, id, cls) {
     '<button type="button" class="btn ' + (cls || '') + '" data-act="' + act + '" data-id="' + (id || '') + '">' + label + '</button></div>';
 }
 function sheetErr(msg) {
+  if (!soActorActive(store, ui.actor)) return render();
   const e = el('sheetErr');
   e.textContent = msg;
   e.hidden = false;
@@ -578,9 +590,20 @@ const ACTIONS = {
   couponBack: function () { go('coupons'); },
   couponMode: function (b) { ui.coupon.mode = b.dataset.val; ui.coupon.repeated = false; ui.error = ''; render(); },
   pickOffer: function (b) { ui.coupon.offer_id = b.dataset.id; ui.error = ''; render(); },
-  repeatYesterday: function (b) {
-    const y = soFindBatch(store, b.dataset.id);
-    ui.coupon = Object.assign(soCleanScenario(y), { mode: 'quick', offer_id: '', total_count: y.total_count, repeated: true, repeat_title: y.offer_title, repeated_from: y.id });
+  repeatYesterday: function () {
+    const ys = soYesterdayBatches(store, now());
+    if (ys.length === 1) return ACTIONS.copyYesterday({ dataset: { id: ys[0].id } });
+    openSheet('<h2>Repeat yesterday\'s setup</h2><p class="sub">Pick the coupon batch to copy for today.</p>' +
+      ys.map(function (y, i) {
+        return '<button type="button" class="opt" data-act="copyYesterday" data-id="' + y.id + '"><i>' + soScenario(y.scenario_type).icon + '</i><span><b>' +
+          esc(soSummary(y, true)) + '</b><small>' + y.total_count + ' coupons · published ' + soTime(y.created_at) + (i === 0 ? ' · latest' : '') + '</small></span></button>';
+      }).join('') + '<button type="button" class="btn ghost" data-act="closeSheet">Back</button>');
+  },
+  copyYesterday: function (b) {
+    closeSheet();
+    const setup = soRepeatYesterdaySetup(store, b.dataset.id, now());
+    if (!setup) return toast('No coupon setup from yesterday.');
+    ui.coupon = Object.assign(setup, { mode: 'quick', offer_id: '', repeated: true });
     ui.error = '';
     render();
   },
@@ -589,14 +612,15 @@ const ACTIONS = {
     if (d.mode === 'offer' && !d.offer_id) return showErr('Select an offer.');
     if (d.mode === 'quick' && !d.scenario_type) return showErr('Choose a quick daily offer type.');
     const input = Object.assign({}, d, { offer_id: d.mode === 'offer' ? d.offer_id : null });
+    const sameTerms = d.repeated && d.mode === 'quick' && soSummary(d, true) === d.repeat_summary;
+    if (!sameTerms) {
+      delete input.repeat_title;
+      delete input.repeat_offer_id;
+      delete input.repeated_from;
+    }
     loadStore();
     const res = soCreateBatch(store, ui.actor, input, now());
     if (!res.ok) return showErr(res.error);
-    if (d.repeated && d.mode === 'quick') {
-      const y = soFindBatch(store, d.repeated_from);
-      res.batch.repeated_from = d.repeated_from;
-      if (y && soSummary(y, true) === soSummary(res.batch, true)) res.batch.offer_title = d.repeat_title || '';
-    }
     saveStore();
     toast('Coupon published for today');
     go('coupons');
@@ -807,7 +831,9 @@ function bootShopOwner() {
   document.addEventListener('click', function (e) {
     if (e.target.id === 'overlay') return closeSheet();
     const b = e.target.closest('[data-act]');
-    if (b && !b.disabled && ACTIONS[b.dataset.act]) ACTIONS[b.dataset.act](b);
+    if (!b || b.disabled || !ACTIONS[b.dataset.act]) return;
+    if (b.dataset.act !== 'demoReset') loadStore();
+    ACTIONS[b.dataset.act](b);
   });
   document.addEventListener('input', function (e) {
     const t = e.target;
@@ -846,7 +872,7 @@ function bootShopOwner() {
   window.addEventListener('storage', function (e) {
     if (e.key !== SO_KEY + ui.slug && e.key !== SO_CLOCK_KEY) return;
     loadStore();
-    if (!soCan(store, ui.actor, 'search_claims')) { ui.actor = store.business.owner_id; ui.screen = 'dash'; }
+    if (!soActorActive(store, ui.actor)) return render();
     ui.lastDay = today();
     if (ui.screen === 'taken' && el('claimList')) el('claimList').innerHTML = claimRows();
     else if (ui.screen !== 'offerForm' && ui.screen !== 'couponForm') render();
