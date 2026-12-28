@@ -20,10 +20,10 @@ button{cursor:pointer}
 .title em{font-style:normal;color:var(--accent)}
 .clock{font-size:11px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .tb-row+.tb-row{margin-top:6px}
-.roles{display:flex;background:#F3F4F6;border-radius:99px;padding:3px;flex:1}
-.roles button{flex:1;border:0;background:none;border-radius:99px;padding:6px 8px;font-size:12px;font-weight:800;color:var(--muted)}
-.roles button.on{background:var(--accent);color:#fff}
-.reset{border:1px solid var(--line);background:#fff;border-radius:99px;padding:7px 10px;font-size:11px;font-weight:700;color:var(--muted)}
+.tb-actions{display:flex;gap:6px;flex:1}
+.reset{border:1px solid var(--line);background:#fff;border-radius:99px;padding:7px 10px;font-size:11px;font-weight:700;color:var(--muted);flex:1}
+.header-sim{flex:1;border:0;border-radius:99px;padding:7px 10px;font-size:11px;font-weight:800;background:var(--accent);color:#fff}
+.bizi{width:42px;height:42px;border-radius:12px;background:#EFF6FF;display:flex;align-items:center;justify-content:center;font-size:22px;flex:none}
 main{flex:1;padding:12px 14px 90px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 0 10px}
 .card h3{margin:4px 0;font-size:15px;line-height:1.3}
@@ -132,12 +132,9 @@ h2{font-size:16px;margin:0 0 10px}
       <div class="title" id="title"><em>Gixbee</em> | Rental Services</div>
       <span class="clock" id="clock">IST</span>
     </div>
-    <div class="tb-row">
-      <div class="roles" role="group" aria-label="Role">
-        <button type="button" data-act="role" data-val="owner" id="roleOwner">Owner</button>
-        <button type="button" data-act="role" data-val="customer" id="roleCustomer">Customer</button>
-      </div>
-      <button type="button" class="reset" data-act="reset">Reset Demo Data</button>
+    <div class="tb-row tb-actions">
+      <button type="button" class="header-sim" data-act="openSim">Simulate Request</button>
+      <button type="button" class="reset" data-act="reset">Reset Data</button>
     </div>
   </header>
   <main id="main"></main>
@@ -157,7 +154,7 @@ const CATEGORIES = [
   { slug: 'car_rentals', display_label: 'Car & Traveller Rentals', spec_label: 'Model + Mode', rate_engine: 'vehicle', examples: 'Swift Dzire, Innova Crysta, Tempo Traveller', icon: '🚗' },
 ];
 
-const STORE_KEY = 'gixbee_rental_v1';
+const STORE_KEY = 'gixbee_rental_v3';
 const IST_MS = 330 * 60000;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -184,6 +181,7 @@ const REGION = {
   Karnataka: ['Bengaluru Urban', 'Dakshina Kannada', 'Kodagu', 'Mysuru', 'Udupi'],
 };
 
+let root = null;
 let db = null;
 
 function category(slug) { return CATEGORIES.find(function (c) { return c.slug === slug; }) || null; }
@@ -301,18 +299,39 @@ function rateSummary(item) {
 
 /* ---------- Availability ---------- */
 
-function findItem(id) { return db.items.find(function (i) { return i.id === id; }) || null; }
-function findReq(id) { return db.requests.find(function (r) { return r.id === id; }) || null; }
+function findBiz(id) { return root.businesses.find(function (b) { return b.id === id; }) || null; }
+function bizOfItem(id) { return root.businesses.find(function (b) { return b.items.some(function (i) { return i.id === id; }); }) || null; }
+function bizOfReq(id) { return root.businesses.find(function (b) { return b.requests.some(function (r) { return r.id === id; }); }) || null; }
+function findItem(id) { const b = bizOfItem(id); return b ? b.items.find(function (i) { return i.id === id; }) : null; }
+function findReq(id) { const b = bizOfReq(id); return b ? b.requests.find(function (r) { return r.id === id; }) : null; }
+function scopeTo(b) { db = b; return b; }
+
+function validRoot(d) {
+  return !!(d && Array.isArray(d.businesses) && typeof d.active_business_id === 'string');
+}
+
+function useRoot(d) {
+  root = d;
+  if (!root.next_code) root.next_code = 13;
+  let biz = findBiz(root.active_business_id);
+  if (!biz && root.businesses.length) biz = root.businesses[0];
+  if (biz) {
+    root.active_business_id = biz.id;
+    scopeTo(biz);
+  } else db = null;
+  return root;
+}
 function isActiveBooking(r) { return r.status === 'confirmed' || r.status === 'dispatched'; }
 
 function getAvailableQty(itemId, startIso, endIso, excludeRequestId) {
+  const biz = bizOfItem(itemId);
+  if (!biz) return 0;
   const item = findItem(itemId);
-  if (!item) return 0;
   const buffer = num(item.buffer_minutes) * 60000;
   const reqStartMs = Date.parse(startIso);
   const reqEndWithBufferMs = Date.parse(endIso) + buffer;
   let overlappingQty = 0;
-  db.requests.forEach(function (r) {
+  biz.requests.forEach(function (r) {
     if (r.item_id !== itemId || !isActiveBooking(r) || r.id === excludeRequestId) return;
     const existingStartMs = Date.parse(r.start_at);
     const existingEndWithBufferMs = Date.parse(r.end_at) + buffer;
@@ -322,7 +341,7 @@ function getAvailableQty(itemId, startIso, endIso, excludeRequestId) {
 }
 
 function overrideKey(itemId, date) { return itemId + '__' + date; }
-function getOverride(itemId, date) { return db.calendar_overrides[overrideKey(itemId, date)] || null; }
+function getOverride(itemId, date) { const b = bizOfItem(itemId); return (b && b.calendar_overrides[overrideKey(itemId, date)]) || null; }
 
 /** Returns a blocking reason for a requested slot, or ''. */
 function slotBlock(itemId, startIso, endIso, qty, excludeId) {
@@ -397,23 +416,24 @@ function appendAudit(req, actionText, actorName) {
   if (!req.audit_log) req.audit_log = [];
   req.audit_log.push({ at: istNowString(), actor_name: actorName || currentActorName(), action: actionText });
 }
-function sweepExpiredRequests() {
+function sweepExpiredRequests(scope) {
   let n = 0;
-  db.requests.forEach(function (req) {
+  (scope ? [scope] : root.businesses).forEach(function (b) { b.requests.forEach(function (req) {
     if (req.status === 'pending' && Date.parse(req.start_at) < Date.now()) {
       req.status = 'expired';
       appendAudit(req, 'Auto-expired past start time', 'System');
       n += 1;
     }
-  });
+  }); });
   return n;
 }
 
 function nextCode() {
-  const used = new Set(db.requests.map(function (r) { return r.code; }));
-  let n = db.next_code || 13;
+  const used = new Set();
+  root.businesses.forEach(function (b) { b.requests.forEach(function (r) { used.add(r.code); }); });
+  let n = root.next_code || 13;
   while (used.has('RN-' + n)) n += 1;
-  db.next_code = n + 1;
+  root.next_code = n + 1;
   return 'RN-' + n;
 }
 
@@ -460,8 +480,8 @@ function buildRequest(item, f) {
 }
 
 function restoreDaysLeft() {
-  if (!db.company.deleted_at) return 30;
-  return Math.max(0, Math.ceil((Date.parse(db.company.deleted_at) + 30 * DAY - Date.now()) / DAY));
+  if (!db.deleted_at) return 30;
+  return Math.max(0, Math.ceil((Date.parse(db.deleted_at) + 30 * DAY - Date.now()) / DAY));
 }
 
 /* ---------- Seed ---------- */
@@ -476,79 +496,1640 @@ function equip(id, cat, name, spec, accent, o) {
   }, o);
 }
 
-function seedData() {
-  const data = {
-    company: {
-      id: 'comp_1', name: 'Malabar Power & Event Rentals', name_locked: true,
-      address: 'MC Road, Near Private Bus Stand, Thiruvalla, Pathanamthitta, Kerala 689101',
-      phone: '+91 98470 11223', hours: '6:00 AM – 10:00 PM IST', deleted_at: null, restore_days_left: 30,
-    },
+function demoOperators() {
+  return [
+    { id: 'op_1', name: 'Suresh Nair', phone: '9847011223', status: 'active', is_owner: true },
+    { id: 'op_2', name: 'Arun Kumar', phone: '9847044556', status: 'active', is_owner: false },
+    { id: 'op_3', name: 'Manoj Varghese', phone: '9847077889', status: 'disabled', is_owner: false },
+  ];
+}
+
+function makeBusiness(o) {
+  return Object.assign({
+    id: 'biz_' + Date.now().toString(36), name: '', name_locked: true, primary_category_slug: '', brief_description: '',
+    asset_types: [], phone: '', address: '', documents: [], status: 'submitted', hours: '6:00 AM – 10:00 PM IST',
+    deleted_at: null, restore_days_left: 30,
     service_areas: { states: ['Kerala'], districts: ['Pathanamthitta', 'Alappuzha', 'Kottayam'] },
-    operators: [
-      { id: 'op_1', name: 'Suresh Nair', phone: '9847011223', status: 'active', is_owner: true },
-      { id: 'op_2', name: 'Arun Kumar', phone: '9847044556', status: 'active', is_owner: false },
-      { id: 'op_3', name: 'Manoj Varghese', phone: '9847077889', status: 'disabled', is_owner: false },
-    ],
-    active_actor_id: 'op_1',
-    items: [
-      equip('item_dg250', 'power_generators', '250 kVA Silent DG', '250 kVA', ACCENTS[0], { total_qty: 1, hourly_rate: 1800, half_day_rate: 6500, full_day_rate: 11500, full_day_hours: 8, overtime_rate: 2000, min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60, fuel_policy: 'Metered per hour', operator_policy: 'Included', delivery_policy: 'Quoted by distance', deposit_inr: 5000 }),
-      equip('item_dg500', 'power_generators', '500 kVA Silent DG', '500 kVA', ACCENTS[5], { total_qty: 1, hourly_rate: 3200, half_day_rate: 11500, full_day_rate: 21000, full_day_hours: 12, overtime_rate: 3500, min_billing_mode: 'min_half_day', min_hours: 4, buffer_minutes: 90, fuel_policy: 'Metered per hour', operator_policy: 'Included', delivery_policy: 'Quoted by distance', deposit_inr: 10000 }),
-      equip('item_pump', 'pumps_washers', '2 HP Dewatering Water Pump', '2 HP', ACCENTS[1], { total_qty: 2, hourly_rate: 250, half_day_rate: 900, full_day_rate: 1600, full_day_hours: 8, overtime_rate: 300, min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60, fuel_policy: 'Customer fills fuel', operator_policy: 'Self-operated', delivery_policy: 'Customer pickup', deposit_inr: 1000 }),
-      equip('item_washer', 'pumps_washers', '180 bar High-Pressure Washer', '180 bar', ACCENTS[1], { total_qty: 2, hourly_rate: 300, half_day_rate: 1050, full_day_rate: 1850, full_day_hours: 8, overtime_rate: 350, min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60, fuel_policy: 'Customer fills fuel', operator_policy: 'Self-operated', delivery_policy: 'Fixed local ₹250', deposit_inr: 1500 }),
-      equip('item_mike', 'sound_mike_lighting', 'Wireless Dual Mike Set + PA', '2 wireless mics · 500 W PA', ACCENTS[2], { total_qty: 4, hourly_rate: 450, half_day_rate: 1500, full_day_rate: 2600, full_day_hours: 8, overtime_rate: 500, min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60, fuel_policy: 'With fuel / power ready', operator_policy: 'Extra ₹600/shift', delivery_policy: 'Fixed local ₹300', deposit_inr: 1500 }),
-      equip('item_chairs', 'event_furniture_pandal', 'Stackable Banquet Chairs', 'Cushioned steel frame', ACCENTS[3], { total_qty: 300, per_unit_per_day: 12, hourly_rate: 0, half_day_rate: 0, full_day_rate: 0, full_day_hours: 12, overtime_rate: 0, min_billing_mode: 'none', min_hours: 0, buffer_minutes: 60, fuel_policy: 'Not applicable', operator_policy: 'Self-operated', delivery_policy: 'Quoted by distance', deposit_inr: 1000 }),
-      equip('item_mixer', 'construction_tools', 'Heavy Concrete Mixer', '10/7 cft drum', ACCENTS[4], { total_qty: 2, hourly_rate: 400, half_day_rate: 1400, full_day_rate: 2500, full_day_hours: 8, overtime_rate: 450, min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60, fuel_policy: 'Customer fills fuel', operator_policy: 'Extra ₹700/shift', delivery_policy: 'Quoted by distance', deposit_inr: 2000 }),
-      equip('item_cooler', 'cooling_utilities', 'Desert Air Cooler', '70 litres', ACCENTS[0], { total_qty: 6, hourly_rate: 200, half_day_rate: 700, full_day_rate: 1200, full_day_hours: 8, overtime_rate: 250, min_billing_mode: 'none', min_hours: 0, buffer_minutes: 60, fuel_policy: 'With fuel / power ready', operator_policy: 'Self-operated', delivery_policy: 'Fixed local ₹250', deposit_inr: 500 }),
-      {
-        id: 'item_crysta', category: 'car_rentals', name: 'Innova Crysta (7-Seater)', variant_spec: 'Innova Crysta · With driver', status: 'available',
-        total_qty: 2, rental_mode: 'with_driver', black_plate_confirmed: true, pkg_4h_40km_inr: 1600, pkg_8h_80km_inr: 2800,
-        per_day_inr: 3400, extra_km_rate_inr: 22, driver_batta_inr: 500, tolls_note: 'Tolls, parking & permit extra',
-        buffer_minutes: 60, deposit_inr: 0, overtime_rate: 0, fuel_policy: 'With fuel / power ready', operator_policy: 'Included',
-        delivery_policy: 'Customer pickup', accent_color: ACCENTS[5], photo_label: 'Innova Crysta',
-      },
-    ],
-    requests: [],
-    calendar_overrides: {},
+    operators: [], active_actor_id: 'op_1', items: [], requests: [], calendar_overrides: {}, gallery: [],
+  }, o);
+}
+
+function seedData() {
+  const demoDocs = [
+    { type: 'GST / Trade Licence', filename: 'gst-trade-licence.pdf', size: 248000 },
+    { type: 'ID & Address Proof', filename: 'id-address-proof.pdf', size: 186000 },
+  ];
+  const devikaAssetNames = [
+    'Wireless Dual UHF Mike Set',
+    'Active PA Speaker Pair (1,000W RMS)',
+    '12-Channel Audio Mixer + Amplifier',
+    'Stage LED Par Light Pack (8 Units)',
+  ];
+  const malabarAssetNames = ['250 kVA Silent DG Set', '500 kVA Silent DG Set', '62.5 kVA Silent DG Set'];
+  const malabar = makeBusiness({
+    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', primary_category_slug: 'power_generators', status: 'active',
+    brief_description: 'Silent diesel generators for events, construction and backup power across Thiruvalla',
+    asset_types: malabarAssetNames.slice(), phone: '9847011223',
+    address: 'MC Road, Near Private Bus Stand, Thiruvalla, Pathanamthitta, Kerala 689101',
+    documents: clone(demoDocs), operators: demoOperators(),
+    items: itemsFromMasterNames('power_generators', malabarAssetNames),
     gallery: [
       { id: 'g1', label: 'Thiruvalla yard', accent_color: ACCENTS[0] },
       { id: 'g2', label: 'Silent DG fleet', accent_color: ACCENTS[5] },
-      { id: 'g3', label: 'Event setup', accent_color: ACCENTS[2] },
-      { id: 'g4', label: 'Delivery truck', accent_color: ACCENTS[1] },
     ],
-    next_code: 9,
-  };
+  });
+  const devika = makeBusiness({
+    id: 'biz_devika', name: 'Devika Mike and Sounds', primary_category_slug: 'sound_mike_lighting', status: 'active',
+    brief_description: 'Wireless mikes, PA systems, stage lighting and event sound setups across Thiruvalla',
+    asset_types: devikaAssetNames.slice(), phone: '9847011223',
+    address: 'MC Road, Thiruvalla, Pathanamthitta, Kerala 689101',
+    documents: clone(demoDocs), operators: demoOperators(),
+    items: itemsFromMasterNames('sound_mike_lighting', devikaAssetNames),
+    gallery: [
+      { id: 'g1', label: 'Stage sound setup', accent_color: ACCENTS[2] },
+      { id: 'g2', label: 'LED par lighting', accent_color: ACCENTS[4] },
+    ],
+  });
+  if (malabar.items[0]) malabar.items[0].id = 'item_dg250';
+  if (malabar.items[1]) malabar.items[1].id = 'item_dg500';
+  if (devika.items[0]) devika.items[0].id = 'item_devika_mike';
+  if (devika.items[3]) devika.items[3].id = 'item_devika_led';
+  const prevRoot = root;
   const prev = db;
-  db = data;
+  root = { businesses: [devika, malabar], active_business_id: 'biz_devika', next_code: 9 };
+  scopeTo(devika);
   const today = todayIst();
   const tomorrow = addDays(today, 1);
   const add = function (itemId, f, logs) {
+    const b = bizOfItem(itemId);
     const r = buildRequest(findItem(itemId), f);
     logs.forEach(function (l) { appendAudit(r, l[0], l[1]); });
-    data.requests.push(r);
+    b.requests.push(r);
   };
   add('item_dg250', { first_name: 'Anjali', phone: '9846014821', landmark: 'Kaviyoor Temple Auditorium', qty: 1, start: istMs(today, '08:00'), end: istMs(today, '12:00'), hours: 4, mode: 'hourly', status: 'confirmed', operator_id: 'op_2' },
     [['Request submitted via Gixbee', 'Anjali'], ['Confirmed', 'Suresh Nair']]);
-  add('item_chairs', { first_name: 'Thomas', phone: '9447022310', landmark: 'Muthoor Parish Hall', qty: 120, start: istMs(today, '09:00'), end: istMs(today, '21:00'), hours: 12, mode: 'per_unit_per_day', status: 'confirmed', source: 'offline', operator_id: 'op_1', notes: 'Phone booking' },
+  add('item_dg500', { first_name: 'Thomas', phone: '9447022310', landmark: 'Muthoor Parish Hall', qty: 1, start: istMs(today, '09:00'), end: istMs(today, '17:00'), hours: 8, mode: 'full_day', status: 'confirmed', source: 'offline', operator_id: 'op_1', notes: 'Phone booking' },
     [['Offline booking added', 'Suresh Nair']]);
-  add('item_pump', { first_name: 'Faisal', phone: '9895033672', landmark: 'Manjadi, near canal', qty: 1, start: istMs(tomorrow, '09:00'), end: istMs(tomorrow, '12:00'), hours: 3, mode: 'hourly' },
-    [['Request submitted via Gixbee', 'Faisal']]);
-  add('item_crysta', { first_name: 'Meera', phone: '9744055190', landmark: 'Thiruvalla Railway Station', qty: 1, start: istMs(tomorrow, '07:00'), end: istMs(tomorrow, '15:00'), hours: 8, mode: '8h_80km' },
-    [['Request submitted via Gixbee', 'Meera']]);
+  add('item_devika_mike', { first_name: 'Rahul', phone: '9847033215', landmark: 'Thukalassery Community Hall', qty: 1, start: istMs(today, '10:00'), end: istMs(today, '14:00'), hours: 4, mode: 'hourly', status: 'confirmed', operator_id: 'op_2' },
+    [['Request submitted via Gixbee', 'Rahul'], ['Confirmed', 'Suresh Nair']]);
+  add('item_devika_led', { first_name: 'Sneha', phone: '9895077402', landmark: 'Kizhakken Muthoor Auditorium', qty: 1, start: istMs(tomorrow, '16:00'), end: istMs(tomorrow, '20:00'), hours: 4, mode: 'half_day' },
+    [['Request submitted via Gixbee', 'Sneha']]);
+  const data = root;
+  root = prevRoot;
   db = prev;
   return data;
 }
 
+/** Master rental catalog — strict per category. */
+const MASTER_ITEMS_BY_CATEGORY = {
+  "power_generators": [
+    {
+      "category_slug": "power_generators",
+      "name": "10 kVA Portable Silent Genset",
+      "spec": "10 kVA \u00b7 Single-phase",
+      "hourly_rate": 450,
+      "half_day_rate": 1400,
+      "full_day_rate": 2400,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "overtime_rate": 200,
+      "fuel_policy": "Metered per hour",
+      "operator_policy": "Included",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 2000,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "power_generators",
+      "name": "25 kVA Silent DG Set",
+      "spec": "25 kVA \u00b7 CPCB IV+ Acoustic",
+      "hourly_rate": 750,
+      "half_day_rate": 2200,
+      "full_day_rate": 3600,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "overtime_rate": 350,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "power_generators",
+      "name": "62.5 kVA Silent DG Set",
+      "spec": "62.5 kVA \u00b7 3-Phase 415V",
+      "hourly_rate": 1100,
+      "half_day_rate": 3400,
+      "full_day_rate": 5600,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "overtime_rate": 500,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "power_generators",
+      "name": "125 kVA Silent DG Set",
+      "spec": "125 kVA \u00b7 3-Phase 415V",
+      "hourly_rate": 1650,
+      "half_day_rate": 5200,
+      "full_day_rate": 9000,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "overtime_rate": 800,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "power_generators",
+      "name": "250 kVA Silent DG Set",
+      "spec": "250 kVA \u00b7 Hour-Meter Tracked",
+      "hourly_rate": 2400,
+      "half_day_rate": 7800,
+      "full_day_rate": 13500,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "overtime_rate": 2000,
+      "deposit_inr": 5000,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "power_generators",
+      "name": "500 kVA Silent DG Set",
+      "spec": "500 kVA \u00b7 Heavy Acoustic",
+      "hourly_rate": 3800,
+      "half_day_rate": 12500,
+      "full_day_rate": 21500,
+      "full_day_hours": 12,
+      "min_billing_mode": "min_half_day",
+      "min_hours": 4,
+      "buffer_minutes": 90,
+      "overtime_rate": 3500,
+      "deposit_inr": 10000,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "power_generators",
+      "name": "Changeover Switch & Armoured Cable Set",
+      "spec": "250A / 50m 4-Core",
+      "hourly_rate": 250,
+      "half_day_rate": 800,
+      "full_day_rate": 1400,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 45,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    }
+  ],
+  "pumps_washers": [
+    {
+      "category_slug": "pumps_washers",
+      "name": "3 HP Submersible Dewatering Pump",
+      "spec": "3 HP \u00b7 450\u20131,000 LPM",
+      "hourly_rate": 300,
+      "half_day_rate": 1000,
+      "full_day_rate": 1700,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "pumps_washers",
+      "name": "7.5 HP Heavy Dewatering Pump",
+      "spec": "7.5 HP \u00b7 1,500\u20133,000 LPM",
+      "hourly_rate": 600,
+      "half_day_rate": 1950,
+      "full_day_rate": 3400,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "pumps_washers",
+      "name": "Sludge / Mud Self-Priming Pump",
+      "spec": "6 HP \u00b7 Solids Handling",
+      "hourly_rate": 450,
+      "half_day_rate": 1500,
+      "full_day_rate": 2500,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "pumps_washers",
+      "name": "180 bar Electric High-Pressure Washer",
+      "spec": "180 bar \u00b7 Interlock & Roof",
+      "hourly_rate": 300,
+      "half_day_rate": 1050,
+      "full_day_rate": 1850,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "pumps_washers",
+      "name": "250 bar Petrol High-Pressure Washer",
+      "spec": "250 bar \u00b7 Heavy Site Wash",
+      "hourly_rate": 550,
+      "half_day_rate": 1800,
+      "full_day_rate": 3200,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "pumps_washers",
+      "name": "Suction & Delivery Hose Roll Set",
+      "spec": "3 inch \u00b7 30m w/ Couplings",
+      "per_unit_per_day": 350,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 30,
+      "total_qty": 1,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    }
+  ],
+  "sound_mike_lighting": [
+    {
+      "category_slug": "sound_mike_lighting",
+      "name": "Corded Vocal Mike + Stand Set",
+      "spec": "Dynamic \u00b7 10m XLR",
+      "hourly_rate": 150,
+      "half_day_rate": 450,
+      "full_day_rate": 750,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 45,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "sound_mike_lighting",
+      "name": "Wireless Dual UHF Mike Set",
+      "spec": "2 Handheld / Lapel + Receiver",
+      "hourly_rate": 350,
+      "half_day_rate": 1100,
+      "full_day_rate": 1800,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 45,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "sound_mike_lighting",
+      "name": "Active PA Speaker Pair (1,000W RMS)",
+      "spec": "2 \u00d7 15-inch Tops + Stands",
+      "hourly_rate": 550,
+      "half_day_rate": 1800,
+      "full_day_rate": 3000,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "sound_mike_lighting",
+      "name": "12-Channel Audio Mixer + Amplifier",
+      "spec": "12-Ch Console + Power Amp",
+      "hourly_rate": 400,
+      "half_day_rate": 1300,
+      "full_day_rate": 2200,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "sound_mike_lighting",
+      "name": "Stage LED Par Light Pack (8 Units)",
+      "spec": "RGBW DMX \u00b7 Truss Clamps",
+      "hourly_rate": 450,
+      "half_day_rate": 1400,
+      "full_day_rate": 2400,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_half_day",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "sound_mike_lighting",
+      "name": "Stage Warm Focus Light Pair",
+      "spec": "200W LED Fresnel w/ Stand",
+      "hourly_rate": 300,
+      "half_day_rate": 950,
+      "full_day_rate": 1600,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 45,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    }
+  ],
+  "event_furniture_pandal": [
+    {
+      "category_slug": "event_furniture_pandal",
+      "name": "Molded Plastic Chairs",
+      "spec": "Stackable PP \u00b7 Arm/No-Arm",
+      "per_unit_per_day": 20,
+      "total_qty": 300,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 60,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "event_furniture_pandal",
+      "name": "Banquet Chair with Cloth Cover & Bow",
+      "spec": "Cushioned Steel Frame",
+      "per_unit_per_day": 40,
+      "total_qty": 200,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 60,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "event_furniture_pandal",
+      "name": "Folding Dining Table with Cloth",
+      "spec": "6 \u00d7 2.5 ft \u00b7 Linen Included",
+      "per_unit_per_day": 100,
+      "total_qty": 40,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 60,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "event_furniture_pandal",
+      "name": "Stainless Buffet Counter Module",
+      "spec": "8 ft Skirting Counter",
+      "per_unit_per_day": 900,
+      "total_qty": 8,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 60,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "event_furniture_pandal",
+      "name": "Modular Event Stage Deck",
+      "spec": "16 \u00d7 12 ft \u00b7 2 ft Height",
+      "full_day_rate": 10000,
+      "total_qty": 2,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 120,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "event_furniture_pandal",
+      "name": "Waterproof Pagoda / Shamiyana Tent",
+      "spec": "20 \u00d7 30 ft \u00b7 Waterproof PVC",
+      "full_day_rate": 8000,
+      "total_qty": 4,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 120,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "event_furniture_pandal",
+      "name": "Event Aisle / Tent Carpet Roll",
+      "spec": "6 \u00d7 50 ft Roll",
+      "per_unit_per_day": 450,
+      "total_qty": 12,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 60,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    }
+  ],
+  "construction_tools": [
+    {
+      "category_slug": "construction_tools",
+      "name": "Drum Concrete Mixer (1-Bag)",
+      "spec": "Diesel / Electric Tilt Drum",
+      "hourly_rate": 400,
+      "half_day_rate": 1400,
+      "full_day_rate": 2500,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "construction_tools",
+      "name": "Plate Compactor",
+      "spec": "90 kg \u00b7 Interlock & Soil",
+      "hourly_rate": 300,
+      "half_day_rate": 950,
+      "full_day_rate": 1650,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "construction_tools",
+      "name": "Earth Rammer (Jumping Jack)",
+      "spec": "4-Stroke Trench Compactor",
+      "hourly_rate": 350,
+      "half_day_rate": 1100,
+      "full_day_rate": 1900,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "construction_tools",
+      "name": "Demolition Breaker Hammer (16 kg)",
+      "spec": "Hex Point & Flat Chisels",
+      "hourly_rate": 250,
+      "half_day_rate": 800,
+      "full_day_rate": 1400,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 45,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "construction_tools",
+      "name": "Inverter Arc Welding Machine (300A)",
+      "spec": "Single/3-Phase w/ Leads",
+      "hourly_rate": 220,
+      "half_day_rate": 700,
+      "full_day_rate": 1200,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 45,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "construction_tools",
+      "name": "Tile / Concrete Cutting Machine",
+      "spec": "14-inch Masonry Saw",
+      "hourly_rate": 220,
+      "half_day_rate": 700,
+      "full_day_rate": 1200,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 45,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "construction_tools",
+      "name": "MS H-Frame Scaffolding Bay Set",
+      "spec": "2m \u00d7 1.5m Bay w/ Plank",
+      "per_unit_per_day": 120,
+      "total_qty": 40,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 60,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "construction_tools",
+      "name": "Aluminium Extension Ladder (24 ft)",
+      "spec": "Heavy-Duty 2-Section",
+      "per_unit_per_day": 300,
+      "total_qty": 6,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 45,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    }
+  ],
+  "cooling_utilities": [
+    {
+      "category_slug": "cooling_utilities",
+      "name": "Jumbo Desert Air Cooler",
+      "spec": "100L Tank \u00b7 Event Grade",
+      "hourly_rate": 300,
+      "half_day_rate": 950,
+      "full_day_rate": 1500,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "cooling_utilities",
+      "name": "Pedestal Mist Fan (26-inch)",
+      "spec": "40L Water Tank \u00b7 220V",
+      "hourly_rate": 250,
+      "half_day_rate": 750,
+      "full_day_rate": 1200,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "cooling_utilities",
+      "name": "High-Velocity Pedestal Fan",
+      "spec": "2-Blade Commercial",
+      "per_unit_per_day": 300,
+      "total_qty": 12,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 45,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "cooling_utilities",
+      "name": "Portable Tower AC (2 Ton)",
+      "spec": "2 Ton \u00b7 Exhaust Duct Kit",
+      "half_day_rate": 1800,
+      "full_day_rate": 3000,
+      "full_day_hours": 8,
+      "min_billing_mode": "min_half_day",
+      "min_hours": 4,
+      "buffer_minutes": 90,
+      "total_qty": 1,
+      "hourly_rate": 0,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    },
+    {
+      "category_slug": "cooling_utilities",
+      "name": "Mobile Hot/Cold Water Dispenser",
+      "spec": "20L Jar Trolley Unit",
+      "per_unit_per_day": 350,
+      "total_qty": 8,
+      "full_day_hours": 12,
+      "min_billing_mode": "none",
+      "min_hours": 0,
+      "buffer_minutes": 45,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "overtime_rate": 0,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0,
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": false,
+      "pkg_4h_40km_inr": 0,
+      "pkg_8h_80km_inr": 0,
+      "per_day_inr": 0,
+      "extra_km_rate_inr": 0,
+      "driver_batta_inr": 0,
+      "tolls_note": "Tolls, parking & permit extra"
+    }
+  ],
+  "car_rentals": [
+    {
+      "category_slug": "car_rentals",
+      "name": "Maruti Swift Dzire (4+1 Sedan)",
+      "spec": "With driver \u00b7 4+1",
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": true,
+      "pkg_4h_40km_inr": 1600,
+      "pkg_8h_80km_inr": 2500,
+      "per_day_inr": 2500,
+      "extra_km_rate_inr": 17,
+      "driver_batta_inr": 500,
+      "tolls_note": "Tolls, parking & permit extra",
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "full_day_hours": 8,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0
+    },
+    {
+      "category_slug": "car_rentals",
+      "name": "Maruti Ertiga (6+1 MUV)",
+      "spec": "With driver \u00b7 6+1",
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": true,
+      "pkg_4h_40km_inr": 1900,
+      "pkg_8h_80km_inr": 2800,
+      "per_day_inr": 2800,
+      "extra_km_rate_inr": 18,
+      "driver_batta_inr": 500,
+      "tolls_note": "Tolls, parking & permit extra",
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "full_day_hours": 8,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0
+    },
+    {
+      "category_slug": "car_rentals",
+      "name": "Toyota Innova Crysta (7+1 SUV)",
+      "spec": "With driver \u00b7 7+1",
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": true,
+      "pkg_4h_40km_inr": 2200,
+      "pkg_8h_80km_inr": 3500,
+      "per_day_inr": 3500,
+      "extra_km_rate_inr": 23,
+      "driver_batta_inr": 500,
+      "tolls_note": "Tolls, parking & permit extra",
+      "buffer_minutes": 60,
+      "total_qty": 1,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "full_day_hours": 8,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0
+    },
+    {
+      "category_slug": "car_rentals",
+      "name": "AC Tempo Traveller (12-Seater)",
+      "spec": "With driver \u00b7 12-seater",
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": true,
+      "pkg_4h_40km_inr": 2800,
+      "pkg_8h_80km_inr": 4500,
+      "per_day_inr": 4500,
+      "extra_km_rate_inr": 20,
+      "driver_batta_inr": 600,
+      "tolls_note": "Tolls, parking & permit extra",
+      "buffer_minutes": 90,
+      "total_qty": 1,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "full_day_hours": 8,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0
+    },
+    {
+      "category_slug": "car_rentals",
+      "name": "AC Tempo Traveller (17-Seater)",
+      "spec": "With driver \u00b7 17-seater",
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": true,
+      "pkg_4h_40km_inr": 3400,
+      "pkg_8h_80km_inr": 5400,
+      "per_day_inr": 5400,
+      "extra_km_rate_inr": 24,
+      "driver_batta_inr": 700,
+      "tolls_note": "Tolls, parking & permit extra",
+      "buffer_minutes": 90,
+      "total_qty": 1,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "full_day_hours": 8,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0
+    },
+    {
+      "category_slug": "car_rentals",
+      "name": "AC Tempo Traveller (26-Seater)",
+      "spec": "With driver \u00b7 26-seater",
+      "rental_mode": "with_driver",
+      "black_plate_confirmed": true,
+      "pkg_4h_40km_inr": 4200,
+      "pkg_8h_80km_inr": 6800,
+      "per_day_inr": 6800,
+      "extra_km_rate_inr": 28,
+      "driver_batta_inr": 800,
+      "tolls_note": "Tolls, parking & permit extra",
+      "buffer_minutes": 90,
+      "total_qty": 1,
+      "hourly_rate": 0,
+      "half_day_rate": 0,
+      "full_day_rate": 0,
+      "full_day_hours": 8,
+      "per_unit_per_day": 0,
+      "overtime_rate": 0,
+      "min_billing_mode": "min_hours",
+      "min_hours": 4,
+      "fuel_policy": "Not applicable",
+      "operator_policy": "Self-operated",
+      "delivery_policy": "Quoted by distance",
+      "deposit_inr": 0
+    }
+  ]
+};
+function masterList(slug) { return MASTER_ITEMS_BY_CATEGORY[slug] || []; }
+function masterByName(slug, name) { return masterList(slug).filter(function (m) { return m.name === name; })[0] || null; }
+function itemFromMaster(template, idx) {
+  const cat = template.category_slug;
+  const accent = ACCENTS[idx % ACCENTS.length];
+  const base = {
+    id: 'item_' + cat.slice(0, 4) + '_' + idx + '_' + Date.now().toString(36).slice(-4),
+    category: cat, name: template.name, variant_spec: template.spec, status: 'available', photo_label: template.name, accent_color: accent,
+  };
+  ['total_qty','hourly_rate','half_day_rate','full_day_rate','full_day_hours','per_unit_per_day','overtime_rate','min_billing_mode','min_hours','buffer_minutes','fuel_policy','operator_policy','delivery_policy','deposit_inr','rental_mode','black_plate_confirmed','pkg_4h_40km_inr','pkg_8h_80km_inr','per_day_inr','extra_km_rate_inr','driver_batta_inr','tolls_note'].forEach(function (k) { base[k] = template[k]; });
+  return base;
+}
+function itemsFromMasterNames(slug, names) {
+  return names.map(function (name, i) {
+    const t = masterByName(slug, name);
+    return t ? itemFromMaster(t, i) : null;
+  }).filter(Boolean);
+}
+/** Owner onboarding: business type, rental category, application and business dashboard. */
+
+const BIZ_TYPES = [
+  { id: 'service', label: 'Service Business', icon: '🧰', info: 'Configured in Service module' },
+  { id: 'hire', label: 'Hire Business', icon: '💼', info: 'Configured in Hire module' },
+  { id: 'rental', label: 'Rental Business', icon: '🚚' },
+  { id: 'shop', label: 'Shop', icon: '🏪', info: 'Configured in Shop Offers & Daily Coupons module' },
+];
+function fmtSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+function docTypes(slug) {
+  const t = ['GST / Trade Licence', 'ID & Address Proof'];
+  if (slug === 'car_rentals') t.push('Rent-a-Cab Black-Plate Permit / RC');
+  return t;
+}
+function shortPlace(addr) {
+  const parts = String(addr).split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  const i = parts.findIndex(function (x) { return /^Kerala/i.test(x); });
+  if (i >= 2) return parts[i - 2] + ', ' + parts[i - 1];
+  return parts.slice(-2).join(', ');
+}
+function viewTypes() {
+  return '<h2>Choose your business type</h2><p class="mut" style="margin:-6px 0 12px">Select the type of business you want to list on Gixbee.</p><div class="grid2">' +
+    BIZ_TYPES.map(function (t) {
+      return '<button type="button" class="tile type' + (t.info ? '' : ' live') + '" data-act="bizType" data-val="' + t.id + '"><i>' + t.icon + '</i><b>' + t.label + '</b></button>';
+    }).join('') + '</div>' +
+    (root.businesses.length ? '<div style="text-align:center;margin-top:16px"><button type="button" class="link" data-act="allBiz">Business Dashboard (' + root.businesses.length + ' registered) →</button></div>' : '');
+}
+function viewPickCat() {
+  return '<h2>Select Rental Category</h2>' + CATEGORIES.map(function (c) {
+    return '<button type="button" class="opt' + (ui.app && ui.selected_onboarding_category === c.slug ? ' on' : '') + '" data-act="pickCat" data-val="' + c.slug + '"><span style="font-size:22px">' + c.icon + '</span><span class="grow"><b>' + esc(c.display_label) + '</b><small>' + esc(c.examples) + '</small></span><span>›</span></button>';
+  }).join('');
+}
+function viewApply() {
+  const a = ui.app;
+  const slug = ui.selected_onboarding_category;
+  const c = category(slug);
+  const tags = masterList(slug).map(function (m) { return m.name; });
+  const area = function (label, key, ph) {
+    return '<div class="fld"><label for="f_' + key + '">' + label + '</label><textarea class="in" rows="2" id="f_' + key + '" data-bind="app" data-key="' + key + '" placeholder="' + esc(ph) + '">' + esc(a[key]) + '</textarea></div>';
+  };
+  return '<div class="between card"><span class="tag" id="applyCat">' + c.icon + ' ' + esc(c.display_label) + '</span><button type="button" class="link" data-act="back" id="changeCat">Change</button></div>' +
+    '<div class="card">' + field('Company Name *', 'name', a.name, { bind: 'app', ph: 'e.g., Devika Mike and Sounds' }) +
+    area('Brief Description *', 'brief_description', 'e.g., Wireless mikes, PA systems, stage lighting and event sound setups across Thiruvalla') +
+    '<div class="fld"><span class="fl">Type of Assets *</span><div class="chips wrapped">' + tags.map(function (t) {
+      return '<button type="button" class="chip' + (a.asset_types.indexOf(t) >= 0 ? ' on' : '') + '" data-act="assetTag" data-val="' + esc(t) + '">' + esc(t) + '</button>';
+    }).join('') + '</div></div>' +
+    field('Contact Number *', 'phone', a.phone, { bind: 'app', type: 'tel', ph: 'e.g., 9847011223' }) +
+    area('Address *', 'address', 'e.g., MC Road, Thiruvalla, Pathanamthitta, Kerala 689101') +
+    '<div class="fld"><span class="fl">Documents *</span><div class="wrap">' + docTypes(slug).map(function (d) {
+      const on = a.documents.some(function (x) { return x.type === d; });
+      return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-act="demoDoc" data-val="' + esc(d) + '">' + (on ? '✓ ' : '+ ') + esc(d) + '</button>';
+    }).join('') + '</div>' +
+    '<input type="file" id="docFile" multiple accept=".pdf,image/*" hidden><button type="button" class="btn ghost" style="margin-top:8px" data-act="pickDoc">Choose file</button>' +
+    a.documents.map(function (d, i) {
+      return '<div class="kv"><span>📄 ' + esc(d.filename) + ' · ' + fmtSize(d.size) + '</span><button type="button" class="link" data-act="rmDoc" data-i="' + i + '">Remove</button></div>';
+    }).join('') + '</div></div>' +
+    '<button type="button" class="btn" data-act="submitApp">Submit Application</button>';
+}
+function viewBusinesses() {
+  let h = '<h2>Business Dashboard</h2><button type="button" class="btn ghost" data-act="registerAnother" style="margin-bottom:12px">+ Register Another Rental Business</button>';
+  if (!root.businesses.length) return h + '<div class="empty">No rental businesses registered yet.</div>';
+  return h + root.businesses.map(function (b) {
+    const c = category(b.primary_category_slug);
+    const pending = b.requests.filter(function (r) { return r.status === 'pending'; }).length;
+    const badge = b.deleted_at ? st('cancelled', 'Deleted') : b.status === 'submitted' ? st('pending', 'Application Submitted') : st('active', 'Application Active');
+    return '<article class="card" data-biz="' + b.id + '"><div class="row" style="align-items:flex-start"><div class="bizi">' + c.icon + '</div><div class="grow">' +
+      '<h3 style="margin-top:0">' + esc(b.name) + '</h3><p class="mut">' + esc(c.display_label) + '</p><p class="mut">📍 ' + esc(shortPlace(b.address)) + '</p>' +
+      '<div style="margin:6px 0">' + badge + '</div><p class="mut">' + b.items.length + ' item' + (b.items.length === 1 ? '' : 's') + ' · ' + pending + ' pending request' + (pending === 1 ? '' : 's') + '</p></div></div>' +
+      '<button type="button" class="btn" style="margin-top:10px" data-act="manage" data-id="' + b.id + '">Manage</button></article>';
+  }).join('');
+}
+
+const ONBOARDING_ACT = {
+  bizType: function (b) {
+    const t = BIZ_TYPES.find(function (x) { return x.id === b.dataset.val; });
+    if (t.info) return openSheet('<h2>' + t.icon + ' ' + t.label + '</h2><p class="mut">' + t.info + '</p><div class="foot"><button type="button" class="btn" data-act="close">OK</button></div>');
+    ui.app = null;
+    push('pickCat');
+  },
+  registerAnother: function () { ui.app = null; push('pickCat'); },
+  allBiz: function () { ui.stacks.owner = [{ s: 'types' }, { s: 'businesses' }]; render(true); },
+  pickCat: function (b) {
+    const slug = b.dataset.val;
+    if (!ui.app) ui.app = { name: '', brief_description: '', asset_types: [], phone: '', address: '', documents: [] };
+    else if (slug !== ui.selected_onboarding_category) {
+      ui.app.asset_types = [];
+      ui.app.documents = ui.app.documents.filter(function (d) { return d.type === 'Uploaded document' || docTypes(slug).indexOf(d.type) >= 0; });
+    }
+    ui.selected_onboarding_category = slug;
+    push('apply');
+  },
+  assetTag: function (b) {
+    const list = ui.app.asset_types;
+    const i = list.indexOf(b.dataset.val);
+    if (i >= 0) list.splice(i, 1); else list.push(b.dataset.val);
+    render();
+  },
+  demoDoc: function (b) {
+    const type = b.dataset.val;
+    const docs = ui.app.documents;
+    const i = docs.findIndex(function (d) { return d.type === type; });
+    if (i >= 0) docs.splice(i, 1);
+    else docs.push({ type: type, filename: type.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.pdf', size: 215040 });
+    render();
+  },
+  pickDoc: function () { $('docFile').click(); },
+  rmDoc: function (b) { ui.app.documents.splice(+b.dataset.i, 1); render(); },
+  submitApp: function () {
+    const a = ui.app;
+    const name = a.name.trim(), desc = a.brief_description.trim(), addr = a.address.trim();
+    const phone = a.phone.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+    if (name.length < 2) return toast('Enter the company name.', true);
+    if (!desc) return toast('Enter a brief description.', true);
+    if (!a.asset_types.length) return toast('Choose at least one type of asset.', true);
+    if (!/^[6-9]\d{9}$/.test(phone)) return toast('Enter a valid 10-digit mobile number.', true);
+    if (!addr) return toast('Enter the address.', true);
+    if (!a.documents.length) return toast('Attach at least one document.', true);
+    load();
+    const slug = ui.selected_onboarding_category;
+    const biz = makeBusiness({
+      name: name, name_locked: true, primary_category_slug: slug, brief_description: desc,
+      asset_types: a.asset_types.slice(), phone: phone, address: addr, documents: clone(a.documents), status: 'active',
+      items: itemsFromMasterNames(slug, a.asset_types),
+      operators: [{ id: 'op_1', name: name + ' Owner', phone: phone, status: 'active', is_owner: true }],
+      active_actor_id: 'op_1',
+    });
+    root.businesses.unshift(biz);
+    root.active_business_id = biz.id;
+    scopeTo(biz);
+    save();
+    ui.app = null;
+    ui.selected_onboarding_category = '';
+    ONBOARDING_ACT.allBiz();
+    toast('Business activated with catalogue items');
+  },
+  manage: function (b) {
+    load();
+    const biz = findBiz(b.dataset.id);
+    if (!biz) return render();
+    root.active_business_id = biz.id;
+    scopeTo(biz);
+    save();
+    ui.items = { status: 'all' };
+    push('dash');
+  },
+};
+
+/** Simulated customer requests (owner preview). */
+
+const KERALA_FIRST_NAMES = [
+  'Anjali', 'Arun', 'Biju', 'Deepa', 'Faisal', 'Gireesh', 'Haritha', 'Joseph', 'Kavya', 'Lakshmi',
+  'Meera', 'Naveen', 'Omana', 'Pradeep', 'Rahul', 'Sneha', 'Thomas', 'Vimal', 'Zubair', 'Asha',
+];
+
+function simSheetHtml() {
+  const s = ui.sim;
+  if (!s) return '';
+  const items = db.items.filter(function (i) { return i.status === 'available' && i.category === db.primary_category_slug; });
+  const item = findItem(s.item_id);
+  const modes = item ? availableModes(item) : [];
+  const veh = item && isVehicle(item);
+  let h = '<h2>Simulate request</h2><p class="mut" style="margin-bottom:10px">Creates a pending Gixbee request on this business (demo only).</p>';
+  h += '<div class="fld"><label for="simItem">Item</label><select class="in" id="simItem" data-sim-key="item_id">' +
+    items.map(function (i) { return '<option value="' + esc(i.id) + '"' + (i.id === s.item_id ? ' selected' : '') + '>' + esc(i.name) + '</option>'; }).join('') +
+    '</select></div>';
+  if (!item) return h + '<p class="mut">No available items in this category.</p>';
+  h += '<span class="fl">' + (veh ? 'Package' : 'Pricing') + '</span>' + chips('simMode', modes.map(function (m) { return [m.id, m.label]; }), s.mode, true);
+  h += field('Start (IST) *', 'start', s.start, { type: 'datetime-local', bind: 'sim' });
+  if (!veh) h += field('Requested hours *', 'hours', s.hours, { type: 'number', min: 1, step: 0.5, bind: 'sim' });
+  h += field('Quantity *', 'qty', s.qty, { type: 'number', min: 1, step: 1, bind: 'sim' });
+  h += '<div id="simOut">' + simOut() + '</div>';
+  h += '<span class="fl">Source</span>' + chips('simSource', [['gixbee', 'Gixbee app request'], ['offline', 'Offline phone / walk-in']], s.source || 'gixbee', true);
+  h += '<div class="card">' + field('First name *', 'first_name', s.first_name, { bind: 'sim' }) +
+    field('Phone *', 'phone', s.phone, { type: 'tel', bind: 'sim', ph: '10-digit mobile' }) +
+    field('Site / landmark *', 'landmark', s.landmark, { bind: 'sim' }) +
+    '<button type="button" class="btn ghost" data-act="simRandomName">Random Kerala name</button></div>';
+  h += sheetBtns('Submit simulated request', 'submitSim');
+  return h;
+}
+
+function simState() {
+  const s = ui.sim;
+  const item = findItem(s.item_id);
+  if (!item) return { item: null, err: 'Choose an item.', est: { base: 0, billableLabel: '' } };
+  const veh = isVehicle(item);
+  const start = fromLocalInput(s.start);
+  const qty = num(s.qty);
+  const slab = veh ? VEHICLE_SLABS.find(function (x) { return x.id === s.mode; }) : null;
+  const hours = veh ? (slab ? slab.hours : 4) : num(s.hours);
+  const end = start + hours * HOUR;
+  let err = '';
+  if (!Number.isFinite(start)) err = 'Choose a start date and time.';
+  else if (start <= Date.now()) err = 'Choose a start time in the future.';
+  else if (!(hours > 0)) err = 'Enter the number of hours.';
+  else if (!Number.isInteger(qty) || qty < 1) err = 'Enter a whole quantity of 1 or more.';
+  const valid = Number.isFinite(start) && hours > 0;
+  const free = valid ? getAvailableQty(item.id, istIso(start), istIso(end)) : 0;
+  if (!err) err = slotBlock(item.id, istIso(start), istIso(end), qty);
+  const est = estimateFor(item, s.mode, hours, qty);
+  return { item: item, start: start, end: end, hours: hours, qty: qty, free: free, err: err, est: est };
+}
+
+function simOut() {
+  const st = simState();
+  const i = st.item;
+  if (!i) return '<p class="mut">Select an item.</p>';
+  let h = '<p class="mut">Available for this slot: <b>' + st.free + ' of ' + i.total_qty + '</b> (includes ' + i.buffer_minutes + ' min buffer)</p>';
+  if (Number.isFinite(st.start) && st.hours > 0) h += '<p class="mut">' + fmtSlot(istIso(st.start), istIso(st.end)) + '</p>';
+  h += '<p class="rate" style="font-size:18px">Estimate: ' + inr(st.est.base) + '</p><p class="mut">' + esc(st.est.billableLabel) + '</p>';
+  if (st.est.ruleApplied) h += '<div class="note warn">' + esc(st.est.ruleApplied) + '</div>';
+  if (st.err) h += '<div class="note bad">' + esc(st.err) + '</div>';
+  return h;
+}
+
+function openSimulator(prefItemId) {
+  load();
+  if (!db || db.deleted_at) return toast('Open an active business first.', true);
+  const items = db.items.filter(function (i) { return i.status === 'available' && i.category === db.primary_category_slug; });
+  if (!items.length) return toast('No available items in this category.', true);
+  const pick = prefItemId && items.some(function (i) { return i.id === prefItemId; }) ? prefItemId : items[0].id;
+  const item = findItem(pick);
+  const modes = availableModes(item);
+  ui.sim = {
+    item_id: pick,
+    mode: modes[0] ? modes[0].id : 'hourly',
+    start: addDays(todayIst(), 1) + 'T10:00',
+    hours: 3,
+    qty: 1,
+    source: 'gixbee',
+    first_name: '',
+    phone: '',
+    landmark: '',
+  };
+  openSheet(simSheetHtml(), true);
+}
+
+function refreshSimSheet() {
+  if (!$('simOut')) return;
+  $('simOut').innerHTML = simOut();
+}
+
+function onSimField(t) {
+  const key = t.dataset.simKey || t.dataset.key;
+  if (!ui.sim || !key) return;
+  if (key === 'item_id') {
+    ui.sim.item_id = t.value;
+    const item = findItem(t.value);
+    const modes = item ? availableModes(item) : [];
+    if (modes.length && modes.every(function (m) { return m.id !== ui.sim.mode; })) ui.sim.mode = modes[0].id;
+    $('sheet').innerHTML = simSheetHtml();
+    return;
+  }
+  ui.sim[key] = t.value;
+  refreshSimSheet();
+}
+
+const SIM_ACT = {
+  simRandomName: function () {
+    ui.sim.first_name = KERALA_FIRST_NAMES[Math.floor(Math.random() * KERALA_FIRST_NAMES.length)];
+    $('sheet').innerHTML = simSheetHtml();
+  },
+  submitSim: function () {
+    if (!ui.sim) return;
+    const s = ui.sim;
+    const st = simState();
+    if (st.err) return toast(st.err, true);
+    const name = String(s.first_name).trim();
+    const phone = String(s.phone).replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+    const landmark = String(s.landmark).trim();
+    if (!name) return toast('Enter a first name.', true);
+    if (!/^[6-9]\d{9}$/.test(phone)) return toast('Enter a valid 10-digit mobile number.', true);
+    if (!landmark) return toast('Enter the site or landmark.', true);
+    const ok = ownerWrite(function () {
+      const r = buildRequest(st.item, {
+        first_name: name, phone: phone, landmark: landmark, qty: st.qty,
+        start: st.start, end: st.end, hours: st.hours, mode: s.mode, source: s.source || 'gixbee', status: 'pending',
+      });
+      appendAudit(r, 'Simulated request created');
+      db.requests.push(r);
+      ui.sim._lastReq = r.id;
+    }, 'Simulated request created');
+    if (!ok) return;
+    closeSheet();
+    ui.reqs = { item: st.item.id, status: 'pending', q: '' };
+    ui.stacks.owner = [{ s: 'types' }, { s: 'businesses' }, { s: 'dash' }, { s: 'requests', item: st.item.id }];
+    render(true);
+  },
+};
 /** Gixbee Rental Services prototype UI. */
 
 const ui = {
-  role: 'owner',
-  stacks: { owner: [{ s: 'dash' }], customer: [{ s: 'browse' }] },
-  items: { cat: 'all', status: 'all' },
+  stacks: { owner: [{ s: 'types' }] },
+  items: { status: 'all' },
   cal: { item: 'all', tab: 'calendar', month: '' },
   reqs: { item: 'all', status: 'all', q: '' },
   wiz: null,
   area: null,
-  calc: null,
+  sim: null,
+  app: null,
+  selected_onboarding_category: '',
 };
 let toastTimer = null;
 let memoryStore = null;
@@ -570,13 +2151,14 @@ function readStore() {
   try { return JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) { return memoryStore ? clone(memoryStore) : null; }
 }
 function save() {
-  db.company.restore_days_left = restoreDaysLeft();
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); } catch (e) { memoryStore = clone(db); }
+  if (!root || !db) return;
+  db.restore_days_left = restoreDaysLeft();
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(root)); } catch (e) { memoryStore = clone(root); }
 }
 function load() {
   const d = readStore();
-  if (d && d.company && Array.isArray(d.items)) db = d;
-  else { db = seedData(); save(); }
+  if (validRoot(d)) useRoot(d);
+  else { root = seedData(); useRoot(root); save(); }
 }
 
 /** Every owner write goes through here. */
@@ -584,7 +2166,7 @@ function ownerWrite(fn, okMsg, opts) {
   load();
   const actor = assertActiveActor();
   if (!actor) return false;
-  if (db.company.deleted_at && !(opts && opts.allowDeleted)) {
+  if (db.deleted_at && !(opts && opts.allowDeleted)) {
     toast('Restore the business before making changes.', true);
     return false;
   }
@@ -597,17 +2179,17 @@ function ownerWrite(fn, okMsg, opts) {
 function canOpenWrite() {
   load();
   if (!assertActiveActor()) return false;
-  if (db.company.deleted_at) { toast('Restore the business before making changes.', true); return false; }
+  if (db.deleted_at) { toast('Restore the business before making changes.', true); return false; }
   return true;
 }
 
 /* ---------- Navigation ---------- */
 
-function cur() { const st = ui.stacks[ui.role]; return st[st.length - 1]; }
-function push(s, p) { ui.stacks[ui.role].push(Object.assign({ s: s }, p || {})); render(true); }
-function replace(s, p) { const st = ui.stacks[ui.role]; st[st.length - 1] = Object.assign({ s: s }, p || {}); render(true); }
+function cur() { const st = ui.stacks.owner; return st[st.length - 1]; }
+function push(s, p) { ui.stacks.owner.push(Object.assign({ s: s }, p || {})); render(true); }
+function replace(s, p) { const st = ui.stacks.owner; st[st.length - 1] = Object.assign({ s: s }, p || {}); render(true); }
 function back() {
-  const st = ui.stacks[ui.role];
+  const st = ui.stacks.owner;
   if (cur().s === 'wizard' && ui.wiz.step > 1) { ui.wiz.step -= 1; return render(true); }
   if (cur().s === 'areas' && ui.area.step > 1) { ui.area.step -= 1; return render(true); }
   if (st.length > 1) { st.pop(); render(true); }
@@ -669,18 +2251,20 @@ function actorSelect() {
 /* ---------- Owner dashboard ---------- */
 
 function viewDash() {
-  const c = db.company;
   const a = currentActor();
   const pending = countReq('pending');
+  const cat = category(db.primary_category_slug);
   const tiles = [
     ['items', '📦', 'Items'], ['calendar', '📅', 'Calendar & Bookings'], ['requests', '📥', 'Item Requests', pending],
     ['areas', '📍', 'Service Areas'], ['gallery', '🖼️', 'Photos & Gallery'], ['operators', '👥', 'Operators'],
-    ['profile', '🏢', 'Business profile'], ['deleted', '🗑️', 'Deleted business', c.deleted_at ? 1 : 0],
+    ['profile', '🏢', 'Business profile'], ['deleted', '🗑️', 'Deleted business', db.deleted_at ? 1 : 0],
   ];
-  return '<div class="card hero"><h3>' + esc(c.name) + ' 🔒</h3><p class="mut">' + esc(c.address) + '</p>' +
+  return '<button type="button" class="link" data-act="allBiz" style="margin-bottom:8px">← All Businesses</button>' +
+    '<div class="card hero"><span class="tag" style="margin-bottom:6px">' + cat.icon + ' ' + esc(cat.display_label) + '</span>' +
+    '<h3>' + esc(db.name) + ' 🔒</h3><p class="mut">' + esc(db.address) + '</p>' +
     '<p class="mut">Service areas: ' + esc(db.service_areas.districts.join(', ') || 'None') + '</p>' +
     '<button type="button" class="link" data-act="go" data-to="areas">Manage service areas →</button></div>' +
-    (c.deleted_at ? '<div class="note bad">This business is deleted and hidden from customers.</div>' : '') +
+    (db.deleted_at ? '<div class="note bad">This business is deleted and hidden from customers.</div>' : '') +
     '<div class="card"><label class="fl" for="actorSel">Acting as</label>' + actorSelect() +
     (a && a.status !== 'active' ? '<div class="note bad">This operator is disabled. Changes will be blocked.</div>' : '') + '</div>' +
     '<div class="strip">' +
@@ -696,21 +2280,24 @@ function viewDash() {
 
 function viewItems() {
   const f = ui.items;
-  const list = db.items.filter(function (i) { return (f.cat === 'all' || i.category === f.cat) && (f.status === 'all' || i.status === f.status); });
+  const slug = db.primary_category_slug;
+  const cat = category(slug);
+  const list = db.items.filter(function (i) {
+    return i.category === slug && (f.status === 'all' || i.status === f.status);
+  });
   let h = '<button type="button" class="btn" data-act="addItem" style="margin-bottom:10px">+ Add Item</button>';
-  h += chips('itemCat', [['all', 'All']].concat(CATEGORIES.map(function (c) { return [c.slug, c.display_label]; })), f.cat);
+  h += '<p class="mut" style="margin-bottom:8px">' + cat.icon + ' ' + esc(cat.display_label) + ' items only</p>';
   h += chips('itemStatus', [['all', 'All'], ['available', 'Available'], ['maintenance', 'Maintenance']], f.status);
   if (!list.length) h += '<div class="empty">No items match these filters.</div>';
   list.forEach(function (i) {
-    const c = category(i.category);
     const p = countReq('pending', i.id);
     h += '<article class="card" data-item="' + i.id + '"><div class="swatch" style="background:' + esc(i.accent_color) + '"></div>' +
-      '<div class="between"><span class="tag">' + c.icon + ' ' + esc(c.display_label) + '</span>' + st(i.status) + '</div>' +
-      '<h3>' + esc(i.name) + '</h3><p class="mut">' + esc(c.spec_label) + ': ' + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
+      '<div class="between"><span class="tag">' + cat.icon + ' ' + esc(cat.display_label) + '</span>' + st(i.status) + '</div>' +
+      '<h3>' + esc(i.name) + '</h3><p class="mut">' + esc(cat.spec_label) + ': ' + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
       '<p class="rate">' + esc(rateSummary(i)) + '</p>' +
-      (p ? st('pending', p + ' pending request' + (p > 1 ? 's' : '')) : '') +
-      '<div class="acts"><button type="button" class="sm" data-act="go" data-to="requests" data-item="' + i.id + '">View Requests</button>' +
+      '<div class="acts"><button type="button" class="sm" data-act="go" data-to="requests" data-item="' + i.id + '">Requests' + (p ? ' (' + p + ')' : '') + '</button>' +
       '<button type="button" class="sm" data-act="go" data-to="calendar" data-item="' + i.id + '">Calendar</button>' +
+      '<button type="button" class="sm" data-act="simulateItem" data-id="' + i.id + '">Simulate Request</button>' +
       '<button type="button" class="sm pri" data-act="editItem" data-id="' + i.id + '">Edit</button></div></article>';
   });
   return h;
@@ -729,11 +2316,29 @@ function blankItem() {
 }
 const RATE_FIELDS = [['hourly_rate', 'Hourly rate ₹'], ['half_day_rate', 'Half-day rate ₹ (4 hrs)'], ['full_day_rate', 'Full-day rate ₹'], ['per_unit_per_day', 'Per unit / day ₹']];
 
+function fillWizFromMaster(name) {
+  const slug = db.primary_category_slug;
+  const t = masterByName(slug, name);
+  if (!t) return;
+  const d = ui.wiz.d;
+  const keepId = d.id;
+  const keepStatus = d.status;
+  Object.assign(d, itemFromMaster(t, 0));
+  if (keepId) d.id = keepId;
+  d.category = slug;
+  d.status = keepStatus || 'available';
+  const on = {};
+  RATE_FIELDS.forEach(function (r) { on[r[0]] = num(d[r[0]]) > 0; });
+  ui.wiz.on = on;
+  ui.wiz.pickedTemplate = name;
+}
+
 function startWizard(item) {
   const d = Object.assign(blankItem(), item ? clone(item) : {});
+  d.category = db.primary_category_slug;
   const on = {};
   RATE_FIELDS.forEach(function (r) { on[r[0]] = item ? num(d[r[0]]) > 0 : r[0] === 'hourly_rate'; });
-  ui.wiz = { step: 1, d: d, on: on, test: 3 };
+  ui.wiz = { step: 1, d: d, on: on, test: 3, pickedTemplate: item ? item.name : '' };
   push('wizard');
 }
 
@@ -761,7 +2366,8 @@ function wizItem() {
 function wizError(step) {
   const d = wizItem();
   if (step === 1) {
-    if (!category(d.category)) return 'Choose a category.';
+    d.category = db.primary_category_slug;
+    if (!ui.wiz.pickedTemplate && !d.id) return 'Choose a master template.';
     if (d.name.length < 2) return 'Enter the item name.';
     if (!d.variant_spec) return 'Enter the variant spec.';
     if (!Number.isInteger(d.total_qty) || d.total_qty < 1) return 'Total quantity must be a whole number of 1 or more.';
@@ -800,8 +2406,11 @@ function viewWizard() {
   const c = category(d.category);
   let h = '<div class="prog">' + [1, 2, 3].map(function (i) { return '<i class="' + (i <= w.step ? 'on' : '') + '"></i>'; }).join('') + '</div><p class="mut" style="margin-bottom:10px">Step ' + w.step + ' of 3</p>';
   if (w.step === 1) {
-    h += '<div class="lbl">Category *</div>' + CATEGORIES.map(function (x) {
-      return '<button type="button" class="opt' + (d.category === x.slug ? ' on' : '') + '" data-act="wizCat" data-val="' + x.slug + '"><span>' + x.icon + '</span><span><b>' + esc(x.display_label) + '</b><small>' + esc(x.examples) + '</small></span></button>';
+    const slug = db.primary_category_slug;
+    const catLbl = category(slug);
+    h += '<p class="mut" style="margin-bottom:8px">' + catLbl.icon + ' Pick from <b>' + esc(catLbl.display_label) + '</b> master catalogue</p>';
+    h += masterList(slug).map(function (m) {
+      return '<button type="button" class="opt' + (w.pickedTemplate === m.name ? ' on' : '') + '" data-act="wizTemplate" data-val="' + esc(m.name) + '"><span><b>' + esc(m.name) + '</b><small>' + esc(m.spec) + '</small></span></button>';
     }).join('');
     h += '<div class="card" style="margin-top:10px">' + field('Item name *', 'name', d.name) +
       field('Variant spec' + (c ? ' · ' + c.spec_label : '') + ' *', 'variant_spec', d.variant_spec) +
@@ -1017,9 +2626,14 @@ function viewOperators() {
 }
 
 function viewProfile() {
-  const c = db.company;
-  return '<div class="card">' + inp('Legal business name 🔒', 'pName', c.name, 'text', 'disabled') +
-    inp('Address', 'pAddr', c.address) + inp('Phone', 'pPhone', c.phone, 'tel') + inp('Hours', 'pHours', c.hours) +
+  const cat = category(db.primary_category_slug);
+  let h = '<div class="card"><span class="tag">' + cat.icon + ' ' + esc(cat.display_label) + '</span><h3>Application details</h3>';
+  h += kv('Brief description', db.brief_description || '—');
+  h += kv('Asset types', (db.asset_types || []).join(', ') || '—');
+  h += kv('Documents', (db.documents || []).map(function (d) { return d.type; }).join(', ') || '—');
+  h += kv('Status', db.status) + '</div>';
+  return h + '<div class="card">' + inp('Legal business name 🔒', 'pName', db.name, 'text', 'disabled') +
+    inp('Address', 'pAddr', db.address) + inp('Phone', 'pPhone', db.phone, 'tel') + inp('Hours', 'pHours', db.hours) +
     '<button type="button" class="btn" data-act="saveProfile">Save profile</button></div>';
 }
 
@@ -1031,129 +2645,21 @@ function viewGallery() {
 }
 
 function viewDeleted() {
-  const c = db.company;
-  if (!c.deleted_at) {
-    return '<div class="empty">No deleted business.</div><div class="foot"><button type="button" class="btn danger" data-act="delBiz">Delete ' + esc(c.name) + '</button></div>';
+  if (!db.deleted_at) {
+    return '<div class="empty">No deleted business.</div><div class="foot"><button type="button" class="btn danger" data-act="delBiz">Delete ' + esc(db.name) + '</button></div>';
   }
   const left = restoreDaysLeft();
-  return '<div class="card"><h3>' + esc(c.name) + '</h3><p class="rate">' + left + ' days left to restore</p><p class="mut">Items and booking history are kept while the business is hidden.</p>' +
+  return '<div class="card"><h3>' + esc(db.name) + '</h3><p class="rate">' + left + ' days left to restore</p><p class="mut">Items and booking history are kept while the business is hidden.</p>' +
     '<div class="foot"><button type="button" class="btn ok" data-act="restoreBiz"' + (left ? '' : ' disabled') + '>Restore business</button></div></div>';
-}
-
-/* ---------- Customer ---------- */
-
-function custTabs() {
-  return seg('custTab', [['browse', 'Browse'], ['mine', 'My Requests']], cur().s === 'mine' ? 'mine' : 'browse');
-}
-function liveItems() { return db.company.deleted_at ? [] : db.items; }
-
-function viewBrowse() {
-  return custTabs() + '<div class="lbl">Rental categories · Thiruvalla</div><div class="grid2">' + CATEGORIES.map(function (c) {
-    const n = liveItems().filter(function (i) { return i.category === c.slug; }).length;
-    return '<button type="button" class="tile" data-act="cat" data-val="' + c.slug + '"><i>' + c.icon + '</i><b>' + esc(c.display_label) + '</b><small>' + n + ' item' + (n === 1 ? '' : 's') + '</small></button>';
-  }).join('') + '</div>';
-}
-
-function policyTags(i) {
-  return '<div class="wrap">' + [i.fuel_policy, i.operator_policy, i.delivery_policy].filter(Boolean).map(function (p) { return '<span class="tag gray">' + esc(p) + '</span>'; }).join('') + '</div>';
-}
-
-function viewCat() {
-  const list = liveItems().filter(function (i) { return i.category === cur().cat; });
-  if (!list.length) return '<div class="empty">No items available in this category right now.</div>';
-  return list.map(function (i) {
-    const ok = i.status === 'available';
-    return '<article class="card" data-item="' + i.id + '"><div class="swatch" style="background:' + esc(i.accent_color) + '"></div><div class="between"><h3>' + esc(i.name) + '</h3>' + (ok ? '' : st('maintenance')) + '</div>' +
-      '<p class="mut">' + esc(i.variant_spec) + ' · Stock: ' + i.total_qty + '</p><p class="rate">' + esc(rateSummary(i)) + '</p>' + policyTags(i) +
-      (ok ? '<div class="acts"><button type="button" class="sm pri grow" data-act="request" data-id="' + i.id + '">Request Item</button></div>' : '') + '</article>';
-  }).join('');
-}
-
-function calcState() {
-  const k = ui.calc;
-  const item = findItem(k.item);
-  const veh = isVehicle(item);
-  const start = fromLocalInput(k.start);
-  const qty = num(k.qty);
-  const slab = veh ? VEHICLE_SLABS.find(function (s) { return s.id === k.mode; }) : null;
-  const hours = veh ? slab.hours : num(k.hours);
-  const end = start + hours * HOUR;
-  let err = '';
-  if (!Number.isFinite(start)) err = 'Choose a start date and time.';
-  else if (start <= Date.now()) err = 'Choose a start time in the future.';
-  else if (!(hours > 0)) err = 'Enter the number of hours.';
-  else if (!Number.isInteger(qty) || qty < 1) err = 'Enter a whole quantity of 1 or more.';
-  const valid = Number.isFinite(start) && hours > 0;
-  const free = valid ? getAvailableQty(item.id, istIso(start), istIso(end)) : 0;
-  if (!err) err = slotBlock(item.id, istIso(start), istIso(end), qty);
-  const est = estimateFor(item, k.mode, hours, qty);
-  return { item: item, start: start, end: end, hours: hours, qty: qty, free: free, err: err, est: est };
-}
-
-function calcOut() {
-  const s = calcState();
-  const i = s.item;
-  let h = '<p class="mut" id="availQty">Available for this slot: <b>' + s.free + ' of ' + i.total_qty + '</b> (includes ' + i.buffer_minutes + ' min buffer)</p>';
-  if (Number.isFinite(s.start) && s.hours > 0) h += '<p class="mut">' + fmtSlot(istIso(s.start), istIso(s.end)) + '</p>';
-  if (isVehicle(i)) {
-    h += kv('Package', inr(s.est.slabRate * s.qty)) + kv('Driver batta', inr(s.est.batta));
-  }
-  h += '<p class="rate" id="estBase" style="font-size:18px">Estimate: ' + inr(s.est.base) + '</p><p class="mut">' + esc(s.est.billableLabel) + '</p>';
-  if (s.est.ruleApplied) h += '<div class="note warn" id="ruleNote">' + esc(s.est.ruleApplied) + '</div>';
-  if (s.err) h += '<div class="note bad" id="slotErr">' + esc(s.err) + '</div>';
-  return h;
-}
-
-function viewRequest() {
-  const k = ui.calc;
-  const i = findItem(k.item);
-  if (!i || db.company.deleted_at) return '<div class="empty">This item is no longer available.</div>';
-  const veh = isVehicle(i);
-  const modes = availableModes(i);
-  let h = '<div class="card"><span class="tag">' + esc(category(i.category).display_label) + '</span><h3>' + esc(i.name) + '</h3><p class="mut">' + esc(i.variant_spec) + ' · ' + esc(db.company.name) + '</p>' +
-    '<p class="rate">' + esc(rateSummary(i)) + '</p>' + policyTags(i) +
-    modes.map(function (m) { return kv(m.label + (m.id === 'full_day' ? ' (' + i.full_day_hours + ' hrs)' : ''), inr(i[m.field])); }).join('') +
-    (num(i.overtime_rate) ? kv('Overtime', inr(i.overtime_rate) + '/hr') : '') +
-    (veh && num(i.extra_km_rate_inr) ? kv('Extra km', inr(i.extra_km_rate_inr) + '/km') : '') +
-    '<div class="note">' + (num(i.deposit_inr) ? 'Refundable security deposit: ' + inr(i.deposit_inr) + ', paid at handover.' : 'No security deposit.') + '</div></div>';
-  h += '<div class="card"><span class="fl">' + (veh ? 'Package' : 'Pricing') + '</span>' + chips('calcMode', modes.map(function (m) { return [m.id, m.label]; }), k.mode, true) +
-    field('Start (IST) *', 'start', k.start, { type: 'datetime-local', bind: 'calc' }) +
-    '<div class="grid2">' + (veh ? '' : field('Requested hours *', 'hours', k.hours, { type: 'number', min: 1, step: 0.5, bind: 'calc' })) +
-    field(veh ? 'Vehicles *' : 'Quantity *', 'qty', k.qty, { type: 'number', min: 1, step: 1, bind: 'calc' }) + '</div>' +
-    (veh && k.mode === 'per_day' ? '<p class="mut">Per day reserves the vehicle for 12 hours.</p>' : '') +
-    (veh && i.tolls_note ? '<p class="mut">' + esc(i.tolls_note) + '</p>' : '') +
-    '<div id="calcOut">' + calcOut() + '</div></div>';
-  h += '<div class="card">' + field('First name *', 'first_name', k.first_name, { bind: 'calc' }) +
-    field('Phone *', 'phone', k.phone, { type: 'tel', bind: 'calc', ph: '10-digit mobile number' }) +
-    field('Site area / landmark *', 'landmark', k.landmark, { bind: 'calc' }) + '</div>';
-  return h + '<button type="button" class="btn" data-act="submitReq">Submit Request</button>';
-}
-
-function viewPass() {
-  const r = findReq(cur().id);
-  if (!r) return '<div class="empty">Request not found.</div>';
-  return '<div class="card pass"><p class="mut">Request sent</p><div class="big">' + r.code + '</div>' + st(r.status) +
-    '<h3 style="margin-top:10px">' + esc(r.snapshot_terms.name) + ' × ' + r.qty + '</h3><p class="mut">' + fmtSlot(r.start_at, r.end_at) + '</p>' +
-    '<p class="mut">' + esc(r.customer_first_name) + ' · ' + mask(r) + '</p><p class="mut">📍 ' + esc(r.site_landmark) + '</p>' +
-    '<p class="rate" style="font-size:18px">' + inr(r.final_estimate_inr) + '</p><p class="mut">' + esc(r.billable_label) + '</p>' +
-    (r.rule_applied ? '<div class="note warn">' + esc(r.rule_applied) + '</div>' : '') +
-    '<div class="note good">Direct settlement at handover</div></div>' +
-    '<button type="button" class="btn" data-act="toMine">View My Requests</button>';
-}
-
-function viewMine() {
-  const list = db.requests.filter(function (r) { return r.source === 'gixbee' && !r.owner_entered; })
-    .sort(function (a, b) { return num(b.code.slice(3)) - num(a.code.slice(3)); });
-  return custTabs() + (list.length ? list.map(function (r) { return reqCard(r, false); }).join('') : '<div class="empty">You have not sent any requests yet.</div>');
 }
 
 /* ---------- Render ---------- */
 
 const VIEWS = {
+  types: ['Get started', viewTypes], pickCat: ['Rental category', viewPickCat], apply: ['Application', viewApply], businesses: ['Business Dashboard', viewBusinesses],
   dash: ['Dashboard', viewDash], items: ['Items', viewItems], wizard: ['Item', viewWizard], calendar: ['Calendar & Bookings', viewCalendar],
   requests: ['Item Requests', viewRequests], areas: ['Service Areas', viewAreas], operators: ['Operators', viewOperators],
   profile: ['Business profile', viewProfile], gallery: ['Photos & Gallery', viewGallery], deleted: ['Deleted business', viewDeleted],
-  browse: ['Rental Services', viewBrowse], cat: ['Category', viewCat], request: ['Request Item', viewRequest], pass: ['Confirmation', viewPass], mine: ['My Requests', viewMine],
 };
 
 function render(top) {
@@ -1163,9 +2669,7 @@ function render(top) {
   if (c.s === 'wizard') title = ui.wiz.d.id ? 'Edit Item' : 'Add Item';
   if (c.s === 'cat') title = category(c.cat).display_label;
   $('title').innerHTML = '<em>Gixbee</em> | ' + esc(title);
-  $('backBtn').disabled = ui.stacks[ui.role].length < 2;
-  $('roleOwner').classList.toggle('on', ui.role === 'owner');
-  $('roleCustomer').classList.toggle('on', ui.role === 'customer');
+  $('backBtn').disabled = ui.stacks.owner.length < 2;
   const scrolls = Array.prototype.map.call(document.querySelectorAll('#main .chips'), function (x) { return x.scrollLeft; });
   $('main').innerHTML = v[1]();
   document.querySelectorAll('#main .chips').forEach(function (x, i) {
@@ -1191,15 +2695,23 @@ function goOwner(to, b) {
 
 function itemOptions() { return db.items.map(function (i) { return [i.id, i.name]; }); }
 
-const ACT = {
+const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
   back: back,
   close: closeSheet,
-  role: function (b) { ui.role = b.dataset.val; closeSheet(); load(); render(true); },
+  openSim: function () {
+    load();
+    const onBiz = ui.stacks.owner.some(function (x) { return x.s === 'dash'; });
+    if (!onBiz || !db || db.deleted_at) return toast('Open a business dashboard first.', true);
+    openSimulator(ui.reqs.item !== 'all' ? ui.reqs.item : null);
+  },
+  simulateItem: function (b) { openSimulator(b.dataset.id); },
   reset: function () {
-    db = seedData();
+    root = seedData();
+    useRoot(root);
     save();
-    ui.stacks = { owner: [{ s: 'dash' }], customer: [{ s: 'browse' }] };
-    ui.items = { cat: 'all', status: 'all' };
+    ui.stacks = { owner: [{ s: 'types' }] };
+    ui.items = { status: 'all' };
+    ui.app = null;
     closeSheet();
     render(true);
     toast('Demo data restored');
@@ -1208,8 +2720,9 @@ const ACT = {
   chip: function (b) {
     const n = b.dataset.name;
     const v = b.dataset.val;
-    if (n === 'itemCat') ui.items.cat = v;
     if (n === 'itemStatus') ui.items.status = v;
+    if (n === 'simMode') { ui.sim.mode = v; refreshSimSheet(); return; }
+    if (n === 'simSource') { ui.sim.source = v; return; }
     if (n === 'calItem') ui.cal.item = v;
     if (n === 'calTab') ui.cal.tab = v;
     if (n === 'reqItem') ui.reqs.item = v;
@@ -1221,14 +2734,12 @@ const ACT = {
       if (v === 'self_drive' && ui.wiz.d.rental_mode !== 'self_drive') ui.wiz.d.black_plate_confirmed = false;
       ui.wiz.d.rental_mode = v;
     }
-    if (n === 'calcMode') ui.calc.mode = v;
-    if (n === 'custTab') { ui.stacks.customer = [{ s: v }]; return render(true); }
     render();
   },
 
   addItem: function () { if (canOpenWrite()) startWizard(null); },
   editItem: function (b) { if (canOpenWrite()) startWizard(findItem(b.dataset.id)); },
-  wizCat: function (b) { ui.wiz.d.category = b.dataset.val; render(); },
+  wizTemplate: function (b) { fillWizFromMaster(b.dataset.val); ui.wiz.pickedTemplate = b.dataset.val; render(); },
   wizColor: function (b) { ui.wiz.d.accent_color = b.dataset.val; render(); },
   wizNext: function () {
     const err = wizError(ui.wiz.step);
@@ -1240,6 +2751,7 @@ const ACT = {
     const err = wizError(1) || wizError(2) || wizError(3);
     if (err) return toast(err, true);
     const d = wizItem();
+    d.category = db.primary_category_slug;
     const ok = ownerWrite(function () {
       if (d.id) {
         const idx = db.items.findIndex(function (i) { return i.id === d.id; });
@@ -1449,7 +2961,7 @@ const ACT = {
     const a = val('pAddr'), p = val('pPhone'), h = val('pHours');
     if (ownerWrite(function () {
       if (!a || !p || !h) return 'Fill in address, phone and hours.';
-      Object.assign(db.company, { address: a, phone: p, hours: h });
+      Object.assign(db, { address: a, phone: p, hours: h });
     }, 'Profile saved')) render();
   },
   addPhoto: function () {
@@ -1472,43 +2984,15 @@ const ACT = {
     openSheet('<h2>Delete business?</h2><p class="mut">Customers will stop seeing your items. You can restore it within 30 days.</p>' + sheetBtns('Delete', 'doDelBiz', '', 'danger'));
   },
   doDelBiz: function () {
-    if (ownerWrite(function () { db.company.deleted_at = istIso(Date.now()); }, 'Business deleted')) { closeSheet(); render(); }
+    if (ownerWrite(function () { db.deleted_at = istIso(Date.now()); }, 'Business deleted')) { closeSheet(); render(); }
   },
   restoreBiz: function () {
     if (ownerWrite(function () {
       if (!restoreDaysLeft()) return 'The 30-day restore window has ended.';
-      db.company.deleted_at = null;
+      db.deleted_at = null;
     }, 'Business restored', { allowDeleted: true })) render();
   },
-
-  cat: function (b) { push('cat', { cat: b.dataset.val }); },
-  request: function (b) {
-    const i = findItem(b.dataset.id);
-    const modes = availableModes(i);
-    ui.calc = { item: i.id, mode: modes[0].id, start: addDays(todayIst(), 1) + 'T09:00', hours: 3, qty: 1, first_name: '', phone: '', landmark: '' };
-    push('request');
-  },
-  submitReq: function () {
-    load();
-    if (db.company.deleted_at || !findItem(ui.calc.item)) return toast('This item is no longer available.', true);
-    const k = ui.calc;
-    if (!availableModes(findItem(k.item)).some(function (m) { return m.id === k.mode; })) return toast('Pricing for this item changed. Please reopen it.', true);
-    const s = calcState();
-    if (s.err) return toast(s.err, true);
-    const name = k.first_name.trim();
-    const phone = k.phone.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
-    const landmark = k.landmark.trim();
-    if (!name) return toast('Enter your first name.', true);
-    if (!/^[6-9]\d{9}$/.test(phone)) return toast('Enter a valid 10-digit mobile number.', true);
-    if (!landmark) return toast('Enter the site area or landmark.', true);
-    const r = buildRequest(s.item, { first_name: name, phone: phone, landmark: landmark, qty: s.qty, start: s.start, end: s.end, hours: s.hours, mode: k.mode });
-    appendAudit(r, 'Request submitted via Gixbee', name);
-    db.requests.push(r);
-    save();
-    replace('pass', { id: r.id });
-  },
-  toMine: function () { ui.stacks.customer = [{ s: 'mine' }]; render(true); },
-};
+});
 
 function onField(t) {
   const bind = t.dataset.bind;
@@ -1520,9 +3004,10 @@ function onField(t) {
   } else if (bind === 'test') {
     ui.wiz.test = t.value;
     $('testOut').innerHTML = testBox();
-  } else if (bind === 'calc') {
-    ui.calc[key] = t.value;
-    if ($('calcOut')) $('calcOut').innerHTML = calcOut();
+  } else if (bind === 'sim') {
+    onSimField(t);
+  } else if (bind === 'app') {
+    ui.app[key] = t.value;
   }
 }
 
@@ -1535,16 +3020,18 @@ function bootRental() {
   document.addEventListener('click', function (e) {
     if (e.target.id === 'overlay') return closeSheet();
     const b = e.target.closest('[data-act]');
-    if (b && !b.disabled && ACT[b.dataset.act]) ACT[b.dataset.act](b);
+    if (b && !b.disabled && ACT[b.dataset.act]) return ACT[b.dataset.act](b);
   });
   document.addEventListener('input', function (e) {
     const t = e.target;
     if (t.dataset.bind && t.tagName !== 'SELECT') onField(t);
+    if (t.dataset.simKey) onSimField(t);
     if (t.id === 'reqSearch') { ui.reqs.q = t.value; $('reqList').innerHTML = reqList(); }
   });
   document.addEventListener('change', function (e) {
     const t = e.target;
     if (t.dataset.bind && t.tagName === 'SELECT') onField(t);
+    if (t.id === 'simItem') onSimField(t);
     else if (t.id === 'actorSel') { load(); db.active_actor_id = t.value; save(); render(); }
     else if (t.dataset.rate) { ui.wiz.on[t.dataset.rate] = t.checked; render(); }
     else if (t.id === 'blackPlate') ui.wiz.d.black_plate_confirmed = t.checked;
@@ -1563,12 +3050,11 @@ function bootRental() {
   window.addEventListener('storage', function (e) {
     if (e.key !== STORE_KEY) return;
     const d = readStore();
-    if (!d || !d.company) return;
-    db = d;
+    if (!validRoot(d)) return;
+    useRoot(d);
     const s = cur().s;
     if (s === 'requests' && $('reqList')) $('reqList').innerHTML = reqList();
-    else if (s === 'request' && $('calcOut') && findItem(ui.calc.item)) $('calcOut').innerHTML = calcOut();
-    else if (['wizard', 'areas', 'profile'].indexOf(s) < 0 && !(s === 'calendar' && ui.cal.tab === 'settings')) render();
+    else if (['wizard', 'areas', 'profile', 'apply'].indexOf(s) < 0 && !(s === 'calendar' && ui.cal.tab === 'settings')) render();
   });
   render(true);
 }

@@ -10,7 +10,7 @@ const CATEGORIES = [
   { slug: 'car_rentals', display_label: 'Car & Traveller Rentals', spec_label: 'Model + Mode', rate_engine: 'vehicle', examples: 'Swift Dzire, Innova Crysta, Tempo Traveller', icon: '🚗' },
 ];
 
-const STORE_KEY = 'gixbee_rental_v1';
+const STORE_KEY = 'gixbee_rental_v3';
 const IST_MS = 330 * 60000;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -37,6 +37,7 @@ const REGION = {
   Karnataka: ['Bengaluru Urban', 'Dakshina Kannada', 'Kodagu', 'Mysuru', 'Udupi'],
 };
 
+let root = null;
 let db = null;
 
 function category(slug) { return CATEGORIES.find(function (c) { return c.slug === slug; }) || null; }
@@ -154,18 +155,39 @@ function rateSummary(item) {
 
 /* ---------- Availability ---------- */
 
-function findItem(id) { return db.items.find(function (i) { return i.id === id; }) || null; }
-function findReq(id) { return db.requests.find(function (r) { return r.id === id; }) || null; }
+function findBiz(id) { return root.businesses.find(function (b) { return b.id === id; }) || null; }
+function bizOfItem(id) { return root.businesses.find(function (b) { return b.items.some(function (i) { return i.id === id; }); }) || null; }
+function bizOfReq(id) { return root.businesses.find(function (b) { return b.requests.some(function (r) { return r.id === id; }); }) || null; }
+function findItem(id) { const b = bizOfItem(id); return b ? b.items.find(function (i) { return i.id === id; }) : null; }
+function findReq(id) { const b = bizOfReq(id); return b ? b.requests.find(function (r) { return r.id === id; }) : null; }
+function scopeTo(b) { db = b; return b; }
+
+function validRoot(d) {
+  return !!(d && Array.isArray(d.businesses) && typeof d.active_business_id === 'string');
+}
+
+function useRoot(d) {
+  root = d;
+  if (!root.next_code) root.next_code = 13;
+  let biz = findBiz(root.active_business_id);
+  if (!biz && root.businesses.length) biz = root.businesses[0];
+  if (biz) {
+    root.active_business_id = biz.id;
+    scopeTo(biz);
+  } else db = null;
+  return root;
+}
 function isActiveBooking(r) { return r.status === 'confirmed' || r.status === 'dispatched'; }
 
 function getAvailableQty(itemId, startIso, endIso, excludeRequestId) {
+  const biz = bizOfItem(itemId);
+  if (!biz) return 0;
   const item = findItem(itemId);
-  if (!item) return 0;
   const buffer = num(item.buffer_minutes) * 60000;
   const reqStartMs = Date.parse(startIso);
   const reqEndWithBufferMs = Date.parse(endIso) + buffer;
   let overlappingQty = 0;
-  db.requests.forEach(function (r) {
+  biz.requests.forEach(function (r) {
     if (r.item_id !== itemId || !isActiveBooking(r) || r.id === excludeRequestId) return;
     const existingStartMs = Date.parse(r.start_at);
     const existingEndWithBufferMs = Date.parse(r.end_at) + buffer;
@@ -175,7 +197,7 @@ function getAvailableQty(itemId, startIso, endIso, excludeRequestId) {
 }
 
 function overrideKey(itemId, date) { return itemId + '__' + date; }
-function getOverride(itemId, date) { return db.calendar_overrides[overrideKey(itemId, date)] || null; }
+function getOverride(itemId, date) { const b = bizOfItem(itemId); return (b && b.calendar_overrides[overrideKey(itemId, date)]) || null; }
 
 /** Returns a blocking reason for a requested slot, or ''. */
 function slotBlock(itemId, startIso, endIso, qty, excludeId) {
@@ -250,23 +272,24 @@ function appendAudit(req, actionText, actorName) {
   if (!req.audit_log) req.audit_log = [];
   req.audit_log.push({ at: istNowString(), actor_name: actorName || currentActorName(), action: actionText });
 }
-function sweepExpiredRequests() {
+function sweepExpiredRequests(scope) {
   let n = 0;
-  db.requests.forEach(function (req) {
+  (scope ? [scope] : root.businesses).forEach(function (b) { b.requests.forEach(function (req) {
     if (req.status === 'pending' && Date.parse(req.start_at) < Date.now()) {
       req.status = 'expired';
       appendAudit(req, 'Auto-expired past start time', 'System');
       n += 1;
     }
-  });
+  }); });
   return n;
 }
 
 function nextCode() {
-  const used = new Set(db.requests.map(function (r) { return r.code; }));
-  let n = db.next_code || 13;
+  const used = new Set();
+  root.businesses.forEach(function (b) { b.requests.forEach(function (r) { used.add(r.code); }); });
+  let n = root.next_code || 13;
   while (used.has('RN-' + n)) n += 1;
-  db.next_code = n + 1;
+  root.next_code = n + 1;
   return 'RN-' + n;
 }
 
@@ -313,8 +336,8 @@ function buildRequest(item, f) {
 }
 
 function restoreDaysLeft() {
-  if (!db.company.deleted_at) return 30;
-  return Math.max(0, Math.ceil((Date.parse(db.company.deleted_at) + 30 * DAY - Date.now()) / DAY));
+  if (!db.deleted_at) return 30;
+  return Math.max(0, Math.ceil((Date.parse(db.deleted_at) + 30 * DAY - Date.now()) / DAY));
 }
 
 /* ---------- Seed ---------- */
@@ -329,64 +352,86 @@ function equip(id, cat, name, spec, accent, o) {
   }, o);
 }
 
-function seedData() {
-  const data = {
-    company: {
-      id: 'comp_1', name: 'Malabar Power & Event Rentals', name_locked: true,
-      address: 'MC Road, Near Private Bus Stand, Thiruvalla, Pathanamthitta, Kerala 689101',
-      phone: '+91 98470 11223', hours: '6:00 AM – 10:00 PM IST', deleted_at: null, restore_days_left: 30,
-    },
+function demoOperators() {
+  return [
+    { id: 'op_1', name: 'Suresh Nair', phone: '9847011223', status: 'active', is_owner: true },
+    { id: 'op_2', name: 'Arun Kumar', phone: '9847044556', status: 'active', is_owner: false },
+    { id: 'op_3', name: 'Manoj Varghese', phone: '9847077889', status: 'disabled', is_owner: false },
+  ];
+}
+
+function makeBusiness(o) {
+  return Object.assign({
+    id: 'biz_' + Date.now().toString(36), name: '', name_locked: true, primary_category_slug: '', brief_description: '',
+    asset_types: [], phone: '', address: '', documents: [], status: 'submitted', hours: '6:00 AM – 10:00 PM IST',
+    deleted_at: null, restore_days_left: 30,
     service_areas: { states: ['Kerala'], districts: ['Pathanamthitta', 'Alappuzha', 'Kottayam'] },
-    operators: [
-      { id: 'op_1', name: 'Suresh Nair', phone: '9847011223', status: 'active', is_owner: true },
-      { id: 'op_2', name: 'Arun Kumar', phone: '9847044556', status: 'active', is_owner: false },
-      { id: 'op_3', name: 'Manoj Varghese', phone: '9847077889', status: 'disabled', is_owner: false },
-    ],
-    active_actor_id: 'op_1',
-    items: [
-      equip('item_dg250', 'power_generators', '250 kVA Silent DG', '250 kVA', ACCENTS[0], { total_qty: 1, hourly_rate: 1800, half_day_rate: 6500, full_day_rate: 11500, full_day_hours: 8, overtime_rate: 2000, min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60, fuel_policy: 'Metered per hour', operator_policy: 'Included', delivery_policy: 'Quoted by distance', deposit_inr: 5000 }),
-      equip('item_dg500', 'power_generators', '500 kVA Silent DG', '500 kVA', ACCENTS[5], { total_qty: 1, hourly_rate: 3200, half_day_rate: 11500, full_day_rate: 21000, full_day_hours: 12, overtime_rate: 3500, min_billing_mode: 'min_half_day', min_hours: 4, buffer_minutes: 90, fuel_policy: 'Metered per hour', operator_policy: 'Included', delivery_policy: 'Quoted by distance', deposit_inr: 10000 }),
-      equip('item_pump', 'pumps_washers', '2 HP Dewatering Water Pump', '2 HP', ACCENTS[1], { total_qty: 2, hourly_rate: 250, half_day_rate: 900, full_day_rate: 1600, full_day_hours: 8, overtime_rate: 300, min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60, fuel_policy: 'Customer fills fuel', operator_policy: 'Self-operated', delivery_policy: 'Customer pickup', deposit_inr: 1000 }),
-      equip('item_washer', 'pumps_washers', '180 bar High-Pressure Washer', '180 bar', ACCENTS[1], { total_qty: 2, hourly_rate: 300, half_day_rate: 1050, full_day_rate: 1850, full_day_hours: 8, overtime_rate: 350, min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60, fuel_policy: 'Customer fills fuel', operator_policy: 'Self-operated', delivery_policy: 'Fixed local ₹250', deposit_inr: 1500 }),
-      equip('item_mike', 'sound_mike_lighting', 'Wireless Dual Mike Set + PA', '2 wireless mics · 500 W PA', ACCENTS[2], { total_qty: 4, hourly_rate: 450, half_day_rate: 1500, full_day_rate: 2600, full_day_hours: 8, overtime_rate: 500, min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60, fuel_policy: 'With fuel / power ready', operator_policy: 'Extra ₹600/shift', delivery_policy: 'Fixed local ₹300', deposit_inr: 1500 }),
-      equip('item_chairs', 'event_furniture_pandal', 'Stackable Banquet Chairs', 'Cushioned steel frame', ACCENTS[3], { total_qty: 300, per_unit_per_day: 12, hourly_rate: 0, half_day_rate: 0, full_day_rate: 0, full_day_hours: 12, overtime_rate: 0, min_billing_mode: 'none', min_hours: 0, buffer_minutes: 60, fuel_policy: 'Not applicable', operator_policy: 'Self-operated', delivery_policy: 'Quoted by distance', deposit_inr: 1000 }),
-      equip('item_mixer', 'construction_tools', 'Heavy Concrete Mixer', '10/7 cft drum', ACCENTS[4], { total_qty: 2, hourly_rate: 400, half_day_rate: 1400, full_day_rate: 2500, full_day_hours: 8, overtime_rate: 450, min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60, fuel_policy: 'Customer fills fuel', operator_policy: 'Extra ₹700/shift', delivery_policy: 'Quoted by distance', deposit_inr: 2000 }),
-      equip('item_cooler', 'cooling_utilities', 'Desert Air Cooler', '70 litres', ACCENTS[0], { total_qty: 6, hourly_rate: 200, half_day_rate: 700, full_day_rate: 1200, full_day_hours: 8, overtime_rate: 250, min_billing_mode: 'none', min_hours: 0, buffer_minutes: 60, fuel_policy: 'With fuel / power ready', operator_policy: 'Self-operated', delivery_policy: 'Fixed local ₹250', deposit_inr: 500 }),
-      {
-        id: 'item_crysta', category: 'car_rentals', name: 'Innova Crysta (7-Seater)', variant_spec: 'Innova Crysta · With driver', status: 'available',
-        total_qty: 2, rental_mode: 'with_driver', black_plate_confirmed: true, pkg_4h_40km_inr: 1600, pkg_8h_80km_inr: 2800,
-        per_day_inr: 3400, extra_km_rate_inr: 22, driver_batta_inr: 500, tolls_note: 'Tolls, parking & permit extra',
-        buffer_minutes: 60, deposit_inr: 0, overtime_rate: 0, fuel_policy: 'With fuel / power ready', operator_policy: 'Included',
-        delivery_policy: 'Customer pickup', accent_color: ACCENTS[5], photo_label: 'Innova Crysta',
-      },
-    ],
-    requests: [],
-    calendar_overrides: {},
+    operators: [], active_actor_id: 'op_1', items: [], requests: [], calendar_overrides: {}, gallery: [],
+  }, o);
+}
+
+function seedData() {
+  const demoDocs = [
+    { type: 'GST / Trade Licence', filename: 'gst-trade-licence.pdf', size: 248000 },
+    { type: 'ID & Address Proof', filename: 'id-address-proof.pdf', size: 186000 },
+  ];
+  const devikaAssetNames = [
+    'Wireless Dual UHF Mike Set',
+    'Active PA Speaker Pair (1,000W RMS)',
+    '12-Channel Audio Mixer + Amplifier',
+    'Stage LED Par Light Pack (8 Units)',
+  ];
+  const malabarAssetNames = ['250 kVA Silent DG Set', '500 kVA Silent DG Set', '62.5 kVA Silent DG Set'];
+  const malabar = makeBusiness({
+    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', primary_category_slug: 'power_generators', status: 'active',
+    brief_description: 'Silent diesel generators for events, construction and backup power across Thiruvalla',
+    asset_types: malabarAssetNames.slice(), phone: '9847011223',
+    address: 'MC Road, Near Private Bus Stand, Thiruvalla, Pathanamthitta, Kerala 689101',
+    documents: clone(demoDocs), operators: demoOperators(),
+    items: itemsFromMasterNames('power_generators', malabarAssetNames),
     gallery: [
       { id: 'g1', label: 'Thiruvalla yard', accent_color: ACCENTS[0] },
       { id: 'g2', label: 'Silent DG fleet', accent_color: ACCENTS[5] },
-      { id: 'g3', label: 'Event setup', accent_color: ACCENTS[2] },
-      { id: 'g4', label: 'Delivery truck', accent_color: ACCENTS[1] },
     ],
-    next_code: 9,
-  };
+  });
+  const devika = makeBusiness({
+    id: 'biz_devika', name: 'Devika Mike and Sounds', primary_category_slug: 'sound_mike_lighting', status: 'active',
+    brief_description: 'Wireless mikes, PA systems, stage lighting and event sound setups across Thiruvalla',
+    asset_types: devikaAssetNames.slice(), phone: '9847011223',
+    address: 'MC Road, Thiruvalla, Pathanamthitta, Kerala 689101',
+    documents: clone(demoDocs), operators: demoOperators(),
+    items: itemsFromMasterNames('sound_mike_lighting', devikaAssetNames),
+    gallery: [
+      { id: 'g1', label: 'Stage sound setup', accent_color: ACCENTS[2] },
+      { id: 'g2', label: 'LED par lighting', accent_color: ACCENTS[4] },
+    ],
+  });
+  if (malabar.items[0]) malabar.items[0].id = 'item_dg250';
+  if (malabar.items[1]) malabar.items[1].id = 'item_dg500';
+  if (devika.items[0]) devika.items[0].id = 'item_devika_mike';
+  if (devika.items[3]) devika.items[3].id = 'item_devika_led';
+  const prevRoot = root;
   const prev = db;
-  db = data;
+  root = { businesses: [devika, malabar], active_business_id: 'biz_devika', next_code: 9 };
+  scopeTo(devika);
   const today = todayIst();
   const tomorrow = addDays(today, 1);
   const add = function (itemId, f, logs) {
+    const b = bizOfItem(itemId);
     const r = buildRequest(findItem(itemId), f);
     logs.forEach(function (l) { appendAudit(r, l[0], l[1]); });
-    data.requests.push(r);
+    b.requests.push(r);
   };
   add('item_dg250', { first_name: 'Anjali', phone: '9846014821', landmark: 'Kaviyoor Temple Auditorium', qty: 1, start: istMs(today, '08:00'), end: istMs(today, '12:00'), hours: 4, mode: 'hourly', status: 'confirmed', operator_id: 'op_2' },
     [['Request submitted via Gixbee', 'Anjali'], ['Confirmed', 'Suresh Nair']]);
-  add('item_chairs', { first_name: 'Thomas', phone: '9447022310', landmark: 'Muthoor Parish Hall', qty: 120, start: istMs(today, '09:00'), end: istMs(today, '21:00'), hours: 12, mode: 'per_unit_per_day', status: 'confirmed', source: 'offline', operator_id: 'op_1', notes: 'Phone booking' },
+  add('item_dg500', { first_name: 'Thomas', phone: '9447022310', landmark: 'Muthoor Parish Hall', qty: 1, start: istMs(today, '09:00'), end: istMs(today, '17:00'), hours: 8, mode: 'full_day', status: 'confirmed', source: 'offline', operator_id: 'op_1', notes: 'Phone booking' },
     [['Offline booking added', 'Suresh Nair']]);
-  add('item_pump', { first_name: 'Faisal', phone: '9895033672', landmark: 'Manjadi, near canal', qty: 1, start: istMs(tomorrow, '09:00'), end: istMs(tomorrow, '12:00'), hours: 3, mode: 'hourly' },
-    [['Request submitted via Gixbee', 'Faisal']]);
-  add('item_crysta', { first_name: 'Meera', phone: '9744055190', landmark: 'Thiruvalla Railway Station', qty: 1, start: istMs(tomorrow, '07:00'), end: istMs(tomorrow, '15:00'), hours: 8, mode: '8h_80km' },
-    [['Request submitted via Gixbee', 'Meera']]);
+  add('item_devika_mike', { first_name: 'Rahul', phone: '9847033215', landmark: 'Thukalassery Community Hall', qty: 1, start: istMs(today, '10:00'), end: istMs(today, '14:00'), hours: 4, mode: 'hourly', status: 'confirmed', operator_id: 'op_2' },
+    [['Request submitted via Gixbee', 'Rahul'], ['Confirmed', 'Suresh Nair']]);
+  add('item_devika_led', { first_name: 'Sneha', phone: '9895077402', landmark: 'Kizhakken Muthoor Auditorium', qty: 1, start: istMs(tomorrow, '16:00'), end: istMs(tomorrow, '20:00'), hours: 4, mode: 'half_day' },
+    [['Request submitted via Gixbee', 'Sneha']]);
+  const data = root;
+  root = prevRoot;
   db = prev;
   return data;
 }

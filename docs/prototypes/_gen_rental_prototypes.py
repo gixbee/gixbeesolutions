@@ -4,7 +4,13 @@ from pathlib import Path
 
 DIR = Path(__file__).resolve().parent
 SHELL = DIR / "rental-services-flow-shell.html"
-PARTS = ["_rental_core.js", "_rental_app.js"]
+PARTS = [
+    "_rental_core.js",
+    "_rental_master.js",
+    "_rental_onboarding.js",
+    "_rental_simulator.js",
+    "_rental_app.js",
+]
 OUTPUTS = [
     "rental-services/index.html",
     "GIXBEE-RENTAL-SERVICES-FINALFLOW5.html",

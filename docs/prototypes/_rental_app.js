@@ -1,14 +1,15 @@
 /** Gixbee Rental Services prototype UI. */
 
 const ui = {
-  role: 'owner',
-  stacks: { owner: [{ s: 'dash' }], customer: [{ s: 'browse' }] },
-  items: { cat: 'all', status: 'all' },
+  stacks: { owner: [{ s: 'types' }] },
+  items: { status: 'all' },
   cal: { item: 'all', tab: 'calendar', month: '' },
   reqs: { item: 'all', status: 'all', q: '' },
   wiz: null,
   area: null,
-  calc: null,
+  sim: null,
+  app: null,
+  selected_onboarding_category: '',
 };
 let toastTimer = null;
 let memoryStore = null;
@@ -30,13 +31,14 @@ function readStore() {
   try { return JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) { return memoryStore ? clone(memoryStore) : null; }
 }
 function save() {
-  db.company.restore_days_left = restoreDaysLeft();
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); } catch (e) { memoryStore = clone(db); }
+  if (!root || !db) return;
+  db.restore_days_left = restoreDaysLeft();
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(root)); } catch (e) { memoryStore = clone(root); }
 }
 function load() {
   const d = readStore();
-  if (d && d.company && Array.isArray(d.items)) db = d;
-  else { db = seedData(); save(); }
+  if (validRoot(d)) useRoot(d);
+  else { root = seedData(); useRoot(root); save(); }
 }
 
 /** Every owner write goes through here. */
@@ -44,7 +46,7 @@ function ownerWrite(fn, okMsg, opts) {
   load();
   const actor = assertActiveActor();
   if (!actor) return false;
-  if (db.company.deleted_at && !(opts && opts.allowDeleted)) {
+  if (db.deleted_at && !(opts && opts.allowDeleted)) {
     toast('Restore the business before making changes.', true);
     return false;
   }
@@ -57,17 +59,17 @@ function ownerWrite(fn, okMsg, opts) {
 function canOpenWrite() {
   load();
   if (!assertActiveActor()) return false;
-  if (db.company.deleted_at) { toast('Restore the business before making changes.', true); return false; }
+  if (db.deleted_at) { toast('Restore the business before making changes.', true); return false; }
   return true;
 }
 
 /* ---------- Navigation ---------- */
 
-function cur() { const st = ui.stacks[ui.role]; return st[st.length - 1]; }
-function push(s, p) { ui.stacks[ui.role].push(Object.assign({ s: s }, p || {})); render(true); }
-function replace(s, p) { const st = ui.stacks[ui.role]; st[st.length - 1] = Object.assign({ s: s }, p || {}); render(true); }
+function cur() { const st = ui.stacks.owner; return st[st.length - 1]; }
+function push(s, p) { ui.stacks.owner.push(Object.assign({ s: s }, p || {})); render(true); }
+function replace(s, p) { const st = ui.stacks.owner; st[st.length - 1] = Object.assign({ s: s }, p || {}); render(true); }
 function back() {
-  const st = ui.stacks[ui.role];
+  const st = ui.stacks.owner;
   if (cur().s === 'wizard' && ui.wiz.step > 1) { ui.wiz.step -= 1; return render(true); }
   if (cur().s === 'areas' && ui.area.step > 1) { ui.area.step -= 1; return render(true); }
   if (st.length > 1) { st.pop(); render(true); }
@@ -129,18 +131,20 @@ function actorSelect() {
 /* ---------- Owner dashboard ---------- */
 
 function viewDash() {
-  const c = db.company;
   const a = currentActor();
   const pending = countReq('pending');
+  const cat = category(db.primary_category_slug);
   const tiles = [
     ['items', '📦', 'Items'], ['calendar', '📅', 'Calendar & Bookings'], ['requests', '📥', 'Item Requests', pending],
     ['areas', '📍', 'Service Areas'], ['gallery', '🖼️', 'Photos & Gallery'], ['operators', '👥', 'Operators'],
-    ['profile', '🏢', 'Business profile'], ['deleted', '🗑️', 'Deleted business', c.deleted_at ? 1 : 0],
+    ['profile', '🏢', 'Business profile'], ['deleted', '🗑️', 'Deleted business', db.deleted_at ? 1 : 0],
   ];
-  return '<div class="card hero"><h3>' + esc(c.name) + ' 🔒</h3><p class="mut">' + esc(c.address) + '</p>' +
+  return '<button type="button" class="link" data-act="allBiz" style="margin-bottom:8px">← All Businesses</button>' +
+    '<div class="card hero"><span class="tag" style="margin-bottom:6px">' + cat.icon + ' ' + esc(cat.display_label) + '</span>' +
+    '<h3>' + esc(db.name) + ' 🔒</h3><p class="mut">' + esc(db.address) + '</p>' +
     '<p class="mut">Service areas: ' + esc(db.service_areas.districts.join(', ') || 'None') + '</p>' +
     '<button type="button" class="link" data-act="go" data-to="areas">Manage service areas →</button></div>' +
-    (c.deleted_at ? '<div class="note bad">This business is deleted and hidden from customers.</div>' : '') +
+    (db.deleted_at ? '<div class="note bad">This business is deleted and hidden from customers.</div>' : '') +
     '<div class="card"><label class="fl" for="actorSel">Acting as</label>' + actorSelect() +
     (a && a.status !== 'active' ? '<div class="note bad">This operator is disabled. Changes will be blocked.</div>' : '') + '</div>' +
     '<div class="strip">' +
@@ -156,21 +160,24 @@ function viewDash() {
 
 function viewItems() {
   const f = ui.items;
-  const list = db.items.filter(function (i) { return (f.cat === 'all' || i.category === f.cat) && (f.status === 'all' || i.status === f.status); });
+  const slug = db.primary_category_slug;
+  const cat = category(slug);
+  const list = db.items.filter(function (i) {
+    return i.category === slug && (f.status === 'all' || i.status === f.status);
+  });
   let h = '<button type="button" class="btn" data-act="addItem" style="margin-bottom:10px">+ Add Item</button>';
-  h += chips('itemCat', [['all', 'All']].concat(CATEGORIES.map(function (c) { return [c.slug, c.display_label]; })), f.cat);
+  h += '<p class="mut" style="margin-bottom:8px">' + cat.icon + ' ' + esc(cat.display_label) + ' items only</p>';
   h += chips('itemStatus', [['all', 'All'], ['available', 'Available'], ['maintenance', 'Maintenance']], f.status);
   if (!list.length) h += '<div class="empty">No items match these filters.</div>';
   list.forEach(function (i) {
-    const c = category(i.category);
     const p = countReq('pending', i.id);
     h += '<article class="card" data-item="' + i.id + '"><div class="swatch" style="background:' + esc(i.accent_color) + '"></div>' +
-      '<div class="between"><span class="tag">' + c.icon + ' ' + esc(c.display_label) + '</span>' + st(i.status) + '</div>' +
-      '<h3>' + esc(i.name) + '</h3><p class="mut">' + esc(c.spec_label) + ': ' + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
+      '<div class="between"><span class="tag">' + cat.icon + ' ' + esc(cat.display_label) + '</span>' + st(i.status) + '</div>' +
+      '<h3>' + esc(i.name) + '</h3><p class="mut">' + esc(cat.spec_label) + ': ' + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
       '<p class="rate">' + esc(rateSummary(i)) + '</p>' +
-      (p ? st('pending', p + ' pending request' + (p > 1 ? 's' : '')) : '') +
-      '<div class="acts"><button type="button" class="sm" data-act="go" data-to="requests" data-item="' + i.id + '">View Requests</button>' +
+      '<div class="acts"><button type="button" class="sm" data-act="go" data-to="requests" data-item="' + i.id + '">Requests' + (p ? ' (' + p + ')' : '') + '</button>' +
       '<button type="button" class="sm" data-act="go" data-to="calendar" data-item="' + i.id + '">Calendar</button>' +
+      '<button type="button" class="sm" data-act="simulateItem" data-id="' + i.id + '">Simulate Request</button>' +
       '<button type="button" class="sm pri" data-act="editItem" data-id="' + i.id + '">Edit</button></div></article>';
   });
   return h;
@@ -189,11 +196,29 @@ function blankItem() {
 }
 const RATE_FIELDS = [['hourly_rate', 'Hourly rate ₹'], ['half_day_rate', 'Half-day rate ₹ (4 hrs)'], ['full_day_rate', 'Full-day rate ₹'], ['per_unit_per_day', 'Per unit / day ₹']];
 
+function fillWizFromMaster(name) {
+  const slug = db.primary_category_slug;
+  const t = masterByName(slug, name);
+  if (!t) return;
+  const d = ui.wiz.d;
+  const keepId = d.id;
+  const keepStatus = d.status;
+  Object.assign(d, itemFromMaster(t, 0));
+  if (keepId) d.id = keepId;
+  d.category = slug;
+  d.status = keepStatus || 'available';
+  const on = {};
+  RATE_FIELDS.forEach(function (r) { on[r[0]] = num(d[r[0]]) > 0; });
+  ui.wiz.on = on;
+  ui.wiz.pickedTemplate = name;
+}
+
 function startWizard(item) {
   const d = Object.assign(blankItem(), item ? clone(item) : {});
+  d.category = db.primary_category_slug;
   const on = {};
   RATE_FIELDS.forEach(function (r) { on[r[0]] = item ? num(d[r[0]]) > 0 : r[0] === 'hourly_rate'; });
-  ui.wiz = { step: 1, d: d, on: on, test: 3 };
+  ui.wiz = { step: 1, d: d, on: on, test: 3, pickedTemplate: item ? item.name : '' };
   push('wizard');
 }
 
@@ -221,7 +246,8 @@ function wizItem() {
 function wizError(step) {
   const d = wizItem();
   if (step === 1) {
-    if (!category(d.category)) return 'Choose a category.';
+    d.category = db.primary_category_slug;
+    if (!ui.wiz.pickedTemplate && !d.id) return 'Choose a master template.';
     if (d.name.length < 2) return 'Enter the item name.';
     if (!d.variant_spec) return 'Enter the variant spec.';
     if (!Number.isInteger(d.total_qty) || d.total_qty < 1) return 'Total quantity must be a whole number of 1 or more.';
@@ -260,8 +286,11 @@ function viewWizard() {
   const c = category(d.category);
   let h = '<div class="prog">' + [1, 2, 3].map(function (i) { return '<i class="' + (i <= w.step ? 'on' : '') + '"></i>'; }).join('') + '</div><p class="mut" style="margin-bottom:10px">Step ' + w.step + ' of 3</p>';
   if (w.step === 1) {
-    h += '<div class="lbl">Category *</div>' + CATEGORIES.map(function (x) {
-      return '<button type="button" class="opt' + (d.category === x.slug ? ' on' : '') + '" data-act="wizCat" data-val="' + x.slug + '"><span>' + x.icon + '</span><span><b>' + esc(x.display_label) + '</b><small>' + esc(x.examples) + '</small></span></button>';
+    const slug = db.primary_category_slug;
+    const catLbl = category(slug);
+    h += '<p class="mut" style="margin-bottom:8px">' + catLbl.icon + ' Pick from <b>' + esc(catLbl.display_label) + '</b> master catalogue</p>';
+    h += masterList(slug).map(function (m) {
+      return '<button type="button" class="opt' + (w.pickedTemplate === m.name ? ' on' : '') + '" data-act="wizTemplate" data-val="' + esc(m.name) + '"><span><b>' + esc(m.name) + '</b><small>' + esc(m.spec) + '</small></span></button>';
     }).join('');
     h += '<div class="card" style="margin-top:10px">' + field('Item name *', 'name', d.name) +
       field('Variant spec' + (c ? ' · ' + c.spec_label : '') + ' *', 'variant_spec', d.variant_spec) +
@@ -477,9 +506,14 @@ function viewOperators() {
 }
 
 function viewProfile() {
-  const c = db.company;
-  return '<div class="card">' + inp('Legal business name 🔒', 'pName', c.name, 'text', 'disabled') +
-    inp('Address', 'pAddr', c.address) + inp('Phone', 'pPhone', c.phone, 'tel') + inp('Hours', 'pHours', c.hours) +
+  const cat = category(db.primary_category_slug);
+  let h = '<div class="card"><span class="tag">' + cat.icon + ' ' + esc(cat.display_label) + '</span><h3>Application details</h3>';
+  h += kv('Brief description', db.brief_description || '—');
+  h += kv('Asset types', (db.asset_types || []).join(', ') || '—');
+  h += kv('Documents', (db.documents || []).map(function (d) { return d.type; }).join(', ') || '—');
+  h += kv('Status', db.status) + '</div>';
+  return h + '<div class="card">' + inp('Legal business name 🔒', 'pName', db.name, 'text', 'disabled') +
+    inp('Address', 'pAddr', db.address) + inp('Phone', 'pPhone', db.phone, 'tel') + inp('Hours', 'pHours', db.hours) +
     '<button type="button" class="btn" data-act="saveProfile">Save profile</button></div>';
 }
 
@@ -491,129 +525,21 @@ function viewGallery() {
 }
 
 function viewDeleted() {
-  const c = db.company;
-  if (!c.deleted_at) {
-    return '<div class="empty">No deleted business.</div><div class="foot"><button type="button" class="btn danger" data-act="delBiz">Delete ' + esc(c.name) + '</button></div>';
+  if (!db.deleted_at) {
+    return '<div class="empty">No deleted business.</div><div class="foot"><button type="button" class="btn danger" data-act="delBiz">Delete ' + esc(db.name) + '</button></div>';
   }
   const left = restoreDaysLeft();
-  return '<div class="card"><h3>' + esc(c.name) + '</h3><p class="rate">' + left + ' days left to restore</p><p class="mut">Items and booking history are kept while the business is hidden.</p>' +
+  return '<div class="card"><h3>' + esc(db.name) + '</h3><p class="rate">' + left + ' days left to restore</p><p class="mut">Items and booking history are kept while the business is hidden.</p>' +
     '<div class="foot"><button type="button" class="btn ok" data-act="restoreBiz"' + (left ? '' : ' disabled') + '>Restore business</button></div></div>';
-}
-
-/* ---------- Customer ---------- */
-
-function custTabs() {
-  return seg('custTab', [['browse', 'Browse'], ['mine', 'My Requests']], cur().s === 'mine' ? 'mine' : 'browse');
-}
-function liveItems() { return db.company.deleted_at ? [] : db.items; }
-
-function viewBrowse() {
-  return custTabs() + '<div class="lbl">Rental categories · Thiruvalla</div><div class="grid2">' + CATEGORIES.map(function (c) {
-    const n = liveItems().filter(function (i) { return i.category === c.slug; }).length;
-    return '<button type="button" class="tile" data-act="cat" data-val="' + c.slug + '"><i>' + c.icon + '</i><b>' + esc(c.display_label) + '</b><small>' + n + ' item' + (n === 1 ? '' : 's') + '</small></button>';
-  }).join('') + '</div>';
-}
-
-function policyTags(i) {
-  return '<div class="wrap">' + [i.fuel_policy, i.operator_policy, i.delivery_policy].filter(Boolean).map(function (p) { return '<span class="tag gray">' + esc(p) + '</span>'; }).join('') + '</div>';
-}
-
-function viewCat() {
-  const list = liveItems().filter(function (i) { return i.category === cur().cat; });
-  if (!list.length) return '<div class="empty">No items available in this category right now.</div>';
-  return list.map(function (i) {
-    const ok = i.status === 'available';
-    return '<article class="card" data-item="' + i.id + '"><div class="swatch" style="background:' + esc(i.accent_color) + '"></div><div class="between"><h3>' + esc(i.name) + '</h3>' + (ok ? '' : st('maintenance')) + '</div>' +
-      '<p class="mut">' + esc(i.variant_spec) + ' · Stock: ' + i.total_qty + '</p><p class="rate">' + esc(rateSummary(i)) + '</p>' + policyTags(i) +
-      (ok ? '<div class="acts"><button type="button" class="sm pri grow" data-act="request" data-id="' + i.id + '">Request Item</button></div>' : '') + '</article>';
-  }).join('');
-}
-
-function calcState() {
-  const k = ui.calc;
-  const item = findItem(k.item);
-  const veh = isVehicle(item);
-  const start = fromLocalInput(k.start);
-  const qty = num(k.qty);
-  const slab = veh ? VEHICLE_SLABS.find(function (s) { return s.id === k.mode; }) : null;
-  const hours = veh ? slab.hours : num(k.hours);
-  const end = start + hours * HOUR;
-  let err = '';
-  if (!Number.isFinite(start)) err = 'Choose a start date and time.';
-  else if (start <= Date.now()) err = 'Choose a start time in the future.';
-  else if (!(hours > 0)) err = 'Enter the number of hours.';
-  else if (!Number.isInteger(qty) || qty < 1) err = 'Enter a whole quantity of 1 or more.';
-  const valid = Number.isFinite(start) && hours > 0;
-  const free = valid ? getAvailableQty(item.id, istIso(start), istIso(end)) : 0;
-  if (!err) err = slotBlock(item.id, istIso(start), istIso(end), qty);
-  const est = estimateFor(item, k.mode, hours, qty);
-  return { item: item, start: start, end: end, hours: hours, qty: qty, free: free, err: err, est: est };
-}
-
-function calcOut() {
-  const s = calcState();
-  const i = s.item;
-  let h = '<p class="mut" id="availQty">Available for this slot: <b>' + s.free + ' of ' + i.total_qty + '</b> (includes ' + i.buffer_minutes + ' min buffer)</p>';
-  if (Number.isFinite(s.start) && s.hours > 0) h += '<p class="mut">' + fmtSlot(istIso(s.start), istIso(s.end)) + '</p>';
-  if (isVehicle(i)) {
-    h += kv('Package', inr(s.est.slabRate * s.qty)) + kv('Driver batta', inr(s.est.batta));
-  }
-  h += '<p class="rate" id="estBase" style="font-size:18px">Estimate: ' + inr(s.est.base) + '</p><p class="mut">' + esc(s.est.billableLabel) + '</p>';
-  if (s.est.ruleApplied) h += '<div class="note warn" id="ruleNote">' + esc(s.est.ruleApplied) + '</div>';
-  if (s.err) h += '<div class="note bad" id="slotErr">' + esc(s.err) + '</div>';
-  return h;
-}
-
-function viewRequest() {
-  const k = ui.calc;
-  const i = findItem(k.item);
-  if (!i || db.company.deleted_at) return '<div class="empty">This item is no longer available.</div>';
-  const veh = isVehicle(i);
-  const modes = availableModes(i);
-  let h = '<div class="card"><span class="tag">' + esc(category(i.category).display_label) + '</span><h3>' + esc(i.name) + '</h3><p class="mut">' + esc(i.variant_spec) + ' · ' + esc(db.company.name) + '</p>' +
-    '<p class="rate">' + esc(rateSummary(i)) + '</p>' + policyTags(i) +
-    modes.map(function (m) { return kv(m.label + (m.id === 'full_day' ? ' (' + i.full_day_hours + ' hrs)' : ''), inr(i[m.field])); }).join('') +
-    (num(i.overtime_rate) ? kv('Overtime', inr(i.overtime_rate) + '/hr') : '') +
-    (veh && num(i.extra_km_rate_inr) ? kv('Extra km', inr(i.extra_km_rate_inr) + '/km') : '') +
-    '<div class="note">' + (num(i.deposit_inr) ? 'Refundable security deposit: ' + inr(i.deposit_inr) + ', paid at handover.' : 'No security deposit.') + '</div></div>';
-  h += '<div class="card"><span class="fl">' + (veh ? 'Package' : 'Pricing') + '</span>' + chips('calcMode', modes.map(function (m) { return [m.id, m.label]; }), k.mode, true) +
-    field('Start (IST) *', 'start', k.start, { type: 'datetime-local', bind: 'calc' }) +
-    '<div class="grid2">' + (veh ? '' : field('Requested hours *', 'hours', k.hours, { type: 'number', min: 1, step: 0.5, bind: 'calc' })) +
-    field(veh ? 'Vehicles *' : 'Quantity *', 'qty', k.qty, { type: 'number', min: 1, step: 1, bind: 'calc' }) + '</div>' +
-    (veh && k.mode === 'per_day' ? '<p class="mut">Per day reserves the vehicle for 12 hours.</p>' : '') +
-    (veh && i.tolls_note ? '<p class="mut">' + esc(i.tolls_note) + '</p>' : '') +
-    '<div id="calcOut">' + calcOut() + '</div></div>';
-  h += '<div class="card">' + field('First name *', 'first_name', k.first_name, { bind: 'calc' }) +
-    field('Phone *', 'phone', k.phone, { type: 'tel', bind: 'calc', ph: '10-digit mobile number' }) +
-    field('Site area / landmark *', 'landmark', k.landmark, { bind: 'calc' }) + '</div>';
-  return h + '<button type="button" class="btn" data-act="submitReq">Submit Request</button>';
-}
-
-function viewPass() {
-  const r = findReq(cur().id);
-  if (!r) return '<div class="empty">Request not found.</div>';
-  return '<div class="card pass"><p class="mut">Request sent</p><div class="big">' + r.code + '</div>' + st(r.status) +
-    '<h3 style="margin-top:10px">' + esc(r.snapshot_terms.name) + ' × ' + r.qty + '</h3><p class="mut">' + fmtSlot(r.start_at, r.end_at) + '</p>' +
-    '<p class="mut">' + esc(r.customer_first_name) + ' · ' + mask(r) + '</p><p class="mut">📍 ' + esc(r.site_landmark) + '</p>' +
-    '<p class="rate" style="font-size:18px">' + inr(r.final_estimate_inr) + '</p><p class="mut">' + esc(r.billable_label) + '</p>' +
-    (r.rule_applied ? '<div class="note warn">' + esc(r.rule_applied) + '</div>' : '') +
-    '<div class="note good">Direct settlement at handover</div></div>' +
-    '<button type="button" class="btn" data-act="toMine">View My Requests</button>';
-}
-
-function viewMine() {
-  const list = db.requests.filter(function (r) { return r.source === 'gixbee' && !r.owner_entered; })
-    .sort(function (a, b) { return num(b.code.slice(3)) - num(a.code.slice(3)); });
-  return custTabs() + (list.length ? list.map(function (r) { return reqCard(r, false); }).join('') : '<div class="empty">You have not sent any requests yet.</div>');
 }
 
 /* ---------- Render ---------- */
 
 const VIEWS = {
+  types: ['Get started', viewTypes], pickCat: ['Rental category', viewPickCat], apply: ['Application', viewApply], businesses: ['Business Dashboard', viewBusinesses],
   dash: ['Dashboard', viewDash], items: ['Items', viewItems], wizard: ['Item', viewWizard], calendar: ['Calendar & Bookings', viewCalendar],
   requests: ['Item Requests', viewRequests], areas: ['Service Areas', viewAreas], operators: ['Operators', viewOperators],
   profile: ['Business profile', viewProfile], gallery: ['Photos & Gallery', viewGallery], deleted: ['Deleted business', viewDeleted],
-  browse: ['Rental Services', viewBrowse], cat: ['Category', viewCat], request: ['Request Item', viewRequest], pass: ['Confirmation', viewPass], mine: ['My Requests', viewMine],
 };
 
 function render(top) {
@@ -623,9 +549,7 @@ function render(top) {
   if (c.s === 'wizard') title = ui.wiz.d.id ? 'Edit Item' : 'Add Item';
   if (c.s === 'cat') title = category(c.cat).display_label;
   $('title').innerHTML = '<em>Gixbee</em> | ' + esc(title);
-  $('backBtn').disabled = ui.stacks[ui.role].length < 2;
-  $('roleOwner').classList.toggle('on', ui.role === 'owner');
-  $('roleCustomer').classList.toggle('on', ui.role === 'customer');
+  $('backBtn').disabled = ui.stacks.owner.length < 2;
   const scrolls = Array.prototype.map.call(document.querySelectorAll('#main .chips'), function (x) { return x.scrollLeft; });
   $('main').innerHTML = v[1]();
   document.querySelectorAll('#main .chips').forEach(function (x, i) {
@@ -651,15 +575,23 @@ function goOwner(to, b) {
 
 function itemOptions() { return db.items.map(function (i) { return [i.id, i.name]; }); }
 
-const ACT = {
+const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
   back: back,
   close: closeSheet,
-  role: function (b) { ui.role = b.dataset.val; closeSheet(); load(); render(true); },
+  openSim: function () {
+    load();
+    const onBiz = ui.stacks.owner.some(function (x) { return x.s === 'dash'; });
+    if (!onBiz || !db || db.deleted_at) return toast('Open a business dashboard first.', true);
+    openSimulator(ui.reqs.item !== 'all' ? ui.reqs.item : null);
+  },
+  simulateItem: function (b) { openSimulator(b.dataset.id); },
   reset: function () {
-    db = seedData();
+    root = seedData();
+    useRoot(root);
     save();
-    ui.stacks = { owner: [{ s: 'dash' }], customer: [{ s: 'browse' }] };
-    ui.items = { cat: 'all', status: 'all' };
+    ui.stacks = { owner: [{ s: 'types' }] };
+    ui.items = { status: 'all' };
+    ui.app = null;
     closeSheet();
     render(true);
     toast('Demo data restored');
@@ -668,8 +600,9 @@ const ACT = {
   chip: function (b) {
     const n = b.dataset.name;
     const v = b.dataset.val;
-    if (n === 'itemCat') ui.items.cat = v;
     if (n === 'itemStatus') ui.items.status = v;
+    if (n === 'simMode') { ui.sim.mode = v; refreshSimSheet(); return; }
+    if (n === 'simSource') { ui.sim.source = v; return; }
     if (n === 'calItem') ui.cal.item = v;
     if (n === 'calTab') ui.cal.tab = v;
     if (n === 'reqItem') ui.reqs.item = v;
@@ -681,14 +614,12 @@ const ACT = {
       if (v === 'self_drive' && ui.wiz.d.rental_mode !== 'self_drive') ui.wiz.d.black_plate_confirmed = false;
       ui.wiz.d.rental_mode = v;
     }
-    if (n === 'calcMode') ui.calc.mode = v;
-    if (n === 'custTab') { ui.stacks.customer = [{ s: v }]; return render(true); }
     render();
   },
 
   addItem: function () { if (canOpenWrite()) startWizard(null); },
   editItem: function (b) { if (canOpenWrite()) startWizard(findItem(b.dataset.id)); },
-  wizCat: function (b) { ui.wiz.d.category = b.dataset.val; render(); },
+  wizTemplate: function (b) { fillWizFromMaster(b.dataset.val); ui.wiz.pickedTemplate = b.dataset.val; render(); },
   wizColor: function (b) { ui.wiz.d.accent_color = b.dataset.val; render(); },
   wizNext: function () {
     const err = wizError(ui.wiz.step);
@@ -700,6 +631,7 @@ const ACT = {
     const err = wizError(1) || wizError(2) || wizError(3);
     if (err) return toast(err, true);
     const d = wizItem();
+    d.category = db.primary_category_slug;
     const ok = ownerWrite(function () {
       if (d.id) {
         const idx = db.items.findIndex(function (i) { return i.id === d.id; });
@@ -909,7 +841,7 @@ const ACT = {
     const a = val('pAddr'), p = val('pPhone'), h = val('pHours');
     if (ownerWrite(function () {
       if (!a || !p || !h) return 'Fill in address, phone and hours.';
-      Object.assign(db.company, { address: a, phone: p, hours: h });
+      Object.assign(db, { address: a, phone: p, hours: h });
     }, 'Profile saved')) render();
   },
   addPhoto: function () {
@@ -932,43 +864,15 @@ const ACT = {
     openSheet('<h2>Delete business?</h2><p class="mut">Customers will stop seeing your items. You can restore it within 30 days.</p>' + sheetBtns('Delete', 'doDelBiz', '', 'danger'));
   },
   doDelBiz: function () {
-    if (ownerWrite(function () { db.company.deleted_at = istIso(Date.now()); }, 'Business deleted')) { closeSheet(); render(); }
+    if (ownerWrite(function () { db.deleted_at = istIso(Date.now()); }, 'Business deleted')) { closeSheet(); render(); }
   },
   restoreBiz: function () {
     if (ownerWrite(function () {
       if (!restoreDaysLeft()) return 'The 30-day restore window has ended.';
-      db.company.deleted_at = null;
+      db.deleted_at = null;
     }, 'Business restored', { allowDeleted: true })) render();
   },
-
-  cat: function (b) { push('cat', { cat: b.dataset.val }); },
-  request: function (b) {
-    const i = findItem(b.dataset.id);
-    const modes = availableModes(i);
-    ui.calc = { item: i.id, mode: modes[0].id, start: addDays(todayIst(), 1) + 'T09:00', hours: 3, qty: 1, first_name: '', phone: '', landmark: '' };
-    push('request');
-  },
-  submitReq: function () {
-    load();
-    if (db.company.deleted_at || !findItem(ui.calc.item)) return toast('This item is no longer available.', true);
-    const k = ui.calc;
-    if (!availableModes(findItem(k.item)).some(function (m) { return m.id === k.mode; })) return toast('Pricing for this item changed. Please reopen it.', true);
-    const s = calcState();
-    if (s.err) return toast(s.err, true);
-    const name = k.first_name.trim();
-    const phone = k.phone.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
-    const landmark = k.landmark.trim();
-    if (!name) return toast('Enter your first name.', true);
-    if (!/^[6-9]\d{9}$/.test(phone)) return toast('Enter a valid 10-digit mobile number.', true);
-    if (!landmark) return toast('Enter the site area or landmark.', true);
-    const r = buildRequest(s.item, { first_name: name, phone: phone, landmark: landmark, qty: s.qty, start: s.start, end: s.end, hours: s.hours, mode: k.mode });
-    appendAudit(r, 'Request submitted via Gixbee', name);
-    db.requests.push(r);
-    save();
-    replace('pass', { id: r.id });
-  },
-  toMine: function () { ui.stacks.customer = [{ s: 'mine' }]; render(true); },
-};
+});
 
 function onField(t) {
   const bind = t.dataset.bind;
@@ -980,9 +884,10 @@ function onField(t) {
   } else if (bind === 'test') {
     ui.wiz.test = t.value;
     $('testOut').innerHTML = testBox();
-  } else if (bind === 'calc') {
-    ui.calc[key] = t.value;
-    if ($('calcOut')) $('calcOut').innerHTML = calcOut();
+  } else if (bind === 'sim') {
+    onSimField(t);
+  } else if (bind === 'app') {
+    ui.app[key] = t.value;
   }
 }
 
@@ -995,16 +900,18 @@ function bootRental() {
   document.addEventListener('click', function (e) {
     if (e.target.id === 'overlay') return closeSheet();
     const b = e.target.closest('[data-act]');
-    if (b && !b.disabled && ACT[b.dataset.act]) ACT[b.dataset.act](b);
+    if (b && !b.disabled && ACT[b.dataset.act]) return ACT[b.dataset.act](b);
   });
   document.addEventListener('input', function (e) {
     const t = e.target;
     if (t.dataset.bind && t.tagName !== 'SELECT') onField(t);
+    if (t.dataset.simKey) onSimField(t);
     if (t.id === 'reqSearch') { ui.reqs.q = t.value; $('reqList').innerHTML = reqList(); }
   });
   document.addEventListener('change', function (e) {
     const t = e.target;
     if (t.dataset.bind && t.tagName === 'SELECT') onField(t);
+    if (t.id === 'simItem') onSimField(t);
     else if (t.id === 'actorSel') { load(); db.active_actor_id = t.value; save(); render(); }
     else if (t.dataset.rate) { ui.wiz.on[t.dataset.rate] = t.checked; render(); }
     else if (t.id === 'blackPlate') ui.wiz.d.black_plate_confirmed = t.checked;
@@ -1023,12 +930,11 @@ function bootRental() {
   window.addEventListener('storage', function (e) {
     if (e.key !== STORE_KEY) return;
     const d = readStore();
-    if (!d || !d.company) return;
-    db = d;
+    if (!validRoot(d)) return;
+    useRoot(d);
     const s = cur().s;
     if (s === 'requests' && $('reqList')) $('reqList').innerHTML = reqList();
-    else if (s === 'request' && $('calcOut') && findItem(ui.calc.item)) $('calcOut').innerHTML = calcOut();
-    else if (['wizard', 'areas', 'profile'].indexOf(s) < 0 && !(s === 'calendar' && ui.cal.tab === 'settings')) render();
+    else if (['wizard', 'areas', 'profile', 'apply'].indexOf(s) < 0 && !(s === 'calendar' && ui.cal.tab === 'settings')) render();
   });
   render(true);
 }
