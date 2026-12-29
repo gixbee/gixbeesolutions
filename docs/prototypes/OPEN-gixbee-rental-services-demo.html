@@ -5413,9 +5413,7 @@ function viewDash() {
     '<p class="mut">Service areas: ' + esc(db.service_areas.districts.join(', ') || 'None') + '</p>' +
     '<button type="button" class="link" data-act="go" data-to="areas">Manage service areas →</button></div>' +
     (db.deleted_at ? '<div class="note bad">This business is deleted and hidden from customers.</div>' : '') +
-    (a && a.status !== 'active' ? '<div class="note bad">Your operator login is disabled. Open <b>Operators</b> or contact the owner.</div>' : '') +
-    (showActorPicker() ? '<div class="card"><label class="fl" for="actorSel">Acting as</label>' + actorSelect() +
-      '<p class="mut" style="margin:6px 0 0">Who is confirming dispatches and returns (audit log). Add staff under Operators.</p></div>' : '') +
+    (a && a.status !== 'active' ? '<div class="note bad">This account is disabled in Operators — changes are blocked until re-enabled.</div>' : '') +
     '<div class="strip">' +
     '<button type="button" class="stat" data-act="go" data-to="items"><b>' + db.items.filter(function (i) { return i.status === 'available'; }).length + '</b><span>' + esc(itemLabel) + '</span></button>' +
     '<button type="button" class="stat" data-act="go" data-to="requests" data-status="pending"><b>' + pending + '</b><span>Pending Requests</span></button>' +
@@ -5889,7 +5887,7 @@ function viewRequests() {
   h += itemChips('reqItem', f.item);
   h += chips('reqStatus', ['all', 'pending', 'confirmed', 'dispatched', 'returned', 'cancelled', 'expired'].map(function (s) { return [s, s[0].toUpperCase() + s.slice(1)]; }), f.status);
   h += '<input class="in" id="reqSearch" type="search" placeholder="Search RN-XX, first name, or last 4 digits" value="' + esc(f.q) + '" style="margin-bottom:8px">' +
-    '<div class="between" style="margin-bottom:10px">' + (showActorPicker() ? '<span class="mut">Acting as ' + esc(currentActorName()) + '</span>' : '<span></span>') +
+    '<div class="between" style="margin-bottom:10px"><span class="mut">Item requests</span>' +
     '<button type="button" class="sm" data-act="helpBuffer">Buffer help</button></div>';
   return h + '<div id="reqList">' + reqList() + '</div>';
 }
@@ -6461,7 +6459,6 @@ function bootRental() {
     const t = e.target;
     if (t.dataset.bind && t.tagName === 'SELECT') onField(t);
     if (t.id === 'simItem') onSimField(t);
-    else if (t.id === 'actorSel') { load(); db.active_actor_id = t.value; save(); render(); }
     else if (t.dataset.rate) { ui.wiz.on[t.dataset.rate] = t.checked; render(); }
     else if (t.id === 'blackPlate') ui.wiz.d.black_plate_confirmed = t.checked;
     else if (t.id === 'simNight') { if (ui.sim) { ui.sim.night_halt = t.checked; refreshSimSheet(); } }
