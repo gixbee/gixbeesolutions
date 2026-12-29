@@ -2,7 +2,7 @@
 
 const ui = {
   stacks: { owner: [{ s: 'types' }] },
-  items: { status: 'all', category: 'all' },
+  items: { status: 'all' },
   cal: { item: 'all', tab: 'calendar', month: '' },
   reqs: { item: 'all', status: 'all', q: '' },
   wiz: null,
@@ -180,29 +180,45 @@ function viewDash() {
 
 /* ---------- Items ---------- */
 
-function itemCategoryFilterChips() {
-  const track = businessTrack(db);
-  if (track === TRACK_VEHICLE) {
-    return chips('itemCat', [['all', 'All vehicles'], ['car_rentals', 'Car & Traveller']], ui.items.category || 'all', true);
-  }
-  return chips('itemCat', [['all', 'All categories']].concat(equipmentCategories().map(function (c) {
-    return [c.slug, c.display_label];
-  })), ui.items.category || 'all', true);
+function equipmentCategoryPickHtml(opts) {
+  opts = opts || {};
+  const pickAct = opts.pickAct || 'itemsPickCat';
+  const cats = equipmentCategories().map(function (cat) {
+    return '<button type="button" class="opt" data-act="' + pickAct + '" data-val="' + cat.slug + '"><span style="font-size:22px">' + cat.icon + '</span><span class="grow"><b>' + esc(cat.display_label) + '</b><small>' + esc(cat.examples) + '</small></span><span>›</span></button>';
+  }).join('');
+  if (opts.embedded) return cats;
+  const foot = opts.footBackDash
+    ? '<div class="foot"><button type="button" class="btn ghost" data-act="go" data-to="dash">← Back</button></div>'
+    : '';
+  return '<div class="prog">' + [1, 2, 3].map(function (i) { return '<i class="' + (i === 1 ? 'on' : '') + '"></i>'; }).join('') + '</div>' +
+    '<p class="mut" style="margin-bottom:10px">Step 1 of 3</p>' +
+    '<p class="mut" style="margin-bottom:10px">Step 1 — Choose which equipment category this item belongs to.</p>' +
+    cats + foot;
 }
 
 function viewItems() {
   const f = ui.items;
   const track = businessTrack(db);
+  const addLabel = track === TRACK_VEHICLE ? '+ Add Vehicle' : '+ Add Item';
+
+  if (track === TRACK_EQUIPMENT && !db.items.length) {
+    return equipmentCategoryPickHtml({ footBackDash: true });
+  }
+  if (track === TRACK_VEHICLE && !db.items.length) {
+    return '<button type="button" class="btn" data-act="addItem" style="margin-bottom:10px">' + addLabel + '</button>' +
+      '<p class="mut" style="margin-bottom:10px">No vehicles yet. Tap below to add from the Car & Traveller master list (Step 1 of 3).</p>';
+  }
+
   let list = db.items.filter(function (i) {
-    if (f.category && f.category !== 'all' && i.category !== f.category) return false;
     return f.status === 'all' || i.status === f.status;
   });
-  const addLabel = track === TRACK_VEHICLE ? '+ Add Vehicle' : '+ Add Item';
   let h = '<button type="button" class="btn" data-act="addItem" style="margin-bottom:10px">' + addLabel + '</button>';
-  h += '<p class="mut" style="margin-bottom:8px">' + esc(trackLabel(track)) + ' · pick a category when adding each item</p>';
-  h += itemCategoryFilterChips();
-  h += chips('itemStatus', [['all', 'All'], ['available', 'Available'], ['maintenance', 'Maintenance']], f.status);
-  if (!list.length) h += '<div class="empty">No items match these filters. Use ' + addLabel + ' to build your catalogue.</div>';
+  if (list.length) {
+    h += chips('itemStatus', [['all', 'All'], ['available', 'Available'], ['maintenance', 'Maintenance']], f.status);
+  }
+  if (!list.length && db.items.length) {
+    h += '<div class="empty">No items match this status filter.</div>';
+  }
   list.forEach(function (i) {
     const ic = category(i.category);
     const p = countReq('pending', i.id);
@@ -345,9 +361,7 @@ function viewWizard() {
     const slug = wizCategorySlug();
     if (track === TRACK_EQUIPMENT && !slug && !d.id) {
       h += '<p class="mut" style="margin-bottom:10px">Step 1 — Choose which equipment category this item belongs to.</p>';
-      h += equipmentCategories().map(function (cat) {
-        return '<button type="button" class="opt" data-act="wizPickCat" data-val="' + cat.slug + '"><span style="font-size:22px">' + cat.icon + '</span><span class="grow"><b>' + esc(cat.display_label) + '</b><small>' + esc(cat.examples) + '</small></span><span>›</span></button>';
-      }).join('');
+      h += equipmentCategoryPickHtml({ pickAct: 'wizPickCat', embedded: true });
     } else {
       const catLbl = category(slug);
       if (track === TRACK_EQUIPMENT && !d.id) {
@@ -688,7 +702,7 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     useRoot(root);
     save();
     ui.stacks = { owner: [{ s: 'types' }] };
-    ui.items = { status: 'all', category: 'all' };
+    ui.items = { status: 'all' };
     ui.app = null;
     closeSheet();
     render(true);
@@ -699,7 +713,6 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     const n = b.dataset.name;
     const v = b.dataset.val;
     if (n === 'itemStatus') ui.items.status = v;
-    if (n === 'itemCat') ui.items.category = v;
     if (n === 'simMode') { ui.sim.mode = v; refreshSimSheet(); return; }
     if (n === 'simSource') { ui.sim.source = v; return; }
     if (n === 'simTrip') { ui.sim.trip_type = v; refreshSimSheet(); return; }
@@ -718,7 +731,18 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     render();
   },
 
-  addItem: function () { if (canOpenWrite()) startWizard(null); },
+  addItem: function () {
+    if (!canOpenWrite()) return;
+    startWizard(null);
+  },
+  itemsPickCat: function (b) {
+    if (!canOpenWrite()) return;
+    startWizard(null);
+    ui.wiz.catSlug = b.dataset.val;
+    ui.wiz.d.category = b.dataset.val;
+    ui.wiz.pickedTemplate = '';
+    render(true);
+  },
   editItem: function (b) { if (canOpenWrite()) startWizard(findItem(b.dataset.id)); },
   wizPickCat: function (b) {
     ui.wiz.catSlug = b.dataset.val;
