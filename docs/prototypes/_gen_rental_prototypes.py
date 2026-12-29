@@ -7,6 +7,7 @@ SHELL = DIR / "rental-services-flow-shell.html"
 PARTS = [
     "_rental_core.js",
     "_rental_master.js",
+    "_rental_vehicle_master.js",
     "_rental_onboarding.js",
     "_rental_simulator.js",
     "_rental_app.js",

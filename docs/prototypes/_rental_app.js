@@ -180,6 +180,23 @@ function viewDash() {
 
 /* ---------- Items ---------- */
 
+function vehicleCategoryPickHtml(opts) {
+  opts = opts || {};
+  const pickAct = opts.pickAct || 'itemsPickVehicleSub';
+  const subs = VEHICLE_SUBCATEGORIES.map(function (sub) {
+    return '<button type="button" class="opt" data-act="' + pickAct + '" data-val="' + sub.slug + '"><span style="font-size:22px">' + sub.icon + '</span><span class="grow"><b>' + esc(sub.label) + '</b><small>' + esc(sub.seatRange) + ' · ' + esc(sub.examples) + '</small></span><span>›</span></button>';
+  }).join('');
+  if (opts.embedded) return subs;
+  const foot = opts.footBackDash
+    ? '<div class="foot"><button type="button" class="btn ghost" data-act="go" data-to="dash">← Back</button></div>'
+    : '';
+  return '<div class="prog">' + [1, 2, 3].map(function (i) { return '<i class="' + (i === 1 ? 'on' : '') + '"></i>'; }).join('') + '</div>' +
+    '<p class="mut" style="margin-bottom:10px">Step 1 of 3</p>' +
+    '<p class="mut" style="margin-bottom:10px">Step 1 — Choose vehicle type (hatchback, sedan, Innova, Tempo, bus…).</p>' +
+    '<p class="mut" style="margin-bottom:10px">Seat counts show <b>passengers + driver (total)</b> — e.g. 16+D is 17 including driver.</p>' +
+    subs + foot;
+}
+
 function equipmentCategoryPickHtml(opts) {
   opts = opts || {};
   const pickAct = opts.pickAct || 'itemsPickCat';
@@ -205,8 +222,7 @@ function viewItems() {
     return equipmentCategoryPickHtml({ footBackDash: true });
   }
   if (track === TRACK_VEHICLE && !db.items.length) {
-    return '<button type="button" class="btn" data-act="addItem" style="margin-bottom:10px">' + addLabel + '</button>' +
-      '<p class="mut" style="margin-bottom:10px">No vehicles yet. Tap below to add from the Car & Traveller master list (Step 1 of 3).</p>';
+    return vehicleCategoryPickHtml({ footBackDash: true });
   }
 
   let list = db.items.filter(function (i) {
@@ -221,10 +237,12 @@ function viewItems() {
   }
   list.forEach(function (i) {
     const ic = category(i.category);
+    const vsub = isVehicle(i) ? vehicleSubcategory(i.vehicle_subcategory) : null;
+    const seatLine = num(i.passenger_seats) ? vehicleSeatLabel(i.passenger_seats) : '';
     const p = countReq('pending', i.id);
     h += '<article class="card" data-item="' + i.id + '"><div class="swatch" style="background:' + esc(i.accent_color) + '"></div>' +
-      '<div class="between"><span class="tag">' + (ic ? ic.icon + ' ' + esc(ic.display_label) : '') + '</span>' + st(i.status) + '</div>' +
-      '<h3>' + esc(i.name) + '</h3><p class="mut">' + (ic ? esc(ic.spec_label) + ': ' : '') + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
+      '<div class="between"><span class="tag">' + (vsub ? vsub.icon + ' ' + esc(vsub.label) : ic ? ic.icon + ' ' + esc(ic.display_label) : '') + '</span>' + st(i.status) + '</div>' +
+      '<h3>' + esc(i.name) + '</h3><p class="mut">' + (seatLine ? esc(seatLine) + ' · ' : '') + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
       '<p class="rate">' + esc(rateSummary(i)) + '</p>' +
       '<div class="acts"><button type="button" class="sm" data-act="go" data-to="requests" data-item="' + i.id + '">Requests' + (p ? ' (' + p + ')' : '') + '</button>' +
       '<button type="button" class="sm" data-act="go" data-to="calendar" data-item="' + i.id + '">Calendar</button>' +
@@ -244,6 +262,7 @@ function blankItem() {
     tolls_note: 'Tolls, parking & interstate permit extra', garage_hub: '', ac_note: 'AC', dl_check_note: '',
     fuel_policy: 'Not applicable', operator_policy: 'Self-operated', delivery_policy: 'Quoted by distance', deposit_inr: 0,
     accent_color: ACCENTS[0], photo_label: '',
+    vehicle_subcategory: '', passenger_seats: 0, fuel_type: '', use_case: '',
   };
 }
 const RATE_FIELDS = [['hourly_rate', 'Hourly rate ₹'], ['half_day_rate', 'Half-day rate ₹ (4 hrs)'], ['full_day_rate', 'Full-day rate ₹'], ['per_unit_per_day', 'Per unit / day ₹']];
@@ -253,6 +272,16 @@ function wizCategorySlug() {
   if (!w) return '';
   if (businessTrack(db) === TRACK_VEHICLE) return 'car_rentals';
   return w.catSlug || w.d.category || '';
+}
+function wizVehicleSubSlug() {
+  const w = ui.wiz;
+  if (!w) return '';
+  return w.vehicleSubSlug || w.d.vehicle_subcategory || '';
+}
+function wizardMasterList() {
+  const slug = wizCategorySlug();
+  if (slug === 'car_rentals') return masterListForWizard(slug, wizVehicleSubSlug());
+  return masterList(slug);
 }
 
 function fillWizFromMaster(slug, name) {
@@ -266,6 +295,7 @@ function fillWizFromMaster(slug, name) {
   else delete d.id;
   d.category = slug;
   ui.wiz.catSlug = slug;
+  if (t.vehicle_subcategory) ui.wiz.vehicleSubSlug = t.vehicle_subcategory;
   d.status = keepStatus || 'available';
   const on = {};
   RATE_FIELDS.forEach(function (r) { on[r[0]] = num(d[r[0]]) > 0; });
@@ -282,7 +312,8 @@ function startWizard(item) {
   RATE_FIELDS.forEach(function (r) { on[r[0]] = item ? num(d[r[0]]) > 0 : r[0] === 'hourly_rate'; });
   ui.wiz = {
     step: 1, d: d, on: on, test: 3,
-    catSlug: item ? item.category : (track === TRACK_VEHICLE ? 'car_rentals' : ''),
+    catSlug: item ? item.category : (track === TRACK_EQUIPMENT ? '' : 'car_rentals'),
+    vehicleSubSlug: item ? (item.vehicle_subcategory || '') : '',
     pickedTemplate: item ? item.name : '',
   };
   push('wizard');
@@ -315,6 +346,7 @@ function wizError(step) {
     const slug = wizCategorySlug();
     d.category = slug;
     if (businessTrack(db) === TRACK_EQUIPMENT && !slug && !d.id) return 'Choose an equipment category.';
+    if (businessTrack(db) === TRACK_VEHICLE && !wizVehicleSubSlug() && !d.id) return 'Choose a vehicle type (hatchback, sedan, Tempo…).';
     if (!ui.wiz.pickedTemplate && !d.id) return 'Choose a master template.';
     if (d.name.length < 2) return 'Enter the item name.';
     if (!d.variant_spec) return 'Enter the variant spec.';
@@ -362,15 +394,20 @@ function viewWizard() {
     if (track === TRACK_EQUIPMENT && !slug && !d.id) {
       h += '<p class="mut" style="margin-bottom:10px">Step 1 — Choose which equipment category this item belongs to.</p>';
       h += equipmentCategoryPickHtml({ pickAct: 'wizPickCat', embedded: true });
+    } else if (track === TRACK_VEHICLE && !wizVehicleSubSlug() && !d.id) {
+      h += '<p class="mut" style="margin-bottom:10px">Step 1 — Choose vehicle type.</p>';
+      h += vehicleCategoryPickHtml({ pickAct: 'wizPickVehicleSub', embedded: true });
     } else {
       const catLbl = category(slug);
+      const vsub = track === TRACK_VEHICLE ? vehicleSubcategory(wizVehicleSubSlug()) : null;
       if (track === TRACK_EQUIPMENT && !d.id) {
         h += '<div class="between" style="margin-bottom:8px"><span class="tag">' + catLbl.icon + ' ' + esc(catLbl.display_label) + '</span><button type="button" class="link" data-act="wizClearCat">Change category</button></div>';
-      } else if (track === TRACK_VEHICLE) {
-        h += '<p class="mut" style="margin-bottom:8px">🚗 Car & Traveller master catalogue</p>';
+      } else if (track === TRACK_VEHICLE && !d.id && vsub) {
+        h += '<div class="between" style="margin-bottom:8px"><span class="tag">' + vsub.icon + ' ' + esc(vsub.label) + ' · ' + esc(vsub.seatRange) + '</span><button type="button" class="link" data-act="wizClearVehicleSub">Change type</button></div>';
       }
-      h += masterList(slug).map(function (m) {
-        return '<button type="button" class="opt' + (w.pickedTemplate === m.name ? ' on' : '') + '" data-act="wizTemplate" data-val="' + esc(m.name) + '"><span><b>' + esc(m.name) + '</b><small>' + esc(m.spec) + '</small></span></button>';
+      h += wizardMasterList().map(function (m) {
+        const seat = num(m.passenger_seats) ? vehicleSeatLabel(m.passenger_seats) + ' · ' : '';
+        return '<button type="button" class="opt' + (w.pickedTemplate === m.name ? ' on' : '') + '" data-act="wizTemplate" data-val="' + esc(m.name) + '"><span><b>' + esc(m.name) + '</b><small>' + esc(seat + (m.spec || m.fuel_type || '')) + '</small></span></button>';
       }).join('');
       h += '<div class="card" style="margin-top:10px">' + field('Item name *', 'name', d.name) +
         field('Variant spec' + (c ? ' · ' + c.spec_label : '') + ' *', 'variant_spec', d.variant_spec) +
@@ -743,10 +780,26 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     ui.wiz.pickedTemplate = '';
     render(true);
   },
+  itemsPickVehicleSub: function (b) {
+    if (!canOpenWrite()) return;
+    startWizard(null);
+    ui.wiz.vehicleSubSlug = b.dataset.val;
+    ui.wiz.d.vehicle_subcategory = b.dataset.val;
+    ui.wiz.d.category = 'car_rentals';
+    ui.wiz.pickedTemplate = '';
+    render(true);
+  },
   editItem: function (b) { if (canOpenWrite()) startWizard(findItem(b.dataset.id)); },
   wizPickCat: function (b) {
     ui.wiz.catSlug = b.dataset.val;
     ui.wiz.d.category = b.dataset.val;
+    ui.wiz.pickedTemplate = '';
+    render();
+  },
+  wizPickVehicleSub: function (b) {
+    ui.wiz.vehicleSubSlug = b.dataset.val;
+    ui.wiz.d.vehicle_subcategory = b.dataset.val;
+    ui.wiz.d.category = 'car_rentals';
     ui.wiz.pickedTemplate = '';
     render();
   },
@@ -756,9 +809,17 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     ui.wiz.pickedTemplate = '';
     render();
   },
+  wizClearVehicleSub: function () {
+    if (!ui.wiz || ui.wiz.d.id) return;
+    ui.wiz.vehicleSubSlug = '';
+    ui.wiz.d.vehicle_subcategory = '';
+    ui.wiz.pickedTemplate = '';
+    render();
+  },
   wizTemplate: function (b) {
     const slug = wizCategorySlug();
     if (!slug) return toast('Choose a category first.', true);
+    if (slug === 'car_rentals' && !wizVehicleSubSlug() && !ui.wiz.d.id) return toast('Choose a vehicle type first.', true);
     fillWizFromMaster(slug, b.dataset.val);
     render();
   },

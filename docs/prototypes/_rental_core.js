@@ -7,10 +7,10 @@ const CATEGORIES = [
   { slug: 'event_furniture_pandal', display_label: 'Event Furniture & Pandal', spec_label: 'Material / Bulk unit', rate_engine: 'equipment', examples: 'Stackable Banquet Chairs, Folding Tables', icon: '🪑' },
   { slug: 'construction_tools', display_label: 'Construction & Power Tools', spec_label: 'Tool capacity', rate_engine: 'equipment', examples: 'Heavy Concrete Mixer, Demolition Breaker, Welding Set', icon: '🛠️' },
   { slug: 'cooling_utilities', display_label: 'Cooling & Event Utilities', spec_label: 'Air throw / Litres', rate_engine: 'equipment', examples: 'Desert Air Cooler, Mist Fan, Pedestal Fan', icon: '❄️' },
-  { slug: 'car_rentals', display_label: 'Car & Traveller Rentals', spec_label: 'Model + Mode', rate_engine: 'vehicle', examples: 'Swift Dzire, Innova Crysta, Tempo Traveller', icon: '🚗' },
+  { slug: 'car_rentals', display_label: 'Car & Traveller Rentals', spec_label: 'Seats · Fuel · Use', rate_engine: 'vehicle', examples: 'Hatchbacks through Volvo coaches — 9 vehicle types', icon: '🚗' },
 ];
 
-const STORE_KEY = 'gixbee_rental_v5';
+const STORE_KEY = 'gixbee_rental_v6';
 const TRACK_EQUIPMENT = 'equipment';
 const TRACK_VEHICLE = 'vehicle';
 
@@ -453,7 +453,11 @@ function seedData() {
       { id: 'g2', label: 'LED par lighting', accent_color: ACCENTS[4] },
     ],
   });
-  const periyarNames = ['Toyota Innova Crysta (7+1 SUV)', 'AC Tempo Traveller (12-Seater)', 'Maruti Swift Dzire (4+1 Sedan)'];
+  const periyarNames = [
+    'Toyota Innova Crysta (7+D Bench)',
+    'Force Traveller 3350WB (12+D AC)',
+    'Maruti Suzuki Dzire / Tour S',
+  ];
   const periyar = makeBusiness({
     id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, primary_category_slug: '', status: 'active',
     brief_description: 'Innova, Dzire and AC Tempo Traveller packages with driver across Pathanamthitta and Kottayam',
