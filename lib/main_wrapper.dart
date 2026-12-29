@@ -37,6 +37,7 @@ import 'features/worker/worker_availability_fab.dart';
 import 'features/worker/worker_instant_eligibility.dart';
 import 'features/worker/worker_live_presence.dart';
 import 'features/worker/worker_live_toggle.dart';
+import 'repositories/matching_repository.dart';
 import 'repositories/worker_repository.dart';
 import 'repositories/auth_repository.dart';
 import 'repositories/booking_repository.dart';
@@ -317,6 +318,8 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       if (!connected || !mounted || !_hasSession) return;
       invalidateBusinessAccess(ref);
       refreshHiringOffers(ref);
+      ref.invalidate(hiringRequestsProvider);
+      ref.invalidate(hiringRequestDetailProvider);
       // Recover restrictions missed while offline without fetching a worker
       // profile for customers on every reconnect.
       if (ref.read(workerShellDashboardProvider).value != null ||
@@ -344,6 +347,16 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         refreshHiringOffers(ref,
             requestId: data['requestId']?.toString(), closed: closed);
         if (!closed) ref.invalidate(notificationsProvider);
+      } else if (event == 'hiring_request') {
+        if (ref.read(userAccessProvider).allows('hire_service')) {
+          ref.invalidate(hiringRequestsProvider);
+          final requestId = data['requestId']?.toString();
+          if (requestId != null) {
+            ref.invalidate(hiringRequestDetailProvider(requestId));
+          } else {
+            ref.invalidate(hiringRequestDetailProvider);
+          }
+        }
       } else if (event == 'hiring_application') {
         if (ref.read(userAccessProvider).allows('find_job')) {
           refreshHiringOffers(ref);
@@ -462,7 +475,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     // A launch tap may arrive during a profile refresh. Wait for the account
     // before checking the recipient, and reject taps from a previous session.
     if (fromUserGesture &&
-        data['type'] == 'hiring_offer' &&
+        hiringLaunchTypes.contains(data['type']) &&
         _hasSession &&
         ref.read(currentUserProvider).isLoading) {
       try {
@@ -477,8 +490,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     final bookingId = data['bookingId'];
 
     if (data['audience'] != 'employer' &&
-        const {'board_application', 'hiring_progress', 'hiring_status'}
-            .contains(type) &&
+        applicationNotificationTypes.contains(type) &&
         ref.read(userAccessProvider).allows('find_job')) {
       // Refresh mounted candidate lists even when the notification isn't tapped.
       refreshHiringOffers(ref);
@@ -577,17 +589,39 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       }
       return;
     }
+    final application = candidateApplicationTarget(data);
+    if (application != null) {
+      if (fromUserGesture) {
+        FindJobModule.applicationOpener(context)(application.id);
+      }
+      return;
+    }
     if (type == 'hiring_progress') {
       final interestId = data['interestId'];
-      if (fromUserGesture && mounted && interestId != null && interestId.isNotEmpty) {
-        final page = HiringProgressScreen(interestId: interestId);
-        await Navigator.push(context, MaterialPageRoute(builder: (_) =>
-            switch (data['audience']) {
-              'employer' => AccessGuard(scope: 'hire_service', child: page),
-              'candidate' => AccessGuard(scope: 'find_job', child: page),
-              _ => page, // Older notifications resolve the role from the API.
-            }));
+      if (!fromUserGesture || interestId == null || interestId.isEmpty) return;
+      // Older pushes omitted the role. Resolve ownership with the API before
+      // choosing the employer workflow or the candidate Applications tab.
+      if (data['audience'] != 'employer') {
+        try {
+          final details = await ref.read(matchingRepositoryProvider)
+              .applicationProgress(interestId);
+          if (!_acceptsPush(data) || !mounted) return;
+          if (details['isEmployer'] != true) {
+            FindJobModule.applicationOpener(context)(interestId);
+            return;
+          }
+        } catch (_) {
+          if (mounted && _acceptsPush(data)) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Could not open this application. Please try again.')),
+            );
+          }
+          return;
+        }
       }
+      await Navigator.push(context, ModuleRoute.hireService(
+        builder: (_) => HiringProgressScreen(interestId: interestId),
+      ));
       return;
     }
     if (type == 'event_enquiry' || type == 'event_quote' || type == 'event_update') {
@@ -598,22 +632,16 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       }
       return;
     }
-    if (type == 'board_application' ||
-        (type == 'hiring_status' && data['audience'] == 'candidate' &&
-            data['applicationId']?.isNotEmpty == true)) {
-      final jobId = data['jobId']?.toString() ?? '';
-      final audience = data['audience']?.toString() ?? '';
-      if (fromUserGesture && mounted) {
-        if (audience == 'employer' && jobId.isNotEmpty) {
-          await Navigator.push(
-            context,
-            ModuleRoute.hireService(
-              builder: (_) => HiringPipelineScreen(jobId: jobId, jobTitle: 'Applications'),
-            ),
-          );
-        } else {
-          await openCandidateApplication(context, data['applicationId']);
-        }
+    if (type == 'board_application') {
+      final jobId = data['jobId'];
+      if (fromUserGesture && data['audience'] == 'employer' &&
+          jobId != null && jobId.isNotEmpty) {
+        await Navigator.push(
+          context,
+          ModuleRoute.hireService(
+            builder: (_) => HiringPipelineScreen(jobId: jobId, jobTitle: 'Applications'),
+          ),
+        );
       }
       return;
     }
@@ -625,7 +653,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       }
       return;
     }
-    if (type == 'hiring_status' || type == 'board_invite') {
+    if (type == 'board_invite') {
       if (fromUserGesture && mounted) {
         await openJobInvites(
           context,
@@ -641,7 +669,11 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       return;
     }
     if (type == 'hiring_delivered' || type == 'hiring_guarantee_failed') {
-      // Legacy push type: guarantee flow removed; open shortlist like delivered.
+      ref.invalidate(hiringRequestsProvider);
+      final changed = data['requestId'];
+      if (changed != null && changed.isNotEmpty) {
+        ref.invalidate(hiringRequestDetailProvider(changed));
+      }
       if (fromUserGesture && mounted) {
         final requestId = data['requestId'];
         if (requestId != null && requestId.isNotEmpty) {

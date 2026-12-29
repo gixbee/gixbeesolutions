@@ -43,9 +43,11 @@ class ShareJobContactButton extends ConsumerStatefulWidget {
     super.key,
     required this.request,
     required this.onRefresh,
+    this.promptOnOpen = false,
   });
 
   final JobContactRequest request;
+  final bool promptOnOpen;
   final Future<void> Function() onRefresh;
 
   @override
@@ -55,11 +57,27 @@ class ShareJobContactButton extends ConsumerStatefulWidget {
 
 class _ShareJobContactButtonState extends ConsumerState<ShareJobContactButton> {
   bool _busy = false;
-  JobContactRequest? _shared;
+  JobContactRequest? _answered;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.promptOnOpen) return;
+    // A deep link to a pending request asks once. Scrolling the card off
+    // screen and back must not reopen a sheet the candidate dismissed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final key = 'contact-prompt-${widget.request.interestId}';
+      final storage = PageStorage.maybeOf(context);
+      if (storage?.readState(context, identifier: key) == true) return;
+      storage?.writeState(context, true, identifier: key);
+      _confirm();
+    });
+  }
 
   Future<void> _confirm() async {
     final request = widget.request;
-    if (_busy || _shared == request) return;
+    if (_busy || _answered == request) return;
     dismissGxSnack();
     setState(() => _busy = true);
     try {
@@ -75,7 +93,7 @@ class _ShareJobContactButtonState extends ConsumerState<ShareJobContactButton> {
         clipBehavior: Clip.antiAlias,
         builder: (_) => _ConsentSheet(employer: request.employer),
       );
-      if (!mounted || confirmed != true) return;
+      if (!mounted || confirmed == null) return;
       if (widget.request != request) {
         showGxSnack(
             context, 'The application changed. Please review it again.');
@@ -84,12 +102,16 @@ class _ShareJobContactButtonState extends ConsumerState<ShareJobContactButton> {
       try {
         await ref.read(matchingRepositoryProvider).updateApplication(
           request.interestId,
-          'share-contact',
+          confirmed ? 'share-contact' : 'decline-contact',
           {'revision': request.revision},
         );
         if (!mounted) return;
-        _shared = request;
-        showGxSnack(context, 'Contact number shared with ${request.employer}.',
+        _answered = request;
+        showGxSnack(
+            context,
+            confirmed
+                ? 'Contact number shared with ${request.employer}.'
+                : 'Request declined. Your number stays private.',
             type: GxSnackType.success);
       } catch (error) {
         if (!mounted) return;
@@ -99,7 +121,7 @@ class _ShareJobContactButtonState extends ConsumerState<ShareJobContactButton> {
             context,
             const {403, 404, 409}.contains(status)
                 ? 'This contact request has changed or is no longer available.'
-                : 'Could not share your number. Please try again.',
+                : 'Could not save your response. Please try again.',
             type: GxSnackType.error);
       }
       if (mounted) await widget.onRefresh();
@@ -110,7 +132,7 @@ class _ShareJobContactButtonState extends ConsumerState<ShareJobContactButton> {
 
   @override
   Widget build(BuildContext context) {
-    if (_shared == widget.request) return const SizedBox.shrink();
+    if (_answered == widget.request) return const SizedBox.shrink();
     return SizedBox(
       width: double.infinity,
       child: FilledButton.icon(
@@ -162,7 +184,7 @@ class _ConsentSheet extends StatelessWidget {
                         alignment: Alignment.topRight,
                         child: IconButton(
                           tooltip: 'Close',
-                          onPressed: () => Navigator.pop(context, false),
+                          onPressed: () => Navigator.pop(context),
                           icon: const Icon(Icons.close_rounded),
                         ),
                       ),
@@ -243,7 +265,7 @@ class _ConsentSheet extends StatelessWidget {
               final stacked = constraints.maxWidth < 304 ||
                   MediaQuery.textScalerOf(context).scale(14) > 17;
               final cancel = OutlinedButton(
-                onPressed: () => Navigator.pop(context, false),
+                onPressed: () => Navigator.pop(context),
                 style: OutlinedButton.styleFrom(
                     foregroundColor: green,
                     side: BorderSide(color: green),
@@ -277,6 +299,10 @@ class _ConsentSheet extends StatelessWidget {
                       Expanded(flex: 5, child: confirm),
                     ]);
             }),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Decline request'),
+            ),
           ],
         ),
       ),

@@ -11,9 +11,11 @@ class ApplicationActions extends StatelessWidget {
     super.key,
     required this.application,
     required this.onRefresh,
+    this.promptForContact = false,
   });
 
   final JobApplication application;
+  final bool promptForContact;
   final Future<void> Function() onRefresh;
 
   Future<void> _openChat(BuildContext context, String chatId) async {
@@ -82,7 +84,10 @@ class ApplicationActions extends StatelessWidget {
         ),
         if (request != null) ...[
           const SizedBox(height: 4),
-          ShareJobContactButton(request: request, onRefresh: onRefresh),
+          ShareJobContactButton(
+              request: request,
+              onRefresh: onRefresh,
+              promptOnOpen: promptForContact),
         ],
       ],
     );

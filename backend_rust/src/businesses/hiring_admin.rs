@@ -48,7 +48,7 @@ pub(super) async fn list(
                'id', hr.id, 'kind', page.kind, 'jobType', hr."jobType",
                'status', hr.status, 'createdAt', page."createdAt", 'deadlineAt', hr."deadlineAt",
                'candidateTarget', hr."targetInterested",
-               'notified', responses.total, 'interested', responses.interested,
+               'notified', responses.total, 'interested', COALESCE(hr."settledInterested", responses.interested),
                'declined', responses.declined, 'awaitingResponse', responses.awaiting,
                'fee', hr."feeAmount", 'creditApplied', hr."creditApplied",
                'creditReturned', hr."noResponseCredit",

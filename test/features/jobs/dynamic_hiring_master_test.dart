@@ -44,6 +44,7 @@ class _Catalogue extends MatchingRepository {
   List<String> typeChoices = const ['Offshore', 'Inshore'];
   String? requestedSector;
   Map<String, dynamic>? saved;
+  Map<int, int> packageFees = {5: 100};
 
   @override
   Future<Map<String, dynamic>> hiringCreditBalance() async =>
@@ -52,7 +53,8 @@ class _Catalogue extends MatchingRepository {
   @override
   Future<Map<String, dynamic>> pricing() async => {
         'candidatePackages': [
-          {'candidates': 5, 'fee': 100}
+          for (final entry in packageFees.entries)
+            {'candidates': entry.key, 'fee': entry.value},
         ],
       };
 
@@ -449,6 +451,33 @@ void main() {
       }
     });
   }
+
+  testWidgets('Hire Employee reserves the selected package at the quoted price',
+      (tester) async {
+    final requests = <_Estimate>[];
+    final repo = await _openDriverPay(tester, requests);
+    repo.packageFees = {5: 40, 10: 80, 15: 120};
+    requests.single.reply({'estimated': 3});
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Continue');
+    expect(find.textContaining('After 24 hours, unused coins'), findsOneWidget);
+    await _tap(tester, 'Choose package');
+    expect(find.text('8 coins per candidate'), findsNWidgets(3));
+    expect(find.text('40 Coins (₹40)'), findsOneWidget);
+    final consent = find.byType(CheckboxListTile);
+    await tester.tap(consent);
+    await tester.pumpAndSettle();
+    await _tap(tester, '80 Coins');
+    expect(tester.widget<CheckboxListTile>(consent).value, isFalse);
+    expect(find.text('80 Coins (₹80)'), findsOneWidget);
+    expect(find.text('20 Coins (₹20)'), findsOneWidget);
+    await tester.tap(consent);
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Start matching (use coins)');
+    expect(repo.saved?['candidatePackage'], 10);
+    expect(repo.saved?['expectedPackageFee'], 80);
+    expect(repo.saved?['packageTermsAccepted'], isTrue);
+  });
 
   testWidgets(
       'Car Driver count refreshes after edits and matches the published requirements',

@@ -263,7 +263,7 @@ class MatchingRepository {
 
   Future<Map<String, dynamic>> setDecision(
     String interestId, {
-    required String decision, // SHORTLISTED | REJECTED | HIRED
+    required String decision, // SHORTLISTED | SELECTED | REJECTED | HIRED
   }) async {
     final res = await _dio.patch(
       '/hiring/match/interests/$interestId/decision',

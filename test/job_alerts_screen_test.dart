@@ -118,7 +118,7 @@ class _JobsApi {
           'status': 'APPLIED',
         });
         available.remove('electric');
-        return {'status': 'APPLIED'};
+        return {'id': 'application-1', 'status': 'APPLIED'};
       case '/hiring/jobs/job-electric/not-interested':
         available.remove('electric');
         return {};
@@ -134,6 +134,7 @@ class _DriverApi extends _JobsApi {
       '/hiring/match/interests/interest-1/progress/accept-invite';
   bool closed = false;
   bool invited = false;
+  bool boardInvite = false;
 
   _DriverApi() {
     profiles
@@ -166,6 +167,12 @@ class _DriverApi extends _JobsApi {
             ...job('driver'),
             'jobType': 'Car Driver',
             'invited': invited,
+            if (boardInvite) ...{
+              'boardInvite': true,
+              'requestId': null,
+              'id': 'invite-1',
+              'applicationId': 'board-application',
+            },
             'response': applications.isEmpty ? 'PENDING' : 'INTERESTED',
             'open': applications.isEmpty,
           },
@@ -196,7 +203,10 @@ class _DriverApi extends _JobsApi {
             'candidateStatus': 'UNDER_REVIEW',
           });
         }
-        return {'response': shared ? 'INTERESTED' : 'NOT_INTERESTED'};
+        return {
+          'response': shared ? 'INTERESTED' : 'NOT_INTERESTED',
+          if (shared) 'applicationId': 'interest-1',
+        };
       case '/hiring/match/interests/interest-1/progress':
         return {
           'jobType': 'Car Driver',
@@ -257,6 +267,123 @@ Future<void> _tap(WidgetTester tester, String text) async {
 }
 
 void main() {
+  const mobile = TargetPlatformVariant({
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+  });
+
+  for (final live in [false, true]) {
+    for (final details in [false, true]) {
+      testWidgets(
+          'View Application focuses one fresh match (live $live, details $details)',
+          (tester) async {
+        final api = live ? _DriverApi() : _JobsApi();
+        await _open(tester, api, screen: const FindJobModule());
+        if (details) await _tap(tester, live ? 'Car Driver' : 'Electrician');
+        await _tap(tester, 'Interested');
+        final share = find.text('Share Profile');
+        await tester.ensureVisible(share);
+        await tester.pumpAndSettle();
+        await tester.tap(share);
+        await tester.tap(share);
+        await tester.pumpAndSettle();
+        expect(api.actions, hasLength(1));
+        final target = api.applications.single;
+        target['candidateStatus'] = 'SHORTLISTED';
+        target['createdAt'] =
+            DateTime.now().subtract(const Duration(days: 1)).toIso8601String();
+        api.applications.add({
+          ...target,
+          'id': 'different',
+          'candidateStatus': 'UNDER_REVIEW',
+          'createdAt': DateTime.now().toIso8601String(),
+        });
+
+        await _tap(tester, 'View Application');
+        expect(find.byType(FindJobModule, skipOffstage: false), findsOneWidget);
+        expect(
+            tester
+                .widget<NavigationBar>(find.byType(NavigationBar))
+                .selectedIndex,
+            1);
+        final card = find.byKey(ValueKey("application-${target['id']}"));
+        expect(
+            find
+                .descendant(of: card, matching: find.text('Shortlisted'))
+                .hitTestable(),
+            findsOneWidget);
+        expect(find.text('All (2)'), findsOneWidget);
+        expect(find.text('Application progress'), findsNothing);
+        expect(find.text('Application details'), findsNothing);
+        expect(api.requests.where((r) => r.path == '/hiring/my-applications'),
+            hasLength(1));
+        expect(api.actions, hasLength(1));
+        await tester.pumpWidget(const SizedBox());
+      }, variant: mobile);
+    }
+  }
+
+  testWidgets('an applied board invite uses the application ID on every tap',
+      (tester) async {
+    final api = _DriverApi()..boardInvite = true;
+    api.applications.add({
+      'id': 'board-application',
+      'jobPost': {...api.job('driver'), 'requestId': null, 'id': 'board-job'},
+      'createdAt': DateTime.now().toIso8601String(),
+    });
+    await _open(tester, api, screen: const FindJobModule());
+    for (final stage in ['SHORTLISTED', 'REJECTED']) {
+      await tester.tap(find.byTooltip('Job invitations'));
+      await tester.pumpAndSettle();
+      api.applications.single['candidateStatus'] = stage;
+      await _tap(tester, 'View Application');
+      final focus = find.byKey(const ValueKey('application-board-application'));
+      expect(
+          find.descendant(
+              of: focus,
+              matching: find.text(
+                stage == 'REJECTED' ? 'Rejected' : 'Shortlisted',
+              )),
+          findsOneWidget);
+    }
+    expect(api.requests.where((r) => r.path == '/hiring/my-applications'),
+        hasLength(2));
+    expect(api.actions, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: mobile);
+
+  for (final tab in [0, 1]) {
+    testWidgets('job bell returns to the application from tab $tab',
+        (tester) async {
+      final api = _DriverApi();
+      api.applications.add({
+        'id': 'interest-1',
+        'jobPost': api.job('driver'),
+        'createdAt':
+            DateTime.now().subtract(const Duration(days: 2)).toIso8601String(),
+        'candidateStatus': 'REJECTED',
+      });
+      await _open(tester, api, screen: FindJobModule(initialIndex: tab));
+      if (tab == 1) await _tap(tester, 'Recent (0)');
+      await tester.tap(find.byTooltip('Job invitations'));
+      await tester.pumpAndSettle();
+      await _tap(tester, tab == 0 ? 'Car Driver' : 'View Application');
+      expect(api.requests.where((r) => r.path == '/hiring/my-applications'),
+          hasLength(tab + 1));
+      expect(find.byType(FindJobModule, skipOffstage: false), findsOneWidget);
+      expect(find.text('All (1)'), findsOneWidget);
+      final card = find.byKey(const ValueKey('application-interest-1'));
+      expect(
+          find
+              .descendant(of: card, matching: find.text('Rejected'))
+              .hitTestable(),
+          findsOneWidget);
+      expect(find.text('Application progress'), findsNothing);
+      expect(api.actions, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: mobile);
+  }
+
   testWidgets(
       'a new offer refreshes an empty Jobs tab and uses its matched profile',
       (tester) async {
@@ -378,7 +505,12 @@ void main() {
         api.requests.where(
             (r) => r.path == '/hiring/match/interests/interest-1/progress'),
         hasLength(1));
-    expect(find.text('Under Review'), findsOneWidget);
+    expect(find.text('Application details'), findsOneWidget);
+    expect(find.text('Application progress'), findsNothing);
+    expect(
+        find.descendant(
+            of: find.byType(BottomSheet), matching: find.text('Under Review')),
+        findsOneWidget);
     expect(find.text('CHATTING'), findsNothing);
     expect(find.text('Withdraw application'), findsNothing);
     api.applications.single.addAll({

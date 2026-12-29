@@ -3,11 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gixbee/features/jobs/application_tracker_screen.dart';
 import 'package:gixbee/features/jobs/find_job_module.dart';
+import 'package:gixbee/features/jobs/hiring_progress_screen.dart';
 import 'package:gixbee/features/jobs/matched_job_detail_screen.dart';
 import 'package:gixbee/features/notifications/notifications_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/services/journey_tracker.dart';
+import 'package:gixbee/services/notification_service.dart';
 import 'package:gixbee/services/user_access.dart';
 import 'package:gixbee/shared/models/user.dart';
 import 'package:gixbee/shared/widgets/access_guard.dart';
@@ -25,26 +28,92 @@ class _Access extends UserAccessController {
 }
 
 void main() {
-  for (final kind in ['board_application', 'hiring_status']) {
+  test(
+      'application taps survive local banner launches and respect the audience',
+      () {
+    for (final type in applicationNotificationTypes) {
+      final field = type == 'hiring_progress' ? 'interestId' : 'applicationId';
+      final message = NotificationService.localHiringLaunch(
+          'type=$type&audience=candidate&recipientId=seeker&$field=right&requestId=other');
+      expect(message!.data['recipientId'], 'seeker');
+      expect(candidateApplicationTarget(message.data)?.id, 'right');
+      expect(
+          candidateApplicationTarget({...message.data, 'audience': 'employer'}),
+          isNull);
+    }
+    expect(
+        candidateApplicationTarget(
+            {'type': 'hiring_progress', 'interestId': 'legacy'}),
+        isNull);
+    expect(
+        candidateApplicationTarget(
+            {'type': 'hiring_status', 'applicationId': 'legacy'})?.id,
+        'legacy');
+    expect(
+        candidateApplicationTarget({'type': 'board_invite', 'jobId': 'post'}),
+        isNull);
+    expect(NotificationService.localHiringLaunch('type=other'), isNull);
+    final legacy = candidateApplicationTarget(
+        {'type': 'hiring_status', 'requestId': 'not-an-application'});
+    expect(legacy, isNotNull);
+    expect(legacy!.id, isNull);
+  });
+
+  const mobile = TargetPlatformVariant({
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+  });
+  for (final kind in [
+    'board_application',
+    'hiring_status',
+    'hiring_progress'
+  ]) {
     testWidgets('$kind inbox tap opens the matching candidate application',
         (tester) async {
       FlutterSecureStorage.setMockInitialValues({});
+      final isInterest = kind == 'hiring_progress';
       final event = {
         'id': 'notification',
         'type': kind,
         'title': 'Application update',
-        'body': 'You have been shortlisted!',
-        'applicationId': 'my-application',
+        'body': 'Your application is under review.',
+        'audience': 'candidate',
+        if (isInterest)
+          'interestId': 'my-application'
+        else
+          'applicationId': 'my-application',
         'timestamp': '2026-12-28T08:00:00Z',
       };
+      final now = DateTime.now().toUtc();
+      final calls = <String>[];
       final dio = Dio()
         ..interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
+          calls.add('${o.method} ${o.path}');
           h.resolve(Response(requestOptions: o, data: [
+            // Newer applications can have the same title and employer.
+            for (var i = 0; i < 5; i++)
+              {
+                'id': 'another-$i',
+                'candidateStatus': 'UNDER_REVIEW',
+                'createdAt': now.toIso8601String(),
+                'jobPost': {'title': 'Driver', 'businessName': 'GreenBuild'},
+              },
             {
               'id': 'my-application',
               'candidateStatus': 'SHORTLISTED',
-              'createdAt': DateTime.now().toUtc().toIso8601String(),
-              'jobPost': {'title': 'Driver', 'businessName': 'GreenBuild'},
+              'createdAt':
+                  now.subtract(const Duration(days: 1)).toIso8601String(),
+              'jobPost': {
+                'title': 'Driver',
+                'businessName': 'GreenBuild',
+                if (isInterest) 'requestId': 'different-request-id',
+              },
+              if (isInterest) ...{
+                'jobChatId': 'my-application',
+                'canChat': true,
+                'contactRequested': true,
+                'revision': 4,
+              },
             },
           ]));
         }));
@@ -63,13 +132,29 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Application update'));
       await tester.pumpAndSettle();
-      final module = tester.widget<FindJobModule>(
-          find.byType(FindJobModule, skipOffstage: false));
-      expect(module.initialIndex, 1);
-      expect(module.focusApplicationId, 'my-application');
-      expect(find.text('Application for Driver'), findsOneWidget);
+      expect(calls, ['GET /hiring/my-applications']);
+      expect(find.byType(FindJobModule), findsOneWidget);
+      final nav = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      expect(nav.selectedIndex, 1);
+      expect(find.byType(ApplicationTrackerScreen), findsOneWidget);
+      expect(find.byType(HiringProgressScreen), findsNothing);
+      expect(find.text('Application for Driver'), findsNothing);
+      final card = find.byKey(const ValueKey('application-my-application'));
+      Finder inCard(String text) =>
+          find.descendant(of: card, matching: find.text(text));
+      if (isInterest) {
+        expect(find.text('Share your contact number?'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(calls, ['GET /hiring/my-applications']);
+      }
+      expect(inCard('Shortlisted').hitTestable(), findsOneWidget);
+      if (isInterest) {
+        expect(inCard('Open Chat'), findsOneWidget);
+        expect(inCard('Share My Contact Number'), findsOneWidget);
+      }
       await tester.pumpWidget(const SizedBox());
-    });
+    }, variant: mobile);
   }
 
   for (final restricted in [false, true]) {

@@ -118,7 +118,9 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
         'Unpaid internship'
       else if (max != null)
         '${terms?['internshipPay'] == 'PAID' ? 'Stipend' : 'Pay'}: $pay$period',
-      'Hiring Coins reserved: ${num.tryParse('${meta['creditApplied']}')?.toInt() ?? 0}',
+      if (candidates != null && meta['fee'] != null)
+        'Hiring Coins to reserve at publication: ${meta['fee']}',
+      'Wallet coins held for this checkout: ${num.tryParse('${meta['creditApplied']}')?.toInt() ?? 0}',
     ].where((line) => line.isNotEmpty).join('\n');
   }
 

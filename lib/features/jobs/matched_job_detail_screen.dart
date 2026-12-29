@@ -12,7 +12,7 @@ import 'matched_job_actions.dart';
 class MatchedJobDetailScreen extends StatefulWidget {
   final JobPost job;
   final DateTime Function() now;
-  final VoidCallback? onOpenApplications;
+  final ValueChanged<String?>? onOpenApplications;
   final bool? initiallySaved;
   final ValueChanged<bool>? onSavedChanged;
 

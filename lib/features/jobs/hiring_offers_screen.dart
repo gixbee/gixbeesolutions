@@ -1,7 +1,7 @@
 import '../../shared/widgets/module_route.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'hiring_progress_screen.dart';
+import 'find_job_module.dart';
 import 'job_contact_consent.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -28,7 +28,13 @@ class HiringOffersScreen extends ConsumerStatefulWidget {
   /// Jump to Profiles tab — required before employers can match you.
   final VoidCallback? onGoToProfiles;
 
-  const HiringOffersScreen({super.key, this.onGoToProfiles});
+  final ValueChanged<String?>? onOpenApplication;
+
+  const HiringOffersScreen({
+    super.key,
+    this.onGoToProfiles,
+    this.onOpenApplication,
+  });
 
   @override
   ConsumerState<HiringOffersScreen> createState() => _HiringOffersScreenState();
@@ -167,6 +173,9 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
         false;
   }
 
+  ValueChanged<String?> get _openApplication =>
+      widget.onOpenApplication ?? FindJobModule.applicationOpener(context);
+
   Future<void> _respond(Map<String, dynamic> offer, bool interested) async {
     final requestId = offer['requestId']?.toString();
     if (requestId == null) return;
@@ -215,6 +224,15 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
       if (!mounted) return;
       showGxSnack(context, msg ?? 'Could not update', type: GxSnackType.error);
     }
+  }
+
+  Widget _offerCard({required VoidCallback? onTap, required Widget child}) {
+    final radius = BorderRadius.circular(16);
+    return Material(
+      color: context.gx.card,
+      borderRadius: radius,
+      child: InkWell(onTap: onTap, borderRadius: radius, child: child),
+    );
   }
 
   String _statusLabel(Map<String, dynamic> o) {
@@ -332,6 +350,13 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                               final savedUntil = _savedUntil(o);
                               final requestId = o['requestId'] as String?;
                               final boardInvite = o['boardInvite'] == true;
+                              final applicationId = (boardInvite
+                                      ? o['applicationId']
+                                      : o['response'] == 'INTERESTED' ? o['id'] : null)
+                                  ?.toString();
+                              final viewApplication = applicationId == null || applicationId.isEmpty
+                                  ? null
+                                  : () => _openApplication(applicationId);
                               final openOffer = !boardInvite &&
                                   requestId != null &&
                                   o['open'] == true &&
@@ -341,7 +366,11 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                 chatId: o['jobChatId']?.toString(),
                                 employer: o['businessName']?.toString(),
                                 revision: (o['revision'] as num?)?.toInt(),
-                                canChat: o['canChat'] == true,
+                                canChat: !boardInvite && o['canChat'] == true &&
+                                    hiringCanChat(
+                                      response: o['response']?.toString() ?? 'PENDING',
+                                      decision: o['decision']?.toString() ?? 'PENDING',
+                                    ),
                                 requested: o['contactRequested'] == true,
                                 shared: o['contactShared'] == true,
                               );
@@ -356,9 +385,8 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                   o['notifiedAt']?.toString() ?? '');
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
-                                child: Material(
-                                  color: context.gx.card,
-                                  borderRadius: BorderRadius.circular(16),
+                                child: _offerCard(
+                                  onTap: viewApplication,
                                   child: Padding(
                                     padding: const EdgeInsets.all(16),
                                     child: Column(
@@ -459,7 +487,8 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                             accent: GixbeeTheme.accentGreen,
                                             onTap: () async {
                                               if (requestId != null) {
-                                                await openLiveOfferDetail(context, requestId);
+                                                await openLiveOfferDetail(context, requestId,
+                                                    onOpenApplications: _openApplication);
                                                 if (mounted) _load();
                                                 return;
                                               }
@@ -470,7 +499,10 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                                 if (!context.mounted) return;
                                                 await Navigator.push(
                                                   context,
-                                                  ModuleRoute.findJob(builder: (_) => MatchedJobDetailScreen(job: job)),
+                                                  ModuleRoute.findJob(builder: (_) => MatchedJobDetailScreen(
+                                                    job: job,
+                                                    onOpenApplications: _openApplication,
+                                                  )),
                                                 );
                                               } on DioException {
                                                 if (!context.mounted) return;
@@ -511,30 +543,12 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                             },
                                           ),
                                         ],
-                                        if (!boardInvite && requestId != null && hiringCanChat(
-                                          response:
-                                              o['response']?.toString() ??
-                                                  'PENDING',
-                                          decision:
-                                              o['decision']?.toString() ??
-                                                  'PENDING',
-                                        )) ...[
+                                        if (viewApplication != null) ...[
                                           const SizedBox(height: 8),
                                           GxButton(
-                                            label: 'Application progress',
+                                            label: 'View Application',
                                             filled: false,
-                                            onTap: () async {
-                                              await Navigator.push(
-                                                context,
-                                                ModuleRoute.findJob(
-                                                  builder: (_) =>
-                                                      HiringProgressScreen(
-                                                    interestId: '${o['id']}',
-                                                  ),
-                                                ),
-                                              );
-                                              if (mounted) _load();
-                                            },
+                                            onTap: viewApplication,
                                           ),
                                           if (contact != null) ...[
                                             const SizedBox(height: 8),

@@ -192,6 +192,15 @@ class SocketService {
       }
     });
 
+    _socket!.on('hiring_request', (data) {
+      if (!_notificationController.isClosed && data is Map) {
+        _notificationController.add({
+          '_event': 'hiring_request',
+          'requestId': data['requestId'],
+        });
+      }
+    });
+
     _socket!.on('hiring_application', (_) {
       if (!_notificationController.isClosed) {
         _notificationController.add({'_event': 'hiring_application'});

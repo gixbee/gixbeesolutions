@@ -44,20 +44,22 @@ class ApplicationDateFilter {
     );
   }
 
-  Future<ApplicationDateFilter?> choose(BuildContext context, DateTime today) =>
+  Future<ApplicationDateFilter?> choose(BuildContext context, DateTime today,
+          {DateTime? firstDate}) =>
       showGxSheet<ApplicationDateFilter>(
         context,
         child: Material(
           type: MaterialType.transparency,
-          child: _DateSheet(filter: this, today: today),
+          child: _DateSheet(filter: this, today: today, firstDate: firstDate),
         ),
       );
 }
 
 class _DateSheet extends StatefulWidget {
-  const _DateSheet({required this.filter, required this.today});
+  const _DateSheet({required this.filter, required this.today, this.firstDate});
   final ApplicationDateFilter filter;
   final DateTime today;
+  final DateTime? firstDate;
 
   @override
   State<_DateSheet> createState() => _DateSheetState();
@@ -70,7 +72,7 @@ class _DateSheetState extends State<_DateSheet> {
 
   Future<void> _pick(bool from) async {
     final today = widget.today;
-    final start = DateTime(today.year, today.month - 3);
+    final start = widget.firstDate ?? DateTime(today.year, today.month - 3);
     final first =
         !from && _from != null && _from!.isAfter(start) ? _from! : start;
     final initial = (from ? _from : _to) ?? today;

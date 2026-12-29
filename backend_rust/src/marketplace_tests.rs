@@ -26,6 +26,7 @@ mod dispatch_delivery;
 mod dispatch_timing;
 mod earn_hourly;
 mod hall_operators;
+mod hiring_coins;
 mod instant_skills;
 mod job_chat;
 mod job_seekers;
@@ -719,12 +720,11 @@ async fn hiring_deadline_returns_full_fee_once_when_nobody_is_interested() {
     let has_response = Uuid::new_v4();
     let closed_early = Uuid::new_v4();
 
-    for (id, deadline_offset) in [(no_response, -1), (has_response, -1), (closed_early, 1)] {
+    for id in [no_response, has_response, closed_early] {
         sqlx::query(r#"INSERT INTO hiring_requests (id,"employerId","jobType","feeAmount","creditApplied","deadlineAt","businessId")
-            VALUES ($1,$2,'Electrician',99,30,NOW()+make_interval(hours => $3),$4)"#)
+            VALUES ($1,$2,'Electrician',99,30,NOW()+INTERVAL '24 hours',$3)"#)
             .bind(id)
             .bind(employer)
-            .bind(deadline_offset)
             .bind(company)
             .execute(&state.db)
             .await
@@ -736,6 +736,16 @@ async fn hiring_deadline_returns_full_fee_once_when_nobody_is_interested() {
     )
     .bind(has_response)
     .bind(candidate)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    // Concurrent scheduler tests must never see a due request before its responses exist.
+    sqlx::query(
+        r#"UPDATE hiring_requests SET "createdAt"=NOW()-INTERVAL '25 hours',
+               "deadlineAt"=NOW()-INTERVAL '1 hour' WHERE id IN ($1,$2)"#,
+    )
+    .bind(no_response)
+    .bind(has_response)
     .execute(&state.db)
     .await
     .unwrap();
@@ -836,7 +846,7 @@ fn candidate_by_id(detail: &Value, id: Uuid) -> &Value {
 async fn profiles_and_hiring_require_ownership_and_funding() {
     let (state, app) = fixture().await;
     let (owner_id, owner) = user(&state).await;
-    let (candidate_id, stranger) = user(&state).await;
+    let (candidate_id, stranger) = availability::ready_seeker(&state, &app).await;
     let (status, profile) = api(&app,&owner,"POST","/hiring/match/preferences",json!({
         "jobType":"Electrician","skills":["Wiring"],"expectedSalary":20000,"preferredLocation":"Test City",
         "employmentType":"FULL_TIME","experienceYears":3,"noticePeriod":"DAYS_30"
@@ -933,7 +943,8 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
         "POST",
         "/hiring/match/preferences",
         json!({
-            "jobType":"Electrician","expectedSalary":19000,"skills":["Wiring"],"employmentType":"FT"
+            "jobType":"Electrician","expectedSalary":19000,"skills":["Wiring"],"employmentType":"FT",
+            "positionId":position,"sectorId":sector,"qualificationId":qualification
         }),
     )
     .await;
@@ -958,20 +969,24 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
         api(&app, &owner, "GET", &progress, Value::Null).await.0,
         404
     );
-    // An invitation cannot bypass a missing work preference. The older
-    // account-level scalar is sufficient once the candidate has selected it.
+    // Delivery alone cannot bypass the work preference and minimum marks.
     assert_eq!(
         admin_dispatch::ok(&app, &stranger, "GET", "/hiring/match/offers", Value::Null).await,
         json!([])
     );
-    sqlx::query(
-        r#"INSERT INTO talent_profiles ("userId","preferredWorkMode") VALUES ($1,'REMOTE')
-           ON CONFLICT ("userId") DO UPDATE SET "preferredWorkMode"='REMOTE'"#,
+    admin_dispatch::ok(
+        &app,
+        &stranger,
+        "PATCH",
+        &format!(
+            "/hiring/match/preferences/{}",
+            candidate["id"].as_str().unwrap()
+        ),
+        json!({"seekerDetails":{"accountMatching":true,"profileName":"Electrician",
+            "locations":[],"workModes":["REMOTE"],"workSchedules":["DAY"],
+            "qualificationMarksBps":5000,"qualificationCourseStatus":"COMPLETED"}}),
     )
-    .bind(candidate_id)
-    .execute(&state.db)
-    .await
-    .unwrap();
+    .await;
     let offers =
         admin_dispatch::ok(&app, &stranger, "GET", "/hiring/match/offers", Value::Null).await;
     assert_eq!(offers[0]["businessName"], "Contract Company");

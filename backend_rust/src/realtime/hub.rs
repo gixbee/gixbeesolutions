@@ -49,6 +49,7 @@ impl RealtimeHub {
             let scope = match event {
                 "business_status" => "business",
                 "hiring_offer" | "hiring_application" => "find_job",
+                "hiring_request" => "hire_service",
                 "booking_search_expanded" | "booking_accepted" => "instant_help",
                 "booking_status_update" if payload["customerId"] == user_id => "instant_help",
                 "booking_status_update" | "worker_job_access" => "earn_hourly",

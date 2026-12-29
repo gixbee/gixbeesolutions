@@ -9,6 +9,7 @@ String hiringPipelineLabel({
   if (decision == 'HIRED' || stage == 'JOINED') return 'HIRED';
   if (stage == 'WITHDRAWN') return 'WITHDRAWN';
   if (decision == 'REJECTED') return 'NOT SELECTED';
+  if (decision == 'SELECTED') return 'SELECTED';
   const late = {
     'INTERVIEW_PROPOSED',
     'INTERVIEW_ACCEPTED',

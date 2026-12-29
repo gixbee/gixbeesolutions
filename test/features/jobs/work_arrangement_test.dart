@@ -78,11 +78,12 @@ void main() {
 
   for (final board in [false, true]) {
     testWidgets(
-        'legacy remote job edit requires a place, saves and reopens, board=$board',
+        board
+            ? 'board remote job edit requires a place, saves and reopens'
+            : 'collecting request shows the remote arrangement read-only',
         (tester) async {
       final dio = Dio();
       const jobPath = '/hiring/jobs/abc';
-      const requestPath = '/hiring/match/requests/abc';
       final data = <String, dynamic>{
         'id': 'abc',
         'title': 'Engineer',
@@ -130,6 +131,14 @@ void main() {
                 : const HiringRequestDetailScreen(requestId: 'abc')),
       ));
       await tester.pumpAndSettle();
+      if (!board) {
+        expect(find.text('Remote'), findsOneWidget);
+        expect(find.text('Edit work arrangement'), findsNothing);
+        expect(find.text('Add job location'), findsNothing);
+        expect(writes, isEmpty);
+        return;
+      }
+
       Future<void> tap(String text) async {
         final target = find.text(text);
         await tester.ensureVisible(target);
@@ -162,13 +171,13 @@ void main() {
       await tap('Kochi');
       expect(canSave(), isTrue);
       await tap('Save changes');
-      expect(writes.single.path, board ? '$jobPath/work-modes' : requestPath);
+      expect(writes.single.path, '$jobPath/work-modes');
       expect(writes.single.data, {
         'workModes': ['HYBRID', 'REMOTE'],
         'locationId': 'town',
         'location': 'Kochi, Kerala',
       });
-      if (board) expect(matchRequests, 2);
+      expect(matchRequests, 2);
       await tap('Edit work arrangement');
       expect(selected(), {'HYBRID', 'REMOTE'});
       expect(find.byType(TextField), findsNothing);

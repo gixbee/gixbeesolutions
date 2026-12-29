@@ -98,7 +98,7 @@ pub(crate) async fn create_razorpay_order(
                 let due = existing.get::<rust_decimal::Decimal, _>("amount");
                 let saved: Value = existing.get("meta");
                 tx.commit().await?;
-                return Ok(Json(json!({
+                let mut order = json!({
                     "orderId": order_id,
                     "amount": rust_decimal::prelude::ToPrimitive::to_i64(&(due * rust_decimal::Decimal::from(100))),
                     "amountDue": rust_decimal::prelude::ToPrimitive::to_i32(&due),
@@ -107,7 +107,11 @@ pub(crate) async fn create_razorpay_order(
                     "keyId": key_id,
                     "paymentOrderId": existing.get::<Uuid, _>("id"),
                     "resumed": true,
-                })));
+                });
+                if purpose == PURPOSE_HIRING_MATCH {
+                    order["fee"] = saved["fee"].clone();
+                }
+                return Ok(Json(order));
             }
             // Intent exists without provider id — reuse it below.
             let intent_id: Uuid = existing.get("id");
@@ -146,6 +150,7 @@ pub(crate) async fn create_razorpay_order(
             )
             .await?;
             if purpose == PURPOSE_HIRING_MATCH {
+                order["fee"] = saved["fee"].clone();
                 order["amountDue"] = json!(saved_rupees);
                 order["creditApplied"] = saved["creditApplied"].clone();
             }

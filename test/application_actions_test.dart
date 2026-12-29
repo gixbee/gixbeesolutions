@@ -103,7 +103,10 @@ void main() {
               onRefresh: () async {
                 refreshes++;
                 if (matching.actions.isNotEmpty) {
-                  application.value = _app(shared: true, revision: 4);
+                  application.value = _app(
+                      requested: false,
+                      shared: matching.actions.last.$2 == 'share-contact',
+                      revision: 4);
                 }
               },
             ),
@@ -169,6 +172,20 @@ void main() {
     expect(find.text('Share My Contact Number'), findsNothing);
     expect(find.text('Open Chat'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('declining records the decision without sharing the number',
+      (tester) async {
+    await open(tester);
+    await press(tester, 'Share My Contact Number');
+    await press(tester, 'Decline request');
+    final action = matching.actions.single;
+    expect(action.$1, 'application');
+    expect(action.$2, 'decline-contact');
+    expect(action.$3, {'revision': 3});
+    expect(refreshes, 1);
+    expect(find.text('Share My Contact Number'), findsNothing);
+    expect(find.text('Open Chat'), findsOneWidget);
   });
 
   testWidgets('a status update invalidates an open consent prompt',

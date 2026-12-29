@@ -2,6 +2,13 @@ use super::*;
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 
+const COLLECTING: &str = r#"hr.status='COLLECTING' AND
+    LEAST(hr."deadlineAt",hr."createdAt"+INTERVAL '24 hours')>statement_timestamp()"#;
+
+fn allows_contact_request(decision: &str, collecting: bool) -> bool {
+    matches!(decision, "PENDING" | "SHORTLISTED") || (decision == "SELECTED" && collecting)
+}
+
 // Progress is visible to both participants. Keep only the validated fields
 // for each event, including when reading history written by earlier clients.
 fn history_details(action: &str, data: &Value) -> Value {
@@ -47,6 +54,7 @@ pub(super) async fn detail(
         CASE WHEN hr."employerId"=$2 THEN u."phoneNumber" END AS "candidatePhoneRaw",
         chat.id AS "jobChatId",
         COALESCE(chat.sendable,false) AND NOT job_chat_blocked(hr."employerId",hi."candidateId") AS "canChat",
+        ({COLLECTING}) AS collecting,
         CASE WHEN hi."candidateId"=$2 THEN p."seekerDetails"->>'resumeId' END AS "profileResumeId"
         FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
         LEFT JOIN LATERAL job_chat_link(hi.id) chat ON true
@@ -70,6 +78,12 @@ pub(super) async fn detail(
     // Candidate consent is one-way. It never discloses the business phone.
     let shared = can_chat && super::flow::contact_unlocked(&progress);
     let unlocked = is_employer && shared;
+    let requested = can_chat && super::flow::contact_requested(&progress);
+    let can_request = is_employer
+        && can_chat
+        && !shared
+        && !requested
+        && allows_contact_request(&decision, row.get("collecting"));
     let profile_resume_id: Option<String> = row.try_get("profileResumeId")?;
     let can_share_resume = can_chat
         && profile_resume_id
@@ -88,7 +102,8 @@ pub(super) async fn detail(
         "jobChatId": row.get::<Option<Uuid>, _>("jobChatId"),
         "canChat": can_chat,
         "contactShared": shared,
-        "contactRequested": can_chat && super::flow::contact_requested(&progress),
+        "contactRequested": requested,
+        "canRequestContact": can_request,
         "canShareResume": can_share_resume,
         "phoneLocked": !unlocked,
         "emailLocked": !unlocked,
@@ -117,8 +132,7 @@ pub(super) async fn action(
     let iid = Uuid::parse_str(&id)?;
     let mut tx = state.db.begin().await?;
     let request = sqlx::query(&format!(
-        r#"SELECT hr.id, hr."employerId", hr.vacancies, hr.status::text AS status,
-                  hr."deadlineAt" > NOW() AS open
+        r#"SELECT hr.id, hr."employerId", hr.vacancies
            FROM hiring_requests hr JOIN hiring_interests hi ON hi."requestId"=hr.id
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=hr."businessId" AND b."ownerId"=hr."employerId"
            WHERE hi.id=$1 AND {SAME_EMPLOYER}
@@ -243,12 +257,6 @@ pub(super) async fn action(
         }
         "accept-invite" => {
             require_role(is_employer, false)?;
-            if request.get::<String, _>("status") != "COLLECTING" || !request.get::<bool, _>("open")
-            {
-                return Err(AppError::Conflict(
-                    "This opening is no longer accepting responses".into(),
-                ));
-            }
             if next_response != "PENDING"
                 || progress.get("invited").and_then(Value::as_bool) != Some(true)
             {
@@ -268,7 +276,23 @@ pub(super) async fn action(
                     "Contact has already been shared for this application".into(),
                 ));
             }
-            if super::flow::contact_requested(&progress) {
+            let pending = super::flow::contact_requested(&progress);
+            // Check the cutoff after locking. A retry of an outstanding request
+            // can still return its original state after collection ends.
+            let collecting = decision == "SELECTED"
+                && (pending
+                    || sqlx::query_scalar::<_, bool>(&format!(
+                        "SELECT {COLLECTING} FROM hiring_requests hr WHERE hr.id=$1"
+                    ))
+                    .bind(request_id)
+                    .fetch_one(&mut *tx)
+                    .await?);
+            if !allows_contact_request(&decision, collecting) {
+                return Err(AppError::Conflict(
+                    "Contact requests are unavailable for this application".into(),
+                ));
+            }
+            if pending {
                 // Retried requests must not invalidate an open consent sheet.
                 tx.commit().await?;
                 return detail(State(state), user, Path(id)).await;
@@ -473,32 +497,73 @@ pub(super) async fn action(
         ));
     }
     progress["history"] = json!(history);
-    sqlx::query(
-        r#"UPDATE hiring_interests SET progress=$1, revision=revision+1,
+    // For invite acceptance check the same deadline and available places as
+    // a direct response, in the statement that records the acceptance time.
+    let saved = sqlx::query(&format!(
+        r#"UPDATE hiring_interests SET
+           progress=CASE WHEN $5 THEN $1::jsonb || jsonb_build_object('withdrawnAt', statement_timestamp())
+                         ELSE $1::jsonb END, revision=revision+1,
            decision=$2::hiring_interests_decision_enum,
            response=$3::hiring_interests_response_enum,
            "respondedAt"=CASE WHEN $3='INTERESTED' AND response<>'INTERESTED' THEN statement_timestamp() ELSE "respondedAt" END,
-           "updatedAt"=statement_timestamp() WHERE id=$4"#,
-    )
+           "updatedAt"=statement_timestamp()
+           WHERE id=$4 AND (NOT $6 OR EXISTS (
+             SELECT FROM hiring_requests hr WHERE hr.id=$7 AND hr.status='COLLECTING'
+               AND LEAST(hr."deadlineAt",hr."createdAt"+INTERVAL '24 hours')>statement_timestamp()
+               AND NOT user_access_blocked(hr."employerId",'hire_service')
+               AND (hr."candidatePackage" IS NULL OR hr."candidatePackage">{})
+           ))"#,
+        engine::INTERESTED_COUNT
+    ))
     .bind(&progress)
     .bind(&next_decision)
     .bind(&next_response)
     .bind(iid)
+    .bind(action == "withdraw")
+    .bind(action == "accept-invite")
+    .bind(request_id)
     .execute(&mut *tx)
     .await?;
+    if saved.rows_affected() == 0 {
+        return Err(AppError::Conflict(
+            "This opening is no longer accepting responses".into(),
+        ));
+    }
     if notify_counterpart && !blocked {
+        let (title, message) = if action == "request-contact" {
+            (
+                "Contact number requested",
+                "An employer requested your contact number. Open Applications to decide whether to share it.",
+            )
+        } else {
+            (
+                "Hiring application update",
+                "Open the application to review the latest invite, chat or offer update.",
+            )
+        };
         crate::outbox::notify(
             &mut tx,
             request_id,
             if is_employer { candidate } else { employer },
-            "Hiring application update",
-            "Open the application to review the latest invite, chat or offer update.",
+            title,
+            message,
             json!({"type":"hiring_progress","interestId":iid,"requestId":request_id,
                 "audience":if is_employer { "candidate" } else { "employer" }}),
         )
         .await?;
     }
     tx.commit().await?;
+    if matches!(
+        action.as_str(),
+        "accept-invite"
+            | "withdraw"
+            | "request-contact"
+            | "share-contact"
+            | "decline-contact"
+            | "share-resume"
+    ) {
+        engine::refresh_employer(state.clone(), employer, request_id);
+    }
     if is_employer && action != "view" {
         crate::hiring::refresh_applications(&state, candidate);
     }
@@ -544,6 +609,17 @@ fn future_time(body: &Value, key: &str) -> AppResult<DateTime<Utc>> {
         ));
     }
     Ok(at)
+}
+
+#[test]
+fn contact_request_requires_an_eligible_decision_and_collection_window() {
+    for collecting in [false, true] {
+        assert!(allows_contact_request("PENDING", collecting));
+        assert!(allows_contact_request("SHORTLISTED", collecting));
+        assert_eq!(allows_contact_request("SELECTED", collecting), collecting);
+        assert!(!allows_contact_request("REJECTED", collecting));
+        assert!(!allows_contact_request("HIRED", collecting));
+    }
 }
 
 #[test]

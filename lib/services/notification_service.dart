@@ -9,6 +9,35 @@ import 'debug_log_service.dart';
 
 final notificationServiceProvider = Provider((ref) => NotificationService(ref));
 
+const applicationNotificationTypes = {
+  'board_application',
+  'hiring_progress',
+  'hiring_status',
+};
+const hiringLaunchTypes = {'hiring_offer', ...applicationNotificationTypes};
+
+/// Inbox records and pushes share the same candidate target. Legacy live
+/// progress messages call the application ID interestId. An employer's
+/// application alert must never be treated as their own application.
+({String? id})? candidateApplicationTarget(Map data) {
+  final type = data['type'];
+  if (!applicationNotificationTypes.contains(type) ||
+      data['audience'] == 'employer') {
+    return null;
+  }
+  final id = data['applicationId'] ??
+      (type == 'hiring_progress' ? data['interestId'] : null);
+  final target = id is String && id.trim().isNotEmpty ? id.trim() : null;
+  // hiring_status is candidate-only. A legacy alert may have outlived
+  // its payload. In that case open All without selecting an unrelated row.
+  if (data['audience'] == 'candidate' || type == 'hiring_status') {
+    return (id: target,);
+  }
+  // Older board/status inbox rows have only the candidate's applicationId.
+  if (data['applicationId'] != null && target != null) return (id: target,);
+  return null;
+}
+
 /// Top-level background message handler.
 /// Registered in main() ONLY — not in initialize() to avoid double registration.
 @pragma('vm:entry-point')
@@ -274,7 +303,7 @@ class NotificationService {
       if (!kIsWeb &&
           defaultTargetPlatform == TargetPlatform.iOS &&
           (message.data['type'] == 'worker_job_access' ||
-              message.data['type'] == 'hiring_offer') &&
+              hiringLaunchTypes.contains(message.data['type'])) &&
           message.notification != null) {
         handler(message);
         return;
@@ -345,6 +374,13 @@ class NotificationService {
     }
   }
 
+  static RemoteMessage? localHiringLaunch(String? payload) {
+    final data = _localPayload(payload);
+    return hiringLaunchTypes.contains(data['type'])
+        ? RemoteMessage(data: data)
+        : null;
+  }
+
   /// A foreground banner can still be in the tray after process death.
   /// Firebase only reports taps on the notifications it displayed itself.
   Future<RemoteMessage?> getInitialMessage() async {
@@ -354,7 +390,6 @@ class NotificationService {
     if (message != null || kIsWeb) return message;
     final launch = await _localNotifications.getNotificationAppLaunchDetails();
     if (launch?.didNotificationLaunchApp != true) return null;
-    final data = _localPayload(launch?.notificationResponse?.payload);
-    return data['type'] == 'hiring_offer' ? RemoteMessage(data: data) : null;
+    return localHiringLaunch(launch?.notificationResponse?.payload);
   }
 }

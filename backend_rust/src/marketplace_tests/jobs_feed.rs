@@ -733,13 +733,30 @@ async fn board_invitation_tracks_one_application_alongside_older_live_interest()
         )
         .await;
     }
+    sqlx::query(
+        r#"DELETE FROM outbox_events WHERE "aggregateId"=$1
+           AND payload->'data'->>'type'='board_application'"#,
+    )
+    .bind(job)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let employer_alerts = get(&app, &employer, "/notifications/inbox").await;
+    let received = employer_alerts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["type"] == "board_application")
+        .unwrap();
+    assert_eq!(received["audience"], "employer");
+    assert!(received.get("applicationId").is_none());
     let alerts = get(&app, &token, "/notifications/inbox").await;
     assert_eq!(
         alerts
             .as_array()
             .unwrap()
             .iter()
-            .filter(|n| n["applicationId"] == id)
+            .filter(|n| n["audience"] == "candidate" && n["applicationId"] == id)
             .count(),
         1
     );

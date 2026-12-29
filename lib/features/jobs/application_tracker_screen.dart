@@ -12,7 +12,6 @@ import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_snackbar.dart';
-import '../../shared/widgets/module_route.dart';
 import '../../theme.dart';
 import 'application_actions.dart';
 import 'application_date_filter.dart';
@@ -72,7 +71,6 @@ class _ApplicationTrackerScreenState
   int _generation = 0;
   bool _loading = true;
   bool _failed = false;
-  bool _focused = false;
   _Tab _tab = _Tab.all;
   ApplicationDateFilter _filter = const ApplicationDateFilter();
   final _submittedAt = DateFormat('MMM d, h:mm a');
@@ -109,7 +107,6 @@ class _ApplicationTrackerScreenState
         ..sort((a, b) => b.createdAt!.compareTo(a.createdAt!));
       _loading = _failed = false;
       _updateDates();
-      _openFocusedApplication();
     } catch (_) {
       if (mounted && generation == _generation) {
         setState(() {
@@ -136,32 +133,9 @@ class _ApplicationTrackerScreenState
     _refreshTimer = Timer(next.difference(now), _updateDates);
   }
 
-  void _openFocusedApplication() {
-    final id = widget.focusApplicationId;
-    if (_focused || id == null) return;
-    final app = _applications.where((a) => a.id == id).firstOrNull;
-    if (app == null) return;
-    _focused = true;
-    _tab = DateUtils.isSameDay(app.createdAt!.toLocal(), widget.now().toLocal())
-        ? _Tab.recent
-        : _Tab.old;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _openApplication(app);
-    });
-  }
-
   Future<void> _openApplication(JobApplication app) async {
-    // A matching interest has its own progress and withdrawal workflow.
     if (app.jobPost.requestId != null) {
-      await Navigator.push(
-        context,
-        ModuleRoute.findJob(
-          builder: (_) => HiringProgressScreen(
-            interestId: app.id,
-            fromApplications: true,
-          ),
-        ),
-      );
+      await showHiringApplicationDetails(context, app.id);
       if (mounted) await _fetchApplications();
       return;
     }
@@ -242,6 +216,14 @@ class _ApplicationTrackerScreenState
       if (_tab == _Tab.all || (_tab == _Tab.old) == isOld) visible.add(app);
     }
 
+    // Put a deep-linked card in the first lazily built slot, even when it
+    // would be pages down. Keep the underlying history and counts unchanged.
+    final focus = widget.focusApplicationId;
+    if (focus != null && _tab == _Tab.all && !_filter.isActive) {
+      final index = visible.indexWhere((app) => app.id == focus);
+      if (index > 0) visible.insert(0, visible.removeAt(index));
+    }
+
     return SafeArea(
       bottom: false,
       child: Align(
@@ -262,6 +244,7 @@ class _ApplicationTrackerScreenState
                 return _ApplicationCard(
                   key: ValueKey(app.id),
                   application: app,
+                  highlighted: app.id == focus,
                   submitted: _submittedAt.format(app.createdAt!.toLocal()),
                   showDetails: () => _openApplication(app),
                   onRefresh: _fetchApplications,
@@ -281,10 +264,19 @@ class _ApplicationTrackerScreenState
         title: 'Applications',
         subtitle: 'Your job applications',
         onBell: () async {
-          await openJobInvites(context, onGoToProfiles: widget.onGoToProfiles);
-          if (mounted) await _fetchApplications();
+          final refresh = await openJobInvites(context,
+              onGoToProfiles: widget.onGoToProfiles);
+          if (mounted && refresh) await _fetchApplications();
         },
       ),
+      if (!_loading &&
+          !_failed &&
+          widget.focusApplicationId != null &&
+          !_applications.any((app) => app.id == widget.focusApplicationId))
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+          child: Text('This application is no longer available.'),
+        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
         child: Column(children: [
@@ -413,12 +405,14 @@ class _ApplicationCard extends StatelessWidget {
     required this.application,
     required this.submitted,
     required this.showDetails,
+    required this.highlighted,
     required this.onRefresh,
   });
 
   final JobApplication application;
   final String submitted;
   final VoidCallback showDetails;
+  final bool highlighted;
   final Future<void> Function() onRefresh;
 
   @override
@@ -451,13 +445,20 @@ class _ApplicationCard extends StatelessWidget {
     };
 
     return Material(
-      color: colors.card,
+      key: highlighted ? ValueKey('application-${application.id}') : null,
+      color: highlighted ? context.gxSuccessSurface : colors.card,
+      shape: highlighted
+          ? RoundedRectangleBorder(
+              side: BorderSide(color: context.gxSuccessInk),
+              borderRadius: BorderRadius.circular(16),
+            )
+          : null,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Semantics(
           button: true,
-          hint: job.requestId == null
-              ? 'Company Details'
-              : 'Application progress',
+          selected: highlighted,
+          hint:
+              job.requestId == null ? 'Company Details' : 'Application details',
           child: InkWell(
             onTap: showDetails,
             child: Padding(
@@ -523,7 +524,9 @@ class _ApplicationCard extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
           child: ApplicationActions(
-              application: application, onRefresh: onRefresh),
+              application: application,
+              promptForContact: highlighted,
+              onRefresh: onRefresh),
         ),
         Divider(indent: 18, endIndent: 18, height: 1, color: colors.border),
       ]),

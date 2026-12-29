@@ -14,19 +14,42 @@ import '../messages/job_chat_screen.dart';
 import 'hiring_flow.dart';
 import 'job_contact_consent.dart';
 
-class HiringProgressScreen extends ConsumerStatefulWidget {
-  const HiringProgressScreen({
-    super.key,
-    required this.interestId,
-    this.fromApplications = false,
-  });
+/// The employer workflow still needs the full progress route.
+class HiringProgressScreen extends StatelessWidget {
+  const HiringProgressScreen({super.key, required this.interestId});
   final String interestId;
-  final bool fromApplications;
+
   @override
-  ConsumerState<HiringProgressScreen> createState() => _HiringProgressScreenState();
+  Widget build(BuildContext context) =>
+      _HiringDetails(interestId: interestId, inSheet: false);
 }
 
-class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
+/// The candidate stays on Applications. Only an explicit card tap opens
+/// secondary actions such as interview responses, résumé and withdrawal.
+Future<void> showHiringApplicationDetails(BuildContext context, String id) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: .85,
+        child: AccessGuard(
+          scope: 'find_job',
+          child: _HiringDetails(interestId: id, inSheet: true),
+        ),
+      ),
+    );
+
+class _HiringDetails extends ConsumerStatefulWidget {
+  const _HiringDetails({required this.interestId, required this.inSheet});
+  final String interestId;
+  final bool inSheet;
+
+  @override
+  ConsumerState<_HiringDetails> createState() => _HiringDetailsState();
+}
+
+class _HiringDetailsState extends ConsumerState<_HiringDetails> {
   Map<String, dynamic>? _data;
   String? _error;
   String? _deniedScope;
@@ -109,7 +132,7 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
     }
     final p = data?['progress'] as Map? ?? {};
     final employer = data?['isEmployer'] == true;
-    final summary = widget.fromApplications && !employer;
+    final summary = widget.inSheet && !employer;
     final response = '${data?['response'] ?? 'PENDING'}';
     final decision = '${data?['decision'] ?? 'PENDING'}';
     final pipeline = hiringPipelineLabel(
@@ -121,6 +144,11 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
         hiringCanChat(response: response, decision: decision);
     final contactUnlocked = canChat && data?['contactShared'] == true;
     final contactRequested = canChat && data?['contactRequested'] == true;
+    // Older servers cannot confirm that a selected candidate is still
+    // within the collection window.
+    final canRequestContact = employer && canChat && !contactUnlocked &&
+        !contactRequested && (data?['canRequestContact'] ??
+            (decision == 'PENDING' || decision == 'SHORTLISTED')) == true;
     final stage = '${p['stage'] ?? decision}';
     final editable = decision == 'SHORTLISTED';
     final history = (p['history'] as List? ?? []).reversed;
@@ -136,9 +164,7 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
       requested: contactRequested,
       shared: contactUnlocked,
     );
-    return Scaffold(
-      appBar: AppBar(title: const Text('Application progress'), actions: [IconButton(onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh))]),
-      body: data == null ? Center(child: _error == null ? const CircularProgressIndicator()
+    final body = data == null ? Center(child: _error == null ? const CircularProgressIndicator()
         : Column(mainAxisSize: MainAxisSize.min, children: [Text(_error!), TextButton(onPressed: _load, child: const Text('Try again'))]))
         : RefreshIndicator(onRefresh: _load, child: ListView(padding: const EdgeInsets.all(20), children: [
           if (_busy) const LinearProgressIndicator(),
@@ -167,11 +193,10 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
             ),
           ),
           if (data['jobChatId'] != null) _button('Open in-app chat', _openChat),
-          if (canChat && employer && !contactUnlocked)
-            _button(
-              contactRequested ? 'Contact requested' : 'Request contact',
-              contactRequested ? null : () => _send('request-contact', {}),
-            ),
+          if (canRequestContact)
+            _button('Request contact', () => _send('request-contact', {}))
+          else if (employer && contactRequested && !contactUnlocked)
+            _button('Contact requested', null),
           if (contact != null) ...[
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
@@ -191,12 +216,12 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
             Text(hiringInterviewTypeLabels[p['interviewType']?.toString() ?? 'IN_PERSON'] ?? 'Interview'),
             Text(eventDate(p['interviewAt'])), SelectableText('${p['interviewPlace'] ?? ''}'),
           ],
-          if (!summary && p['offerTerms'] != null) ...[
+          if (p['offerTerms'] != null) ...[
             const Divider(height: 32), const Text('Offer', style: TextStyle(fontWeight: FontWeight.w800)),
             Text('${eventMoney(p['salary'])} per month'),
             Text('Joining: ${eventDate(p['joiningAt'])}'), SelectableText('${p['offerTerms']}'),
           ],
-          if (!summary && (stage == 'ACCEPTED' || stage == 'JOINED')) ...[
+          if (stage == 'ACCEPTED' || stage == 'JOINED') ...[
             const SizedBox(height: 16),
             Text('Joining: employer ${p['employerJoinedAt'] == null ? 'pending' : 'confirmed'}, '
               'candidate ${p['candidateJoinedAt'] == null ? 'pending' : 'confirmed'}'),
@@ -217,19 +242,19 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
                 _button('Decline interview', () => _confirm('decline-interview', 'Decline this interview time?',
                   'The employer can suggest another time.')),
               ],
-              if (!summary && stage == 'OFFERED') ...[
+              if (stage == 'OFFERED') ...[
                 _button('Accept employment offer', () => _confirm('accept-offer', 'Accept this offer?',
                   'Monthly salary: ${eventMoney(p['salary'])}\nJoining: ${eventDate(p['joiningAt'])}\n\n${p['offerTerms']}')),
                 _button('Decline employment offer', () => _confirm('decline-offer', 'Decline this offer?',
                   'The employer will see your response and may send a revised offer.')),
               ],
             ],
-            if (!summary && stage == 'ACCEPTED' && p[employer ? 'employerJoinedAt' : 'candidateJoinedAt'] == null)
+            if (stage == 'ACCEPTED' && p[employer ? 'employerJoinedAt' : 'candidateJoinedAt'] == null)
               _button(employer ? 'Confirm candidate joined' : 'Confirm I joined', () => _confirm('joined', 'Confirm joining?',
                 'Confirm actual joining on or after the agreed start time. The hire is recorded once both parties acknowledge joining.')),
             _button(employer ? 'Close application / withdraw offer' : 'Withdraw application', () => _form('withdraw')),
           ],
-          if (!summary && history.isNotEmpty) ...[
+          if (history.isNotEmpty) ...[
             const Divider(height: 32), const Text('Activity', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
             for (final entry in history) ListTile(contentPadding: EdgeInsets.zero,
               title: Text('${entry['by']} · ${entry['action']}'.replaceAll('-', ' ')),
@@ -239,7 +264,25 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
                   (entry['details'] as Map? ?? {}).entries.map((e) => '${e.key}: ${e.value}').join('\n\n'))),
                 actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))]))),
           ],
-        ])),
+        ]));
+    final refresh = IconButton(
+      onPressed: _busy ? null : _load,
+      icon: const Icon(Icons.refresh),
+    );
+    if (widget.inSheet) {
+      return SafeArea(child: Column(children: [
+        Row(children: [
+          const BackButton(),
+          Expanded(child: Text('Application details',
+              style: Theme.of(context).textTheme.titleMedium)),
+          refresh,
+        ]),
+        Expanded(child: body),
+      ]));
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Application progress'), actions: [refresh]),
+      body: body,
     );
   }
 }

@@ -27,6 +27,9 @@ pub fn pipeline_label(response: &str, decision: &str, progress: &Value) -> Strin
     if decision == "REJECTED" {
         return "NOT_SELECTED".into();
     }
+    if decision == "SELECTED" {
+        return "SELECTED".into();
+    }
     const LATE: [&str; 8] = [
         "INTERVIEW_PROPOSED",
         "INTERVIEW_ACCEPTED",

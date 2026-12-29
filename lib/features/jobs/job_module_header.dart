@@ -3,24 +3,45 @@ import 'package:flutter/material.dart';
 
 import '../../theme.dart';
 import '../business/hiring_sector_grid.dart' show hiringSectorIcon;
+import 'find_job_module.dart';
 import 'hiring_offers_screen.dart';
 
-/// Keep Smart Hiring invitations accessible from either candidate tab.
-Future<void> openJobInvites(BuildContext context,
+/// Returns true when the caller should refresh after returning from Invites.
+/// A tab change already loads its own data and must not trigger a second fetch.
+Future<bool> openJobInvites(BuildContext context,
     {VoidCallback? onGoToProfiles}) async {
-  final openProfiles = await Navigator.of(context).push<bool>(
+  final openApplication = FindJobModule.applicationOpener(context);
+  final result =
+      await Navigator.of(context).push<({bool profiles, String? id})>(
     ModuleRoute.findJob(
       builder: (routeContext) => Scaffold(
         appBar: AppBar(),
         body: HiringOffersScreen(
+          onOpenApplication: (id) {
+            // A success snackbar may outlive the invite route.
+            if (routeContext.mounted &&
+                ModalRoute.isCurrentOf(routeContext) == true) {
+              Navigator.pop(routeContext, (profiles: false, id: id));
+            } else {
+              openApplication(id);
+            }
+          },
           onGoToProfiles: onGoToProfiles == null
               ? null
-              : () => Navigator.of(routeContext).pop(true),
+              : () => Navigator.pop(routeContext, (profiles: true, id: null)),
         ),
       ),
     ),
   );
-  if (context.mounted && openProfiles == true) onGoToProfiles?.call();
+  if (result == null) return true;
+  if (context.mounted) {
+    if (result.profiles) {
+      onGoToProfiles?.call();
+    } else {
+      openApplication(result.id);
+    }
+  }
+  return false;
 }
 
 /// Use the existing sector artwork even on profile chips with only a title.

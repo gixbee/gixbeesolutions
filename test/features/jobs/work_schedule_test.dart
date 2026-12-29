@@ -87,11 +87,12 @@ void main() {
 
   for (final board in [false, true]) {
     testWidgets(
-        'edits an open employer schedule without closing it, board=$board',
+        board
+            ? 'board edits an open employer schedule without closing it'
+            : 'collecting request shows the selected schedule read-only',
         (tester) async {
       final dio = Dio();
       const jobPath = '/hiring/jobs/abc';
-      const requestPath = '/hiring/match/requests/abc';
       final data = <String, dynamic>{
         'id': 'abc',
         'title': 'Painter',
@@ -114,10 +115,7 @@ void main() {
         Object response = data;
         if (request.method == 'PATCH') {
           writes.add(request);
-          response = {
-            ...data,
-            if (board) ...request.data as Map else 'hiringTerms': request.data
-          };
+          response = {...data, ...request.data as Map};
         } else if (request.path == '/hiring/my-jobs') {
           response = [data];
         } else if (request.path == '$jobPath/matches') {
@@ -139,6 +137,13 @@ void main() {
                   ? const RecommendedCandidatesScreen()
                   : const HiringRequestDetailScreen(requestId: 'abc'))));
       await tester.pumpAndSettle();
+      if (!board) {
+        expect(find.text('Shift-Based Job'), findsOneWidget);
+        expect(find.text('Edit work schedule'), findsNothing);
+        expect(writes, isEmpty);
+        return;
+      }
+
       Future<void> tap(String label) async {
         await tester.tap(find.text(label));
         await tester.pumpAndSettle();
@@ -146,7 +151,7 @@ void main() {
 
       await tap('Edit work schedule');
       expect(find.textContaining('The last invitation round has finished.'),
-          board ? findsNothing : findsOneWidget);
+          findsNothing);
       await tap('Night Time Job');
       await tap('Cancel');
       expect(writes, isEmpty);
@@ -158,13 +163,13 @@ void main() {
           {'SHIFT'});
       await tap('Night Time Job');
       await tap('Save changes');
-      expect(writes.single.path, board ? '$jobPath/schedules' : requestPath);
+      expect(writes.single.path, '$jobPath/schedules');
       expect(writes.single.data, {
         'workSchedules': ['SHIFT', 'NIGHT']
       });
       expect(
           find.textContaining('Shift-Based Job, Night Time Job'), findsWidgets);
-      if (board) expect(matches, 2);
+      expect(matches, 2);
       await tap('Edit work schedule');
       expect(
           tester

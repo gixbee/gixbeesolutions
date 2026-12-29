@@ -165,11 +165,6 @@ pub(super) async fn change_role(
     let kind = owned_kind(&mut tx, business, Uuid::parse_str(&user.user_id)?).await?;
     let role = body.role.trim().to_ascii_uppercase();
     validate_role(&kind, &role)?;
-    if kind == "SHOP" {
-        super::shop_plans::require_seat(&mut tx, business, operator).await?;
-    } else if kind == "SERVICE" {
-        super::service_plans::require_seat(&mut tx, business, operator).await?;
-    }
     let status = sqlx::query_scalar::<_, String>(
         r#"UPDATE business_operators SET role=$3,"updatedAt"=NOW()
            WHERE "businessId"=$1 AND "userId"=$2 AND status IN ('INVITED','ACTIVE')
@@ -181,6 +176,13 @@ pub(super) async fn change_role(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Operator or invitation no longer available".into()))?;
+    // A revoked assignment is missing, not an exhausted subscription. Check
+    // the seat before commit so a restricted role change still rolls back.
+    if kind == "SHOP" {
+        super::shop_plans::require_seat(&mut tx, business, operator).await?;
+    } else if kind == "SERVICE" {
+        super::service_plans::require_seat(&mut tx, business, operator).await?;
+    }
     tx.commit().await?;
     business_changed(&state, business, [operator]);
     Ok(Json(json!({"role": role, "status": status})))

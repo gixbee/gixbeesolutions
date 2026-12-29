@@ -6,6 +6,7 @@ import '../../repositories/matching_repository.dart';
 import '../../services/hiring_offer_refresh.dart';
 import '../../shared/models/job_post.dart';
 import '../../shared/widgets/module_route.dart';
+import 'find_job_module.dart';
 import 'matched_job_actions.dart';
 import 'matched_job_detail_screen.dart';
 
@@ -13,19 +14,31 @@ Future<bool?> openLiveOfferDetail(
   BuildContext context,
   String requestId, {
   DateTime Function() now = DateTime.now,
-}) =>
-    Navigator.push<bool>(
-      context,
-      ModuleRoute.findJob(
-        builder: (_) => LiveOfferDetailScreen(requestId: requestId, now: now),
+  ValueChanged<String?>? onOpenApplications,
+}) {
+  final open = onOpenApplications ?? FindJobModule.applicationOpener(context);
+  return Navigator.push<bool>(
+    context,
+    ModuleRoute.findJob(
+      builder: (_) => LiveOfferDetailScreen(
+        requestId: requestId,
+        now: now,
+        onOpenApplications: open,
       ),
-    );
+    ),
+  );
+}
 
 /// The push supplies only a request ID. Display the same authorized job card
 /// as the feed and recheck it after a disconnect or a change by the employer.
 class LiveOfferDetailScreen extends ConsumerStatefulWidget {
   const LiveOfferDetailScreen(
-      {super.key, required this.requestId, required this.now});
+      {super.key,
+      required this.requestId,
+      required this.now,
+      this.onOpenApplications});
+
+  final ValueChanged<String?>? onOpenApplications;
 
   final String requestId;
   final DateTime Function() now;
@@ -98,7 +111,11 @@ class _LiveOfferDetailScreenState extends ConsumerState<LiveOfferDetailScreen>
             job.remainingAt(widget.now()) <= Duration.zero) {
           body = const Text('This job is no longer available.');
         } else {
-          return MatchedJobDetailScreen(job: job, now: widget.now);
+          return MatchedJobDetailScreen(
+            job: job,
+            now: widget.now,
+            onOpenApplications: widget.onOpenApplications,
+          );
         }
         return Scaffold(
             appBar: AppBar(title: const Text('Job Details'), centerTitle: true),

@@ -269,12 +269,13 @@ const PENDING_PROFILE_MATCH: &str = concat!(
 );
 
 // Start the 24-hour window at publication, including invitations in later batches.
-const OFFER_OPEN: &str = r#"hi.response='PENDING' AND hr.status='COLLECTING'
+const OFFER_OPEN: &str = concat!(
+    r#"hi.response='PENDING' AND hr.status='COLLECTING'
     AND hr."deadlineAt">NOW() AND hr."createdAt">NOW()-INTERVAL '24 hours'
-    AND (hr."candidatePackage" IS NULL OR hr."candidatePackage" > (
-        SELECT COUNT(*) FROM hiring_interests taken
-        WHERE taken."requestId"=hr.id AND taken.response='INTERESTED'
-    ))"#;
+    AND (hr."candidatePackage" IS NULL OR hr."candidatePackage" > "#,
+    include_str!("interested_count.sql"),
+    ")"
+);
 
 async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
@@ -473,13 +474,14 @@ async fn respond_offer(
     // request lock. Recount in a fresh statement before sharing a profile.
     if body.interested {
         if let Some(limit) = interest.get::<Option<i32>, _>("candidatePackage") {
-            let count: i64 = sqlx::query_scalar(
-                r#"SELECT COUNT(*) FROM hiring_interests WHERE "requestId"=$1 AND response='INTERESTED'"#,
-            )
+            let count: i32 = sqlx::query_scalar(&format!(
+                "SELECT {} FROM hiring_requests hr WHERE hr.id=$1",
+                engine::INTERESTED_COUNT,
+            ))
             .bind(rid)
             .fetch_one(&mut *tx)
             .await?;
-            if count >= i64::from(limit) {
+            if count >= limit {
                 return Err(AppError::Conflict("This hiring package is full".into()));
             }
         }
@@ -490,12 +492,16 @@ async fn respond_offer(
     } else {
         "NOT_INTERESTED"
     };
-    sqlx::query(
+    // The transaction can start before the deadline and still wait on a
+    // concurrent response. Use the same instant for admission and billing.
+    let updated = sqlx::query(
         r#"UPDATE hiring_interests SET response = $1::hiring_interests_response_enum, "respondedAt" = statement_timestamp(), "updatedAt" = statement_timestamp(),
            progress = COALESCE(progress, '{}'::jsonb) || CASE WHEN $1 = 'INTERESTED'
              THEN jsonb_build_object('mutualInterest', true, 'stage', 'CHATTING', 'sharedWith', $4::uuid)
              ELSE '{}'::jsonb END
-           WHERE "requestId" = $2 AND "candidateId" = $3"#,
+           WHERE "requestId" = $2 AND "candidateId" = $3 AND response='PENDING'
+             AND EXISTS (SELECT FROM hiring_requests WHERE id=$2 AND status='COLLECTING'
+                 AND LEAST("deadlineAt","createdAt"+INTERVAL '24 hours') > statement_timestamp())"#,
     )
     .bind(response)
     .bind(rid)
@@ -503,15 +509,23 @@ async fn respond_offer(
     .bind(interest.get::<Uuid, _>("employerId"))
     .execute(&mut *tx)
     .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::BadRequest(
+            "This opening is no longer accepting responses".into(),
+        ));
+    }
     tx.commit().await?;
 
     if body.interested {
         engine::maybe_deliver_on_response(&state, rid).await?;
+        engine::refresh_employer(state.clone(), interest.get::<Uuid, _>("employerId"), rid);
     }
 
+    let application_id = body.interested.then(|| interest.get::<Uuid, _>("id"));
     Ok(Json(json!({
         "response": response,
-        "jobChatId": body.interested.then(|| interest.get::<Uuid, _>("id")),
+        "applicationId": application_id,
+        "jobChatId": application_id,
     })))
 }
 
@@ -521,18 +535,48 @@ async fn list_requests(
     Query(filter): Query<RequestFilter>,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let rows = sqlx::query(&format!(
-        r#"SELECT {HIRING_REQUEST_COLS}, hr."businessName",
-             (SELECT count(*) FROM hiring_interests hi
-                WHERE hi."requestId"=hr.id AND {SHARED_PROFILE} AND {SAME_EMPLOYER}) AS "interestedCount"
-           FROM {} WHERE "employerId" = $1 AND ($2::uuid IS NULL OR "businessId"=$2)
-           ORDER BY "createdAt" DESC LIMIT 100"#, eligible_requests()
+    let rows = employer_requests(&state, uid, filter.business_id, None).await?;
+    Ok(Json(
+        rows.iter()
+            .map(|row| request_json(row, row.get("interestedCount")))
+            .collect(),
     ))
-    .bind(uid)
-    .bind(filter.business_id)
-    .fetch_all(&state.db)
-    .await?;
-    Ok(Json(rows.iter().map(request_json).collect()))
+}
+
+// The scheduler settles requests even if the app is closed. Reconcile on
+// the first read at the deadline as well, before returning wallet totals.
+async fn employer_requests(
+    state: &AppState,
+    employer: Uuid,
+    business: Option<Uuid>,
+    request: Option<Uuid>,
+) -> AppResult<Vec<sqlx::postgres::PgRow>> {
+    let query = format!(
+        r#"SELECT {HIRING_REQUEST_COLS}, hr."businessName", hr."batchesSent",
+             hr."deliveredAt", statement_timestamp() AS "serverNow",
+             COALESCE(hr."settledInterested", {}) AS "interestedCount",
+             hr.status='COLLECTING' AND LEAST(hr."deadlineAt",hr."createdAt"+INTERVAL '24 hours')
+                 <= statement_timestamp() AS due
+           FROM {} WHERE "employerId"=$1 AND ($2::uuid IS NULL OR "businessId"=$2)
+             AND ($3::uuid IS NULL OR id=$3)
+           ORDER BY "createdAt" DESC, id DESC"#,
+        engine::INTERESTED_COUNT,
+        eligible_requests()
+    );
+    let fetch = || {
+        sqlx::query(&query)
+            .bind(employer)
+            .bind(business)
+            .bind(request)
+            .fetch_all(&state.db)
+    };
+    let rows = fetch().await?;
+    let mut settled = false;
+    for row in rows.iter().filter(|row| row.get::<bool, _>("due")) {
+        engine::finalize_request(state, &row.get::<Uuid, _>("id").to_string()).await?;
+        settled = true;
+    }
+    Ok(if settled { fetch().await? } else { rows })
 }
 
 async fn create_request(
@@ -566,19 +610,10 @@ async fn get_request(
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let rid = Uuid::parse_str(&id)?;
-    let row = sqlx::query(&format!(
-        r#"SELECT {HIRING_REQUEST_COLS}, hr."businessName", hr."batchesSent"
-           FROM {} WHERE id = $1 AND "employerId" = $2"#,
-        eligible_requests()
-    ))
-    .bind(rid)
-    .bind(Uuid::parse_str(&user.user_id)?)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Request not found".into()))?;
-    let mut result = request_json(&row);
-    result["allInvitationsSent"] =
-        json!(row.get::<i32, _>("batchesSent") >= engine::BATCH_SIZES.len() as i32);
+    let row = employer_requests(&state, Uuid::parse_str(&user.user_id)?, None, Some(rid))
+        .await?
+        .pop()
+        .ok_or_else(|| AppError::NotFound("Request not found".into()))?;
     let job_skills = crate::common::pg::string_list(&row, "skills");
     let job_loc = row
         .get::<Option<String>, _>("location")
@@ -593,22 +628,17 @@ async fn get_request(
     } else {
         salary_offered
     };
-    let candidates = sqlx::query(&format!(r#"SELECT hi.id, hi."candidateId", hi.response::text AS response, hi.decision::text AS decision,
-        hi."respondedAt", hi.progress, u.name, u."phoneNumber" AS phone,
-        chat.id AS "jobChatId",
-        COALESCE(chat.sendable,false) AND NOT job_chat_blocked(hr."employerId",hi."candidateId") AS "canChat",
-        p.skills, p."expectedSalary", p."experienceYears", p."noticePeriod"::text AS "noticePeriod",
-        p."preferredLocation", p."employmentType"::text AS "prefEmployment",
-        p."expectedSalaryPeriod", p."seekerDetails",
-        CASE WHEN EXISTS (SELECT 1 FROM hiring_positions WHERE id=p."positionId" AND "drivingPreferencesEnabled")
-             THEN p."drivingPreferences" ELSE ARRAY[]::text[] END AS "drivingPreferences"
-        FROM hiring_interests hi JOIN users u ON u.id = hi."candidateId"
-        JOIN {} ON hr.id=hi."requestId"
-        LEFT JOIN LATERAL job_chat_link(hi.id) chat ON true
-        LEFT JOIN job_preferences p ON p.id = hi."preferenceId" AND p."userId"=hi."candidateId"
-        WHERE hi."requestId" = $1 AND hr."employerId"=$2 AND {SHARED_PROFILE} AND {SAME_EMPLOYER}
-        ORDER BY hi."respondedAt" DESC"#, eligible_requests()))
-        .bind(rid).bind(row.get::<Uuid,_>("employerId")).fetch_all(&state.db).await?;
+    let candidates = sqlx::query(&format!(
+        include_str!("request_candidates.sql"),
+        requests = eligible_requests(),
+        types = crate::hiring::specialization_labels_sql("p"),
+        shared = SHARED_PROFILE,
+        same_employer = SAME_EMPLOYER,
+    ))
+    .bind(rid)
+    .bind(row.get::<Uuid, _>("employerId"))
+    .fetch_all(&state.db)
+    .await?;
     let notified: i64 =
         sqlx::query_scalar(r#"SELECT COUNT(*) FROM hiring_interests WHERE "requestId" = $1"#)
             .bind(rid)
@@ -623,6 +653,16 @@ async fn get_request(
     let vacancies = row.get::<i32, _>("vacancies");
     let filled = hired >= i64::from(vacancies.max(1));
     let status = row.get::<String, _>("status");
+    // A response may arrive between reads. Keep the live preview in sync
+    // with the cards, but never replace a settled count with a fresh one.
+    let interested = if status == "COLLECTING" {
+        candidates.len() as i32
+    } else {
+        row.get("interestedCount")
+    };
+    let mut result = request_json(&row, interested);
+    result["allInvitationsSent"] =
+        json!(row.get::<i32, _>("batchesSent") >= engine::BATCH_SIZES.len() as i32);
     result["notifiedCount"] = json!(notified);
     result["filled"] = json!(filled);
     result["jobStatus"] = json!(if status == "CLOSED" {
@@ -642,7 +682,16 @@ async fn get_request(
             let decision = r.get::<String, _>("decision");
             let can_chat = r.get::<bool, _>("canChat");
             let unlocked = can_chat && flow::contact_unlocked(&progress);
-            let details: Option<Value> = r.get("seekerDetails");
+            let requested = can_chat && flow::contact_requested(&progress);
+            let can_request = can_chat
+                && !unlocked
+                && !requested
+                && match decision.as_str() {
+                    "SELECTED" => status == "COLLECTING",
+                    "REJECTED" | "HIRED" => false,
+                    _ => true,
+                };
+            let resume_id: Option<String> = r.get("resumeId");
             let cand_skills = crate::common::pg::string_list(r, "skills");
             let overlap = flow::skill_overlap(&job_skills, &cand_skills);
             let loc = r
@@ -667,23 +716,24 @@ async fn get_request(
                 "emailLocked": !unlocked,
                 "response": response,
                 "decision": decision,
+                "revision": r.get::<i32, _>("revision"),
                 "pipelineStage": flow::pipeline_label(&response, &decision, &progress),
                 "jobChatId": r.get::<Option<Uuid>, _>("jobChatId"),
                 "canChat": can_chat,
+                "chatStarted": r.get::<bool, _>("chatStarted"),
                 "invited": progress.get("invited").and_then(Value::as_bool).unwrap_or(false),
-                "contactRequested": can_chat && flow::contact_requested(&progress),
+                "contactRequested": requested,
+                "canRequestContact": can_request,
                 "contactShared": unlocked,
                 "respondedAt": crate::common::pg::date_json(r, "respondedAt"),
                 "skills": cand_skills,
                 "drivingPreferences": r.get::<Vec<String>, _>("drivingPreferences"),
                 "expectedSalary": r.get::<Option<rust_decimal::Decimal>, _>("expectedSalary"),
                 "expectedSalaryPeriod": r.get::<Option<String>, _>("expectedSalaryPeriod"),
-                "availableOn": details.as_ref().and_then(|value| value.get("availableOn")),
-                "resumeName": if can_chat && progress["sharedResumeId"].as_str().is_some_and(|id|
-                        details.as_ref().and_then(|value| value["resumeId"].as_str()) == Some(id)) {
-                    details.as_ref().and_then(|value| value.get("resumeName"))
+                "resumeName": if can_chat && resume_id.as_deref().is_some_and(|id|
+                        progress["sharedResumeId"].as_str() == Some(id)) {
+                    r.get::<Option<String>, _>("resumeName")
                 } else { None },
-                "bio": details.as_ref().and_then(|value| value.get("bio")),
                 "experienceYears": r.get::<Option<i32>, _>("experienceYears"),
                 "noticePeriod": r.get::<Option<String>, _>("noticePeriod"),
                 "preferredLocation": r.get::<Option<String>, _>("preferredLocation"),
@@ -696,13 +746,17 @@ async fn get_request(
                     exp_hit,
                 ),
             });
+            if let (Some(fields), Value::Object(profile)) =
+                (candidate.as_object_mut(), r.get::<Value, _>("profile"))
+            {
+                fields.extend(profile);
+            }
             if !unlocked {
                 crate::hiring::redact_job(&mut candidate);
             }
             candidate
         })
         .collect();
-    result["interestedCount"] = json!(mapped.len());
     result["candidates"] = json!(mapped);
     Ok(Json(result))
 }
@@ -823,7 +877,7 @@ async fn update_request_preferences(
         }
     }
     // Preserve unrelated terms, the last mapped place, paid entitlements and batch counters.
-    sqlx::query(
+    let updated = sqlx::query(
         r#"UPDATE hiring_requests SET
            "hiringTerms"=CASE WHEN $2::jsonb IS NULL THEN "hiringTerms"
                               ELSE COALESCE("hiringTerms",'{}'::jsonb) || $2 END,
@@ -832,7 +886,8 @@ async fn update_request_preferences(
            "locationId"=COALESCE($4::text, "locationId"),
            "locationMatchStatus"=CASE WHEN $4 IS NULL THEN "locationMatchStatus" ELSE 'MAPPED' END,
            location=COALESCE($5, location), "addressText"=COALESCE($6, "addressText"),
-           "updatedAt"=NOW() WHERE id=$1"#,
+           "updatedAt"=statement_timestamp() WHERE id=$1 AND status='COLLECTING'
+             AND LEAST("deadlineAt","createdAt"+INTERVAL '24 hours')>statement_timestamp()"#,
     )
     .bind(rid)
     .bind(
@@ -846,6 +901,9 @@ async fn update_request_preferences(
     .bind(address)
     .execute(&mut *tx)
     .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::Conflict("Collection has ended".into()));
+    }
     tx.commit().await?;
     live_offers::refresh_candidates(state.clone(), rid, false);
     get_request(State(state), user, Path(id)).await
@@ -858,42 +916,7 @@ async fn close_request(
 ) -> AppResult<Json<Value>> {
     let rid = Uuid::parse_str(&id)?;
     let uid = Uuid::parse_str(&user.user_id)?;
-    let close = format!(
-        r#"UPDATE hiring_requests r SET status='CLOSED'::hiring_requests_status_enum, "updatedAt"=NOW()
-        WHERE id=$1 AND "employerId"=$2
-          AND EXISTS (SELECT FROM {ELIGIBLE_EMPLOYERS} b WHERE b.id=r."businessId" AND b."ownerId"=$2)
-          AND (status='DELIVERED' OR (status='COLLECTING' AND "deadlineAt">NOW()))"#
-    );
-    let mut updated = sqlx::query(&close)
-        .bind(rid)
-        .bind(uid)
-        .execute(&state.db)
-        .await?;
-    if updated.rows_affected() == 0 {
-        let reached_deadline: bool = sqlx::query_scalar(&format!(
-            r#"SELECT EXISTS(SELECT 1 FROM {}
-               WHERE id=$1 AND "employerId"=$2 AND status IN ('COLLECTING','DELIVERED')
-                 AND "deadlineAt"<=NOW())"#,
-            eligible_requests()
-        ))
-        .bind(rid)
-        .bind(uid)
-        .fetch_one(&state.db)
-        .await?;
-        if reached_deadline {
-            engine::finalize_request(&state, &id).await?;
-            updated = sqlx::query(&close)
-                .bind(rid)
-                .bind(uid)
-                .execute(&state.db)
-                .await?;
-        }
-    }
-    if updated.rows_affected() == 0 {
-        return Err(AppError::BadRequest(
-            "This job cannot be closed in its current status".into(),
-        ));
-    }
+    engine::close_request(&state, rid, uid).await?;
     live_offers::refresh_candidates(state.clone(), rid, true);
     get_request(State(state), user, Path(id)).await
 }
@@ -913,11 +936,15 @@ async fn interest_decision(
     if body.decision == "HIRED" {
         return Err(AppError::Conflict("Hiring completes after the candidate accepts an offer and both participants confirm joining".into()));
     }
-    if !matches!(body.decision.as_str(), "SHORTLISTED" | "REJECTED") {
+    if !matches!(
+        body.decision.as_str(),
+        "SHORTLISTED" | "SELECTED" | "REJECTED"
+    ) {
         return Err(AppError::BadRequest(
-            "Decision must be SHORTLISTED or REJECTED".into(),
+            "Decision must be SHORTLISTED, SELECTED or REJECTED".into(),
         ));
     }
+    let employer = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
     // Take the same row lock as progress actions. Replaying a shortlist must
     // not reset a later interview stage or generate a second notification.
@@ -930,12 +957,13 @@ async fn interest_decision(
             AND {SAME_EMPLOYER}
             AND hr.status::text IN ('COLLECTING', 'DELIVERED') FOR SHARE
         )
-        AND (hi.decision::text = $1 OR hi.decision='PENDING'
-             OR hi.decision='SHORTLISTED' AND $1='REJECTED')
+        AND (hi.decision::text = $1
+             OR hi.decision='PENDING' AND $1 IN ('SHORTLISTED','REJECTED')
+             OR hi.decision='SHORTLISTED' AND $1 IN ('SELECTED','REJECTED'))
         FOR UPDATE OF hi"#, eligible_requests()))
         .bind(&body.decision)
         .bind(iid)
-        .bind(Uuid::parse_str(&user.user_id)?)
+        .bind(employer)
         .fetch_optional(&mut *tx)
         .await?;
     let interest = interest.ok_or_else(|| {
@@ -951,7 +979,7 @@ async fn interest_decision(
         r#"UPDATE hiring_interests SET decision=$1::hiring_interests_decision_enum,
             "updatedAt"=NOW(), revision=revision+1,
             progress=COALESCE(progress,'{}'::jsonb) || jsonb_build_object('stage',
-                CASE WHEN $1='SHORTLISTED' THEN 'SHORTLISTED' ELSE 'NOT_SELECTED' END)
+                CASE WHEN $1='REJECTED' THEN 'NOT_SELECTED' ELSE $1::text END)
             WHERE id=$2"#,
     )
     .bind(&body.decision)
@@ -970,6 +998,7 @@ async fn interest_decision(
     }
     tx.commit().await?;
     crate::hiring::refresh_applications(&state, candidate);
+    engine::refresh_employer(state.clone(), employer, request);
     Ok(Json(json!({ "status": body.decision })))
 }
 
@@ -1012,22 +1041,32 @@ fn pref_json(row: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
-fn request_json(row: &sqlx::postgres::PgRow) -> Value {
+fn request_json(row: &sqlx::postgres::PgRow, interested: i32) -> Value {
+    let status = row.get::<String, _>("status");
+    let reserved = row.get::<rust_decimal::Decimal, _>("feeAmount");
+    let returned = row.get::<rust_decimal::Decimal, _>("noResponseCredit");
+    let completed = row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("deliveredAt");
+    let settled = status == "DELIVERED" || (status == "CLOSED" && completed.is_some());
+    let refundable = if status == "COLLECTING" {
+        engine::refundable_coins(reserved, row.get("candidatePackage"), interested, true)
+    } else {
+        rust_decimal::Decimal::ZERO
+    };
     let applicable: bool = row.get("isWorkModeApplicable");
     let modes: Vec<String> = if applicable {
         row.get("workModes")
     } else {
         Vec::new()
     };
-    json!({
+    let mut result = json!({
         "businessId":row.get::<Option<Uuid>,_>("businessId"),
         "businessName":row.get::<String,_>("businessName"),
-        "interestedCount":row.try_get::<i64,_>("interestedCount").unwrap_or_default(),
+        "interestedCount":interested,
         "id": row.get::<Uuid, _>("id").to_string(),
         "jobType": row.get::<String, _>("jobType"),
         "description": row.try_get::<Option<String>, _>("description").ok().flatten(),
-        "status": row.get::<String, _>("status"),
-        "feeAmount": row.try_get::<rust_decimal::Decimal, _>("feeAmount").ok(),
+        "status": status,
+        "feeAmount": reserved,
         "deadlineAt": row.try_get::<chrono::DateTime<chrono::Utc>, _>("deadlineAt").ok(),
         "vacancies": row.get::<i32, _>("vacancies"),
         "location": row.get::<Option<String>, _>("location"),
@@ -1059,9 +1098,22 @@ fn request_json(row: &sqlx::postgres::PgRow) -> Value {
         "workModes": modes,
         "targetInterested": row.get::<i32, _>("targetInterested"),
         "creditApplied": row.get::<rust_decimal::Decimal, _>("creditApplied").to_f64(),
-        "hiringCoinsReturned": row.get::<rust_decimal::Decimal, _>("noResponseCredit").to_f64(),
+        "hiringCoinsReturned": returned.to_f64(),
         "createdAt": crate::common::pg::date_json(row, "createdAt"),
-    })
+    });
+    result["collectionStatus"] = json!(if settled { "COINS_RETURNED" } else { &status });
+    result["completedAt"] = json!(completed);
+    result["serverNow"] = crate::common::pg::date_json(row, "serverNow");
+    result["hiringCoinsReserved"] = json!(reserved.to_f64());
+    result["hiringCoinsRefundable"] = json!(refundable.to_f64());
+    result["hiringCoinsUsed"] = json!(if settled {
+        (reserved - returned).to_f64()
+    } else if status == "COLLECTING" {
+        (reserved - refundable).to_f64()
+    } else {
+        None
+    });
+    result
 }
 
 pub fn fee_for_vacancies(vacancies: i32) -> AppResult<i32> {
@@ -2038,11 +2090,11 @@ async fn start_request(
             "feeAmount", "creditApplied", "paymentOrderId", "razorpayPaymentId", status, "deadlineAt", "businessId", description,
             "sectorId", "positionId", "specializationIds", "skillIds", "qualificationId", "qualificationRequired",
             "salaryPeriod", "locationId", "addressText", "locationMatchStatus", "workMode", "languageIds",
-            "minimumMarksBps", "qualificationCourseStatus", "hiringTerms", "candidatePackage", "drivingPreferences", "workModes"
+            "minimumMarksBps", "qualificationCourseStatus", "hiringTerms", "candidatePackage", "drivingPreferences", "workModes", "createdAt"
         ) VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::hiring_requests_employmenttype_enum, $11, $12, $13, $14, $15, $16, $17, 'COLLECTING',
-            NOW() + INTERVAL '24 hours', $18, $19,
-            $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37
+            statement_timestamp() + INTERVAL '24 hours', $18, $19,
+            $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, statement_timestamp()
         )"#,
     )
     .bind(request_id)
@@ -2086,6 +2138,7 @@ async fn start_request(
     .await?;
     tx.commit().await?;
     engine::schedule_hiring_engine(state.clone(), request_id.to_string());
+    engine::refresh_employer(state.clone(), employer, request_id);
     Ok(request_id)
 }
 

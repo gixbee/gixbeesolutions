@@ -7,10 +7,9 @@ import '../../repositories/matching_repository.dart';
 import '../../repositories/talent_repository.dart';
 import '../../services/hiring_offer_refresh.dart';
 import '../../shared/models/job_post.dart';
-import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
-import 'hiring_progress_screen.dart';
+import 'find_job_module.dart';
 
 extension MatchedJobInfo on JobPost {
   static String _value(String? text, String fallback) =>
@@ -58,9 +57,10 @@ Future<bool> showJobResponseSheet(
   required JobPost job,
   required bool interested,
   required DateTime Function() now,
-  VoidCallback? onOpenApplications,
+  ValueChanged<String?>? onOpenApplications,
 }) async {
-  final saved = await showModalBottomSheet<bool>(
+  final open = onOpenApplications ?? FindJobModule.applicationOpener(context);
+  final saved = await showModalBottomSheet<({String? applicationId})>(
     context: context,
     backgroundColor: context.gx.card,
     shape: const RoundedRectangleBorder(
@@ -72,28 +72,18 @@ Future<bool> showJobResponseSheet(
     builder: (_) =>
         _JobResponseSheet(job: job, interested: interested, now: now),
   );
-  if (context.mounted && saved == true && interested) {
-    final navigator = Navigator.of(context);
+  if (context.mounted && saved != null && interested) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
         content: const Text('Your profile has been shared with the employer.'),
-        action: job.requestId != null
-            ? SnackBarAction(
-                label: 'View Application',
-                onPressed: () => navigator.push(ModuleRoute.findJob(
-                  builder: (_) => HiringProgressScreen(interestId: job.id),
-                )),
-              )
-            : onOpenApplications == null
-                ? null
-                : SnackBarAction(
-                    label: 'View Applications',
-                    onPressed: onOpenApplications,
-                  ),
+        action: SnackBarAction(
+          label: 'View Application',
+          onPressed: () => open(saved.applicationId),
+        ),
       ));
   }
-  return saved == true;
+  return saved != null;
 }
 
 class _JobResponseSheet extends ConsumerStatefulWidget {
@@ -132,20 +122,25 @@ class _JobResponseSheetState extends ConsumerState<_JobResponseSheet> {
 
     setState(() => _sending = true);
     final request = job.requestId;
+    String? applicationId;
     try {
       if (request != null) {
-        await ref.read(matchingRepositoryProvider).respondToOffer(
-              request,
-              interested: widget.interested,
-            );
+        final result =
+            await ref.read(matchingRepositoryProvider).respondToOffer(
+                  request,
+                  interested: widget.interested,
+                );
+        // Older APIs already key live offers by the candidate's interest ID.
+        applicationId = result['applicationId']?.toString() ?? job.id;
       } else if (widget.interested) {
-        final status = await ref.read(hiringRepositoryProvider).expressInterest(
+        final result = await ref.read(hiringRepositoryProvider).expressInterest(
               job.id,
               profileId: job.matchedProfileId!,
               shareContact: _shareContact,
             );
         if (!mounted) return;
-        if (status != 'APPLIED') {
+        applicationId = result.applicationId;
+        if (result.status != 'APPLIED') {
           showGxSnack(context, 'This application was not shared again.');
           Navigator.pop(context);
           return;
@@ -153,7 +148,7 @@ class _JobResponseSheetState extends ConsumerState<_JobResponseSheet> {
       } else {
         await ref.read(hiringRepositoryProvider).notInterested(job.id, _reason);
       }
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, (applicationId: applicationId,));
     } catch (error) {
       if (!mounted) return;
       if (request != null &&

@@ -142,6 +142,9 @@ CREATE INDEX IF NOT EXISTS gx_location_display_trgm ON hiring_locations
 CREATE INDEX IF NOT EXISTS hiring_location_aliases_trgm ON hiring_location_aliases USING gin (alias gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS hiring_locations_kind_state ON hiring_locations (kind, "stateId");
 
+-- An employer selection does not confirm employment or fill a vacancy.
+ALTER TYPE hiring_interests_decision_enum ADD VALUE IF NOT EXISTS 'SELECTED';
+
 ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "sectorId" varchar;
 ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "positionId" varchar;
 ALTER TABLE hiring_requests ADD COLUMN IF NOT EXISTS "specializationIds" text NOT NULL DEFAULT '';

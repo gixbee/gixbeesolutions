@@ -12,13 +12,13 @@ import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../business/hiring_location_pay.dart' show hiringSalaryUnitLabel;
+import 'find_job_module.dart';
 import 'job_module_header.dart';
 import 'live_offer_detail_screen.dart';
 import 'matched_job_actions.dart';
 import 'matched_job_detail_screen.dart';
 
 class JobAlertsScreen extends ConsumerStatefulWidget {
-  final VoidCallback? onOpenApplications;
   final VoidCallback? onCreateProfile;
   final VoidCallback? onEditProfile;
   final int reloadToken;
@@ -27,7 +27,6 @@ class JobAlertsScreen extends ConsumerStatefulWidget {
 
   const JobAlertsScreen({
     super.key,
-    this.onOpenApplications,
     this.onCreateProfile,
     this.onEditProfile,
     this.reloadToken = 0,
@@ -176,10 +175,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
 
   Future<void> _respond(JobPost job, {required bool interested}) async {
     final saved = await showJobResponseSheet(context,
-        job: job,
-        interested: interested,
-        now: widget.now,
-        onOpenApplications: widget.onOpenApplications);
+        job: job, interested: interested, now: widget.now);
     if (mounted && saved) _complete(job);
   }
 
@@ -197,6 +193,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
     if (_saving.contains(job.id)) return;
     final request = job.requestId;
     if (request != null) return _openOffer(request);
+    final openApplications = FindJobModule.applicationOpener(context);
     final shared = await Navigator.push<bool>(
       context,
       ModuleRoute.findJob(
@@ -209,7 +206,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
                 if (_savedOnly) _load();
               },
               now: widget.now,
-              onOpenApplications: widget.onOpenApplications)),
+              onOpenApplications: openApplications)),
     );
     if (mounted && shared == true) _complete(job);
   }
@@ -309,8 +306,9 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
                   subtitle: 'Find jobs matching your profiles',
                   onGoToProfiles: editProfile,
                   onBell: () async {
-                    await openJobInvites(context, onGoToProfiles: editProfile);
-                    if (mounted) _load();
+                    final refresh = await openJobInvites(context,
+                        onGoToProfiles: editProfile);
+                    if (mounted && refresh) _load();
                   },
                 ),
               ),

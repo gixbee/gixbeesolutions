@@ -400,7 +400,8 @@ async fn create_hiring_match_order(
     )
     .await?;
     if let Some(obj) = response.as_object_mut() {
-        obj.insert("fee".into(), json!(fee));
+        // A resumed order must display the original reservation and wallet split.
+        obj.entry("fee").or_insert(json!(fee));
         obj.entry("creditApplied").or_insert(json!(credit_applied));
         obj.entry("amountDue").or_insert(json!(amount_due));
     }

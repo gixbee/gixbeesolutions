@@ -11,6 +11,11 @@ use crate::state::AppState;
 
 pub const BATCH_SIZES: [i32; 3] = [40, 20, 15];
 
+// A candidate can respond only once per request. Decisions made by the
+// employer don't undo interest. A withdrawal after the cutoff must not change
+// the bill even if the scheduler is catching up after downtime.
+pub(super) const INTERESTED_COUNT: &str = include_str!("interested_count.sql");
+
 #[derive(Clone)]
 pub(super) struct EmployerSalary {
     pub salary_min: f64,
@@ -29,6 +34,19 @@ pub fn schedule_hiring_engine(state: AppState, request_id: String) {
         if let Err(e) = send_batch(&state, &request_id, 0).await {
             warn!("hiring initial batch: {}", e);
         }
+    });
+}
+
+pub(super) fn refresh_employer(state: AppState, employer: Uuid, request: Uuid) {
+    tokio::spawn(async move {
+        let hint = serde_json::json!({"requestId":request});
+        let _ = tokio::time::timeout(
+            crate::redis::OPTIONAL_REDIS_TIMEOUT,
+            state
+                .realtime
+                .emit_to_user(&employer.to_string(), "hiring_request", &hint),
+        )
+        .await;
     });
 }
 
@@ -52,16 +70,19 @@ pub(super) async fn poll_due(state: &AppState) -> AppResult<()> {
     // Disabled organisations still need their previous payments settled.
     // Only eligible employers can send a new batch to candidates.
     let rows = sqlx::query(&format!(
-        r#"SELECT id,"batchesSent","deadlineAt"<=NOW() AS expired
-        FROM hiring_requests r WHERE status='COLLECTING' AND (
-          "deadlineAt"<=NOW() OR (
+        r#"SELECT id,"batchesSent",cutoff<=NOW() AS expired
+        FROM hiring_requests hr
+        CROSS JOIN LATERAL (SELECT LEAST(hr."deadlineAt",hr."createdAt"+INTERVAL '24 hours') AS cutoff) t
+        WHERE status='COLLECTING' AND (
+          cutoff<=NOW() OR (
             NOT user_access_blocked("employerId",'hire_service')
             AND EXISTS (SELECT FROM {ELIGIBLE_EMPLOYERS} b
-                        WHERE b.id=r."businessId" AND b."ownerId"=r."employerId")
+                        WHERE b.id=hr."businessId" AND b."ownerId"=hr."employerId")
             AND ("batchesSent"=0
-              OR "batchesSent"=1 AND "deadlineAt"-INTERVAL '16 hours'<=NOW()
-              OR "batchesSent"=2 AND "deadlineAt"-INTERVAL '6 hours'<=NOW())))
-        ORDER BY "deadlineAt" ASC LIMIT 100"#
+              OR "batchesSent"=1 AND cutoff-INTERVAL '16 hours'<=NOW()
+              OR "batchesSent"=2 AND cutoff-INTERVAL '6 hours'<=NOW())
+            AND {INTERESTED_COUNT}<hr."targetInterested"))
+        ORDER BY cutoff ASC LIMIT 100"#
     ))
     .fetch_all(&state.db)
     .await?;
@@ -86,7 +107,7 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         r#"SELECT status::text AS status, "employerId", "jobType", skills, "displayLocation" AS location,
                   "salaryOffered", "salaryMin", "salaryMax", "salaryNegotiable",
                   "employmentType"::text AS "employmentType", "experienceMinYears",
-                  "targetInterested", "batchesSent", "deadlineAt" > NOW() AS open,
+                  "targetInterested", "batchesSent", LEAST("deadlineAt","createdAt"+INTERVAL '24 hours') > NOW() AS open,
                   "positionId", "drivingPreferences", "specializationIds", "skillIds", "qualificationId",
                   "qualificationRequired", "salaryPeriod", "locationId", "languageIds",
                   hiring_post_modes("workModes", "workMode") AS modes,
@@ -111,9 +132,14 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         return Ok(());
     }
 
-    let interested = count_interested(state, rid).await?;
+    let interested: i32 = sqlx::query_scalar(&format!(
+        r#"SELECT {INTERESTED_COUNT} FROM hiring_requests hr WHERE id=$1"#
+    ))
+    .bind(rid)
+    .fetch_one(&mut *tx)
+    .await?;
     let target = request.get::<i32, _>("targetInterested");
-    if interested >= i64::from(target) {
+    if interested >= target {
         return Ok(());
     }
 
@@ -121,7 +147,7 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
     let already_notified: Vec<Uuid> =
         sqlx::query_scalar(r#"SELECT "candidateId" FROM hiring_interests WHERE "requestId" = $1"#)
             .bind(rid)
-            .fetch_all(&state.db)
+            .fetch_all(&mut *tx)
             .await?;
 
     let batch_size = BATCH_SIZES
@@ -130,7 +156,6 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
         .unwrap_or(BATCH_SIZES[BATCH_SIZES.len() - 1]);
 
     let salary = employer_salary_from_row(&request);
-    let skills = crate::common::pg::string_list(&request, "skills");
     let employment_type = request.get::<Option<String>, _>("employmentType");
     let experience_min = request.get::<i32, _>("experienceMinYears");
     let location = request.get::<Option<String>, _>("location");
@@ -214,8 +239,8 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
             include_str!("eligible_profile.sql"),
             r#"
                  AND p."userId"=$3 AND p.id=$4
-                 AND hr.status='COLLECTING' AND hr."deadlineAt">NOW()
-                 AND hr."createdAt">NOW()-INTERVAL '24 hours'
+                 AND hr.status='COLLECTING'
+                 AND LEAST(hr."deadlineAt",hr."createdAt"+INTERVAL '24 hours')>statement_timestamp()
                FOR SHARE OF p
                ON CONFLICT ("requestId", "candidateId") DO NOTHING"#
         ))
@@ -260,57 +285,127 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
 }
 
 pub async fn finalize_request(state: &AppState, request_id: &str) -> AppResult<()> {
-    finish_request(state, Uuid::parse_str(request_id)?, true).await
+    finish_request(state, Uuid::parse_str(request_id)?, Finish::Deadline).await
 }
 
 pub async fn maybe_deliver_on_response(state: &AppState, request_id: Uuid) -> AppResult<()> {
-    finish_request(state, request_id, false).await
+    finish_request(state, request_id, Finish::Response).await
 }
 
-async fn finish_request(state: &AppState, request_id: Uuid, at_deadline: bool) -> AppResult<()> {
+pub(super) async fn close_request(
+    state: &AppState,
+    request_id: Uuid,
+    employer_id: Uuid,
+) -> AppResult<()> {
+    finish_request(state, request_id, Finish::Manual(employer_id)).await
+}
+
+enum Finish {
+    Deadline,
+    Response,
+    Manual(Uuid),
+}
+
+/// Quote the same credit for the live preview and the final wallet write.
+/// The fee is the original reservation, even if package pricing has changed.
+pub(super) fn refundable_coins(
+    fee: rust_decimal::Decimal,
+    package: Option<i32>,
+    count: i32,
+    expired: bool,
+) -> rust_decimal::Decimal {
+    use rust_decimal::Decimal;
+    match package {
+        Some(size) if size > 0 => {
+            let unused = (size - count).max(0);
+            (fee * Decimal::from(unused) / Decimal::from(size)).round_dp(2)
+        }
+        // Legacy vacancy fees only guaranteed a return for no responses.
+        None if expired && count == 0 => fee,
+        _ => Decimal::ZERO,
+    }
+}
+
+async fn finish_request(state: &AppState, request_id: Uuid, reason: Finish) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
+    let closing_user = match reason {
+        Finish::Manual(id) => Some(id),
+        _ => None,
+    };
+    // Every response, withdrawal, manual close and scheduled settlement locks
+    // this request first. Never adjust a wallet for a previously settled row.
     let row = sqlx::query(&format!(
         r#"SELECT "employerId","jobType",status::text AS status,"feeAmount","targetInterested",
-        "candidatePackage", "deadlineAt"<=NOW() AS expired,
+        "candidatePackage",
         EXISTS (SELECT FROM {ELIGIBLE_EMPLOYERS} b WHERE b.id=r."businessId"
                     AND b."ownerId"=r."employerId") AS eligible
-        FROM hiring_requests r WHERE id=$1 FOR UPDATE"#
+        FROM hiring_requests r WHERE id=$1 AND ($2::uuid IS NULL OR "employerId"=$2)
+        FOR UPDATE"#
     ))
     .bind(request_id)
+    .bind(closing_user)
     .fetch_optional(&mut *tx)
     .await?;
+    if let Some(employer_id) = closing_user {
+        match row
+            .as_ref()
+            .filter(|r| r.get::<bool, _>("eligible"))
+            .map(|r| r.get::<String, _>("status"))
+            .as_deref()
+        {
+            Some("DELIVERED") => {
+                sqlx::query(r#"UPDATE hiring_requests SET status='CLOSED',"updatedAt"=statement_timestamp() WHERE id=$1"#)
+                    .bind(request_id)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                refresh_employer(state.clone(), employer_id, request_id);
+                return Ok(());
+            }
+            Some("COLLECTING") => {}
+            _ => {
+                return Err(AppError::BadRequest(
+                    "This job cannot be closed in its current status".into(),
+                ))
+            }
+        }
+    }
     let Some(row) = row else {
         return Ok(());
     };
     if row.get::<String, _>("status") != "COLLECTING" {
         return Ok(());
     }
-    let expired = row.get::<bool, _>("expired");
-    if at_deadline && !expired {
-        return Ok(());
+
+    // A separate statement sees responses committed while waiting for the
+    // lock. Use the database clock and record the cutoff, not the poll time.
+    let (count, expired, completed_at): (i32, bool, chrono::DateTime<chrono::Utc>) =
+        sqlx::query_as(&format!(
+            r#"SELECT {INTERESTED_COUNT}, cutoff<=statement_timestamp(), LEAST(cutoff,statement_timestamp())
+               FROM hiring_requests hr
+               CROSS JOIN LATERAL (SELECT LEAST(hr."deadlineAt",hr."createdAt"+INTERVAL '24 hours') AS cutoff) t
+               WHERE id=$1"#
+        ))
+        .bind(request_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let package: Option<i32> = row.get("candidatePackage");
+    let manual = closing_user.is_some();
+    if !expired && !manual {
+        if matches!(reason, Finish::Deadline) || count < row.get::<i32, _>("targetInterested") {
+            return Ok(());
+        }
+        if package.is_some() {
+            // The package is full. Hide remaining invitations, but keep the
+            // collection open until its own deadline in case someone withdraws.
+            tx.commit().await?;
+            super::live_offers::refresh_candidates(state.clone(), request_id, true);
+            return Ok(());
+        }
     }
-    let count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM hiring_interests WHERE "requestId"=$1 AND response='INTERESTED'"#,
-    )
-    .bind(request_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if !expired && count < i64::from(row.get::<i32, _>("targetInterested")) {
-        return Ok(());
-    }
-    // The request row is locked until the balance, request and notification
-    // commit together. Another scheduler run will see DELIVERED and exit.
     let employer_id: Uuid = row.get("employerId");
     let fee = row.get::<rust_decimal::Decimal, _>("feeAmount");
-    let coins = match (expired, row.get::<Option<i32>, _>("candidatePackage")) {
-        (true, Some(package)) if package > 0 => {
-            let unused = (i64::from(package) - count).max(0);
-            (fee * rust_decimal::Decimal::from(unused) / rust_decimal::Decimal::from(package))
-                .round_dp(2)
-        }
-        (true, None) if count == 0 => fee,
-        _ => rust_decimal::Decimal::ZERO,
-    };
+    let coins = refundable_coins(fee, package, count, expired);
     if coins > rust_decimal::Decimal::ZERO {
         sqlx::query(
             r#"UPDATE users SET "hiringCreditBalance" = "hiringCreditBalance" + $2
@@ -322,66 +417,59 @@ async fn finish_request(state: &AppState, request_id: Uuid, at_deadline: bool) -
         .await?;
     }
     sqlx::query(
-        r#"UPDATE hiring_requests SET status='DELIVERED'::hiring_requests_status_enum,
-        "noResponseCredit"=$2,"deliveredAt"=NOW(),"updatedAt"=NOW() WHERE id=$1"#,
+        r#"UPDATE hiring_requests SET status=$2::hiring_requests_status_enum,
+        "noResponseCredit"=$3,"settledInterested"=$4,"deliveredAt"=$5,
+        "updatedAt"=statement_timestamp() WHERE id=$1"#,
     )
     .bind(request_id)
+    .bind(if manual { "CLOSED" } else { "DELIVERED" })
     .bind(coins)
+    .bind(count)
+    .bind(completed_at)
     .execute(&mut *tx)
     .await?;
-    if !row.get::<bool, _>("eligible") && coins.is_zero() {
-        tx.commit().await?;
-        return Ok(());
+
+    if !coins.is_zero() || (!manual && row.get::<bool, _>("eligible")) {
+        let job_type = row.get::<String, _>("jobType");
+        let summary = format!(
+            "{count} interested candidate{} for {job_type}.",
+            if count == 1 { "" } else { "s" }
+        );
+        let (title, body) = if coins > rust_decimal::Decimal::ZERO {
+            (
+                "Hiring Coins credited",
+                format!(
+                    "{summary} {} Hiring Coins used, {} returned to your wallet.",
+                    (fee - coins).normalize(),
+                    coins.normalize()
+                ),
+            )
+        } else {
+            (
+                "Your candidate shortlist is ready",
+                format!("{summary} Review and shortlist in the app."),
+            )
+        };
+        crate::outbox::notify(
+            &mut tx,
+            request_id,
+            employer_id,
+            title,
+            &body,
+            serde_json::json!({
+                "type":"hiring_delivered",
+                "requestId":request_id,
+                "hiringCoinsReturned":coins.to_f64()
+            }),
+        )
+        .await?;
     }
-    let job_type = row.get::<String, _>("jobType");
-    let (title, body) = if coins > rust_decimal::Decimal::ZERO {
-        (
-            "Hiring Coins credited",
-            format!(
-                "No candidates expressed interest in {job_type}. {} Hiring Coins are available for your next request.",
-                coins.normalize()
-            ),
-        )
-    } else {
-        (
-            "Your candidate shortlist is ready",
-            format!(
-                "{} interested candidate{} for {} — review and shortlist in the app.",
-                count,
-                if count == 1 { "" } else { "s" },
-                job_type
-            ),
-        )
-    };
-    crate::outbox::notify(
-        &mut tx,
-        request_id,
-        employer_id,
-        title,
-        &body,
-        serde_json::json!({
-            "type":"hiring_delivered",
-            "requestId":request_id,
-            "hiringCoinsReturned":coins.to_f64()
-        }),
-    )
-    .await?;
     tx.commit().await?;
-    if !expired {
+    refresh_employer(state.clone(), employer_id, request_id);
+    if !manual {
         super::live_offers::refresh_candidates(state.clone(), request_id, true);
     }
     Ok(())
-}
-
-async fn count_interested(state: &AppState, request_id: Uuid) -> AppResult<i64> {
-    let count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*)::bigint FROM hiring_interests
-           WHERE "requestId" = $1 AND response::text = 'INTERESTED'"#,
-    )
-    .bind(request_id)
-    .fetch_one(&state.db)
-    .await?;
-    Ok(count)
 }
 
 pub struct MatchQuery<'a> {

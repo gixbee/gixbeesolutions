@@ -306,7 +306,7 @@ fn app_json(row: &sqlx::postgres::PgRow) -> Value {
         // exact progress label used by Invites, including interview and offer stages.
         result["status"] = json!(match stage.as_str() {
             "NOT_SELECTED" => "REJECTED",
-            "HIRED" => "SELECTED",
+            "HIRED" | "SELECTED" => "SELECTED",
             s if s.starts_with("INTERVIEW_") => "INTERVIEW",
             _ => "APPLIED",
         });
@@ -362,6 +362,10 @@ pub(crate) async fn notify_status(
 ) -> Result<(), sqlx::Error> {
     let status = candidate_status(code);
     let (title, body) = match status {
+        "SHORTLISTED" if code == "SELECTED" && matches!(source, ApplicationSource::Match(_)) => (
+            "Application update",
+            "The employer has selected your profile. Open Applications to discuss the next steps.",
+        ),
         "SHORTLISTED" => (
             "You've been shortlisted!",
             "The employer may contact you about the next steps. Open Applications to chat.",

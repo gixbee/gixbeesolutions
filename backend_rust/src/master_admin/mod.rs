@@ -114,6 +114,9 @@ struct SettingDef {
     description: &'static str,
 }
 
+// Only new quotes use these defaults. Existing requests keep their reserved fee.
+const HIRING_COINS_PER_INTEREST: i64 = 8;
+
 const PRICING_SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "hiring_package_5_coins",
@@ -121,8 +124,8 @@ const PRICING_SETTINGS: &[SettingDef] = &[
         unit: "Hiring Coins",
         min: 1,
         max: 10000,
-        fallback: 40,
-        description: "Price for new hiring requests for up to 5 interested candidates.",
+        fallback: 5 * HIRING_COINS_PER_INTEREST,
+        description: "Coins reserved for 5 candidates. Unused coins return after 24 hours.",
     },
     SettingDef {
         key: "hiring_package_10_coins",
@@ -130,8 +133,8 @@ const PRICING_SETTINGS: &[SettingDef] = &[
         unit: "Hiring Coins",
         min: 1,
         max: 10000,
-        fallback: 70,
-        description: "Price for new hiring requests for up to 10 interested candidates.",
+        fallback: 10 * HIRING_COINS_PER_INTEREST,
+        description: "Coins reserved for 10 candidates. Unused coins return after 24 hours.",
     },
     SettingDef {
         key: "hiring_package_15_coins",
@@ -139,8 +142,8 @@ const PRICING_SETTINGS: &[SettingDef] = &[
         unit: "Hiring Coins",
         min: 1,
         max: 10000,
-        fallback: 90,
-        description: "Price for new hiring requests for up to 15 interested candidates.",
+        fallback: 15 * HIRING_COINS_PER_INTEREST,
+        description: "Coins reserved for 15 candidates. Unused coins return after 24 hours.",
     },
     SettingDef {
         key: "seeker_pro_month",

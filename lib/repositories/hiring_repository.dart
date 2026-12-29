@@ -213,7 +213,7 @@ class HiringRepository {
         .toList();
   }
 
-  Future<String> expressInterest(
+  Future<({String? applicationId, String status})> expressInterest(
     String jobId, {
     String? profileId,
     bool shareContact = false,
@@ -226,8 +226,10 @@ class HiringRepository {
         'resumeUrl': resumeUrl,
     });
     final data = res.data;
-    if (data is Map && data['status'] != null) return data['status'].toString();
-    return 'APPLIED';
+    return (
+      applicationId: data is Map ? data['id']?.toString() : null,
+      status: data is Map ? data['status']?.toString() ?? 'APPLIED' : 'APPLIED',
+    );
   }
 
   Future<void> notInterested(String jobId, String? reason) async {

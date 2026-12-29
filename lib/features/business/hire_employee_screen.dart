@@ -185,8 +185,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       setState(() {
         _packages.clear();
         for (final row in rows) {
-          if (row['candidates'] is int && row['fee'] is int) {
-            _packages[row['candidates'] as int] = row['fee'] as int;
+          final count = row['candidates'];
+          final fee = row['fee'];
+          if (count is int && count > 0 && fee is int && fee > 0) {
+            _packages[count] = fee;
           }
         }
         if (!_packages.containsKey(_candidatePackage)) {
@@ -202,6 +204,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   int _creditBalance = 0;
+  int _creditGeneration = 0;
   bool _estimating = false;
   String? _estimateError;
   bool _submitting = false;
@@ -286,10 +289,11 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   Future<void> _loadCredit() async {
+    final generation = ++_creditGeneration;
     try {
       final c =
           await ref.read(matchingRepositoryProvider).hiringCreditBalance();
-      if (!mounted) return;
+      if (!mounted || generation != _creditGeneration) return;
       final available = c['availableHiringCoins'] ?? c['balance'];
       setState(() => _creditBalance = num.tryParse('$available')?.toInt() ?? 0);
     } catch (_) {}
@@ -562,6 +566,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     if (message?.contains('HIRING_PACKAGE_PRICE_CHANGED') != true) return false;
     setState(() {
       _paymentQuote = null;
+      _packageTermsAccepted = false;
       _step = 5;
       _submitting = false;
     });
@@ -741,7 +746,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       case 4:
         return true;
       case 5:
-        return _fee != null && _packageTermsAccepted && !_loadingPackages;
+        return _fee != null &&
+            _packageTermsAccepted &&
+            !_loadingPackages &&
+            !_packageLoadFailed;
       case 6:
         return _paymentQuote != null && _packageTermsAccepted;
       default:
@@ -757,7 +765,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       // Continuing also confirms an unchanged or unpaid salary.
       if (_step == 3) _recordSalary();
       _showStep(_step + 1);
-      if (_step == 5 && _packages.isEmpty) _loadPackages();
+      if (_step == 5) {
+        if (_packages.isEmpty) _loadPackages();
+        _loadCredit();
+      }
       return;
     }
     _submit();
@@ -836,12 +847,16 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
   }
 
   Widget _header(BuildContext context) {
-    void showRequests() => Navigator.push(
-          context,
-          ModuleRoute.hireService(
-            builder: (_) => HiringRequestsScreen(businessId: widget.businessId),
-          ),
-        );
+    Future<void> showRequests() async {
+      await Navigator.push(
+        context,
+        ModuleRoute.hireService(
+          builder: (_) => HiringRequestsScreen(businessId: widget.businessId),
+        ),
+      );
+      if (mounted) await _loadCredit();
+    }
+
     return LayoutBuilder(builder: (context, constraints) {
       final compact = constraints.maxWidth <
           360 * MediaQuery.textScalerOf(context).scale(17) / 17;
@@ -1971,9 +1986,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             if (_fee != null) ...[
               const SizedBox(height: 8),
               Text(
-                creditApplied > 0
-                    ? 'Match fee ₹$_fee · $creditApplied coins applied · pay ₹$due'
-                    : 'Match fee: ₹$_fee for ${_candidatePackage ?? 0} candidates',
+                _reservationSummary(due, creditApplied),
                 style: TextStyle(fontSize: 12, color: context.gxMutedInk),
               ),
             ],
@@ -1982,6 +1995,10 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
       },
     );
   }
+
+  String _reservationSummary(int? due, int creditApplied) =>
+      'Reserve $_fee Hiring Coins for up to $_candidatePackage interested candidates '
+      '· $creditApplied from wallet · pay ₹$due';
 
   Widget _estimateCard(int? due, int creditApplied) {
     return Container(
@@ -2012,9 +2029,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           if (_fee != null) ...[
             const SizedBox(height: 8),
             Text(
-              creditApplied > 0
-                  ? 'Fee ₹$_fee · $creditApplied coins applied · pay ₹$due'
-                  : 'Match fee: ₹$_fee for ${_candidatePackage ?? 0} candidates',
+              _reservationSummary(due, creditApplied),
               style: TextStyle(
                 fontSize: 13,
                 color: context.gx.ink.withValues(alpha: 0.6),
@@ -2279,8 +2294,9 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         ),
         const SizedBox(height: 20),
         Text(
-          'If zero candidates express interest within 24 hours, the full fee '
-          'returns as Gixbee Hiring Coins. Each coin covers ₹1 of a future '
+          'Hiring Coins are reserved when you publish. You pay only for '
+          'interested candidates. After 24 hours, unused coins return to '
+          'your wallet. Each coin covers ₹1 of a future '
           'Hire Employee fee. Coins cannot be withdrawn or transferred.',
           style: TextStyle(
             fontSize: 13,
@@ -2378,7 +2394,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         ),
         const SizedBox(height: 16),
         _coinsSummaryRow(
-          'Package Price',
+          'Coins to reserve',
           '${_fee ?? 0} Coins (₹${_fee ?? 0})',
         ),
         _coinsSummaryRow(
@@ -2426,8 +2442,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           value: _packageTermsAccepted,
           controlAffinity: ListTileControlAffinity.leading,
           title: Text(
-            'I agree that unused candidate value returns to the Gixbee wallet '
-            'as Hiring Coins (platform credits, not cash).',
+            'I agree that after 24 hours, unused Hiring Coins return to my '
+            'Gixbee wallet as platform credits.',
             style: TextStyle(
               fontSize: 12.5,
               height: 1.35,
@@ -2469,9 +2485,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
                         ),
                       ),
                       const TextSpan(
-                        text:
-                            ' towards eligible Gixbee services. Your wallet is '
-                            'applied first; you only pay the remaining amount.',
+                        text: ' towards future hiring requests. Your wallet is '
+                            'applied first. You pay the remaining amount.',
                       ),
                     ],
                   ),
@@ -2534,7 +2549,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
 
   Widget _packageCard(int candidates, int coins) {
     final selected = candidates == _candidatePackage;
-    final per = candidates > 0 ? (coins / candidates) : 0.0;
+    final per = NumberFormat('0.##').format(coins / candidates);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -2593,7 +2608,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                '₹${per.toStringAsFixed(0)} per candidate',
+                '$per coins per candidate',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 10,
@@ -2643,7 +2658,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
             'Secure payment', 'Confirm your quote before opening Razorpay.'),
         _summaryRow(
             'Package', 'Up to $_candidatePackage interested candidates'),
-        _summaryRow('Package price', '₹${quote.fee}'),
+        _summaryRow('Coins to reserve', '${quote.fee} Hiring Coins'),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
@@ -2673,8 +2688,8 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
         ),
         _summaryRow('Amount due', '₹${quote.due}'),
         const SizedBox(height: 12),
-        const Text(
-            'Choose a payment method in Razorpay. Matching starts once your payment is confirmed.'),
+        const Text('Matching starts after Razorpay confirms your payment. '
+            'Unused Hiring Coins return to your wallet after 24 hours.'),
       ],
     );
   }

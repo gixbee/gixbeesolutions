@@ -367,19 +367,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-      'an existing application deep link opens the right day and company',
+  testWidgets('an application link focuses the card and details require a tap',
       (tester) async {
     final withdrawn = <String>[];
     await _open(tester, () async => [_app('Painter', yesterday)],
         focus: 'Painter', withdraw: withdrawn.add);
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('application-Painter')), findsOneWidget);
+    expect(find.text('All (1)'), findsOneWidget);
+    expect(find.text('Withdraw application'), findsNothing);
+    await _tap(tester, 'Painter');
     expect(
         find.textContaining('We build homes across Kerala.'), findsOneWidget);
     expect(find.text('Painter'), findsOneWidget);
     await _tap(tester, 'Withdraw application');
     await _tap(tester, 'Cancel');
     expect(withdrawn, isEmpty);
+    expect(find.text('Painter'), findsOneWidget);
+  });
+
+  testWidgets('a missing target never selects another application',
+      (tester) async {
+    await _open(tester, () async => [_app('Painter', yesterday)],
+        focus: 'missing');
+    await tester.pumpAndSettle();
+    expect(
+        find.text('This application is no longer available.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('application-Painter')), findsNothing);
     expect(find.text('Painter'), findsOneWidget);
   });
 }

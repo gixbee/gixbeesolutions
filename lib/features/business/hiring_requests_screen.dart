@@ -1,5 +1,3 @@
-import '../../shared/widgets/module_route.dart';
-import '../../shared/widgets/business_workspace.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -9,210 +7,68 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../repositories/matching_repository.dart';
-import '../../shared/widgets/dribbble_background.dart';
-import '../../shared/widgets/gx_button.dart';
+import '../../services/socket_service.dart';
+import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_empty.dart';
+import '../../shared/widgets/gx_profile_avatar.dart';
 import '../../shared/widgets/gx_snackbar.dart';
-import '../../shared/widgets/hiring_coin_icon.dart';
+import '../../shared/widgets/module_route.dart';
 import '../../theme.dart';
-import '../jobs/hiring_progress_screen.dart';
-import '../jobs/hiring_flow.dart';
+import '../jobs/application_date_filter.dart';
 import '../jobs/hiring_catalog.dart';
+import '../jobs/hiring_flow.dart';
+import '../jobs/hiring_progress_screen.dart';
+import '../jobs/job_profile_info.dart';
 import '../jobs/pending_payments_screen.dart';
 import '../jobs/qualification_marks.dart';
 import '../messages/job_chat_screen.dart';
 import 'hiring_location_pay.dart';
-import 'edit_job_preferences.dart';
 
-/// Employer's Smart Hiring requests list.
-class HiringRequestsScreen extends ConsumerStatefulWidget {
-  const HiringRequestsScreen({super.key, this.businessId});
-  final String? businessId;
+part 'hiring_request_list.dart';
+part 'hiring_collection_summary.dart';
+part 'hiring_candidate_card.dart';
 
-  @override
-  ConsumerState<HiringRequestsScreen> createState() =>
-      _HiringRequestsScreenState();
+final hiringRequestDetailProvider = FutureProvider.autoDispose
+    .family<HiringRequestSummary, String>((ref, id) async {
+  final data = await ref.watch(matchingRepositoryProvider).getRequestDetail(id);
+  return HiringRequestSummary(data);
+}, retry: (_, __) => null);
+
+enum _CandidateFilter {
+  all('All'),
+  shortlisted('Shortlisted'),
+  selected('Selected'),
+  rejected('Rejected');
+
+  const _CandidateFilter(this.label);
+  final String label;
 }
 
-class _HiringRequestsScreenState extends ConsumerState<HiringRequestsScreen> {
-  List<Map<String, dynamic>> _requests = [];
-  bool _loading = true;
+String _candidateStatus(Map<String, dynamic> row) => switch (row['decision']) {
+      'SELECTED' || 'HIRED' => 'SELECTED',
+      'SHORTLISTED' => 'SHORTLISTED',
+      'REJECTED' => 'REJECTED',
+      _ => 'NEW',
+    };
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => _loading = true);
-    try {
-      final list = await ref.read(matchingRepositoryProvider).listRequests(businessId: widget.businessId);
-      if (!mounted) return;
-      setState(() {
-        _requests = list;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      showGxSnack(context, 'Could not load requests: $e',
-          type: GxSnackType.error);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      BusinessWorkspace(builder: _buildWorkspace);
-
-  Widget _buildWorkspace(BuildContext context) {
-    return Scaffold(
-      backgroundColor: context.gx.bg,
-      appBar: AppBar(title: const Text('Hiring requests'), actions: [IconButton(tooltip: 'Pending payments', icon: const Icon(Icons.receipt_long),
-        onPressed: () async {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => BusinessWorkspace(
-              builder: (_) => const PendingPaymentsScreen(),
-            )),
-          );
-          if (mounted) _load();
-        })]),
-      body: DribbbleBackground(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: const BusinessSectionHeading(
-                icon: Icons.assignment_outlined,
-                title: 'Track your hiring',
-                subtitle: 'Review requests, candidate responses, and hiring updates.',
-              ),
-            ),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : RefreshIndicator(
-                      onRefresh: _load,
-                      child: _requests.isEmpty
-                          ? ListView(
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              children: [
-                                const SizedBox(height: 100),
-                                GxEmptyState(
-                                  icon: Icons.work_outline,
-                                  title: 'No hiring requests',
-                                  message:
-                                      'Start Hire Employee to run a 24 h Smart Match against Find a Job Job Types.',
-                                  accent: context.gxInfoInk,
-                                ),
-                              ],
-                            )
-                          : ListView.builder(
-                              padding:
-                                  const EdgeInsets.fromLTRB(16, 12, 16, 40),
-                              itemCount: _requests.length,
-                              itemBuilder: (_, i) {
-                                final r = _requests[i];
-                                final status = '${r['status'] ?? ''}';
-                                final interested = r['interestedCount'] ?? 0;
-                                final returned = (r['hiringCoinsReturned'] as num?) ?? 0;
-                          final deadline = DateTime.tryParse(
-                              r['deadlineAt']?.toString() ?? '');
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Material(
-                              color: context.gx.card,
-                              borderRadius: BorderRadius.circular(16),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(16),
-                                onTap: () async {
-                                  await Navigator.push(
-                                    context,
-                                    ModuleRoute.hireService(
-                                      builder: (_) => HiringRequestDetailScreen(
-                                        requestId: r['id'].toString(),
-                                      ),
-                                    ),
-                                  );
-                                  _load();
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.all(16),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              '${r['jobType'] ?? ''}',
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 16,
-                                                color: context.gx.ink,
-                                              ),
-                                            ),
-                                          ),
-                                          Text(
-                                            returned > 0
-                                                ? 'COINS RETURNED'
-                                                : status.replaceAll('_', ' '),
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w800,
-                                              color: status == 'DELIVERED'
-                                                  ? context.gxSuccessInk
-                                                  : context.gxInfoInk,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        [
-                                          if (workModesLabel(r) case final String modes)
-                                            modes,
-                                          if (workSchedulesLabel(
-                                                  r['hiringTerms'] as Map?)
-                                              case final String schedule)
-                                            schedule,
-                                          '$interested interested',
-                                          if (returned > 0)
-                                            '${NumberFormat('0.##').format(returned)} Hiring Coins returned',
-                                          'target ${r['targetInterested'] ?? ''}',
-                                          if (deadline != null)
-                                            'until ${DateFormat.MMMd().add_jm().format(deadline.toLocal())}',
-                                        ].join(' · '),
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: context.gx.ink
-                                              .withValues(alpha: 0.55),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+List<Map<String, dynamic>> _interested(Map<String, dynamic> data) {
+  final seen = <String>{};
+  return (data['candidates'] as List? ?? const [])
+      .whereType<Map<String, dynamic>>()
+      .where((row) =>
+          row['response'] == 'INTERESTED' &&
+          row['pipelineStage'] != 'WITHDRAWN' &&
+          row['interestId'] != null &&
+          seen.add((row['candidateId'] ?? row['interestId']).toString()))
+      .toList();
 }
 
 class HiringRequestDetailScreen extends ConsumerStatefulWidget {
   final String requestId;
 
-  const HiringRequestDetailScreen({super.key, required this.requestId});
+  final DateTime Function() now;
+  const HiringRequestDetailScreen(
+      {super.key, required this.requestId, this.now = DateTime.now});
 
   @override
   ConsumerState<HiringRequestDetailScreen> createState() =>
@@ -223,7 +79,8 @@ class _HiringRequestDetailScreenState
     extends ConsumerState<HiringRequestDetailScreen> {
   Future<void> _saveResume(String id, String filename) async {
     try {
-      final bytes = await ref.read(matchingRepositoryProvider).downloadResume(id);
+      final bytes =
+          await ref.read(matchingRepositoryProvider).downloadResume(id);
       if (!mounted) return;
       await FilePicker.platform.saveFile(
         fileName: filename.split(RegExp(r'[/\\]')).last,
@@ -233,49 +90,198 @@ class _HiringRequestDetailScreenState
       if (mounted) showGxSnack(context, 'The résumé could not be downloaded.');
     }
   }
-  Map<String, dynamic>? _detail;
-  bool _loading = true;
+
+  final _busy = <String>{};
+  _CandidateFilter _filter = _CandidateFilter.all;
+  final _search = TextEditingController();
+  bool _searching = false;
+  late final AppLifecycleListener _lifecycle;
+  late final StreamSubscription<Map<String, dynamic>> _messages;
+  Timer? _tick;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _lifecycle = AppLifecycleListener(onResume: _reload);
+    _messages = ref.read(socketServiceProvider).messages.listen((message) {
+      final chatId = message['jobChatId'];
+      if (!mounted || chatId == null) return;
+      final details =
+          ref.read(hiringRequestDetailProvider(widget.requestId)).value;
+      if (details != null &&
+          _interested(details.data).any(
+              (c) => c['jobChatId'] == chatId && c['chatStarted'] != true)) {
+        _reload();
+      }
+    });
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  @override
+  void dispose() {
+    _tick?.cancel();
+    _lifecycle.dispose();
+    _messages.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _reload() {
+    if (mounted) ref.invalidate(hiringRequestDetailProvider(widget.requestId));
+  }
+
+  Future<void> _refresh() async {
+    final provider = hiringRequestDetailProvider(widget.requestId);
     try {
-      final d = await ref
-          .read(matchingRepositoryProvider)
-          .getRequestDetail(widget.requestId);
-      if (!mounted) return;
-      setState(() {
-        _detail = d;
-        _loading = false;
-      });
+      ref.invalidate(provider);
+      await ref.read(provider.future);
+    } catch (_) {
+      // The provider renders the error with a retry action for the read only.
+    }
+  }
+
+  // The minute ticks update only the countdown. The server settles the
+  // reservation and supplies the receipt when the actual deadline passes.
+  void _schedule(HiringRequestSummary? request, DateTime now) {
+    _tick?.cancel();
+    final left = request?.deadline?.difference(now);
+    if (request?.collecting != true || left == null || left <= Duration.zero) {
+      return;
+    }
+    final delay = Duration(
+        microseconds:
+            (left.inMicroseconds - 1) % Duration.microsecondsPerMinute + 1);
+    _tick = Timer(delay, () {
+      if (left <= delay) _reload();
+      setState(() {});
+    });
+  }
+
+  Future<void> _act(Map<String, dynamic> row, {String? decision}) async {
+    final id = row['interestId'] as String;
+    if (!_busy.add(id)) return;
+    setState(() {});
+    final repo = ref.read(matchingRepositoryProvider);
+    try {
+      if (decision != null) {
+        await repo.setDecision(id, decision: decision);
+      } else {
+        await repo.updateApplication(id, 'request-contact', {
+          if (row['revision'] != null) 'revision': row['revision'],
+        });
+        if (mounted) {
+          showGxSnack(context, 'Contact request sent.',
+              type: GxSnackType.success);
+        }
+      }
+      if (mounted) await _refresh();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
-      showGxSnack(context, 'Could not load: $e', type: GxSnackType.error);
+      final body = e is DioException ? e.response?.data : null;
+      showGxSnack(
+          context,
+          (body is Map ? body['message']?.toString() : null) ??
+              'Could not update this candidate. Please try again.',
+          type: GxSnackType.error);
+      _reload();
+    } finally {
+      if (mounted) setState(() => _busy.remove(id));
     }
   }
 
-  Future<void> _setDecision(String interestId, String decision) async {
-    try {
-      await ref.read(matchingRepositoryProvider).setDecision(
-            interestId,
-            decision: decision,
-          );
-      if (!mounted) return;
-      showGxSnack(context, 'Updated: $decision', type: GxSnackType.success);
-      _load();
-    } on DioException catch (e) {
-      final msg = e.response?.data is Map
-          ? (e.response!.data['message']?.toString() ?? e.message)
-          : e.message;
-      if (!mounted) return;
-      showGxSnack(context, msg ?? 'Update failed', type: GxSnackType.error);
-    }
+  Future<void> _open(Widget screen) async {
+    await Navigator.push(
+        context, ModuleRoute.hireService(builder: (_) => screen));
+    _reload();
+  }
+
+  Future<void> _chooseFilter(BuildContext context) async {
+    final chosen = await showModalBottomSheet<_CandidateFilter>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+          child: SingleChildScrollView(
+              child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Filter by status',
+              style: Theme.of(context).textTheme.titleMedium),
+          for (final option in _CandidateFilter.values)
+            ListTile(
+                title: Text(option.label),
+                selected: option == _filter,
+                trailing:
+                    option == _filter ? const Icon(Icons.check_rounded) : null,
+                onTap: () => Navigator.pop(context, option)),
+        ],
+      ))),
+    );
+    if (mounted && chosen != null) setState(() => _filter = chosen);
+  }
+
+  Widget _controls(
+      BuildContext context, List<Map<String, dynamic>> rows, int count) {
+    final green = businessAccent(context);
+    int total(_CandidateFilter option) => option == _CandidateFilter.all
+        ? rows.length
+        : rows
+            .where((row) => _candidateStatus(row) == option.name.toUpperCase())
+            .length;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 5, runSpacing: 6, children: [
+        for (final option in _CandidateFilter.values)
+          ChoiceChip(
+            label: Text('${option.label} (${total(option)})'),
+            showCheckmark: false,
+            selected: option == _filter,
+            selectedColor: green,
+            backgroundColor: context.gx.card,
+            side: BorderSide(
+                color: option == _filter ? green : context.gx.border),
+            labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+            shape: const StadiumBorder(),
+            labelStyle: TextStyle(
+                color: option == _filter ? Colors.white : context.gx.ink,
+                fontSize: 12,
+                fontWeight: FontWeight.w700),
+            onSelected: (_) => setState(() => _filter = option),
+          )
+      ]),
+      const SizedBox(height: 6),
+      Row(children: [
+        Expanded(
+            child: Text('Candidates ($count)',
+                style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: context.gx.ink))),
+        IconButton.outlined(
+          color: green,
+          tooltip: _searching ? 'Close search' : 'Search candidates',
+          onPressed: () => setState(() {
+            _searching = !_searching;
+            _search.clear();
+          }),
+          icon: Icon(_searching ? Icons.close : Icons.search),
+        ),
+        IconButton.outlined(
+            color: green,
+            tooltip: 'Filter candidates',
+            onPressed: () => _chooseFilter(context),
+            icon: const Icon(Icons.filter_alt_outlined)),
+      ]),
+      if (_searching)
+        TextField(
+          controller: _search,
+          autofocus: true,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+              hintText: 'Search by candidate name',
+              prefixIcon: Icon(Icons.search)),
+        ),
+      const SizedBox(height: 10),
+    ]);
   }
 
   @override
@@ -283,415 +289,106 @@ class _HiringRequestDetailScreenState
       BusinessWorkspace(builder: _buildWorkspace);
 
   Widget _buildWorkspace(BuildContext context) {
-    final d = _detail;
-    final status = d?['status']?.toString() ?? '';
-    final candidates = (d?['candidates'] as List?) ?? [];
-    final returned = (d?['hiringCoinsReturned'] as num?) ?? 0;
-
+    final provider = hiringRequestDetailProvider(widget.requestId);
+    final state = ref.watch(provider);
+    final request = state.hasError ? null : state.value;
+    final now =
+        widget.now().toLocal().add(request?.clockOffset ?? Duration.zero);
+    _schedule(request, now);
     return Scaffold(
-      backgroundColor: context.gx.bg,
+      backgroundColor: context.gx.card,
       appBar: AppBar(
-        title: Text(d?['jobType']?.toString() ?? 'Shortlist'),
+        leading: const BackButton(),
+        centerTitle: true,
+        title: Text('${request?.data['jobType'] ?? 'Hiring Request'}',
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          IconButton(
+              tooltip: 'Refresh request',
+              onPressed: state.isLoading ? null : _reload,
+              icon: const Icon(Icons.refresh_rounded)),
+        ],
       ),
-      body: DribbbleBackground(
-        child: _loading || d == null
-            ? const Center(child: CircularProgressIndicator())
-            : RefreshIndicator(
-                onRefresh: _load,
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
-                  children: [
-                    Text(
-                      [
-                        '${d['jobStatus'] ?? status}'.replaceAll('_', ' '),
-                        '${d['interestedCount'] ?? 0} interested',
-                        '${d['notifiedCount'] ?? 0} recommended',
-                        if (formatOfferSalary(d).isNotEmpty) formatOfferSalary(d),
-                        if (workModesLabel(d) case final String modes) modes,
-                        if (workSchedulesLabel(d['hiringTerms'] as Map?)
-                            case final String schedule)
-                          schedule,
-                      ].join(' · '),
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: context.gxMutedInk,
-                      ),
-                    ),
-                    if (status == 'COLLECTING' && d['filled'] != true &&
-                        DateTime.tryParse('${d['deadlineAt']}')?.isAfter(DateTime.now()) == true)
-                      EditJobPreferences(
-                        isWorkModeApplicable: workModeApplicable(d),
-                        modes: readWorkModes(d),
-                        hasLocation: d['locationId']?.toString().isNotEmpty == true,
-                        schedules: readWorkSchedules(d['hiringTerms'] as Map?),
-                        allInvitationsSent: d['allInvitationsSent'] == true,
-                        saveModes: (modes, place) async {
-                          final updated = await ref.read(matchingRepositoryProvider)
-                              .updateRequestWorkModes(widget.requestId, modes,
-                                  locationId: place?.id, location: place?.label);
-                          if (mounted) setState(() => _detail = updated);
-                        },
-                        saveSchedules: (schedules) async {
-                          final updated = await ref.read(matchingRepositoryProvider)
-                              .updateRequestSchedules(widget.requestId, schedules);
-                          if (mounted) setState(() => _detail = updated);
-                        },
-                      ),
-                    if (d['minimumMarksBps'] case final int marks) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        '${usesLatestYearMarks(d['qualificationCourseStatus']) ? 'Latest year marks (minimum)' : 'Minimum marks'}: ${formatQualificationMarks(marks)}%',
-                        style: TextStyle(color: context.gxMutedInk),
-                      ),
-                      if (qualificationCourseStatuses[d['qualificationCourseStatus']]
-                          case final String courseStatus)
-                        Text(courseStatus, style: TextStyle(color: context.gxMutedInk)),
-                    ],
-                    if (returned > 0) ...[
-                      const SizedBox(height: 14),
-                      Card(
-                        child: ListTile(
-                          leading: const HiringCoinIcon(size: 28),
-                          title: Text(
-                            '${NumberFormat('0.##').format(returned)} Hiring Coins credited',
-                          ),
-                          subtitle: const Text(
-                            'Unused matching value was returned to your balance. '
-                            'Use these coins toward your next Hire Employee fee.',
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (status == 'COLLECTING' ||
-                        status == 'DELIVERED' ||
-                        status == 'GUARANTEE_FAILED' ||
-                        status == 'RESOLVED_CREDIT' ||
-                        status == 'RESOLVED_REFUND') ...[
-                      const SizedBox(height: 14),
-                      GxButton(
-                        label: 'Close this job',
-                        filled: false,
-                        accent: Theme.of(context).colorScheme.error,
-                        onTap: () async {
-                          try {
-                            await ref
-                                .read(matchingRepositoryProvider)
-                                .closeRequest(widget.requestId);
-                            if (mounted) _load();
-                          } on DioException catch (e) {
-                            if (!context.mounted) return;
-                            showGxSnack(
-                              context,
-                              '${e.response?.data is Map ? e.response!.data['message'] : e.message}',
-                              type: GxSnackType.error,
-                            );
-                          }
-                        },
-                      ),
-                    ],
-                    const SizedBox(height: 18),
-                    Text(
-                      'Recommended candidates',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 16,
-                        color: context.gx.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    if (candidates.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 24),
-                        child: Text(
-                          status == 'COLLECTING'
-                              ? 'Matching nearby profiles… check back soon.'
-                              : 'No recommended candidates on this job.',
-                          style: TextStyle(
-                            color: context.gxMutedInk,
-                          ),
-                        ),
-                      )
-                    else
-                      for (final c in candidates)
-                        _CandidateCard(
-                          candidate: Map<String, dynamic>.from(c as Map),
-                          jobClosed: d['jobStatus'] == 'CLOSED' ||
-                              d['filled'] == true,
-                          onDecision: _setDecision,
-                          onDownloadResume: _saveResume,
-                          onChatClosed: _load,
-                          onInvite: (id) async {
-                            await ref
-                                .read(matchingRepositoryProvider)
-                                .updateApplication(id, 'invite', {});
-                            if (mounted) _load();
-                          },
-                          onRequestContact: (id) async {
-                            try {
-                              await ref
-                                  .read(matchingRepositoryProvider)
-                                  .updateApplication(id, 'request-contact', {});
-                            } catch (_) {
-                              if (mounted) {
-                                showGxSnack(this.context, 'Could not request contact details. Please review this application.',
-                                    type: GxSnackType.error);
-                              }
-                            }
-                            if (mounted) await _load();
-                          },
-                          onView: (id) {
-                            unawaited(ref
-                                .read(matchingRepositoryProvider)
-                                .updateApplication(id, 'view', {}));
-                          },
-                        ),
-                  ],
-                ),
-              ),
-      ),
+      body: SafeArea(
+          child: Center(
+              child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: request != null
+            ? RefreshIndicator(
+                onRefresh: _refresh,
+                child: _content(context, request, now),
+              )
+            : state.hasError
+                ? Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Text('Could not load this hiring request.'),
+                    TextButton(
+                        onPressed: _reload, child: const Text('Try again')),
+                  ])
+                : const CircularProgressIndicator(),
+      ))),
     );
   }
-}
 
-class _CandidateCard extends StatelessWidget {
-  final Future<void> Function(String interestId, String filename) onDownloadResume;
-  final Map<String, dynamic> candidate;
-  final bool jobClosed;
-  final Future<void> Function(String interestId, String decision) onDecision;
-  final Future<void> Function(String interestId) onInvite;
-  final Future<void> Function(String interestId) onRequestContact;
-  final Future<void> Function() onChatClosed;
-  final void Function(String interestId) onView;
+  Widget _content(
+      BuildContext context, HiringRequestSummary request, DateTime now) {
+    final rows = _interested(request.data);
+    final query = _search.text.trim().toLowerCase();
+    final visible = rows
+        .where((row) =>
+            (_filter == _CandidateFilter.all ||
+                _candidateStatus(row) == _filter.name.toUpperCase()) &&
+            (row['name'] ?? '').toString().toLowerCase().contains(query))
+        .toList();
+    final empty = rows.isEmpty && request.collecting;
+    final completed =
+        !request.collecting || request.deadline?.isAfter(now) == false;
 
-  const _CandidateCard({
-    required this.candidate,
-    required this.jobClosed,
-    required this.onDecision,
-    required this.onDownloadResume,
-    required this.onInvite,
-    required this.onRequestContact,
-    required this.onChatClosed,
-    required this.onView,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final resumeName = candidate['resumeName'] as String?;
-    final decision = candidate['decision']?.toString() ?? 'PENDING';
-    final response = candidate['response']?.toString() ?? 'PENDING';
-    final interestId = candidate['interestId']?.toString() ?? '';
-    final chatId = candidate['jobChatId']?.toString();
-    final phone = hiringContactUnlocked(
-      response: response,
-      progress: candidate,
-    )
-        ? candidate['phone']?.toString()
-        : null;
-    final invited = candidate['invited'] == true;
-    final canChat = hiringCanChat(response: response, decision: decision);
-    final stage = hiringPipelineLabel(
-      response: response,
-      decision: decision,
-      progress: {
-        'invited': invited,
-        'stage': candidate['pipelineStage'],
-        'contactShared': candidate['contactShared'] == true,
-      },
-    );
-    final reasons = (candidate['matchReasons'] as List?)
-            ?.map((e) => e.toString())
-            .toList() ??
-        const <String>[];
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Material(
-        color: context.gx.card,
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${candidate['name'] ?? 'Candidate'}',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        color: context.gx.ink,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    stage,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: decision == 'HIRED'
-                          ? context.gxSuccessInk
-                          : decision == 'SHORTLISTED' || canChat
-                              ? context.gxInfoInk
-                              : context.gxMutedInk,
-                    ),
-                  ),
+    return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 28),
+      itemCount: visible.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _HiringCollectionSummary(request: request, now: now),
+                const SizedBox(height: 14),
+                if (empty)
+                  const _NoResponses()
+                else ...[
+                  _controls(context, rows, visible.length),
+                  if (visible.isEmpty)
+                    Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 24),
+                        child: Text(
+                            rows.isEmpty
+                                ? 'No candidates responded to this request.'
+                                : 'No candidates match your filters.',
+                            textAlign: TextAlign.center)),
                 ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                [
-                  if (candidate['expectedSalary'] != null)
-                    '₹${candidate['expectedSalary']}/${hiringSalaryUnitLabel(candidate['expectedSalaryPeriod']?.toString() ?? 'MONTHLY')}',
-                  if (candidate['experienceYears'] != null)
-                    '${candidate['experienceYears']} yrs',
-                  if (candidate['availableOn'] != null)
-                    'Available ${candidate['availableOn']}'
-                  else if (candidate['noticePeriod'] != null)
-                    '${candidate['noticePeriod']}',
-                  if ((candidate['preferredLocation'] ?? '')
-                      .toString()
-                      .isNotEmpty)
-                    '${candidate['preferredLocation']}',
-                ].join(' · '),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: context.gxMutedInk,
-                ),
-              ),
-              if (candidate['bio'] case final String bio when bio.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(bio),
-              ],
-              if ((candidate['skills'] as List?)?.isNotEmpty == true) ...[
-                const SizedBox(height: 6),
-                Text(
-                  (candidate['skills'] as List).join(', '),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: context.gxMutedInk,
-                  ),
-                ),
-              ],
-              if (reasons.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  'Why they match: ${reasons.join(' · ')}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: context.gxMutedInk,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 6),
-              Text(
-                phone != null && phone.isNotEmpty
-                    ? 'Phone: $phone'
-                    : 'Phone number hidden',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                  color: phone != null && phone.isNotEmpty
-                      ? context.gxInfoInk
-                      : context.gxMutedInk,
-                ),
-              ),
-              if (resumeName != null)
-                TextButton.icon(
-                  onPressed: () => onDownloadResume(interestId, resumeName),
-                  icon: const Icon(Icons.download_outlined),
-                  label: const Text('Download résumé'),
-                ),
-              if (response == 'PENDING' && !jobClosed) ...[
-                const SizedBox(height: 12),
-                GxButton(
-                  label: invited ? 'Invite sent' : 'Invite to Chat',
-                  accent: context.gxWarningInk,
-                  onTap: invited
-                      ? null
-                      : () {
-                          onView(interestId);
-                          onInvite(interestId);
-                        },
-                ),
-              ],
-              if (chatId != null && chatId.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                GxButton(
-                  label: 'Open chat',
-                  filled: false,
-                  accent: context.gxSuccessInk,
-                  onTap: () async {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => JobChatScreen(jobChatId: chatId),
-                      ),
-                    );
-                    if (context.mounted) await onChatClosed();
-                  },
-                ),
-              ],
-              if (canChat) ...[
-                if (!jobClosed) ...[
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: GxButton(
-                          label: 'Reject',
-                          filled: false,
-                          accent: context.gxInfoInk,
-                          onTap: () => onDecision(interestId, 'REJECTED'),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: GxButton(
-                          label: decision == 'SHORTLISTED'
-                              ? 'Shortlisted'
-                              : 'Shortlist',
-                          accent: context.gxInfoInk,
-                          onTap: decision == 'SHORTLISTED'
-                              ? null
-                              : () => onDecision(interestId, 'SHORTLISTED'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                if (candidate['canChat'] == true && candidate['contactShared'] != true) ...[
-                  const SizedBox(height: 8),
-                  GxButton(
-                    label: candidate['contactRequested'] == true
-                        ? 'Contact requested'
-                        : 'Request contact',
-                    filled: false,
-                    accent: context.gxInfoInk,
-                    onTap: candidate['contactRequested'] == true
-                        ? null
-                        : () => onRequestContact(interestId),
-                  ),
-                ],
-              ],
-              if (decision == 'SHORTLISTED' || decision == 'HIRED') ...[
-                const SizedBox(height: 8),
-                GxButton(
-                  label: 'Interview, offer & joining',
-                  accent: context.gxSuccessInk,
-                  onTap: () => Navigator.push(
-                    context,
-                    ModuleRoute.hireService(
-                      builder: (_) =>
-                          HiringProgressScreen(interestId: interestId),
-                    ),
-                  ),
-                ),
-              ],
-            ],
+              ]);
+        }
+        final row = visible[index - 1];
+        final id = row['interestId'] as String;
+        return Padding(
+          key: ValueKey('candidate-$id'),
+          padding: const EdgeInsets.only(bottom: 12),
+          child: _HiringCandidateCard(
+            candidate: row,
+            status: _candidateStatus(row),
+            completed: completed,
+            busy: _busy.contains(id),
+            onDecision: (decision) => _act(row, decision: decision),
+            onRequestContact: () => _act(row),
+            onChat: () =>
+                _open(JobChatScreen(jobChatId: row['jobChatId'] as String)),
+            onViewProfile: () => _showHiringCandidateProfile(context, row,
+                onSaveResume: _saveResume,
+                onProgress: () => _open(HiringProgressScreen(interestId: id))),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

@@ -11,6 +11,7 @@ import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/module_route.dart';
 import '../../repositories/booking_repository.dart';
 import '../../repositories/auth_repository.dart';
+import '../../services/notification_service.dart' show candidateApplicationTarget;
 import '../../theme.dart';
 import '../business/business_transfer_screen.dart';
 import '../jobs/find_job_module.dart';
@@ -31,15 +32,6 @@ Future<void> openHiringOffer(BuildContext context, String? requestId) async {
     ),
   );
 }
-
-/// Resolve the candidate's application from their own history on every tap.
-Future<void> openCandidateApplication(BuildContext context, String? id) =>
-    Navigator.push<void>(
-      context,
-      ModuleRoute.findJob(
-        builder: (_) => FindJobModule(initialIndex: 1, focusApplicationId: id),
-      ),
-    );
 
 /// Inbox and push taps share a guarded destination. A push is a refresh hint,
 /// never permission to activate a service or switch the worker online.
@@ -111,6 +103,7 @@ List<AppNotification> mergeNotifications(
     final id = event['id']?.toString() ?? '';
     final timestamp = DateTime.tryParse(event['timestamp']?.toString() ?? '');
     if (id.isEmpty || timestamp == null || !seen.add(id)) continue;
+    final application = candidateApplicationTarget(event);
     notifications.add(AppNotification(
       id: id,
       title: event['title']?.toString() ?? '',
@@ -120,8 +113,7 @@ List<AppNotification> mergeNotifications(
       data: switch (event['type']) {
         'hiring_offer' when event['requestId'] is String =>
           {'requestId': event['requestId']},
-        'hiring_status' || 'board_application' when event['applicationId'] is String =>
-          {'applicationId': event['applicationId']},
+        _ when application != null => {'applicationId': application.id},
         _ => null,
       },
     ));
@@ -503,8 +495,10 @@ class _InboxState extends ConsumerState<_Inbox> {
     final VoidCallback? onTap = switch (notif.type) {
       'hiring_offer' => () =>
           openHiringOffer(context, notif.data?['requestId'] as String?),
-      'hiring_status' || 'board_application' when notif.data?['applicationId'] is String =>
-          () => openCandidateApplication(context, notif.data!['applicationId'] as String),
+      'hiring_status' || 'board_application' || 'hiring_progress'
+          when notif.data?.containsKey('applicationId') == true =>
+        () => FindJobModule.applicationOpener(context)(
+            notif.data!['applicationId'] as String?),
       'worker_job_access' => () =>
           handleWorkerJobAccessNotification(context, ref, fromUserGesture: true),
       'business_transfer' => () =>

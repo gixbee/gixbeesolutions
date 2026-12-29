@@ -1274,6 +1274,65 @@ async fn car_driver_step_four_count_tracks_availability_and_matches_published_re
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn hiring_request_detail_counts_only_shared_responses_and_sent_messages() {
+    use super::admin_dispatch::ok;
+    let (state, app) = fixture().await;
+    let (candidate, token) = ready_seeker(&state, &app).await;
+    let (owner, employer) = user(&state).await;
+    let company = super::direct_employer(&state, owner).await;
+    let profile = create_profile(&state, &app, &token, "Electrical Engineer").await;
+    let request = opening(&state, company, candidate, profile, true).await;
+    sqlx::query(
+        r#"UPDATE hiring_requests SET "candidatePackage"=5, "targetInterested"=5,
+           "feeAmount"=40 WHERE id=$1"#,
+    )
+    .bind(request)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let path = format!("/hiring/match/requests/{request}");
+    let detail = || ok(&app, &employer, "GET", &path, Value::Null);
+    let empty = detail().await;
+    assert_eq!(empty["candidates"], json!([]));
+    assert_eq!(empty["hiringCoinsUsed"], 0.0);
+    assert_eq!(empty["hiringCoinsRefundable"], 40.0);
+    let response = ok(
+        &app,
+        &token,
+        "POST",
+        &format!("/hiring/match/offers/{request}/respond"),
+        json!({"interested":true}),
+    )
+    .await;
+    let chat = response["applicationId"].as_str().unwrap();
+    let thread = format!("/messages/jobs/{chat}");
+    ok(&app, &employer, "GET", &thread, Value::Null).await;
+    let live = detail().await;
+    assert_eq!(live["interestedCount"], 1);
+    assert_eq!(live["hiringCoinsUsed"], 8.0);
+    assert_eq!(live["hiringCoinsRefundable"], 32.0);
+    assert_eq!(live["candidates"].as_array().unwrap().len(), 1);
+    let card = &live["candidates"][0];
+    assert_eq!(card["interestId"], chat);
+    assert_eq!(card["position"], "Electrical Engineer");
+    assert_eq!(card["preferredLocations"], json!(["Kochi"]));
+    assert_eq!(card["chatStarted"], false);
+    assert_eq!(card["canRequestContact"], true);
+    assert!(card["phone"].is_null());
+    assert!(card.get("seekerDetails").is_none());
+    ok(
+        &app,
+        &token,
+        "POST",
+        "/messages",
+        json!({"recipientId":owner,"jobChatId":chat,"body":"Hello"}),
+    )
+    .await;
+    assert_eq!(detail().await["candidates"][0]["chatStarted"], true);
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
 async fn interested_offers_follow_the_same_application_history_as_invites() {
     use super::admin_dispatch::ok;
     let (state, app) = fixture().await;
@@ -1298,10 +1357,11 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     assert_eq!(mine().await, json!([]));
     let reply = format!("{invites}/{request}/respond");
     let interested = json!({"interested":true});
-    ok(&app, &token, "POST", &reply, interested.clone()).await;
+    let submitted = ok(&app, &token, "POST", &reply, interested.clone()).await;
     let rows = mine().await;
     assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
     let first = &rows[0];
+    assert_eq!(submitted["applicationId"], first["id"]);
     assert_eq!(first["jobPost"]["requestId"], json!(request));
     assert_eq!(first["jobPost"]["title"], "Electrical Engineer");
     assert_eq!(first["jobPost"]["businessName"], "Contract Company");
@@ -1430,7 +1490,28 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
         .await;
     }
     assert_eq!(api(&app, &token, "POST", &share, json!({})).await.0, 409);
+    // Delivery records expire before application history. Contact requests
+    // and status changes must still open this exact application.
+    sqlx::query(
+        r#"DELETE FROM outbox_events WHERE "aggregateId"=$1
+           AND payload->'data'->>'type' IN ('hiring_progress','hiring_status')"#,
+    )
+    .bind(request)
+    .execute(&state.db)
+    .await
+    .unwrap();
     let alerts = ok(&app, &token, "GET", "/notifications/inbox", Value::Null).await;
+    let contact_alerts = alerts
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["type"] == "hiring_progress")
+        .collect::<Vec<_>>();
+    assert_eq!(contact_alerts.len(), 2);
+    for alert in contact_alerts {
+        assert_eq!(alert["audience"], "candidate");
+        assert_eq!(alert["applicationId"], first["id"]);
+    }
     let notices = alerts
         .as_array()
         .unwrap()

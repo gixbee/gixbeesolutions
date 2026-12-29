@@ -25,6 +25,23 @@ class FindJobModule extends ConsumerStatefulWidget {
     this.focusRequestId,
   });
 
+  /// Capture before opening a detail route. The snackbar can outlive that route.
+  static ValueChanged<String?> applicationOpener(BuildContext context) {
+    final module = context.findAncestorStateOfType<_FindJobModuleState>();
+    final navigator = Navigator.of(context);
+    return (id) {
+      if (!navigator.mounted) return;
+      if (module != null && module.mounted) {
+        module._showApplication(id);
+      } else {
+        navigator.push<void>(ModuleRoute.findJob(
+          builder: (_) =>
+              FindJobModule(initialIndex: 1, focusApplicationId: id),
+        ));
+      }
+    };
+  }
+
   @override
   ConsumerState<FindJobModule> createState() => _FindJobModuleState();
 }
@@ -35,6 +52,17 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
   String? _focusRequestId;
   bool _gateChecked = false;
   int _jobsReload = 0;
+  int _applicationVisit = 0;
+
+  void _showApplication(String? id) {
+    setState(() {
+      _currentIndex = 1;
+      _focusRequestId = null;
+      _focusApplicationId = id;
+      // A repeat tap must also clear filters and reload the latest status.
+      _applicationVisit++;
+    });
+  }
 
   @override
   void initState() {
@@ -115,11 +143,11 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
       JobAlertsScreen(
         focusRequestId: _focusRequestId,
         reloadToken: _jobsReload,
-        onOpenApplications: () => _goToTab(1),
         onCreateProfile: () => _openWizard(),
         onEditProfile: () => _goToTab(2),
       ),
       ApplicationTrackerScreen(
+        key: ValueKey(_applicationVisit),
         focusApplicationId: _focusApplicationId,
         onGoToProfiles: () => _goToTab(2),
       ),
