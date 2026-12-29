@@ -171,6 +171,49 @@ const TRACK_VEHICLE = 'vehicle';
 function rentalTrackFromSlug(slug) { return slug === 'car_rentals' ? TRACK_VEHICLE : TRACK_EQUIPMENT; }
 function trackLabel(track) { return track === TRACK_VEHICLE ? 'Car & Traveller Rentals' : 'Equipment & Event'; }
 function equipmentCategories() { return CATEGORIES.filter(function (c) { return c.slug !== 'car_rentals'; }); }
+
+/** Everyday search terms -> equipment category + optional name filter (catalog picker & simulator). */
+const EQUIPMENT_SEARCH_ALIASES = [
+  { terms: ['cooler', 'coolers'], categories: ['cooling_utilities'], nameRe: /air cooler|desert/i },
+  { terms: ['ac', 'air conditioner', 'airconditioner', 'a/c'], categories: ['cooling_utilities'], nameRe: /spot ac|tower ac|split ac/i },
+  { terms: ['water pressure pump', 'pressure pump', 'booster pump'], categories: ['pumps_washers'], nameRe: /pressure|booster|washer|bar/i },
+  { terms: ['water pump', 'pump', 'dewatering'], categories: ['pumps_washers'] },
+  { terms: ['drilling kit', 'drill', 'drilling'], categories: ['construction_tools'], nameRe: /drill|hammer|impact/i },
+  { terms: ['dg', 'genset', 'generator'], categories: ['power_generators'] },
+  { terms: ['mike', 'mic', 'microphone', 'sound', 'pa'], categories: ['sound_mike_lighting'] },
+  { terms: ['chair', 'table', 'pandal', 'tent', 'furniture'], categories: ['event_furniture_pandal'] },
+];
+
+function equipmentAliasForQuery(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return null;
+  return EQUIPMENT_SEARCH_ALIASES.find(function (row) {
+    return row.terms.some(function (t) {
+      return q === t || q.indexOf(t) >= 0 || t.indexOf(q) >= 0;
+    });
+  }) || null;
+}
+
+function masterMatchesCatalogSearch(template, categorySlug, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  const slug = categorySlug || template.category_slug;
+  const hay = (template.name + ' ' + (template.spec || '') + ' ' + slug).toLowerCase();
+  if (hay.indexOf(q) >= 0) return true;
+  const alias = equipmentAliasForQuery(q);
+  if (!alias) return false;
+  if (alias.categories.indexOf(slug) < 0) return false;
+  if (alias.nameRe && !alias.nameRe.test(template.name)) return false;
+  return true;
+}
+
+function itemMatchesCatalogSearch(item, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  if ((item.name + ' ' + (item.variant_spec || '')).toLowerCase().indexOf(q) >= 0) return true;
+  if (!isVehicle(item)) return masterMatchesCatalogSearch({ name: item.name, spec: item.variant_spec, category_slug: item.category }, item.category, q);
+  return false;
+}
 function businessTrack(b) { return b.rental_track || rentalTrackFromSlug(b.primary_category_slug); }
 function isEquipmentBusiness(b) { return businessTrack(b) === TRACK_EQUIPMENT; }
 const IST_MS = 330 * 60000;
@@ -3811,13 +3854,13 @@ const RENTAL_TRACKS = [
   {
     id: TRACK_EQUIPMENT,
     label: 'Equipment & Event Rentals',
-    subtitle: 'Generators, pumps, sound, furniture, tools & cooling — add categories inside Manage',
+    subtitle: 'Generators, water pumps, pressure washers, mike & sound, furniture, drilling & tools, coolers & AC',
     icon: '🏗️',
   },
   {
     id: TRACK_VEHICLE,
     label: 'Car & Traveller Rentals',
-    subtitle: 'Hatchbacks through luxury coaches & Volvo buses — 9 catalogue types, with driver or self-drive fleet',
+    subtitle: 'Hatchbacks, sedans, MUVs, SUVs, EVs, luxury cars, Force Tempo Travellers, Urbania & tourist buses',
     icon: '🚗',
   },
 ];
@@ -3983,12 +4026,18 @@ function simVehOpts(s) {
 function simSheetHtml() {
   const s = ui.sim;
   if (!s) return '';
-  const items = db.items.filter(function (i) { return i.status === 'available'; });
-  const item = findItem(s.item_id);
+  const q = (s.catalog_q || '').trim();
+  const items = db.items.filter(function (i) {
+    return i.status === 'available' && itemMatchesCatalogSearch(i, q);
+  });
+  const item = findItem(s.item_id) && items.some(function (i) { return i.id === s.item_id; })
+    ? findItem(s.item_id) : (items[0] || null);
+  if (item && item.id !== s.item_id) s.item_id = item.id;
   const modes = item ? availableModes(item) : [];
   const veh = item && isVehicle(item);
   const landLabel = veh ? 'Pickup / site landmark *' : 'Site landmark *';
   let h = '<h2>Simulate request</h2><p class="mut" style="margin-bottom:10px">Rehearses the <b>Gixbee customer app</b>: same overlap rules, buffer, and minimum-hours callout your owner queue receives.</p>';
+  h += '<input class="in" type="search" id="simCatalogQ" placeholder="Search active catalogue (cooler, AC, pump, drill…)" value="' + esc(s.catalog_q || '') + '" data-sim-key="catalog_q" style="margin-bottom:8px">';
   h += '<div class="fld"><label for="simItem">' + (businessTrack(db) === TRACK_VEHICLE ? 'Vehicle' : 'Item') + '</label><select class="in" id="simItem" data-sim-key="item_id">' +
     items.map(function (i) { return '<option value="' + esc(i.id) + '"' + (i.id === s.item_id ? ' selected' : '') + '>' + esc(i.name) + '</option>'; }).join('') +
     '</select></div>';
@@ -4053,11 +4102,12 @@ function openSimulator(prefItemId) {
   load();
   if (!db || db.deleted_at) return toast('Open an active business first.', true);
   const items = db.items.filter(function (i) { return i.status === 'available'; });
-  if (!items.length) return toast('No available items for this business.', true);
+  if (!items.length) return toast('No active items in catalogue. Turn on Active on an item first.', true);
   const pick = prefItemId && items.some(function (i) { return i.id === prefItemId; }) ? prefItemId : items[0].id;
   const item = findItem(pick);
   const modes = availableModes(item);
   ui.sim = {
+    catalog_q: '',
     item_id: pick,
     mode: modes[0] ? modes[0].id : 'hourly',
     start: addDays(todayIst(), 1) + 'T10:00',
@@ -4086,6 +4136,11 @@ function onSimField(t) {
     const item = findItem(t.value);
     const modes = item ? availableModes(item) : [];
     if (modes.length && modes.every(function (m) { return m.id !== ui.sim.mode; })) ui.sim.mode = modes[0].id;
+    $('sheet').innerHTML = simSheetHtml();
+    return;
+  }
+  if (key === 'catalog_q') {
+    ui.sim.catalog_q = t.value;
     $('sheet').innerHTML = simSheetHtml();
     return;
   }
@@ -4404,8 +4459,18 @@ function wizVehicleSubSlug() {
 }
 function wizardMasterList() {
   const slug = wizCategorySlug();
-  if (slug === 'car_rentals') return masterListForWizard(slug, wizVehicleSubSlug());
-  return masterList(slug);
+  let list;
+  if (slug === 'car_rentals') list = masterListForWizard(slug, wizVehicleSubSlug());
+  else list = masterList(slug);
+  const q = ui.wiz && ui.wiz.catalogQ;
+  if (q && slug !== 'car_rentals') list = list.filter(function (m) { return masterMatchesCatalogSearch(m, slug, q); });
+  else if (q && slug === 'car_rentals') {
+    const lq = q.toLowerCase();
+    list = list.filter(function (m) {
+      return (m.name + ' ' + (m.spec || '')).toLowerCase().indexOf(lq) >= 0;
+    });
+  }
+  return list;
 }
 
 function fillWizFromMaster(slug, name) {
@@ -4445,6 +4510,7 @@ function startWizard(item) {
     catSlug: item ? item.category : (track === TRACK_EQUIPMENT ? '' : 'car_rentals'),
     vehicleSubSlug: item ? (item.vehicle_subcategory || '') : '',
     pickedTemplate: item ? item.name : '',
+    catalogQ: '',
   };
   push('wizard');
 }
@@ -4534,7 +4600,10 @@ function viewWizard() {
       } else if (track === TRACK_VEHICLE && !d.id && vsub) {
         h += '<div class="between" style="margin-bottom:8px"><span class="tag">' + vsub.icon + ' ' + esc(vsub.label) + ' · ' + esc(vsub.seatRange) + '</span><button type="button" class="link" data-act="wizClearVehicleSub">Change type</button></div>';
       }
-      h += wizardMasterList().map(function (m) {
+      h += '<input class="in" type="search" placeholder="Search catalogue (e.g. cooler, pressure pump, drill…)" data-bind="wiz" data-key="catalogQ" value="' + esc(w.catalogQ || '') + '" style="margin-bottom:10px">';
+      const mlist = wizardMasterList();
+      if (!mlist.length) h += '<div class="empty">No templates match. Try another term or change category.</div>';
+      h += mlist.map(function (m) {
         const seat = num(m.passenger_seats) ? vehicleSeatLabel(m.passenger_seats) + ' · ' : '';
         return '<button type="button" class="opt' + (w.pickedTemplate === m.name ? ' on' : '') + '" data-act="wizTemplate" data-val="' + esc(m.name) + '"><span><b>' + esc(m.name) + '</b><small>' + esc(seat + (m.spec || m.fuel_type || '')) + '</small></span></button>';
       }).join('');
@@ -5272,6 +5341,11 @@ function onField(t) {
   const bind = t.dataset.bind;
   const key = t.dataset.key;
   if (bind === 'wiz') {
+    if (key === 'catalogQ') {
+      ui.wiz.catalogQ = t.value;
+      render();
+      return;
+    }
     ui.wiz.d[key] = t.value;
     if (key === 'min_billing_mode') return render();
     if ($('testOut')) $('testOut').innerHTML = testBox();

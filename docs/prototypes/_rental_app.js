@@ -270,8 +270,18 @@ function wizVehicleSubSlug() {
 }
 function wizardMasterList() {
   const slug = wizCategorySlug();
-  if (slug === 'car_rentals') return masterListForWizard(slug, wizVehicleSubSlug());
-  return masterList(slug);
+  let list;
+  if (slug === 'car_rentals') list = masterListForWizard(slug, wizVehicleSubSlug());
+  else list = masterList(slug);
+  const q = ui.wiz && ui.wiz.catalogQ;
+  if (q && slug !== 'car_rentals') list = list.filter(function (m) { return masterMatchesCatalogSearch(m, slug, q); });
+  else if (q && slug === 'car_rentals') {
+    const lq = q.toLowerCase();
+    list = list.filter(function (m) {
+      return (m.name + ' ' + (m.spec || '')).toLowerCase().indexOf(lq) >= 0;
+    });
+  }
+  return list;
 }
 
 function fillWizFromMaster(slug, name) {
@@ -311,6 +321,7 @@ function startWizard(item) {
     catSlug: item ? item.category : (track === TRACK_EQUIPMENT ? '' : 'car_rentals'),
     vehicleSubSlug: item ? (item.vehicle_subcategory || '') : '',
     pickedTemplate: item ? item.name : '',
+    catalogQ: '',
   };
   push('wizard');
 }
@@ -400,7 +411,10 @@ function viewWizard() {
       } else if (track === TRACK_VEHICLE && !d.id && vsub) {
         h += '<div class="between" style="margin-bottom:8px"><span class="tag">' + vsub.icon + ' ' + esc(vsub.label) + ' · ' + esc(vsub.seatRange) + '</span><button type="button" class="link" data-act="wizClearVehicleSub">Change type</button></div>';
       }
-      h += wizardMasterList().map(function (m) {
+      h += '<input class="in" type="search" placeholder="Search catalogue (e.g. cooler, pressure pump, drill…)" data-bind="wiz" data-key="catalogQ" value="' + esc(w.catalogQ || '') + '" style="margin-bottom:10px">';
+      const mlist = wizardMasterList();
+      if (!mlist.length) h += '<div class="empty">No templates match. Try another term or change category.</div>';
+      h += mlist.map(function (m) {
         const seat = num(m.passenger_seats) ? vehicleSeatLabel(m.passenger_seats) + ' · ' : '';
         return '<button type="button" class="opt' + (w.pickedTemplate === m.name ? ' on' : '') + '" data-act="wizTemplate" data-val="' + esc(m.name) + '"><span><b>' + esc(m.name) + '</b><small>' + esc(seat + (m.spec || m.fuel_type || '')) + '</small></span></button>';
       }).join('');
@@ -1138,6 +1152,11 @@ function onField(t) {
   const bind = t.dataset.bind;
   const key = t.dataset.key;
   if (bind === 'wiz') {
+    if (key === 'catalogQ') {
+      ui.wiz.catalogQ = t.value;
+      render();
+      return;
+    }
     ui.wiz.d[key] = t.value;
     if (key === 'min_billing_mode') return render();
     if ($('testOut')) $('testOut').innerHTML = testBox();

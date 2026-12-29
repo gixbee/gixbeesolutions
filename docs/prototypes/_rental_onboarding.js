@@ -11,13 +11,13 @@ const RENTAL_TRACKS = [
   {
     id: TRACK_EQUIPMENT,
     label: 'Equipment & Event Rentals',
-    subtitle: 'Generators, pumps, sound, furniture, tools & cooling — add categories inside Manage',
+    subtitle: 'Generators, water pumps, pressure washers, mike & sound, furniture, drilling & tools, coolers & AC',
     icon: '🏗️',
   },
   {
     id: TRACK_VEHICLE,
     label: 'Car & Traveller Rentals',
-    subtitle: 'Hatchbacks through luxury coaches & Volvo buses — 9 catalogue types, with driver or self-drive fleet',
+    subtitle: 'Hatchbacks, sedans, MUVs, SUVs, EVs, luxury cars, Force Tempo Travellers, Urbania & tourist buses',
     icon: '🚗',
   },
 ];

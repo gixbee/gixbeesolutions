@@ -17,6 +17,49 @@ const TRACK_VEHICLE = 'vehicle';
 function rentalTrackFromSlug(slug) { return slug === 'car_rentals' ? TRACK_VEHICLE : TRACK_EQUIPMENT; }
 function trackLabel(track) { return track === TRACK_VEHICLE ? 'Car & Traveller Rentals' : 'Equipment & Event'; }
 function equipmentCategories() { return CATEGORIES.filter(function (c) { return c.slug !== 'car_rentals'; }); }
+
+/** Everyday search terms -> equipment category + optional name filter (catalog picker & simulator). */
+const EQUIPMENT_SEARCH_ALIASES = [
+  { terms: ['cooler', 'coolers'], categories: ['cooling_utilities'], nameRe: /air cooler|desert/i },
+  { terms: ['ac', 'air conditioner', 'airconditioner', 'a/c'], categories: ['cooling_utilities'], nameRe: /spot ac|tower ac|split ac/i },
+  { terms: ['water pressure pump', 'pressure pump', 'booster pump'], categories: ['pumps_washers'], nameRe: /pressure|booster|washer|bar/i },
+  { terms: ['water pump', 'pump', 'dewatering'], categories: ['pumps_washers'] },
+  { terms: ['drilling kit', 'drill', 'drilling'], categories: ['construction_tools'], nameRe: /drill|hammer|impact/i },
+  { terms: ['dg', 'genset', 'generator'], categories: ['power_generators'] },
+  { terms: ['mike', 'mic', 'microphone', 'sound', 'pa'], categories: ['sound_mike_lighting'] },
+  { terms: ['chair', 'table', 'pandal', 'tent', 'furniture'], categories: ['event_furniture_pandal'] },
+];
+
+function equipmentAliasForQuery(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return null;
+  return EQUIPMENT_SEARCH_ALIASES.find(function (row) {
+    return row.terms.some(function (t) {
+      return q === t || q.indexOf(t) >= 0 || t.indexOf(q) >= 0;
+    });
+  }) || null;
+}
+
+function masterMatchesCatalogSearch(template, categorySlug, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  const slug = categorySlug || template.category_slug;
+  const hay = (template.name + ' ' + (template.spec || '') + ' ' + slug).toLowerCase();
+  if (hay.indexOf(q) >= 0) return true;
+  const alias = equipmentAliasForQuery(q);
+  if (!alias) return false;
+  if (alias.categories.indexOf(slug) < 0) return false;
+  if (alias.nameRe && !alias.nameRe.test(template.name)) return false;
+  return true;
+}
+
+function itemMatchesCatalogSearch(item, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  if ((item.name + ' ' + (item.variant_spec || '')).toLowerCase().indexOf(q) >= 0) return true;
+  if (!isVehicle(item)) return masterMatchesCatalogSearch({ name: item.name, spec: item.variant_spec, category_slug: item.category }, item.category, q);
+  return false;
+}
 function businessTrack(b) { return b.rental_track || rentalTrackFromSlug(b.primary_category_slug); }
 function isEquipmentBusiness(b) { return businessTrack(b) === TRACK_EQUIPMENT; }
 const IST_MS = 330 * 60000;

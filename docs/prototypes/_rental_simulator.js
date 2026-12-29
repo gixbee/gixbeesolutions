@@ -12,12 +12,18 @@ function simVehOpts(s) {
 function simSheetHtml() {
   const s = ui.sim;
   if (!s) return '';
-  const items = db.items.filter(function (i) { return i.status === 'available'; });
-  const item = findItem(s.item_id);
+  const q = (s.catalog_q || '').trim();
+  const items = db.items.filter(function (i) {
+    return i.status === 'available' && itemMatchesCatalogSearch(i, q);
+  });
+  const item = findItem(s.item_id) && items.some(function (i) { return i.id === s.item_id; })
+    ? findItem(s.item_id) : (items[0] || null);
+  if (item && item.id !== s.item_id) s.item_id = item.id;
   const modes = item ? availableModes(item) : [];
   const veh = item && isVehicle(item);
   const landLabel = veh ? 'Pickup / site landmark *' : 'Site landmark *';
   let h = '<h2>Simulate request</h2><p class="mut" style="margin-bottom:10px">Rehearses the <b>Gixbee customer app</b>: same overlap rules, buffer, and minimum-hours callout your owner queue receives.</p>';
+  h += '<input class="in" type="search" id="simCatalogQ" placeholder="Search active catalogue (cooler, AC, pump, drill…)" value="' + esc(s.catalog_q || '') + '" data-sim-key="catalog_q" style="margin-bottom:8px">';
   h += '<div class="fld"><label for="simItem">' + (businessTrack(db) === TRACK_VEHICLE ? 'Vehicle' : 'Item') + '</label><select class="in" id="simItem" data-sim-key="item_id">' +
     items.map(function (i) { return '<option value="' + esc(i.id) + '"' + (i.id === s.item_id ? ' selected' : '') + '>' + esc(i.name) + '</option>'; }).join('') +
     '</select></div>';
@@ -82,11 +88,12 @@ function openSimulator(prefItemId) {
   load();
   if (!db || db.deleted_at) return toast('Open an active business first.', true);
   const items = db.items.filter(function (i) { return i.status === 'available'; });
-  if (!items.length) return toast('No available items for this business.', true);
+  if (!items.length) return toast('No active items in catalogue. Turn on Active on an item first.', true);
   const pick = prefItemId && items.some(function (i) { return i.id === prefItemId; }) ? prefItemId : items[0].id;
   const item = findItem(pick);
   const modes = availableModes(item);
   ui.sim = {
+    catalog_q: '',
     item_id: pick,
     mode: modes[0] ? modes[0].id : 'hourly',
     start: addDays(todayIst(), 1) + 'T10:00',
@@ -115,6 +122,11 @@ function onSimField(t) {
     const item = findItem(t.value);
     const modes = item ? availableModes(item) : [];
     if (modes.length && modes.every(function (m) { return m.id !== ui.sim.mode; })) ui.sim.mode = modes[0].id;
+    $('sheet').innerHTML = simSheetHtml();
+    return;
+  }
+  if (key === 'catalog_q') {
+    ui.sim.catalog_q = t.value;
     $('sheet').innerHTML = simSheetHtml();
     return;
   }
