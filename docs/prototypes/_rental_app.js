@@ -370,7 +370,6 @@ function wizError(step) {
   }
   if (step === 3) {
     if (d.deposit_inr < 0) return 'Deposit cannot be negative.';
-    if (isVehicle(d) && !String(d.garage_hub || '').trim()) return 'Enter the pickup / garage hub.';
   }
   return '';
 }
@@ -439,8 +438,11 @@ function viewWizard() {
       '<p class="mut" style="margin:-4px 0 0">Turnaround after rental <b>end</b> — blocks the next customer slot; same rule in the Gixbee app.</p></div>' +
       '<div class="card"><span class="fl">Live test estimate</span>' + field('Test hours', 'test', w.test, { type: 'number', min: 1, bind: 'test' }) + '<div id="testOut">' + testBox() + '</div></div>';
   } else if (w.step === 3 && isVehicle(d)) {
-    h += '<div class="card">' + field('Pickup / garage hub *', 'garage_hub', d.garage_hub, { ph: 'e.g., Thiruvalla Bypass Junction' }) +
-      field('AC / comfort note', 'ac_note', d.ac_note) +
+    const districts = (db.service_areas && db.service_areas.districts || []).join(', ');
+    h += '<div class="card"><p class="note" style="margin-top:0">Pickup & service zone use your <b>business address</b> and <b>service areas</b> — not a separate field per vehicle.</p>' +
+      '<p class="mut" style="margin:6px 0 0"><b>Yard / office:</b> ' + esc(db.address || 'Set in Business profile') + '</p>' +
+      (districts ? '<p class="mut" style="margin:4px 0 0"><b>Districts served:</b> ' + esc(districts) + '</p>' : '<p class="mut" style="margin:4px 0 0"><button type="button" class="link" data-act="go" data-to="areas">Add service areas →</button></p>') +
+      '</div><div class="card">' + field('AC / comfort note', 'ac_note', d.ac_note) +
       (d.rental_mode === 'self_drive' ? field('DL check note', 'dl_check_note', d.dl_check_note, { ph: 'Valid Indian DL · min 2 years' }) : '') +
       field('Refundable security deposit ₹', 'deposit_inr', d.deposit_inr, { type: 'number' }) +
       field('Photo label', 'photo_label', d.photo_label, { ph: d.name }) +
@@ -835,6 +837,7 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     if (err) return toast(err, true);
     const d = wizItem();
     d.category = wizCategorySlug() || d.category;
+    if (isVehicle(d) && !String(d.garage_hub || '').trim()) d.garage_hub = String(db.address || '').trim();
     const ok = ownerWrite(function () {
       if (d.id) {
         const idx = db.items.findIndex(function (i) { return i.id === d.id; });
