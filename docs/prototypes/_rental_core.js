@@ -478,7 +478,7 @@ function seedData() {
     'Stage LED Par Light Pack (8 Units)',
   ];
   const malabarAssetNames = ['250 kVA Silent DG Set', '500 kVA Silent DG Set', '62.5 kVA Silent DG Set'];
-  const malabarFurnNames = ['Molded Plastic Chairs', 'Waterproof Pagoda / Shamiyana Tent'];
+  const malabarFurnNames = ['Molded Plastic Chair (Arm / Armless)', 'Waterproof Pagoda / Shamiyana Tent'];
   const malabarItems = itemsFromMasterNames('power_generators', malabarAssetNames).concat(
     itemsFromMasterNames('event_furniture_pandal', malabarFurnNames));
   const malabar = makeBusiness({
