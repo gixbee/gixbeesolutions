@@ -1,4 +1,5 @@
 use super::*;
+use crate::businesses::service_plans;
 use axum::routing::delete;
 use sqlx::PgConnection;
 
@@ -41,7 +42,8 @@ struct OverviewQuery {
     service: Option<String>,
 }
 
-pub(super) async fn require_outside_calendar(
+// Keep past booking audit records accessible to authorized users after expiry.
+pub(super) async fn require_outside_access(
     conn: &mut PgConnection,
     business: Uuid,
     uid: Uuid,
@@ -52,6 +54,17 @@ pub(super) async fn require_outside_calendar(
         return Err(AppError::NotFound("Business calendar not found".into()));
     }
     Ok(())
+}
+
+async fn require_outside_calendar(
+    conn: &mut PgConnection,
+    business: Uuid,
+    uid: Uuid,
+    write: bool,
+) -> AppResult<()> {
+    require_outside_access(conn, business, uid, write).await?;
+    // Reads expose the online schedule. Writes here record manual bookings.
+    service_plans::require_calendar(conn, business, write).await
 }
 
 async fn entries(
@@ -196,6 +209,7 @@ async fn add(
     .await?;
     calendar_history::record(&mut tx, entry_id, actor, "CREATED", None, &entry).await?;
     tx.commit().await?;
+    service_plans::notify_calendar(&state, business);
     Ok(Json(entry))
 }
 
@@ -278,6 +292,7 @@ async fn edit(
             .await?;
     }
     tx.commit().await?;
+    service_plans::notify_calendar(&state, business);
     Ok(Json(result))
 }
 
@@ -310,6 +325,7 @@ async fn cancel(
         .await?;
     }
     tx.commit().await?;
+    service_plans::notify_calendar(&state, business);
     Ok(Json(json!({"cancelled": true})))
 }
 
@@ -335,6 +351,40 @@ pub(super) async fn check_overlap(
     end: DateTime<Utc>,
 ) -> AppResult<()> {
     check_overlap_except(conn, business, start, end, None, false).await
+}
+
+/// Both named enquiries and confirmations hold the business lock. Recheck
+/// the same slots and daily capacity even if the listing was opened earlier.
+/// Hall reservations and makeup teams use their own availability rules.
+pub(super) async fn check_service_slot(
+    conn: &mut PgConnection,
+    business: Uuid,
+    service: &str,
+    plan: Uuid,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> AppResult<()> {
+    check_overlap(conn, business, start, end).await?;
+    super::catalogues::check_daily_limit(conn, business, service, plan, start, end).await?;
+    let conflict: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS(SELECT 1 FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
+           WHERE q."businessId"=$1 AND q."planId"<>$4 AND q."serviceType"<>'HALL'
+             AND q.status IN ('CONFIRMED','CANCEL_REQUESTED') AND p."cancelledAt" IS NULL
+             AND COALESCE(q."intervalStart",p."startTime")<$3
+             AND COALESCE(q."intervalEnd",p."endTime")>$2)"#,
+    )
+    .bind(business)
+    .bind(start)
+    .bind(end)
+    .bind(plan)
+    .fetch_one(conn)
+    .await?;
+    if conflict {
+        return Err(AppError::Conflict(
+            "The business has another event at this time".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Makeup uses a daily team limit. A booking for a different service or a
@@ -437,6 +487,7 @@ pub(super) async fn set_unavailable_day(
     if access.is_hall {
         return Err(AppError::NotFound("Business calendar not found".into()));
     }
+    service_plans::require_calendar(conn, business, true).await?;
     let (start, end) = ist_day(day)?;
     if add {
         let exists: bool = sqlx::query_scalar(
@@ -524,6 +575,7 @@ async fn block_day(
     )
     .await?;
     tx.commit().await?;
+    service_plans::notify_calendar(&state, business);
     Ok(Json(json!({"blocked": true})))
 }
 
@@ -543,5 +595,6 @@ async fn release_day(
     )
     .await?;
     tx.commit().await?;
+    service_plans::notify_calendar(&state, business);
     Ok(Json(json!({"blocked": false})))
 }

@@ -116,7 +116,9 @@ fn rule<'a>(method: &Method, segments: &[&'a str]) -> Rule<'a> {
         ["plans", "checkout", code] if code.starts_with("hiring_") => Module(HIRE),
         ["plans", "career" | "CAREER", ..] => Module(FIND),
         ["plans", "HIRING"] => Module(HIRE),
-        ["plans", ..] => Module(BUSINESS),
+        ["plans", ..] | ["payments", "shop-subscription" | "service-subscription", ..] => {
+            Module(BUSINESS)
+        }
         _ => Open,
     }
 }
@@ -186,6 +188,23 @@ mod tests {
             (Method::GET, "/admin-user-list/search", Some(BUSINESS)),
             (Method::GET, "/businesses/abc/halls", Some(BUSINESS)),
             (Method::GET, "/businesses/shop-offers", None),
+            (
+                Method::POST,
+                "/payments/shop-subscription/order",
+                Some(BUSINESS),
+            ),
+            (Method::GET, "/businesses/unit/subscription", Some(BUSINESS)),
+            (
+                Method::POST,
+                "/payments/service-subscription/order",
+                Some(BUSINESS),
+            ),
+            (
+                Method::GET,
+                "/businesses/unit/service-subscription",
+                Some(BUSINESS),
+            ),
+            (Method::POST, "/businesses/shop-offers/offer/claim", None),
             (Method::POST, "/events/abc/quotes", Some(BUSINESS)),
             (Method::GET, "/events/catalogues", None),
             (Method::GET, "/workers/nearby", Some(INSTANT)),

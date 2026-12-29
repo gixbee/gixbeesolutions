@@ -97,7 +97,8 @@ class _CateringCustomerSearchScreenState
     setState(() {
       _guests = guests;
       _results = ref.read(eventsRepositoryProvider)
-          .discover('CATERING', _cityId!);
+          .discover('CATERING', _cityId!,
+              day: DateFormat('yyyy-MM-dd', 'en_US').format(_day));
       _searched = true;
     });
   }

@@ -10,6 +10,7 @@ import '../../repositories/events_repository.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../business/service_subscription_screen.dart';
 import 'event_service_browser.dart';
 import 'catering_package_wizard_screen.dart';
 import 'catering_food_item_screen.dart';
@@ -121,9 +122,16 @@ class _EventServiceCatalogueScreenState
 
   Future<bool> _save({List<Map<String, dynamic>>? entries}) async {
     if (_busy) return false;
-    final notice = int.tryParse(_notice.text.trim());
-    final advance = int.tryParse(_advance.text.trim());
-    final limit = int.tryParse(_perDay.text.trim());
+    // Preserve the saved calendar settings on Free and after mid-edit expiry.
+    // Unrelated catalogue edits must not submit hidden, stale changes.
+    final editable = !widget.galleryOnly &&
+        ref.read(serviceSubscriptionProvider(widget.business.id)).value?.current.onlineCalendar == true;
+    final notice = editable ? int.tryParse(_notice.text.trim()) :
+        _savedCatalogue['minNoticeDays'] as int? ?? 0;
+    final advance = editable ? int.tryParse(_advance.text.trim()) :
+        _savedCatalogue['maxAdvanceDays'] as int? ?? 730;
+    final limit = editable ? int.tryParse(_perDay.text.trim()) :
+        _savedCatalogue['maxBookingsPerDay'] as int? ?? 1;
     if (notice == null ||
         notice < 0 ||
         notice > 365 ||
@@ -144,7 +152,7 @@ class _EventServiceCatalogueScreenState
         widget.business.id,
         widget.service,
         _revision,
-        widget.galleryOnly && widget.service == 'MAKEUP'
+        widget.galleryOnly
             ? {..._savedCatalogue, 'photos': _photos}
             : {
                 'about': _about.text.trim(),
@@ -159,8 +167,18 @@ class _EventServiceCatalogueScreenState
       );
       if (!mounted) return false;
       final canonical = saved['catalogue'] as Map?;
+      ref.invalidate(serviceSubscriptionProvider(widget.business.id));
       setState(() {
         _revision = saved['revision'] as int;
+        _photos = List<String>.from(canonical?['photos'] ?? _photos);
+        _savedCatalogue = {
+          ..._savedCatalogue,
+          'minNoticeDays': notice,
+          'maxAdvanceDays': advance,
+          'maxBookingsPerDay': limit,
+          if (canonical != null) ...Map<String, dynamic>.from(canonical),
+          'photos': List<String>.of(_photos),
+        };
         // The Rust API enriches package menus on save. Always display
         // the canonical persisted item set, not a stale local approximation.
         _items = (canonical?['items'] as List? ?? entries ?? _items)
@@ -171,6 +189,7 @@ class _EventServiceCatalogueScreenState
       showGxSnack(context, 'Catalogue saved');
       return true;
     } catch (error) {
+      if (mounted && await handleServiceRestriction(context, ref, widget.business, error)) return false;
       // Editors show validation and revision conflicts next to the draft.
       if ((_catering || _decoration) && entries != null) rethrow;
       if (mounted && entries == null) {
@@ -183,6 +202,10 @@ class _EventServiceCatalogueScreenState
   }
 
   Future<bool> _savePackage(Map<String, dynamic> updated, int? index) async {
+    if (index != null && updated['kind'] == 'PACKAGE' &&
+        updated['active'] != false && _items[index]['active'] == false &&
+        !await allowServiceFeature(context, ref, widget.business, ServiceFeature.packages)) return false;
+    if (!mounted) return false;
     final candidate = [
       for (final entry in _items) Map<String, dynamic>.from(entry)
     ];
@@ -224,9 +247,13 @@ class _EventServiceCatalogueScreenState
   }
 
   Future<void> _photo() async {
-    if (_busy || _photos.length >= 24) return;
+    if (_busy) return;
     setState(() => _busy = true);
     try {
+      final saved = (_savedCatalogue['photos'] as List? ?? const []).toSet();
+      if (!await allowServiceFeature(context, ref, widget.business,
+          ServiceFeature.photos, delta: _photos.toSet().length - saved.length)) return;
+      if (!mounted) return;
       final image = await ImagePicker()
           .pickImage(source: ImageSource.gallery, maxWidth: 1600);
       if (image == null || !mounted) return;
@@ -246,6 +273,9 @@ class _EventServiceCatalogueScreenState
   }
 
   Future<void> _edit(int? index, {bool createPackage = false}) async {
+    if (index == null && createPackage &&
+        !await allowServiceFeature(context, ref, widget.business, ServiceFeature.packages)) return;
+    if (!mounted) return;
     final original = index == null ? null : _items[index];
     final packageFlow = _catering &&
         (original?['kind'] == 'PACKAGE' || (index == null && createPackage));
@@ -784,20 +814,31 @@ class _EventServiceCatalogueScreenState
                                 ),
                           ),
                       _sectionTitle('Booking settings'),
-                      _labeledField(
-                        label: 'Minimum notice (days)',
-                        controller: _notice,
-                        keyboardType: TextInputType.number,
-                      ),
-                      _labeledField(
-                        label: 'Advance booking window (days)',
-                        controller: _advance,
-                        keyboardType: TextInputType.number,
-                      ),
-                      _labeledField(
-                        label: 'Max bookings per day',
-                        controller: _perDay,
-                        keyboardType: TextInputType.number,
+                      ref.watch(serviceSubscriptionProvider(widget.business.id)).when(
+                        loading: () => const LinearProgressIndicator(),
+                        error: (_, __) => TextButton(
+                            onPressed: () => ref.invalidate(serviceSubscriptionProvider(widget.business.id)),
+                            child: const Text('Could not load calendar access. Retry')),
+                        data: (sub) => sub.current.onlineCalendar
+                            ? Column(children: [
+                                _labeledField(
+                                  label: 'Minimum notice (days)',
+                                  controller: _notice,
+                                  keyboardType: TextInputType.number,
+                                ),
+                                _labeledField(
+                                  label: 'Advance booking window (days)',
+                                  controller: _advance,
+                                  keyboardType: TextInputType.number,
+                                ),
+                                _labeledField(
+                                  label: 'Max bookings per day',
+                                  controller: _perDay,
+                                  keyboardType: TextInputType.number,
+                                ),
+                              ])
+                            : ServicePlanNotice(business: widget.business,
+                                subscription: sub, feature: ServiceFeature.onlineCalendar),
                       ),
                       ],
                       _sectionTitle('Gallery'),
@@ -818,7 +859,7 @@ class _EventServiceCatalogueScreenState
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
-                          onPressed: _photos.length >= 24 ? null : _photo,
+                          onPressed: _busy ? null : _photo,
                           icon: const Icon(Icons.add_a_photo_outlined),
                           label: const Text('Add photo'),
                         ),

@@ -171,6 +171,18 @@ async fn operator_hiring_is_scoped_redacted_reversible_and_revocable() {
     assert_eq!(decision, "PENDING");
     assert_eq!(progress, json!({"stage":"CHATTING","contactShared":true}));
     assert_eq!(revision, 2);
+    let alerts = sqlx::query_scalar::<_, String>(
+        r#"SELECT payload->'data'->>'candidateStatus' FROM outbox_events
+           WHERE "aggregateId"=$1 AND payload->'data'->>'applicationId'=$2
+             AND payload->>'userId'=$3 ORDER BY "createdAt""#,
+    )
+    .bind(request)
+    .bind(interest.to_string())
+    .bind(candidate.to_string())
+    .fetch_all(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(alerts, ["SHORTLISTED", "UNDER_REVIEW"]);
 
     let remove = format!("{base}/operators/{operator_id}");
     assert_eq!(

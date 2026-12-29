@@ -307,6 +307,9 @@ async fn create_plan(
             )
             .await?
         } else {
+            if service != "MAKEUP" {
+                calendar::check_service_slot(&mut tx, business, service, id, start, end).await?;
+            }
             catalogues::selection(
                 &mut tx,
                 business,
@@ -671,6 +674,13 @@ async fn cancel_plan(
         }
     }
     tx.commit().await?;
+    // Only released holds affect availability. A citywide enquiry can
+    // include many venues that never assigned a hall.
+    let affected: std::collections::BTreeSet<Uuid> =
+        released.iter().map(|row| row.get("businessId")).collect();
+    for business in affected {
+        crate::businesses::service_plans::notify_calendar(&state, business);
+    }
     Ok(Json(json!({"cancelled":true})))
 }
 

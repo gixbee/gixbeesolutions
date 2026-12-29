@@ -29,6 +29,7 @@ class JobPost {
   final String? businessDescription;
   final String? businessLocation;
   final String? matchedProfileId;
+
   /// Present only for a Smart Hiring invitation. Its id is the interest id.
   final String? requestId;
   final String? matchedProfileName;
@@ -39,9 +40,10 @@ class JobPost {
   final List<String> publishedWorkModes;
   // Legacy matching assumes Onsite. Never present this fallback as a
   // requirement selected by the employer.
-  List<String> get workModes => isWorkModeApplicable && publishedWorkModes.isEmpty
-      ? const ['ONSITE']
-      : publishedWorkModes;
+  List<String> get workModes =>
+      isWorkModeApplicable && publishedWorkModes.isEmpty
+          ? const ['ONSITE']
+          : publishedWorkModes;
   String? get workMode => workModes.firstOrNull;
   final List<String> workSchedules;
   String? get workSchedule => workSchedules.firstOrNull;
@@ -122,10 +124,10 @@ class JobPost {
     this.skillIds = const [],
     this.locationId,
     this.addressText,
-  }) : publishedWorkModes = isWorkModeApplicable
-           ? readWorkModes({'workModes': workModes, 'workMode': workMode})
-           : const [],
-       workSchedules = readWorkSchedules({
+  })  : publishedWorkModes = isWorkModeApplicable
+            ? readWorkModes({'workModes': workModes, 'workMode': workMode})
+            : const [],
+        workSchedules = readWorkSchedules({
           'workSchedules': workSchedules,
           'workSchedule': workSchedule,
         });
@@ -331,12 +333,25 @@ class CandidateMatch {
 }
 
 enum ApplicationStatus {
-  applied,
-  interview,
-  selected,
-  rejected,
-  withdrawn,
-  noShow,
+  applied('Applied'),
+  interview('Interview'),
+  selected('Hired'),
+  rejected('Not Selected'),
+  withdrawn('Withdrawn'),
+  noShow('No-show');
+
+  const ApplicationStatus(this.label);
+  final String label;
+
+  static ApplicationStatus fromCode(String? code) =>
+      switch (code?.toUpperCase()) {
+        'INTERVIEW' => interview,
+        'SELECTED' => selected,
+        'REJECTED' => rejected,
+        'WITHDRAWN' => withdrawn,
+        'NO_SHOW' => noShow,
+        _ => applied,
+      };
 }
 
 /// The specific profile shared with the employer for this application.
@@ -367,6 +382,33 @@ class SharedJobProfile {
         availableOn = DateTime.tryParse(json['availableOn']?.toString() ?? '');
 }
 
+/// Candidate-facing summary only. Keep the original employer workflow intact.
+enum CandidateApplicationStatus {
+  underReview('Under Review'),
+  shortlisted('Shortlisted'),
+  rejected('Rejected');
+
+  const CandidateApplicationStatus(this.label);
+  final String label;
+
+  // Older APIs only supply a board status or a detailed hiring stage.
+  static CandidateApplicationStatus fromCode(String code) =>
+      switch (code.toUpperCase().replaceAll(' ', '_')) {
+        'REJECTED' || 'NOT_SELECTED' || 'NO_SHOW' => rejected,
+        'SHORTLISTED' ||
+        'INTERVIEW' ||
+        'SELECTED' ||
+        'OFFERED' ||
+        'OFFER_DECLINED' ||
+        'ACCEPTED' ||
+        'JOINED' ||
+        'HIRED' =>
+          shortlisted,
+        final stage when stage.startsWith('INTERVIEW_') => shortlisted,
+        _ => underReview,
+      };
+}
+
 class JobApplication {
   final String id;
   final JobPost jobPost;
@@ -377,6 +419,12 @@ class JobApplication {
   final String? coverLetter;
   final String? resumeUrl;
   final ApplicationStatus status;
+
+  final CandidateApplicationStatus candidateStatus;
+  final bool canChat;
+  final bool contactRequested;
+  final bool contactShared;
+  final int? revision;
   final DateTime? createdAt;
 
   JobApplication({
@@ -389,11 +437,25 @@ class JobApplication {
     this.coverLetter,
     this.resumeUrl,
     required this.status,
+    CandidateApplicationStatus? candidateStatus,
+    this.canChat = false,
+    this.contactRequested = false,
+    this.contactShared = false,
+    this.revision,
     this.createdAt,
-  });
+  }) : candidateStatus = candidateStatus ??
+            switch (status) {
+              ApplicationStatus.rejected ||
+              ApplicationStatus.noShow =>
+                CandidateApplicationStatus.rejected,
+              ApplicationStatus.interview ||
+              ApplicationStatus.selected =>
+                CandidateApplicationStatus.shortlisted,
+              _ => CandidateApplicationStatus.underReview,
+            };
 
   factory JobApplication.fromJson(Map<String, dynamic> json) {
-    final status = _statusFromString(json['status']);
+    final status = ApplicationStatus.fromCode(json['status']);
     final name = json['applicant']?['fullName']?.toString().trim() ?? '';
     final shared = json['sharedProfile'];
     final canContact =
@@ -418,27 +480,18 @@ class JobApplication {
       coverLetter: json['coverLetter'],
       resumeUrl: shared == null || canContact ? json['resumeUrl'] : null,
       status: status,
+      candidateStatus: CandidateApplicationStatus.fromCode(
+        json['candidateStatus'] ??
+            json['pipelineStage'] ??
+            json['status'] ??
+            '',
+      ),
+      canChat: json['canChat'] == true,
+      contactRequested: json['contactRequested'] == true,
+      contactShared: canContact,
+      revision: (json['revision'] as num?)?.toInt(),
       createdAt:
           json['createdAt'] != null ? DateTime.parse(json['createdAt']) : null,
     );
-  }
-
-  static ApplicationStatus _statusFromString(String? status) {
-    switch (status?.toUpperCase()) {
-      case 'APPLIED':
-        return ApplicationStatus.applied;
-      case 'INTERVIEW':
-        return ApplicationStatus.interview;
-      case 'SELECTED':
-        return ApplicationStatus.selected;
-      case 'REJECTED':
-        return ApplicationStatus.rejected;
-      case 'WITHDRAWN':
-        return ApplicationStatus.withdrawn;
-      case 'NO_SHOW':
-        return ApplicationStatus.noShow;
-      default:
-        return ApplicationStatus.applied;
-    }
   }
 }

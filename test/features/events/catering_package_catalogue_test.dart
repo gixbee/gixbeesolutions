@@ -10,6 +10,7 @@ import 'package:gixbee/features/events/catering_package_wizard_screen.dart';
 import 'package:gixbee/features/events/event_service_catalogue_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
+import '../../service_subscription_fixture.dart';
 
 void main() {
   final dishes = (jsonDecode(File('backend_rust/src/events/catering_menu.json')
@@ -40,6 +41,10 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final dio = Dio();
     dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      if (options.path == '/businesses/vendor/service-subscription') {
+        return handler.resolve(Response(requestOptions: options,
+            data: servicePlanFixture('FREE')));
+      }
       expect(options.path, '/events/catalogues/vendor/CATERING');
       handler.resolve(Response(requestOptions: options, data: {
         'revision': 1,

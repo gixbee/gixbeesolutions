@@ -28,6 +28,7 @@ pub(crate) mod terms;
 pub use engine::run_scheduler;
 #[cfg(test)]
 pub(crate) use engine::send_batch as send_batch_for_tests;
+pub(crate) use flow::pipeline_label;
 #[cfg(test)]
 pub async fn poll_for_tests(state: &AppState) -> AppResult<()> {
     engine::poll_due(state).await
@@ -340,13 +341,14 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
                   COALESCE(pos.is_work_mode_applicable, true) AS mode_applicable,
                   CASE WHEN pos.is_work_mode_applicable IS FALSE THEN ARRAY[]::text[]
                        ELSE hiring_post_modes(j."workModes", j."workMode") END AS modes,
-                  NOT EXISTS (
-                      SELECT 1 FROM job_applications a
-                      WHERE a."jobPostId" = j.id AND a."applicantId" = $1
-                        AND a.status::text <> 'WITHDRAWN'
-                  ) AS open
+                  applied.id AS "applicationId", applied.status::text AS "applicationStatus"
            FROM matching_events e
            JOIN job_posts j ON j.id = e."jobPostId"
+           LEFT JOIN LATERAL (
+               SELECT a.id, a.status FROM job_applications a
+               WHERE a."jobPostId" = j.id AND a."applicantId" = $1
+               ORDER BY a."createdAt" DESC, a.id DESC LIMIT 1
+           ) applied ON applied.status <> 'WITHDRAWN'
            LEFT JOIN hiring_positions pos ON pos.id = j."positionId"
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id = j."businessId" AND b."ownerId" = j."employerId"
            WHERE e."eventType" = 'EMPLOYER_INVITE' AND e."candidateId" = $1 AND e."userId" = j."employerId"
@@ -362,14 +364,23 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
     .await?;
     let ids = board
         .iter()
+        .filter(|row| row.get::<Option<Uuid>, _>("applicationId").is_none())
         .map(|row| row.get::<Uuid, _>("jobPostId"))
         .collect::<Vec<_>>();
     let eligible = crate::match_engine::recommend::eligible_invites(&state, uid, &ids).await?;
     for row in board {
         let job_id = row.get::<Uuid, _>("jobPostId");
-        if !eligible.contains(&job_id) {
+        let application_id = row.get::<Option<Uuid>, _>("applicationId");
+        if application_id.is_none() && !eligible.contains(&job_id) {
             continue;
         }
+        let status = row.get::<Option<&str>, _>("applicationStatus");
+        let decision = status.map(|s| match s {
+            "REJECTED" | "NO_SHOW" => "REJECTED",
+            "SELECTED" => "HIRED",
+            "INTERVIEW" => "SHORTLISTED",
+            _ => "PENDING",
+        });
         let schedules = row.get::<Vec<String>, _>("schedules");
         let modes = row.get::<Vec<String>, _>("modes");
         let mut invite = json!({
@@ -377,8 +388,10 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
             "jobId": job_id.to_string(),
             "requestId": Value::Null,
             "employerId": row.get::<Uuid, _>("employerId").to_string(),
-            "response": Value::Null,
-            "decision": Value::Null,
+            "applicationId": application_id,
+            "applicationStatus": status,
+            "response": application_id.map(|_| "INTERESTED"),
+            "decision": decision,
             "boardInvite": true,
             "isWorkModeApplicable": row.get::<bool, _>("mode_applicable"),
             "workModes": modes,
@@ -387,7 +400,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
             "workSchedule": schedules.first(),
             "drivingPreferences": row.get::<Vec<String>, _>("drivingPreferences"),
             "invited": true,
-            "open": row.try_get::<bool, _>("open").unwrap_or(false),
+            "open": application_id.is_none(),
             "canChat": false,
             "jobType": row.try_get::<String, _>("title").unwrap_or_else(|_| row.try_get::<Option<String>, _>("jobType").ok().flatten().unwrap_or_default()),
             "businessName": row.try_get::<Option<String>, _>("businessName").ok().flatten(),
@@ -882,44 +895,63 @@ async fn interest_decision(
     if body.decision == "HIRED" {
         return Err(AppError::Conflict("Hiring completes after the candidate accepts an offer and both participants confirm joining".into()));
     }
-    if !matches!(body.decision.as_str(), "SHORTLISTED" | "REJECTED" | "HIRED") {
+    if !matches!(body.decision.as_str(), "SHORTLISTED" | "REJECTED") {
         return Err(AppError::BadRequest(
-            "Decision must be SHORTLISTED, REJECTED or HIRED".into(),
+            "Decision must be SHORTLISTED or REJECTED".into(),
         ));
     }
     let mut tx = state.db.begin().await?;
-    let changed = sqlx::query(&format!(r#"UPDATE hiring_interests hi SET decision = $1::hiring_interests_decision_enum, "updatedAt" = NOW(),
-        progress = COALESCE(hi.progress, '{{}}'::jsonb) || CASE
-            WHEN $1 = 'SHORTLISTED' THEN jsonb_build_object('stage', 'SHORTLISTED')
-            WHEN $1 = 'REJECTED' THEN jsonb_build_object('stage', 'NOT_SELECTED')
-            ELSE '{{}}'::jsonb END
+    // Take the same row lock as progress actions. Replaying a shortlist must
+    // not reset a later interview stage or generate a second notification.
+    let interest = sqlx::query(&format!(r#"SELECT hi."candidateId", hi."requestId",
+        hi.decision::text AS decision,
+        job_application_expiry(COALESCE(hi."respondedAt",hi."notifiedAt",hi."createdAt"))>NOW() AS retained
+        FROM hiring_interests hi
         WHERE hi.id = $2 AND {SHARED_PROFILE} AND EXISTS (
             SELECT 1 FROM {} WHERE hr.id = hi."requestId" AND hr."employerId" = $3
             AND {SAME_EMPLOYER}
             AND hr.status::text IN ('COLLECTING', 'DELIVERED') FOR SHARE
         )
-        AND (hi.decision::text = $1 OR hi.decision::text = 'PENDING' AND $1 IN ('SHORTLISTED','REJECTED')
-             OR hi.decision::text = 'SHORTLISTED' AND $1 IN ('HIRED','REJECTED'))
-        RETURNING hi."candidateId", hi."requestId""#, eligible_requests()))
+        AND (hi.decision::text = $1 OR hi.decision='PENDING'
+             OR hi.decision='SHORTLISTED' AND $1='REJECTED')
+        FOR UPDATE OF hi"#, eligible_requests()))
         .bind(&body.decision)
         .bind(iid)
         .bind(Uuid::parse_str(&user.user_id)?)
         .fetch_optional(&mut *tx)
         .await?;
-    let changed = changed.ok_or_else(|| {
+    let interest = interest.ok_or_else(|| {
         AppError::BadRequest("Candidate is unavailable or this decision is not allowed".into())
     })?;
-    if body.decision == "REJECTED" {
-        crate::outbox::notify(
+    if interest.get::<&str, _>("decision") == body.decision {
+        tx.commit().await?;
+        return Ok(Json(json!({ "status": body.decision })));
+    }
+    let candidate: Uuid = interest.get("candidateId");
+    let request: Uuid = interest.get("requestId");
+    sqlx::query(
+        r#"UPDATE hiring_interests SET decision=$1::hiring_interests_decision_enum,
+            "updatedAt"=NOW(), revision=revision+1,
+            progress=COALESCE(progress,'{}'::jsonb) || jsonb_build_object('stage',
+                CASE WHEN $1='SHORTLISTED' THEN 'SHORTLISTED' ELSE 'NOT_SELECTED' END)
+            WHERE id=$2"#,
+    )
+    .bind(&body.decision)
+    .bind(iid)
+    .execute(&mut *tx)
+    .await?;
+    if interest.get::<bool, _>("retained") {
+        crate::hiring::notify_status(
             &mut tx,
-            changed.get("requestId"),
-            changed.get("candidateId"),
-            "Hiring status update",
-            "You were not selected for this opening.",
-            json!({"type":"hiring_status","requestId":changed.get::<Uuid,_>("requestId"),"decision":body.decision}),
-        ).await?;
+            crate::hiring::ApplicationSource::Match(request),
+            candidate,
+            iid,
+            &body.decision,
+        )
+        .await?;
     }
     tx.commit().await?;
+    crate::hiring::refresh_applications(&state, candidate);
     Ok(Json(json!({ "status": body.decision })))
 }
 

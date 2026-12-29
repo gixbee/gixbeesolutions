@@ -80,6 +80,11 @@ pub(super) async fn require_access(
     .fetch_optional(&mut *conn)
     .await?;
     if let Some(kind) = kind {
+        if kind == "SHOP" {
+            super::shop_plans::require_seat(conn, business, uid).await?;
+        } else if kind == "SERVICE" {
+            super::service_plans::require_seat(conn, business, uid).await?;
+        }
         let role = active_role(conn, business, uid).await?;
         if permissions(&kind, &role).contains(&permission) {
             return Ok(());
@@ -106,6 +111,9 @@ pub(super) async fn schedule_permissions(
     uid: Uuid,
 ) -> AppResult<&'static [Permission]> {
     let role = active_role(conn, business, uid).await?;
+    if role.is_empty() || !super::service_plans::has_seat(conn, business, uid).await? {
+        return Ok(&[]);
+    }
     Ok(permissions("SERVICE", &role))
 }
 
@@ -134,7 +142,7 @@ async fn owned_kind(
 ) -> AppResult<String> {
     let (kind, status, catering, hall, decor_or_makeup): (String, String, bool, bool, bool) = sqlx::query_as(&format!(
         r#"SELECT b.type::text, status::text, {OFFERS_CATERING}, {OFFERS_HALL}, {OFFERS_DECORATION_OR_MAKEUP}
-           FROM businesses b WHERE id=$1 AND "ownerId"=$2 FOR UPDATE"#,
+           FROM businesses b WHERE id=$1 AND "ownerId"=$2 AND b."deletedAt" IS NULL FOR UPDATE"#,
     ))
     .bind(business)
     .bind(owner)
@@ -155,6 +163,11 @@ pub(super) async fn change_role(
     let kind = owned_kind(&mut tx, business, Uuid::parse_str(&user.user_id)?).await?;
     let role = body.role.trim().to_ascii_uppercase();
     validate_role(&kind, &role)?;
+    if kind == "SHOP" {
+        super::shop_plans::require_seat(&mut tx, business, operator).await?;
+    } else if kind == "SERVICE" {
+        super::service_plans::require_seat(&mut tx, business, operator).await?;
+    }
     let status = sqlx::query_scalar::<_, String>(
         r#"UPDATE business_operators SET role=$3,"updatedAt"=NOW()
            WHERE "businessId"=$1 AND "userId"=$2 AND status IN ('INVITED','ACTIVE')
@@ -178,7 +191,7 @@ async fn lock_owned(
 ) -> AppResult<()> {
     let (status, hall, decor_or_makeup): (String, bool, bool) = sqlx::query_as(&format!(
         r#"SELECT b.status::text, {OFFERS_HALL}, {OFFERS_DECORATION_OR_MAKEUP} FROM businesses b
-           WHERE id=$1 AND "ownerId"=$2 FOR UPDATE"#,
+           WHERE id=$1 AND "ownerId"=$2 AND b."deletedAt" IS NULL FOR UPDATE"#,
     ))
     .bind(business)
     .bind(owner)
@@ -263,11 +276,16 @@ pub(super) async fn invite(
     if user_id == owner {
         return Err(AppError::BadRequest("You already own this business".into()));
     }
+    if kind == "SHOP" {
+        super::shop_plans::check_invitation(&mut tx, business).await?;
+    } else if kind == "SERVICE" {
+        super::service_plans::check_operator(&mut tx, business, user_id).await?;
+    }
     let status: String = sqlx::query_scalar(
         r#"INSERT INTO business_operators ("businessId","userId",role,status)
            VALUES ($1,$2,$3,'INVITED')
            ON CONFLICT ("businessId","userId") DO UPDATE
-           SET status='INVITED',role=EXCLUDED.role,"updatedAt"=NOW()
+           SET status='INVITED',role=EXCLUDED.role,"updatedAt"=NOW(),assigned_at=NOW()
            WHERE business_operators.status IN ('DECLINED','REMOVED')
            RETURNING status"#,
     )
@@ -305,12 +323,17 @@ pub(super) async fn list(
         .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
     require_service_verification(&status, catering, hall, decor_or_makeup)?;
     let rows = sqlx::query(
-        r#"SELECT o."userId",o.role,o.status,u.name,u."phoneNumber"
+        r#"SELECT o."userId",o.role,o.status,u.name,u."phoneNumber",
+                  CASE b.type WHEN 'SHOP' THEN EXISTS (SELECT FROM shop_operator_seats($1) s WHERE s.user_id=o."userId")
+                      WHEN 'SERVICE' THEN EXISTS (SELECT FROM service_operator_seats($1) s WHERE s.user_id=o."userId")
+                      ELSE true END AS allowed
            FROM business_operators o JOIN users u ON u.id=o."userId"
-           WHERE o."businessId"=$1 AND o.status IN ('ACTIVE','INVITED')
+           JOIN businesses b ON b.id=o."businessId"
+           WHERE o."businessId"=$1 AND b."ownerId"=$2 AND o.status IN ('ACTIVE','INVITED')
            ORDER BY o."updatedAt" DESC"#,
     )
     .bind(business)
+    .bind(owner)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(
@@ -318,6 +341,7 @@ pub(super) async fn list(
             .map(|row| {
                 json!({
                     "userId": row.get::<Uuid, _>("userId"),
+                    "planAllowed": row.get::<bool,_>("allowed"),
                     "role": row.get::<String, _>("role"),
                     "status": row.get::<String, _>("status"),
                     "name": row.get::<Option<String>, _>("name"),
@@ -342,6 +366,8 @@ pub(super) async fn my_access(
            FROM business_operators o JOIN businesses ON businesses.id=o."businessId"
            WHERE o."userId"=$1 AND businesses."ownerId"<>$1 AND o.status IN ('ACTIVE','INVITED')
              AND businesses."deletedAt" IS NULL
+             AND (businesses.type<>'SERVICE' OR EXISTS (SELECT FROM service_operator_seats(businesses.id) s WHERE s.user_id=$1))
+             AND (businesses.type<>'SHOP' OR EXISTS (SELECT FROM shop_operator_seats(businesses.id) s WHERE s.user_id=$1))
            ORDER BY o."updatedAt" DESC, o."businessId""#,
     ))
     .bind(uid)
@@ -393,8 +419,8 @@ pub(super) async fn respond(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    let owner = sqlx::query_scalar::<_, Uuid>(&format!(
-        r#"SELECT b."ownerId" FROM businesses b JOIN business_operators o ON o."businessId"=b.id
+    let (owner,kind) = sqlx::query_as::<_, (Uuid,String)>(&format!(
+        r#"SELECT b."ownerId",b.type::text FROM businesses b JOIN business_operators o ON o."businessId"=b.id
            WHERE b.id=$1 AND o."userId"=$2 AND b."ownerId"<>$2
              AND (NOT $3 OR NOT ({OFFERS_HALL} OR {OFFERS_DECORATION_OR_MAKEUP}) OR b.status='VERIFIED') FOR UPDATE OF b"#,
     ))
@@ -404,6 +430,11 @@ pub(super) async fn respond(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Invitation not found".into()))?;
+    if kind == "SHOP" && body.accept {
+        super::shop_plans::require_seat(&mut tx, business, uid).await?;
+    } else if kind == "SERVICE" && body.accept {
+        super::service_plans::require_seat(&mut tx, business, uid).await?;
+    }
     let status = if body.accept { "ACTIVE" } else { "DECLINED" };
     let changed = sqlx::query(
         r#"UPDATE business_operators SET status=$3,"updatedAt"=NOW()

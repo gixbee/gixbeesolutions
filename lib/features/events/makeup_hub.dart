@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../repositories/events_repository.dart';
+import '../../repositories/business_repository.dart';
+import '../business/service_subscription_screen.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -71,7 +73,13 @@ class _MakeupHubState extends ConsumerState<MakeupHub> {
         'photos': _catalogue['photos'] ?? [],
         'items': items
       });
-      if (mounted) _apply(result);
+      if (mounted) {
+        ref.invalidate(serviceSubscriptionProvider(widget.business.id));
+        _apply(result);
+      }
+    } catch (error) {
+      if (mounted) await handleServiceRestriction(context, ref, widget.business, error);
+      rethrow;
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -84,6 +92,9 @@ class _MakeupHubState extends ConsumerState<MakeupHub> {
   }
 
   Future<void> _edit([Map<String, dynamic>? original]) async {
+    if (_packages && original == null &&
+        !await allowServiceFeature(context, ref, widget.business, ServiceFeature.packages)) return;
+    if (!mounted) return;
     final items = _items;
     Future<void> save(Map<String, dynamic> entry) async {
       final next = [...items];
@@ -103,6 +114,10 @@ class _MakeupHubState extends ConsumerState<MakeupHub> {
                     business: widget.business,
                     initial: original,
                     items: items,
+                    canActivate: original?['active'] == false
+                        ? () => allowServiceFeature(context, ref, widget.business,
+                            ServiceFeature.packages)
+                        : null,
                     onSave: save)
                 : MakeupServiceWizard(initial: original, onSave: save)));
     if (mounted && result == true) setState(_reset);

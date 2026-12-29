@@ -65,6 +65,7 @@ async fn staff(conn: &mut PgConnection, business: Uuid, owner: Uuid) -> AppResul
            FROM users u WHERE u.id=$2 OR u.id IN (
              SELECT "userId" FROM business_operators
              WHERE "businessId"=$1 AND status='ACTIVE'
+               AND "userId" IN (SELECT user_id FROM service_operator_seats($1))
                AND role IN ('OPERATOR','MANAGER','RECEPTIONIST'))
            ORDER BY u.id=$2 DESC, u.name, u.id"#,
     )
@@ -144,6 +145,7 @@ async fn set_day(
         .bind(business).bind(input.date).bind(&input.status).bind(note).execute(&mut *tx).await?;
     }
     tx.commit().await?;
+    service_plans::notify_calendar(&state, business);
     Ok(Json(
         json!({"date":input.date,"status":input.status,"note":note}),
     ))
@@ -272,5 +274,6 @@ async fn save(
         calendar_history::record(&mut tx, id, actor, action, previous.as_ref(), &row).await?;
     }
     tx.commit().await?;
+    service_plans::notify_calendar(&state, business);
     Ok(Json(row))
 }

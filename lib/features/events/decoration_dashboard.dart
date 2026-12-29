@@ -7,6 +7,7 @@ import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/module_route.dart';
 import '../../theme.dart';
 import '../business/business_operators_screen.dart';
+import '../business/service_subscription_screen.dart';
 import '../business/event_business_settings_screen.dart';
 import 'event_plans_screen.dart';
 import 'event_service_catalogue_screen.dart';
@@ -129,8 +130,9 @@ class DecorationDashboard extends ConsumerWidget {
                     Icons.calendar_month_outlined,
                     Colors.blue.shade800,
                     'Calendar',
-                    PhotographyOwnerCalendarScreen(
-                        business: current, service: 'DECORATION')),
+                    ServiceCalendarGate(business: current,
+                        child: PhotographyOwnerCalendarScreen(
+                          business: current, service: 'DECORATION'))),
                 action(
                     Icons.photo_library_outlined,
                     Colors.indigo.shade600,
@@ -144,6 +146,8 @@ class DecorationDashboard extends ConsumerWidget {
                     count: current.pendingActionCount),
                 action(Icons.group_outlined, Colors.teal.shade700, 'Operators',
                     BusinessOperatorsScreen(business: current)),
+                action(Icons.workspace_premium_outlined, Colors.green.shade800,
+                    'Service plans', ServiceSubscriptionScreen(business: current)),
                 action(
                     Icons.receipt_long_outlined,
                     Colors.blueGrey.shade700,

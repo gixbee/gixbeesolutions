@@ -16,6 +16,8 @@ use crate::master_audit::{self, AuditEvent};
 use crate::middleware::auth::{require_admin, require_admin_page, AuthUser};
 use crate::state::AppState;
 
+mod subscription_limits;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/meta", get(meta))
@@ -186,39 +188,12 @@ const PRICING_SETTINGS: &[SettingDef] = &[
         description: "Validity for new purchases or trials.",
     },
     SettingDef {
-        key: "service_standard",
-        label: "Service Standard price",
-        unit: "INR",
-        min: 0,
-        max: 100000,
-        fallback: 999,
-        description: "Price for new orders. Zero hides a plan where allowed.",
-    },
-    SettingDef {
-        key: "service_pro",
-        label: "Service Pro price",
-        unit: "INR",
-        min: 0,
-        max: 100000,
-        fallback: 2499,
-        description: "Price for new orders. Zero hides a plan where allowed.",
-    },
-    SettingDef {
         key: "rental_standard",
         label: "Rental Standard price",
         unit: "INR",
         min: 0,
         max: 100000,
         fallback: 699,
-        description: "Price for new orders. Zero hides a plan where allowed.",
-    },
-    SettingDef {
-        key: "shop_standard",
-        label: "Shop Standard price",
-        unit: "INR",
-        min: 0,
-        max: 100000,
-        fallback: 499,
         description: "Price for new orders. Zero hides a plan where allowed.",
     },
     SettingDef {
@@ -249,15 +224,6 @@ const PRICING_SETTINGS: &[SettingDef] = &[
         description: "Maximum service listings that can be registered.",
     },
     SettingDef {
-        key: "service_standard_limit",
-        label: "Service Standard listing limit",
-        unit: "listings",
-        min: 1,
-        max: 1000,
-        fallback: 3,
-        description: "Maximum service listings that can be registered.",
-    },
-    SettingDef {
         key: "rental_basic_limit",
         label: "Rental Basic item limit",
         unit: "items",
@@ -265,15 +231,6 @@ const PRICING_SETTINGS: &[SettingDef] = &[
         max: 1000,
         fallback: 5,
         description: "Maximum rental items that can be registered.",
-    },
-    SettingDef {
-        key: "shop_basic_limit",
-        label: "Shop Basic active offer limit",
-        unit: "offers",
-        min: 1,
-        max: 1000,
-        fallback: 3,
-        description: "Maximum offers that can be active.",
     },
     SettingDef {
         key: "hiring_basic_limit",
@@ -451,6 +408,7 @@ async fn get_pricing_settings(
         let row = load_config_row(&state, def.key).await?;
         items.push(setting_json(*def, row));
     }
+    items.extend(subscription_limits::list(&state).await?);
     items.push(json!({
         "key": "hiring_match_fee_tiers",
         "label": "Smart Hiring vacancy fees",
@@ -488,6 +446,10 @@ async fn patch_pricing_setting(
     Query(q): Query<SettingKeyQuery>,
     Json(body): Json<PatchSettingBody>,
 ) -> AppResult<Json<Value>> {
+    if q.key.starts_with("shops.") || q.key.starts_with("services.") {
+        require_pricing_access(&user)?;
+        return subscription_limits::update(&state, &user, &q.key, body).await;
+    }
     patch_setting(
         &state,
         &user,

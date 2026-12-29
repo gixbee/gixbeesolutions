@@ -164,9 +164,13 @@ class SocketService {
       }
     });
 
-    _socket!.on('business_status', (_) {
+    _socket!.on('business_status', (data) {
       if (!_notificationController.isClosed) {
-        _notificationController.add({'_event': 'business_status'});
+        _notificationController.add({
+          '_event': 'business_status',
+          if (data is Map && data['businessId'] is String)
+            'businessId': data['businessId'],
+        });
       }
     });
 
@@ -177,6 +181,12 @@ class SocketService {
           'requestId': data['requestId'],
           'closed': data['closed'] == true,
         });
+      }
+    });
+
+    _socket!.on('hiring_application', (_) {
+      if (!_notificationController.isClosed) {
+        _notificationController.add({'_event': 'hiring_application'});
       }
     });
 

@@ -31,14 +31,20 @@ use crate::workers::{mark_period_fee_paid, periodic_jobs_per_payment};
 type HmacSha256 = Hmac<Sha256>;
 mod checkout;
 mod recovery;
+mod subscription;
 pub(crate) use checkout::create_razorpay_order;
 pub(crate) use recovery::run_reconciliation;
+#[cfg(test)]
+pub(crate) use subscription::prepare as prepare_subscription_checkout;
+pub(crate) use subscription::subscription_quote;
 
 const PURPOSE_WALLET_RECHARGE: &str = "WALLET_RECHARGE";
 const PURPOSE_PERIOD_FEE: &str = "PERIOD_FEE";
 const PURPOSE_LATE_CANCEL: &str = "LATE_CANCEL_COMPENSATION";
 const PURPOSE_HIRING_MATCH: &str = "HIRING_MATCH_FEE";
 const PURPOSE_EXTRA_JOB_TYPE: &str = "EXTRA_JOB_TYPE_FEE";
+const PURPOSE_SHOP: &str = "SHOP_SUBSCRIPTION";
+const PURPOSE_SERVICE: &str = "SERVICE_SUBSCRIPTION";
 pub(crate) const PURPOSE_RENTAL_ADVANCE: &str = "RENTAL_ADVANCE";
 pub(crate) const PURPOSE_RENTAL_SETTLEMENT: &str = "RENTAL_SETTLEMENT";
 const RECOVERABLE_PAYMENT_PURPOSES: &[&str] = &[
@@ -48,6 +54,8 @@ const RECOVERABLE_PAYMENT_PURPOSES: &[&str] = &[
     PURPOSE_RENTAL_SETTLEMENT,
     PURPOSE_HIRING_MATCH,
     PURPOSE_EXTRA_JOB_TYPE,
+    PURPOSE_SHOP,
+    PURPOSE_SERVICE,
     crate::plans::PURPOSE,
     "JOB_CREDITS",
 ];
@@ -60,6 +68,8 @@ fn razorpay_receipt_prefix(purpose: &str) -> &str {
         PURPOSE_LATE_CANCEL => "lcc",
         PURPOSE_HIRING_MATCH => "hmf",
         PURPOSE_EXTRA_JOB_TYPE => "ejt",
+        PURPOSE_SHOP => "shp",
+        PURPOSE_SERVICE => "svc",
         PURPOSE_RENTAL_ADVANCE => "rad",
         PURPOSE_RENTAL_SETTLEMENT => "rst",
         _ => "rcg",
@@ -77,6 +87,14 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/hiring-match/order", post(create_hiring_match_order))
         .route("/extra-job-type/order", post(create_extra_job_type_order))
+        .route(
+            "/shop-subscription/order",
+            post(subscription::order).layer(axum::Extension(subscription::SHOP)),
+        )
+        .route(
+            "/service-subscription/order",
+            post(subscription::order).layer(axum::Extension(subscription::SERVICE)),
+        )
         .route("/pending", get(recovery::pending))
         .route("/orders/{id}", get(recovery::status))
         .route("/orders/{id}/verify", post(recovery::verify))
@@ -760,6 +778,8 @@ pub(crate) async fn fulfil_captured_order(
         PURPOSE_PERIOD_FEE
         | PURPOSE_LATE_CANCEL
         | PURPOSE_RENTAL_ADVANCE
+        | PURPOSE_SHOP
+        | PURPOSE_SERVICE
         | PURPOSE_RENTAL_SETTLEMENT => apply_legacy_payment(state, order_id, payment).await?,
         _ => {
             return Err(AppError::Conflict(
@@ -800,7 +820,7 @@ pub(crate) async fn apply_legacy_payment(
 ) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
     let row = sqlx::query(
-        r#"SELECT id, "userId", amount, purpose::text AS purpose, meta, status::text AS status
+        r#"SELECT id, "userId", amount, purpose::text AS purpose, meta, status::text AS status, "createdAt"
            FROM payment_orders WHERE "razorpayOrderId"=$1 FOR UPDATE"#,
     )
     .bind(order_id)
@@ -827,6 +847,7 @@ pub(crate) async fn apply_legacy_payment(
     let meta: Option<Value> = row.get("meta");
     let purpose = row.get::<String, _>("purpose");
     let apply_result = match purpose.as_str() {
+        PURPOSE_SHOP | PURPOSE_SERVICE => subscription::fulfil(&mut tx, &row, meta.as_ref()).await,
         PURPOSE_PERIOD_FEE => mark_period_fee_paid(state, &mut tx, id, user_id).await,
         PURPOSE_LATE_CANCEL => mark_late_cancel_compensation_paid(&mut tx, user_id).await,
         PURPOSE_RENTAL_ADVANCE => {
@@ -851,7 +872,9 @@ pub(crate) async fn apply_legacy_payment(
             tx.commit().await?;
             Ok(())
         }
-        Err(AppError::Conflict(msg)) if msg == "RENTAL_ADVANCE_REFUND_REQUIRED" => {
+        Err(AppError::Conflict(msg))
+            if msg == "RENTAL_ADVANCE_REFUND_REQUIRED" || msg == subscription::REFUND_REQUIRED =>
+        {
             sqlx::query(
                 r#"UPDATE payment_orders
                    SET status='REFUND_REQUIRED'::payment_orders_status_enum,
@@ -863,21 +886,43 @@ pub(crate) async fn apply_legacy_payment(
             .execute(&mut *tx)
             .await?;
             enqueue_refund_required(&mut tx, id, order_id, payment).await?;
-            // Notify renter (payout-independent refund status).
-            crate::outbox::notify(
-                &mut tx,
-                id,
-                user_id,
-                "Rental advance refund pending",
-                "Your advance was captured after the hold expired. A refund has been queued.",
-                json!({
-                    "type": "rental_refund_required",
-                    "paymentOrderId": id,
-                    "reservationId": meta.as_ref().and_then(|m| m.get("reservationId")).cloned(),
-                    "refundStatus": "REFUND_REQUIRED",
-                }),
-            )
-            .await?;
+            if msg == subscription::REFUND_REQUIRED {
+                let (title, event) = if purpose == PURPOSE_SERVICE {
+                    (
+                        "Service subscription refund queued",
+                        "service_subscription_refund",
+                    )
+                } else {
+                    (
+                        "Shop subscription refund queued",
+                        "shop_subscription_refund",
+                    )
+                };
+                crate::outbox::notify(
+                    &mut tx,
+                    id,
+                    user_id,
+                    title,
+                    "This subscription checkout is no longer valid. A refund has been queued.",
+                    json!({"type":event,"paymentOrderId":id}),
+                )
+                .await?;
+            } else {
+                crate::outbox::notify(
+                    &mut tx,
+                    id,
+                    user_id,
+                    "Rental advance refund pending",
+                    "Your advance was captured after the hold expired. A refund has been queued.",
+                    json!({
+                        "type": "rental_refund_required",
+                        "paymentOrderId": id,
+                        "reservationId": meta.as_ref().and_then(|m| m.get("reservationId")).cloned(),
+                        "refundStatus": "REFUND_REQUIRED",
+                    }),
+                )
+                .await?;
+            }
             tx.commit().await?;
             Ok(())
         }
@@ -957,8 +1002,9 @@ pub(crate) async fn process_refund_required(state: &AppState, payload: &Value) -
     .filter(|amount| *amount > 0 && refund_amount <= captured)
     .ok_or_else(|| AppError::BadRequest("Invalid refund amount".into()))?;
     let meta = row.get::<Option<Value>, _>("meta");
-    let reservation_id = match row.get::<String, _>("purpose").as_str() {
-        PURPOSE_HIRING_MATCH => None,
+    let purpose = row.get::<&str, _>("purpose");
+    let reservation_id = match purpose {
+        PURPOSE_HIRING_MATCH | PURPOSE_SHOP | PURPOSE_SERVICE => None,
         PURPOSE_RENTAL_ADVANCE => Some(
             meta.as_ref()
                 .and_then(|m| m["reservationId"].as_str())
@@ -979,6 +1025,8 @@ pub(crate) async fn process_refund_required(state: &AppState, payload: &Value) -
     } else {
         let key = match reservation_id {
             Some(id) => format!("gixbee-rental-{id}-{payment_id}"),
+            None if purpose == PURPOSE_SHOP => format!("gixbee-shop-{pid}"),
+            None if purpose == PURPOSE_SERVICE => format!("gixbee-service-{pid}"),
             None => format!("gixbee-hiring-expired-{pid}"),
         };
         state

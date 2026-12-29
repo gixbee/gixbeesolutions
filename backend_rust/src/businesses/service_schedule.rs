@@ -38,7 +38,7 @@ async fn schedule_access(
                   {venue_calendar} AS hall,
                   (COALESCE("serviceType"::text IN ('PHOTOGRAPHY','CATERING','DECORATION','MAKEUP'),false)
                     OR COALESCE("eventServices" ?| ARRAY['PHOTOGRAPHY','CATERING','DECORATION','MAKEUP'],false)) AS outside
-           FROM businesses b WHERE id=$1 AND type='SERVICE' {}"#,
+           FROM businesses b WHERE id=$1 AND type='SERVICE' AND "deletedAt" IS NULL {}"#,
         if lock { "FOR UPDATE" } else { "" },
         venue_calendar = super::venue_calendar_sql(),
     );
@@ -79,6 +79,7 @@ pub(super) async fn get(
     let actor = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
     let access = schedule_access(&mut tx, business, actor, true, Permission::ViewSchedule).await?;
+    super::service_plans::require_calendar(&mut tx, business, false).await?;
     let bookings: Vec<Value> = sqlx::query_scalar(&format!(
         r#"SELECT jsonb_build_object(
               'title',p."eventType",'service',q."serviceType",'status',q.status::text,

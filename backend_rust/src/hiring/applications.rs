@@ -95,7 +95,7 @@ pub(super) async fn apply(
     let employer = lock_open_job(&mut tx, pid, uid).await?;
     let existing = sqlx::query_as::<_, (Uuid, String)>(
         r#"SELECT id,status::text FROM job_applications WHERE "jobPostId"=$1 AND "applicantId"=$2
-           ORDER BY "createdAt" DESC LIMIT 1 FOR UPDATE"#,
+           ORDER BY "createdAt" DESC, id DESC LIMIT 1 FOR UPDATE"#,
     )
     .bind(pid)
     .bind(uid)
@@ -188,21 +188,34 @@ pub(super) async fn my_applications(
     Query(q): Query<PageQuery>,
 ) -> AppResult<Json<Vec<Value>>> {
     let (limit, offset) = q.bounds();
+    // Keep only the last submission per board posting (including a withdrawal).
+    // Page both sources together so the client can count and group by submission day.
+    let interests = crate::matching::live_offers::application_history();
     let rows = sqlx::query(&format!(
-        r#"SELECT {APPLICATION},a."coverLetter",a."resumeUrl"
-           FROM job_applications a JOIN job_posts j ON j.id=a."jobPostId"
+        r#"SELECT {APPLICATION},a."coverLetter",a."resumeUrl",NULL::text AS decision,NULL::text AS stage,
+                  false AS "contactRequested", NULL::int AS revision,
+                  a."sharedWith" IS NOT DISTINCT FROM j."employerId"
+                    AND EXISTS (SELECT FROM {ELIGIBLE_EMPLOYERS} employer
+                                WHERE employer.id=b.id AND employer."ownerId"=j."employerId")
+                    AND NOT user_access_blocked(j."employerId",'hire_service') AS "canChat"
+           FROM (
+               SELECT DISTINCT ON ("jobPostId") * FROM job_applications
+               WHERE "applicantId"=$1 AND job_application_expiry("createdAt") > NOW()
+               ORDER BY "jobPostId", "createdAt" DESC, id DESC
+           ) a JOIN job_posts j ON j.id=a."jobPostId"
            LEFT JOIN hiring_positions pos ON pos.id=j."positionId"
            LEFT JOIN businesses b ON b.id=j."businessId"
-           WHERE a."applicantId"=$1 AND job_application_expiry(a."createdAt") > NOW()
-             AND a.status <> 'WITHDRAWN'
-           ORDER BY a."createdAt" DESC, a.id DESC LIMIT $2 OFFSET $3"#
+           WHERE a.status <> 'WITHDRAWN'
+           UNION ALL
+           {interests}
+           ORDER BY "createdAt" DESC, id DESC LIMIT $2 OFFSET $3"#
     ))
     .bind(Uuid::parse_str(&user.user_id)?)
     .bind(limit)
     .bind(offset)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows.iter().map(app_json).collect()))
+    Ok(Json(rows.iter().map(tracker_json).collect()))
 }
 
 pub(super) async fn job_applications(
@@ -256,8 +269,9 @@ pub(super) async fn job_applications(
 }
 
 fn app_json(row: &sqlx::postgres::PgRow) -> Value {
+    let post_id = row.get::<Option<Uuid>, _>("jobPostId");
     let mut result = json!({
-        "id":row.get::<Uuid,_>("id"), "jobPostId":row.get::<Uuid,_>("jobPostId"),
+        "id":row.get::<Uuid,_>("id"), "jobPostId":post_id,
         "applicantId":row.get::<Uuid,_>("applicantId"), "status":row.get::<String,_>("status"),
         "coverLetter":row.get::<Option<String>,_>("coverLetter"),
         "resumeUrl":row.get::<Option<String>,_>("resumeUrl"),
@@ -267,8 +281,111 @@ fn app_json(row: &sqlx::postgres::PgRow) -> Value {
         "contactShared":row.get::<bool,_>("contactShared"),
         "sharedProfile":row.get::<Option<Value>,_>("sharedProfile"),
     });
+    if post_id.is_none() {
+        let stage = crate::matching::pipeline_label(
+            "INTERESTED",
+            row.get("decision"),
+            &json!({"stage":row.get::<Option<&str>, _>("stage")}),
+        );
+        // Older clients read the board status. The tracker can also show the
+        // exact progress label used by Invites, including interview and offer stages.
+        result["status"] = json!(match stage.as_str() {
+            "NOT_SELECTED" => "REJECTED",
+            "HIRED" => "SELECTED",
+            s if s.starts_with("INTERVIEW_") => "INTERVIEW",
+            _ => "APPLIED",
+        });
+        result["pipelineStage"] = json!(stage);
+    }
     redact_job(&mut result);
     result
+}
+
+// This is a presentation of the existing pipeline, not a new hiring decision.
+// Keep later stages for older clients without adding extra statuses to the tracker.
+pub(super) fn candidate_status(code: &str) -> &'static str {
+    match code {
+        "REJECTED" | "NOT_SELECTED" | "NO_SHOW" => "REJECTED",
+        "SHORTLISTED" | "INTERVIEW" | "SELECTED" | "OFFERED" | "ACCEPTED" | "OFFER_DECLINED"
+        | "HIRED" | "JOINED" => "SHORTLISTED",
+        stage if stage.starts_with("INTERVIEW_") => "SHORTLISTED",
+        _ => "UNDER_REVIEW",
+    }
+}
+
+fn tracker_json(row: &sqlx::postgres::PgRow) -> Value {
+    let mut result = app_json(row);
+    let status = candidate_status(
+        result["pipelineStage"]
+            .as_str()
+            .unwrap_or_else(|| row.get("status")),
+    );
+    let can_chat: bool = row.get("canChat");
+    result["candidateStatus"] = json!(status);
+    result["canChat"] = json!(can_chat);
+    result["contactRequested"] = json!(
+        can_chat
+            && status != "REJECTED"
+            && result["contactShared"] != true
+            && row.get::<bool, _>("contactRequested")
+    );
+    if let Some(revision) = row.get::<Option<i32>, _>("revision") {
+        result["revision"] = json!(revision);
+    }
+    result
+}
+
+pub(crate) enum ApplicationSource {
+    Board(Uuid),
+    Match(Uuid),
+}
+
+pub(crate) async fn notify_status(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    source: ApplicationSource,
+    candidate: Uuid,
+    application: Uuid,
+    code: &str,
+) -> Result<(), sqlx::Error> {
+    let status = candidate_status(code);
+    let (title, body) = match status {
+        "SHORTLISTED" => (
+            "You've been shortlisted!",
+            "The employer may contact you about the next steps. Open Applications to chat.",
+        ),
+        "REJECTED" => (
+            "Application update",
+            "You weren't selected for this job. Keep exploring other opportunities on Gixbee.",
+        ),
+        _ => (
+            "Application under review",
+            "The employer is reviewing your application again. Check Applications for updates.",
+        ),
+    };
+    let (job, mut data) = match source {
+        ApplicationSource::Board(id) => (id, json!({"type":"board_application","jobId":id})),
+        ApplicationSource::Match(id) => (
+            id,
+            json!({"type":"hiring_status","requestId":id,"decision":code}),
+        ),
+    };
+    data["applicationId"] = json!(application);
+    data["audience"] = json!("candidate");
+    data["candidateStatus"] = json!(status);
+    crate::outbox::notify(tx, job, candidate, title, body, data).await
+}
+
+// Send only an invalidation after commit. Both lists re-read their authorized
+// view, including when the employer action has no associated push notification.
+pub(crate) fn refresh_applications(state: &AppState, candidate: Uuid) {
+    let realtime = state.realtime.clone();
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(
+            crate::redis::OPTIONAL_REDIS_TIMEOUT,
+            realtime.emit_to_user(&candidate.to_string(), "hiring_application", &json!({})),
+        )
+        .await;
+    });
 }
 
 pub(crate) async fn cleanup_applications(state: &AppState) -> AppResult<u64> {
@@ -283,4 +400,29 @@ pub(crate) async fn cleanup_applications(state: &AppState) -> AppResult<u64> {
     .execute(&state.db)
     .await?;
     Ok(result.rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::candidate_status;
+
+    #[test]
+    fn tracker_shows_only_three_statuses_across_both_pipelines() {
+        for code in ["APPLIED", "PENDING", "CHATTING"] {
+            assert_eq!(candidate_status(code), "UNDER_REVIEW");
+        }
+        for code in [
+            "SHORTLISTED",
+            "INTERVIEW",
+            "INTERVIEW_PROPOSED",
+            "OFFERED",
+            "SELECTED",
+            "HIRED",
+        ] {
+            assert_eq!(candidate_status(code), "SHORTLISTED");
+        }
+        for code in ["NO_SHOW", "REJECTED", "NOT_SELECTED"] {
+            assert_eq!(candidate_status(code), "REJECTED");
+        }
+    }
 }

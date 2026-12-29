@@ -6,13 +6,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../repositories/hiring_repository.dart';
+import '../../services/hiring_offer_refresh.dart';
 import '../../shared/media/profile_photo.dart' show resolveProfileImageUrl;
 import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../../shared/widgets/module_route.dart';
 import '../../theme.dart';
+import 'application_actions.dart';
+import 'application_date_filter.dart';
+import 'hiring_progress_screen.dart';
 import 'job_module_header.dart';
+import 'job_requirements.dart' show PublishedJobInfo;
 import 'matched_job_actions.dart' show MatchedJobInfo;
 
 class ApplicationTrackerScreen extends ConsumerStatefulWidget {
@@ -49,12 +55,13 @@ DateTime _expiresAt(DateTime submitted) {
   );
 }
 
-String _dayLabel(DateTime day, DateTime today) {
-  if (DateUtils.isSameDay(day, today)) return 'Today';
-  if (DateUtils.isSameDay(day, DateUtils.addDaysToDate(today, -1))) {
-    return 'Yesterday';
-  }
-  return DateFormat('d MMM yyyy').format(day);
+enum _Tab {
+  all('All'),
+  recent('Recent'),
+  old('Old');
+
+  const _Tab(this.label);
+  final String label;
 }
 
 class _ApplicationTrackerScreenState
@@ -65,11 +72,10 @@ class _ApplicationTrackerScreenState
   int _generation = 0;
   bool _loading = true;
   bool _failed = false;
-  bool _old = false;
-  bool _showDates = false;
   bool _focused = false;
-  DateTime? _from;
-  DateTime? _to;
+  _Tab _tab = _Tab.all;
+  ApplicationDateFilter _filter = const ApplicationDateFilter();
+  final _submittedAt = DateFormat('MMM d, h:mm a');
 
   @override
   void initState() {
@@ -87,7 +93,10 @@ class _ApplicationTrackerScreenState
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _updateDates();
+    if (state == AppLifecycleState.resumed) {
+      _updateDates();
+      unawaited(_fetchApplications());
+    }
   }
 
   Future<void> _fetchApplications() async {
@@ -133,14 +142,29 @@ class _ApplicationTrackerScreenState
     final app = _applications.where((a) => a.id == id).firstOrNull;
     if (app == null) return;
     _focused = true;
-    _old =
-        !DateUtils.isSameDay(app.createdAt!.toLocal(), widget.now().toLocal());
+    _tab = DateUtils.isSameDay(app.createdAt!.toLocal(), widget.now().toLocal())
+        ? _Tab.recent
+        : _Tab.old;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _showCompany(app);
+      if (mounted) _openApplication(app);
     });
   }
 
-  Future<void> _showCompany(JobApplication app) async {
+  Future<void> _openApplication(JobApplication app) async {
+    // A matching interest has its own progress and withdrawal workflow.
+    if (app.jobPost.requestId != null) {
+      await Navigator.push(
+        context,
+        ModuleRoute.findJob(
+          builder: (_) => HiringProgressScreen(
+            interestId: app.id,
+            fromApplications: true,
+          ),
+        ),
+      );
+      if (mounted) await _fetchApplications();
+      return;
+    }
     final withdraw = await _companyDetails(context, app);
     if (!mounted || withdraw != true) return;
     final confirmed = await showDialog<bool>(
@@ -178,237 +202,166 @@ class _ApplicationTrackerScreenState
     }
   }
 
-  Future<void> _chooseDate(bool from) async {
-    final today = DateUtils.dateOnly(widget.now().toLocal());
-    final start = DateTime(today.year, today.month - 3);
-    final result = await showDatePicker(
-      context: context,
-      helpText: from ? 'From Date' : 'To Date',
-      firstDate: from ? start : _from ?? start,
-      lastDate: from ? _to ?? today : today,
-      initialDate: from ? _from ?? _to ?? today : _to ?? today,
-    );
-    if (result == null || !mounted) return;
+  Future<void> _chooseFilter(DateTime today) async {
+    final selection = await _filter.choose(context, today);
+    if (!mounted || selection == null) return;
     setState(() {
-      if (from) {
-        _from = result;
-      } else {
-        _to = result;
+      _filter = selection;
+      final range = selection.range(today);
+      // Don't leave a past-only range on Recent or Today on Old.
+      if (range != null &&
+          ((_tab == _Tab.recent && range.end.isBefore(today)) ||
+              (_tab == _Tab.old && !range.start.isBefore(today)))) {
+        _tab = _Tab.all;
       }
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(hiringOfferRefreshProvider, (_, hint) {
+      if (hint != null) unawaited(_fetchApplications());
+    });
     final today = DateUtils.dateOnly(widget.now().toLocal());
+    final range = _filter.range(today);
     final visible = <JobApplication>[];
-    final counts = <DateTime, int>{};
-    var oldCount = 0;
-    var recentCount = 0;
+    var recent = 0;
+    var old = 0;
     for (final app in _applications) {
       final day = DateUtils.dateOnly(app.createdAt!.toLocal());
-      if (day.isAfter(today) ||
-          (_from != null && day.isBefore(_from!)) ||
-          (_to != null && day.isAfter(_to!))) {
+      if (day.isAfter(range?.end ?? today) ||
+          (range != null && day.isBefore(range.start))) {
         continue;
       }
-      final old = day.isBefore(today);
-      if (old) {
-        oldCount++;
+      final isOld = day.isBefore(today);
+      if (isOld) {
+        old++;
       } else {
-        recentCount++;
+        recent++;
       }
-      if (old == _old) {
-        visible.add(app);
-        counts[day] = (counts[day] ?? 0) + 1;
-      }
+      if (_tab == _Tab.all || (_tab == _Tab.old) == isOld) visible.add(app);
     }
 
     return SafeArea(
       bottom: false,
-      child: RefreshIndicator(
-        color: context.gxSuccessInk,
-        onRefresh: _fetchApplications,
-        child: ListView.builder(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.only(bottom: 20),
-          itemCount: visible.isEmpty || _failed ? 2 : visible.length + 1,
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return Column(children: [
-                JobModuleHeader(
-                  title: 'Applications',
-                  subtitle: "Jobs you're interested in",
-                  onBell: () async {
-                    await openJobInvites(context,
-                        onGoToProfiles: widget.onGoToProfiles);
-                    if (mounted) await _fetchApplications();
-                  },
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(children: [
-                    Row(children: [
-                      _tab('Recent', recentCount, false),
-                      const SizedBox(width: 10),
-                      _tab('Old', oldCount, true),
-                    ]),
-                    const SizedBox(height: 12),
-                    const _HowItWorks(),
-                    const SizedBox(height: 10),
-                    _dateFilter(),
-                    const SizedBox(height: 8),
-                    const _RetentionNotice(),
-                    const SizedBox(height: 10),
-                  ]),
-                ),
-              ]);
-            }
-            if (_failed || visible.isEmpty) return _placeholder();
-            final app = visible[index - 1];
-            final submitted = app.createdAt!.toLocal();
-            final day = DateUtils.dateOnly(submitted);
-            final first = index == 1 ||
-                !DateUtils.isSameDay(
-                  visible[index - 2].createdAt!.toLocal(),
-                  day,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: RefreshIndicator(
+            color: context.gxSuccessInk,
+            onRefresh: _fetchApplications,
+            child: ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.only(bottom: 20),
+              itemCount: visible.isEmpty || _failed ? 2 : visible.length + 1,
+              itemBuilder: (context, index) {
+                if (index == 0) return _header(today, recent, old);
+                if (_failed || visible.isEmpty) return _placeholder();
+                final app = visible[index - 1];
+                return _ApplicationCard(
+                  key: ValueKey(app.id),
+                  application: app,
+                  submitted: _submittedAt.format(app.createdAt!.toLocal()),
+                  showDetails: () => _openApplication(app),
+                  onRefresh: _fetchApplications,
                 );
-            final label = _dayLabel(day, today);
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (first)
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: context.gxSuccessSurface,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text('$label (${counts[day]})',
-                            style: TextStyle(
-                              color: context.gx.ink,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 15,
-                            )),
-                      ),
-                    _ApplicationCard(
-                      job: app.jobPost,
-                      showDetails: () => _showCompany(app),
-                      applied:
-                          'Applied $label, ${DateFormat('h:mm a').format(submitted)}',
-                    ),
-                  ]),
-            );
-          },
+              },
+            ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _tab(String label, int count, bool old) {
-    final selected = _old == old;
+  Widget _header(DateTime today, int recent, int old) {
+    final colors = context.gx;
+    return Column(children: [
+      JobModuleHeader(
+        title: 'Applications',
+        subtitle: 'Your job applications',
+        onBell: () async {
+          await openJobInvites(context, onGoToProfiles: widget.onGoToProfiles);
+          if (mounted) await _fetchApplications();
+        },
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+        child: Column(children: [
+          Material(
+            color: colors.card,
+            shape: StadiumBorder(side: BorderSide(color: colors.border)),
+            clipBehavior: Clip.antiAlias,
+            child: Row(children: [
+              _tabButton(_Tab.all, recent + old),
+              _tabButton(_Tab.recent, recent),
+              _tabButton(_Tab.old, old),
+            ]),
+          ),
+          const SizedBox(height: 10),
+          Material(
+            color: colors.card,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: colors.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+              minLeadingWidth: 0,
+              horizontalTitleGap: 10,
+              leading: Icon(Icons.calendar_month_outlined, color: colors.ink),
+              title: Text('Filter by Date',
+                  style: TextStyle(
+                    color: colors.ink,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  )),
+              subtitle: _filter.isActive
+                  ? Text(_filter.label,
+                      style: TextStyle(color: context.gxSuccessInk))
+                  : null,
+              trailing: Icon(Icons.chevron_right_rounded, color: colors.ink),
+              onTap: () => _chooseFilter(today),
+            ),
+          ),
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _tabButton(_Tab tab, int count) {
+    final selected = tab == _tab;
     return Expanded(
       child: Semantics(
         selected: selected,
-        child: ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor:
-                selected ? GixbeeTheme.greenAction : context.gx.card,
-            foregroundColor: selected ? Colors.white : context.gx.ink,
-            shadowColor: Colors.black26,
-            side: selected ? null : BorderSide(color: context.gx.border),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+        button: true,
+        child: Ink(
+          decoration: ShapeDecoration(
             shape: const StadiumBorder(),
+            color: selected ? GixbeeTheme.greenAction : Colors.transparent,
           ),
-          onPressed: () => setState(() => _old = old),
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            children: [
-              Text(label,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w800, fontSize: 16)),
-              Container(
-                decoration: BoxDecoration(
-                  color: selected ? Colors.white : GixbeeTheme.brandRed,
-                  borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: () => setState(() => _tab = tab),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 46),
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
+              alignment: Alignment.center,
+              child: Text(
+                '${tab.label} ($count)',
+                key: ValueKey('${tab.label}-count'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: selected ? Colors.white : context.gx.ink,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
                 ),
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                child: Text('$count',
-                    key: ValueKey('$label-count'),
-                    style: TextStyle(
-                      color: selected ? GixbeeTheme.brandRed : Colors.white,
-                      fontWeight: FontWeight.w800,
-                    )),
               ),
-            ],
+            ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _dateFilter() {
-    final filtered = _from != null || _to != null;
-    return _Panel(
-      child: Column(children: [
-        ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-          dense: true,
-          leading:
-              Icon(Icons.calendar_month_outlined, color: context.gxSuccessInk),
-          minLeadingWidth: 0,
-          horizontalTitleGap: 10,
-          title: const Text('Filter by Date',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-          subtitle: !filtered || _showDates
-              ? null
-              : Text([
-                  if (_from != null)
-                    'From ${DateFormat.yMMMd().format(_from!)}',
-                  if (_to != null) 'To ${DateFormat.yMMMd().format(_to!)}',
-                ].join('  ')),
-          trailing: Icon(_showDates ? Icons.expand_less : Icons.chevron_right),
-          onTap: () => setState(() => _showDates = !_showDates),
-        ),
-        if (_showDates) ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Row(children: [
-              _dateButton('From Date', _from, true),
-              const SizedBox(width: 8),
-              _dateButton('To Date', _to, false),
-            ]),
-          ),
-          TextButton(
-            onPressed:
-                filtered ? () => setState(() => _from = _to = null) : null,
-            child: const Text('Clear Filter'),
-          ),
-        ],
-      ]),
-    );
-  }
-
-  Widget _dateButton(String label, DateTime? date, bool from) {
-    return Expanded(
-      child: OutlinedButton(
-        style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.all(8),
-          foregroundColor: context.gxSuccessInk,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-        onPressed: () => _chooseDate(from),
-        child: Column(children: [
-          Text(label),
-          if (date != null) Text(DateFormat.yMMMd().format(date)),
-        ]),
       ),
     );
   }
@@ -420,7 +373,11 @@ class _ApplicationTrackerScreenState
         child: GxSkeleton(width: double.infinity, height: 160),
       );
     }
-    final filtered = _from != null || _to != null;
+    final empty = switch (_tab) {
+      _Tab.all => 'No applications yet',
+      _Tab.recent => 'No applications today',
+      _Tab.old => 'No older applications',
+    };
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(children: [
@@ -429,113 +386,15 @@ class _ApplicationTrackerScreenState
         Text(
           _failed
               ? 'Could not load applications'
-              : filtered
+              : _filter.isActive
                   ? 'No applications match these dates'
-                  : _old
-                      ? 'No older applications'
-                      : 'No applications today',
+                  : empty,
           textAlign: TextAlign.center,
           style: TextStyle(color: context.gx.ink, fontWeight: FontWeight.w700),
         ),
         if (_failed)
           TextButton(onPressed: _fetchApplications, child: const Text('Retry')),
       ]),
-    );
-  }
-}
-
-class _HowItWorks extends StatelessWidget {
-  const _HowItWorks();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: context.gxSuccessSurface,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(children: [
-        Icon(Icons.info_outline_rounded, color: context.gxSuccessInk, size: 26),
-        const SizedBox(width: 10),
-        Expanded(
-            child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('How it works',
-                style: TextStyle(
-                  color: context.gx.ink,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                )),
-            const SizedBox(height: 2),
-            Text(
-              'Your matching profile is shared with the employer. '
-              'They can contact you directly if you share your contact details.',
-              style:
-                  TextStyle(color: context.gx.ink, fontSize: 13, height: 1.3),
-            ),
-          ],
-        )),
-        if (MediaQuery.sizeOf(context).width >= 370) ...[
-          const SizedBox(width: 8),
-          Icon(Icons.groups_rounded, color: context.gxSuccessInk, size: 32),
-        ],
-      ]),
-    );
-  }
-}
-
-class _RetentionNotice extends StatelessWidget {
-  const _RetentionNotice();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: context.gx.card2,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        const Icon(Icons.delete_outline_rounded, size: 17),
-        const SizedBox(width: 6),
-        Flexible(
-            child: Text.rich(
-          TextSpan(children: [
-            const TextSpan(
-                text: 'Applications are automatically removed after '),
-            TextSpan(
-                text: '3 months.',
-                style: TextStyle(
-                  color: context.gxSuccessInk,
-                  fontWeight: FontWeight.bold,
-                )),
-          ]),
-          style: TextStyle(fontSize: 12, color: context.gx.ink),
-        )),
-      ]),
-    );
-  }
-}
-
-class _Panel extends StatelessWidget {
-  const _Panel({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: context.gx.card,
-      elevation: 3,
-      shadowColor: Colors.black26,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: context.gx.border),
-      ),
-      child: child,
     );
   }
 }
@@ -549,100 +408,174 @@ extension on JobPost {
 }
 
 class _ApplicationCard extends StatelessWidget {
-  const _ApplicationCard(
-      {required this.job, required this.applied, required this.showDetails});
+  const _ApplicationCard({
+    super.key,
+    required this.application,
+    required this.submitted,
+    required this.showDetails,
+    required this.onRefresh,
+  });
 
-  final JobPost job;
-  final String applied;
+  final JobApplication application;
+  final String submitted;
   final VoidCallback showDetails;
+  final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context) {
-    final title = job.position;
-    final green = context.gxSuccessInk;
+    final job = application.jobPost;
+    final status = application.candidateStatus;
     final colors = context.gx;
-    final openings = job.openings;
+    final pay = job.publishedPay;
+    final location = job.location.trim().isNotEmpty
+        ? job.location
+        : job.publishedWorkModes.contains('REMOTE')
+            ? 'Remote'
+            : 'Location unavailable';
+    final (icon, ink, surface) = switch (status) {
+      CandidateApplicationStatus.underReview => (
+          Icons.schedule_rounded,
+          context.gxWarningInk,
+          context.gxIsLight ? const Color(0xFFFFF1C8) : const Color(0xFF492F17),
+        ),
+      CandidateApplicationStatus.shortlisted => (
+          Icons.check_circle_outline_rounded,
+          context.gxSuccessInk,
+          context.gxSuccessSurface,
+        ),
+      CandidateApplicationStatus.rejected => (
+          Icons.close_rounded,
+          Theme.of(context).colorScheme.error,
+          context.gxIsLight ? const Color(0xFFFFE9E8) : const Color(0xFF482327),
+        ),
+    };
 
-    return _Panel(
-        child: InkWell(
-      onTap: showDetails,
-      child: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Column(children: [
-          Row(children: [
-            Container(
-              padding: const EdgeInsets.all(9),
-              decoration: BoxDecoration(
-                color: context.gxSuccessSurface,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(jobPositionIcon(title, sectorId: job.sectorId),
-                  color: green, size: 30),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-                child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: TextStyle(
-                      color: colors.ink,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 18,
-                      height: 1.25,
-                    )),
-                _DetailLine(Icons.business_outlined, job.company),
-                _DetailLine(Icons.location_on_outlined, job.companyLocation),
-                _DetailLine(Icons.calendar_today_outlined, applied),
-              ],
-            )),
-            Icon(Icons.chevron_right_rounded, color: colors.ink),
-          ]),
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-            decoration: BoxDecoration(
-              color: context.gxSuccessSurface,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                if (openings > 0)
-                  Text(
-                      'Hiring $openings ${openings == 1 ? 'Employee' : 'Employees'}',
-                      style: TextStyle(
-                          color: green,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800)),
-                OutlinedButton.icon(
-                  onPressed: showDetails,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: green,
-                    backgroundColor: colors.card,
-                    minimumSize: const Size(0, 36),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    side: BorderSide(color: green.withValues(alpha: .45)),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                    textStyle: const TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w700),
+    return Material(
+      color: colors.card,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Semantics(
+          button: true,
+          hint: job.requestId == null
+              ? 'Company Details'
+              : 'Application progress',
+          child: InkWell(
+            onTap: showDetails,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Text(job.position,
+                          style: TextStyle(
+                            fontSize: 18,
+                            height: 1.2,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -.3,
+                            color: colors.ink,
+                          )),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                            color: surface,
+                            borderRadius: BorderRadius.circular(24)),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 4),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(icon, color: ink, size: 17),
+                            const SizedBox(width: 4),
+                            Flexible(
+                                child: Text(status.label,
+                                    style: TextStyle(
+                                      color: ink,
+                                      fontSize: 13,
+                                      height: 1.2,
+                                      fontWeight: FontWeight.w700,
+                                    ))),
+                          ]),
+                        ),
+                      ),
+                    ],
                   ),
-                  icon: const Icon(Icons.apartment_rounded, size: 17),
-                  label: const Text('Company Details'),
-                ),
-              ],
+                  const SizedBox(height: 2),
+                  _DetailLine(Icons.business_outlined, job.company),
+                  _DetailLine(Icons.payments_outlined,
+                      pay.isEmpty ? 'Pay not specified' : pay),
+                  _DetailLine(Icons.location_on_outlined, location),
+                  _DetailLine(Icons.calendar_today_outlined, submitted),
+                  if (status != CandidateApplicationStatus.underReview)
+                    _DecisionNotice(
+                      shortlisted:
+                          status == CandidateApplicationStatus.shortlisted,
+                      ink: ink,
+                      surface: surface,
+                    ),
+                ],
+              ),
             ),
           ),
-        ]),
-      ),
-    ));
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+          child: ApplicationActions(
+              application: application, onRefresh: onRefresh),
+        ),
+        Divider(indent: 18, endIndent: 18, height: 1, color: colors.border),
+      ]),
+    );
+  }
+}
+
+class _DecisionNotice extends StatelessWidget {
+  const _DecisionNotice({
+    required this.shortlisted,
+    required this.ink,
+    required this.surface,
+  });
+  final bool shortlisted;
+  final Color ink;
+  final Color surface;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+          color: surface, borderRadius: BorderRadius.circular(12)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(
+            shortlisted
+                ? Icons.check_circle_outline_rounded
+                : Icons.highlight_off_rounded,
+            color: ink,
+            size: 24),
+        const SizedBox(width: 10),
+        Expanded(
+            child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+                shortlisted
+                    ? 'You have been shortlisted!'
+                    : 'Your application was not selected for this job.',
+                style: TextStyle(
+                    fontWeight: FontWeight.w800, color: context.gx.ink)),
+            const SizedBox(height: 2),
+            Text(
+                shortlisted
+                    ? 'The employer may contact you about the next steps.'
+                    : 'Keep exploring other opportunities on Gixbee.',
+                style: TextStyle(color: context.gx.ink, height: 1.3)),
+          ],
+        )),
+      ]),
+    );
   }
 }
 
@@ -656,12 +589,12 @@ class _DetailLine extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Row(children: [
-        Icon(icon, size: 15, color: context.gx.ink),
-        const SizedBox(width: 6),
+        Icon(icon, size: 17, color: context.gxMutedInk),
+        const SizedBox(width: 10),
         Expanded(
             child: Text(value,
                 style: TextStyle(
-                    color: context.gx.ink, fontSize: 13, height: 1.25))),
+                    color: context.gx.ink, fontSize: 14, height: 1.3))),
       ]),
     );
   }
@@ -717,6 +650,7 @@ Future<bool?> _companyDetails(BuildContext context, JobApplication app) {
             Text('Application for ${job.position}',
                 style: TextStyle(
                     color: context.gx.ink, fontWeight: FontWeight.bold)),
+            Text(app.candidateStatus.label),
             if (app.status == ApplicationStatus.applied ||
                 app.status == ApplicationStatus.interview ||
                 app.status == ApplicationStatus.selected)
@@ -725,8 +659,6 @@ Future<bool?> _companyDetails(BuildContext context, JobApplication app) {
                 onPressed: () => Navigator.pop(context, true),
                 label: const Text('Withdraw application'),
               ),
-            if (app.status == ApplicationStatus.withdrawn)
-              const Text('Application withdrawn'),
           ],
         ),
       ),

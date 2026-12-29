@@ -32,6 +32,7 @@ async fn operator_dashboard_separates_owned_pending_active_and_revoked_businesse
     .await
     .unwrap();
     for id in [hall, caterer] {
+        super::service_subscriptions::paid(&state, id, "STARTER").await;
         let path = format!("/businesses/{id}/operators");
         assert_eq!(
             api(&app, &owner, "POST", &path, json!({"userId":staff_id}))
@@ -135,6 +136,7 @@ async fn operator_shop_redemption_requires_verified_active_access_and_a_valid_ro
     .fetch_one(&state.db)
     .await
     .unwrap();
+    shop_subscriptions::paid(&state, shop, "STARTER").await;
     let code = format!(
         "GX-{}",
         &Uuid::new_v4().simple().to_string().to_uppercase()[..12]
@@ -241,6 +243,7 @@ async fn operator_invitation_role_changes_downgrade_and_revocation() {
     .fetch_one(&state.db)
     .await
     .unwrap();
+    super::service_subscriptions::paid(&state, id, "STARTER").await;
     let root = format!("/businesses/{id}");
     let invite = format!("{root}/operators");
     let update = format!("{invite}/{staff_id}");

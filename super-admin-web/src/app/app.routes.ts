@@ -38,6 +38,8 @@ export const routes: Routes = [
       { path: 'access-control', loadComponent: () => import('./features/access-control/access-control.component').then(m => m.AccessControlComponent), canActivate: [pageGuard], data: { page: 'access-control' } },
       { path: 'workers', loadComponent: () => import('./features/earn-hourly/earn-hourly.component').then(m => m.EarnHourlyComponent), canActivate: [pageGuard], data: { page: 'workers' } },
       { path: 'job-seekers', loadComponent: () => import('./features/job-seekers/job-seekers.component').then(m => m.JobSeekersComponent), canActivate: [pageGuard], data: { page: 'job-seekers' } },
+      { path: 'shop-subscriptions', loadComponent: () => import('./features/business-subscriptions/business-subscriptions.component').then(m => m.BusinessSubscriptionsComponent), canActivate: [pageGuard], data: { page: 'businesses', category: 'shop' } },
+      { path: 'service-subscriptions', loadComponent: () => import('./features/business-subscriptions/business-subscriptions.component').then(m => m.BusinessSubscriptionsComponent), canActivate: [pageGuard], data: { page: 'businesses', category: 'service' } },
       { path: 'businesses/:id/hiring', loadComponent: () => import('./features/businesses/business-hiring.component').then(m => m.BusinessHiringComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
       { path: 'businesses', loadComponent: () => import('./features/businesses/businesses.component').then(m => m.BusinessesComponent), canActivate: [pageGuard], data: { page: 'businesses' } },
       {

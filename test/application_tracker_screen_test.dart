@@ -24,11 +24,17 @@ class _Hiring extends HiringRepository {
   }
 }
 
-JobApplication _app(String position, DateTime submitted, {int openings = 1}) =>
+JobApplication _app(
+  String position,
+  DateTime submitted, {
+  String status = 'APPLIED',
+  String? candidateStatus,
+}) =>
     JobApplication.fromJson({
       'id': position,
       'createdAt': submitted.toUtc().toIso8601String(),
-      'status': 'INTERVIEW',
+      'status': status,
+      if (candidateStatus != null) 'candidateStatus': candidateStatus,
       'contactShared': true,
       'applicant': {'id': 'candidate', 'phoneNumber': '9000000001'},
       'jobPost': {
@@ -39,7 +45,9 @@ JobApplication _app(String position, DateTime submitted, {int openings = 1}) =>
             .subtract(const Duration(days: 1))
             .toUtc()
             .toIso8601String(),
-        'openings': openings,
+        'salaryMin': 100000,
+        'salaryMax': 220000,
+        'salaryPeriod': 'MONTHLY',
         'businessName': 'GreenBuild',
         'businessCategory': 'Construction',
         'businessDescription': 'We build homes across Kerala.',
@@ -54,11 +62,12 @@ Future<void> _open(
   Future<List<JobApplication>> Function() load, {
   String? focus,
   void Function(String)? withdraw,
-  DateTime Function() now = DateTime.now,
+  DateTime Function()? now,
   double width = 390,
+  double height = 880,
   double scale = 1,
 }) async {
-  await tester.binding.setSurfaceSize(Size(width, 880));
+  await tester.binding.setSurfaceSize(Size(width, height));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(ProviderScope(
     overrides: [
@@ -71,16 +80,22 @@ Future<void> _open(
         child: child!,
       ),
       home: Scaffold(
-          body: ApplicationTrackerScreen(focusApplicationId: focus, now: now)),
+        body: ApplicationTrackerScreen(
+          focusApplicationId: focus,
+          now: now ?? () => DateTime(2026, 12, 28, 17),
+        ),
+      ),
     ),
   ));
   await tester.pump();
 }
 
 void _expectCounts(WidgetTester tester, int recent, int old) {
-  for (final entry in {'Recent': recent, 'Old': old}.entries) {
+  for (final entry
+      in {'All': recent + old, 'Recent': recent, 'Old': old}.entries) {
     final key = ValueKey('${entry.key}-count');
-    expect(tester.widget<Text>(find.byKey(key)).data, entry.value.toString());
+    expect(tester.widget<Text>(find.byKey(key)).data,
+        '${entry.key} (${entry.value})');
   }
 }
 
@@ -100,12 +115,33 @@ Future<void> _pickDate(WidgetTester tester, String label, DateTime day) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _filter(WidgetTester tester, String label) async {
+  await _tap(tester, 'Filter by Date');
+  await _tap(tester, label);
+  await _tap(tester, 'Apply Filter');
+}
+
 void main() {
-  late DateTime today;
-  late DateTime yesterday;
-  setUp(() {
-    today = DateUtils.dateOnly(DateTime.now());
-    yesterday = DateUtils.addDaysToDate(today, -1);
+  final today = DateTime(2026, 12, 28);
+  final yesterday = DateUtils.addDaysToDate(today, -1);
+
+  test('legacy invitation stages resolve without changing employer statuses',
+      () {
+    const stages = {
+      'CHATTING': 'Under Review',
+      'INTERVIEW_PROPOSED': 'Shortlisted',
+      'HIRED': 'Shortlisted',
+      'NOT_SELECTED': 'Rejected',
+    };
+    for (final entry in stages.entries) {
+      final app = JobApplication.fromJson({
+        'id': 'interest',
+        'status': 'APPLIED',
+        'pipelineStage': entry.key,
+      });
+      expect(app.candidateStatus.label, entry.value);
+      expect(app.status, ApplicationStatus.applied);
+    }
   });
 
   testWidgets('loading, failure, retry and empty state remain distinct',
@@ -117,37 +153,46 @@ void main() {
     expect(find.byType(GxSkeleton), findsWidgets);
     pending.completeError(StateError('Offline'));
     await tester.pumpAndSettle();
-    expect(find.text('No applications today'), findsNothing);
+    expect(find.text('No applications yet'), findsNothing);
     await _tap(tester, 'Retry');
     expect(attempts, 2);
-    expect(find.text('No applications today'), findsOneWidget);
+    expect(find.text('No applications yet'), findsOneWidget);
     _expectCounts(tester, 0, 0);
+    await _tap(tester, 'Recent (0)');
+    expect(find.text('No applications today'), findsOneWidget);
+    await _tap(tester, 'Old (0)');
+    expect(find.text('No older applications'), findsOneWidget);
   });
 
-  testWidgets('Recent uses the local day, newest first, with no status tracker',
+  testWidgets(
+      'All is the default, Recent starts at midnight and Old ends there',
       (tester) async {
     await _open(
         tester,
         () async => [
               _app('Electrician', today),
               _app('Painter', today.subtract(const Duration(seconds: 1))),
-              _app('Plumber', today.add(const Duration(minutes: 15)),
-                  openings: 10),
+              _app('Plumber', DateTime(2026, 12, 28, 15, 21)),
             ]);
     await tester.pumpAndSettle();
     _expectCounts(tester, 2, 1);
+    expect(find.text('Your job applications'), findsOneWidget);
+    expect(find.text('Painter'), findsOneWidget);
+    await _tap(tester, 'Recent (2)');
     expect(tester.getTopLeft(find.text('Plumber')).dy,
         lessThan(tester.getTopLeft(find.text('Electrician')).dy));
     expect(find.text('Painter'), findsNothing);
-    expect(find.text('Hiring 10 Employees'), findsOneWidget);
-    expect(find.text('Hiring 1 Employee'), findsOneWidget);
-    expect(find.textContaining('Applied'), findsNWidgets(2));
-    expect(find.text('Interview'), findsNothing);
+    expect(find.text('Dec 28, 3:21 PM'), findsOneWidget);
+    expect(find.text('Under Review'), findsNWidgets(2));
+    expect(find.text('₹1,00,000 – ₹2,20,000 per month'), findsNWidgets(2));
     expect(find.textContaining('Withdraw'), findsNothing);
-    await _tap(tester, 'Old');
+    await _tap(tester, 'Old (1)');
     expect(find.text('Electrician'), findsNothing);
     expect(find.text('Painter'), findsOneWidget);
-    expect(find.textContaining('Yesterday'), findsWidgets);
+    expect(find.text('Dec 27, 11:59 PM'), findsOneWidget);
+    await _tap(tester, 'All (3)');
+    expect(find.text('Electrician'), findsOneWidget);
+    expect(find.text('Painter'), findsOneWidget);
   });
 
   testWidgets('Old excludes expired submissions and orders the rest by date',
@@ -161,7 +206,7 @@ void main() {
             ]);
     await tester.pumpAndSettle();
     _expectCounts(tester, 0, 2);
-    await _tap(tester, 'Old');
+    await _tap(tester, 'Old (2)');
     expect(find.text('Expired'), findsNothing);
     expect(tester.getTopLeft(find.text('Newest')).dy,
         lessThan(tester.getTopLeft(find.text('Older')).dy));
@@ -180,7 +225,7 @@ void main() {
         now: () => now);
     await tester.pumpAndSettle();
     _expectCounts(tester, 0, 1);
-    await _tap(tester, 'Old');
+    await _tap(tester, 'Old (1)');
     expect(find.text('Still visible'), findsOneWidget);
     now = now.add(const Duration(minutes: 1));
     await tester.pump(const Duration(minutes: 1));
@@ -188,43 +233,131 @@ void main() {
     expect(find.text('Still visible'), findsNothing);
   });
 
-  testWidgets('inclusive date bounds affect both tabs until cleared',
+  testWidgets('date presets count local calendar days including today',
+      (tester) async {
+    await _open(
+        tester,
+        () async => [
+              for (final days in [0, 6, 7, 29, 30])
+                _app('Job $days', DateUtils.addDaysToDate(today, -days),
+                    candidateStatus: switch (days) {
+                      0 => 'UNDER_REVIEW',
+                      6 => 'SHORTLISTED',
+                      _ => 'REJECTED',
+                    }),
+            ]);
+    await tester.pumpAndSettle();
+    _expectCounts(tester, 1, 4);
+    await _tap(tester, 'Old (4)');
+    expect(find.text('Job 0'), findsNothing);
+    await _filter(tester, 'Today');
+    _expectCounts(tester, 1, 0);
+    expect(find.text('Under Review'), findsOneWidget);
+    expect(find.text('Job 6'), findsNothing);
+    await _filter(tester, 'Last 7 Days');
+    _expectCounts(tester, 1, 1);
+    expect(find.text('Job 6'), findsOneWidget);
+    expect(find.text('Shortlisted'), findsOneWidget);
+    expect(find.textContaining('You have been shortlisted!'), findsOneWidget);
+    expect(find.text('Job 7'), findsNothing);
+    await _filter(tester, 'Last 30 Days');
+    _expectCounts(tester, 1, 3);
+    expect(find.text('Job 7'), findsOneWidget);
+    expect(find.text('Rejected'), findsWidgets);
+    expect(
+        find.textContaining('Your application was not selected for this job.'),
+        findsWidgets);
+    await _filter(tester, 'All Applications');
+    _expectCounts(tester, 1, 4);
+  });
+
+  testWidgets('custom range is inclusive, applied explicitly and resettable',
       (tester) async {
     await _open(
         tester,
         () async => [
               _app('Electrician', today),
-              _app('Painter', yesterday.add(const Duration(hours: 14))),
+              _app('Painter', today.subtract(const Duration(seconds: 1))),
+              _app('Builder', yesterday),
               _app('Plumber', DateUtils.addDaysToDate(today, -2)),
             ]);
     await tester.pumpAndSettle();
     expect(find.text('From Date'), findsNothing);
+    await _tap(tester, 'Recent (1)');
     await _tap(tester, 'Filter by Date');
+    await _tap(tester, 'Custom Date Range');
     await _pickDate(tester, 'From Date', yesterday);
-    _expectCounts(tester, 1, 1);
+    final apply = find.widgetWithText(FilledButton, 'Apply Filter');
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
     await _pickDate(tester, 'To Date', yesterday);
-    _expectCounts(tester, 0, 1);
+    expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+    _expectCounts(tester, 1, 3);
+    await _tap(tester, 'Apply Filter');
+    _expectCounts(tester, 0, 2);
     expect(find.text('Electrician'), findsNothing);
-    await _tap(tester, 'Old');
+    expect(find.text('Painter'), findsOneWidget);
+    await _tap(tester, 'Old (2)');
+    expect(find.text('Builder'), findsOneWidget);
     expect(find.text('Painter'), findsOneWidget);
     expect(find.text('Plumber'), findsNothing);
-    await _tap(tester, 'Clear Filter');
-    _expectCounts(tester, 1, 2);
-    expect(find.text('Plumber'), findsOneWidget);
     await _tap(tester, 'Filter by Date');
+    await _tap(tester, 'Today');
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    _expectCounts(tester, 0, 2);
+    await _tap(tester, 'Filter by Date');
+    await _tap(tester, 'Reset');
+    _expectCounts(tester, 1, 3);
+    expect(find.text('Plumber'), findsOneWidget);
     expect(find.text('To Date'), findsNothing);
+  });
+
+  testWidgets('Today and tab counts follow local midnight while open',
+      (tester) async {
+    var now = DateTime(2026, 12, 28, 23, 59);
+    await _open(tester, () async => [_app('Painter', today)], now: () => now);
+    await tester.pumpAndSettle();
+    await _filter(tester, 'Today');
+    _expectCounts(tester, 1, 0);
+    now = DateUtils.addDaysToDate(today, 1);
+    await tester.pump(const Duration(minutes: 1));
+    _expectCounts(tester, 0, 0);
+    expect(find.text('No applications match these dates'), findsOneWidget);
+    await _filter(tester, 'All Applications');
+    _expectCounts(tester, 0, 1);
+    expect(find.text('Painter'), findsOneWidget);
+  });
+
+  testWidgets('legacy status values never add a fourth candidate status',
+      (tester) async {
+    await _open(
+        tester,
+        () async => [
+              _app('Carpenter', today, status: 'SELECTED'),
+              _app('Driver', yesterday, status: 'NO_SHOW'),
+            ]);
+    await tester.pumpAndSettle();
+    _expectCounts(tester, 1, 1);
+    expect(find.text('Shortlisted'), findsOneWidget);
+    expect(find.text('Rejected'), findsOneWidget);
+    expect(find.text('Selected'), findsNothing);
+    expect(find.text('Hired'), findsNothing);
+    expect(find.text('Closed'), findsNothing);
   });
 
   testWidgets('company sheet contains only public details on a narrow device',
       (tester) async {
-    await _open(tester, () async => [_app('Exterior Painter', today)],
-        width: 320, scale: 1.4);
+    const title = 'Control & Automation Engineer';
+    await _open(tester, () async => [_app(title, today, status: 'INTERVIEW')],
+        width: 320, height: 480, scale: 1.4);
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Company Details'), 240);
+    await _filter(tester, 'Last 7 Days');
+    await tester.ensureVisible(find.text(title));
+    await tester.pumpAndSettle();
     expect(find.text('GreenBuild'), findsOneWidget);
-    expect(find.text('Kollam, Kerala'), findsOneWidget);
-    expect(find.text('Job site'), findsNothing);
-    await _tap(tester, 'Company Details');
+    expect(find.text('Job site'), findsOneWidget);
+    expect(find.text('Shortlisted'), findsOneWidget);
+    await _tap(tester, title);
     expect(find.textContaining('Construction'), findsOneWidget);
     expect(
         find.textContaining('We build homes across Kerala.'), findsOneWidget);

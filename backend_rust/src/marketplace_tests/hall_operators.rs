@@ -34,6 +34,7 @@ async fn hall_operators_are_scoped_to_active_assignments_and_revoked_immediately
     .await
     .unwrap();
 
+    super::service_subscriptions::paid(&state, venue, "STARTER").await;
     let base = format!("/businesses/{venue}");
     let hall = format!("{base}/halls/{first}");
     let members = format!("{hall}/operators");
@@ -155,6 +156,7 @@ async fn hall_direct_routes_recheck_verification_for_existing_halls_and_assignme
     .await
     .unwrap();
 
+    super::service_subscriptions::paid(&state, venue, "STARTER").await;
     let base = format!("/businesses/{venue}");
     let hall = format!("{base}/halls/{id}");
     let requests = format!("{base}/hall-enquiries");

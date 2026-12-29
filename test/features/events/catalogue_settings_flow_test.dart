@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/events/event_service_catalogue_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
+import '../../service_subscription_fixture.dart';
 
 void main() {
   const businessId = '47dba8e7-e7a7-44b0-b2ee-edc8d0840d14';
@@ -32,6 +33,10 @@ void main() {
 
     final dio = Dio();
     dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      if (options.path == '/businesses/$businessId/service-subscription') {
+        return handler.resolve(Response(requestOptions: options,
+            data: servicePlanFixture('STARTER')..remove('expiresAt')));
+      }
       if (options.path == '/events/catalogues/$businessId/DECORATION') {
         return handler.resolve(Response(requestOptions: options, data: {
           'revision': 1,

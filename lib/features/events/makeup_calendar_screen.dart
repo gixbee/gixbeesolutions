@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../repositories/events_repository.dart';
+import '../../repositories/business_repository.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_network_error.dart';
@@ -42,6 +43,14 @@ class _MakeupCalendarScreenState extends ConsumerState<MakeupCalendarScreen> {
   String get _id => widget.business.id;
   EventsRepository get _repo => ref.read(eventsRepositoryProvider);
   bool get _nested => _day || _detail != null;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(serviceCalendarRevisionProvider(_id), (_, __) {
+      if (mounted) _refresh();
+    });
+  }
 
   Future<MakeupMonth> _load() async {
     final first = DateTime.utc(_date.year, _date.month);

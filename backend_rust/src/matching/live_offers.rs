@@ -3,20 +3,17 @@
 //! and bookmark APIs, and its original preference identifies the profile chip.
 use super::{
     eligible_requests, AppError, AppResult, AppState, AuthUser, Json, Path, State, Uuid,
-    OFFER_OPEN, PENDING_PROFILE_MATCH, SAME_EMPLOYER,
+    OFFER_OPEN, PENDING_PROFILE_MATCH, SAME_EMPLOYER, SHARED_PROFILE,
 };
 use futures::{stream, StreamExt};
 use serde_json::{json, Value};
 
-pub(crate) async fn cards(
-    state: &AppState,
-    candidate: Uuid,
-    request: Option<Uuid>,
-    saved_only: bool,
-) -> AppResult<Vec<(Uuid, Value)>> {
+// Keep job details identical in the feed and the candidate's application history.
+// An answered offer is no longer actionable as an open job.
+fn job_projection() -> String {
     let types = crate::hiring::specialization_labels_sql("hr");
-    sqlx::query_as(&format!(
-        r#"SELECT hi."preferenceId", jsonb_build_object(
+    format!(
+        r#"jsonb_build_object(
             'id', hi.id, 'requestId', hr.id, 'matchedProfileId', hi."preferenceId",
             'matchedProfileName', COALESCE(NULLIF(btrim(profile."seekerDetails"->>'profileName'),''), profile."jobType"),
             'matchedPosition', hr."jobType", 'title', hr."jobType", 'positionId', hr."positionId",
@@ -43,9 +40,52 @@ pub(crate) async fn cards(
             'workModes', CASE WHEN hr.mode_applicable THEN hiring_post_modes(hr."workModes",hr."workMode")
                               ELSE ARRAY[]::text[] END,
             'drivingPreferences', hr."drivingPreferences",
-            'isActive', true, 'isSaved', COALESCE(hi."savedOfferUntil">NOW(),false),
+            'isActive', hi.response='PENDING',
+            'isSaved', hi.response='PENDING' AND COALESCE(hi."savedOfferUntil">NOW(),false),
             'createdAt', hr."createdAt", 'expiresAt', LEAST(hr."deadlineAt",hr."createdAt"+INTERVAL '24 hours')
-        )
+        )"#
+    )
+}
+
+// Both Interested and Accept Invite update this unique (request, candidate) row.
+// Reuse it, including for past submissions, without copying private progress or
+// applying the 24-hour availability and current profile filters to history.
+pub(crate) fn application_history() -> String {
+    let submitted = r#"COALESCE(hi."respondedAt", hi."notifiedAt", hi."createdAt")"#;
+    let job = job_projection();
+    format!(
+        r#"SELECT hi.id, NULL::uuid AS "jobPostId", hi."candidateId" AS "applicantId",
+                  hi.response::text AS status, {submitted} AS "createdAt",
+                  NULL::jsonb AS "sharedProfile", COALESCE(hi.progress->'contactShared'='true'::jsonb,false) AS "contactShared",
+                  {job} AS "jobPost", NULL::text AS "coverLetter", NULL::text AS "resumeUrl",
+                  hi.decision::text AS decision, hi.progress->>'stage' AS stage,
+                  COALESCE(hi.progress->'contactRequested'='true'::jsonb,false) AS "contactRequested",
+                  hi.revision,
+                  NOT user_access_blocked(hr."employerId",'hire_service')
+                  AND (hi.decision<>'REJECTED' OR EXISTS (
+                      SELECT FROM messages m WHERE m."bookingId" IS NULL AND
+                        ((m."senderId"=$1 AND m."recipientId"=hr."employerId")
+                         OR (m."senderId"=hr."employerId" AND m."recipientId"=$1))
+                  )) AS "canChat"
+           FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
+           LEFT JOIN job_preferences profile ON profile.id=hi."preferenceId" AND profile."userId"=hi."candidateId"
+           LEFT JOIN hiring_qualifications q ON q.id=hr."qualificationId"
+           LEFT JOIN hiring_positions pos ON pos.id=hr."positionId"
+           WHERE hi."candidateId"=$1 AND {SHARED_PROFILE} AND {SAME_EMPLOYER}
+             AND job_application_expiry({submitted}) > NOW()"#,
+        eligible_requests()
+    )
+}
+
+pub(crate) async fn cards(
+    state: &AppState,
+    candidate: Uuid,
+    request: Option<Uuid>,
+    saved_only: bool,
+) -> AppResult<Vec<(Uuid, Value)>> {
+    let job = job_projection();
+    sqlx::query_as(&format!(
+        r#"SELECT hi."preferenceId", {job}
         FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
         JOIN job_preferences profile ON profile.id=hi."preferenceId" AND profile."userId"=hi."candidateId"
         LEFT JOIN hiring_qualifications q ON q.id=hr."qualificationId"

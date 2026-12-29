@@ -36,6 +36,9 @@ mod operator_access;
 mod operator_hiring;
 mod operator_rentals;
 mod ownership_transfer;
+mod service_calendar;
+pub(crate) mod service_subscriptions;
+mod shop_subscriptions;
 mod transfer_records;
 mod work_modes;
 mod worker_integrity;
@@ -452,6 +455,7 @@ async fn business_ownership_and_calendar_persist() {
     assert_eq!(status, 200, "{catering}");
     assert_eq!(catering["status"], "PENDING");
     let id = Uuid::parse_str(catering["id"].as_str().unwrap()).unwrap();
+    service_subscriptions::paid(&state, id, "STARTER").await;
     let catering_path = format!("/businesses/{id}");
     let calendar = format!("{catering_path}/calendar/offline");
     let schedule = format!("{catering_path}/operator-schedule");

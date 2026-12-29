@@ -1,6 +1,11 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../shared/models/business.dart';
+import '../shared/models/business_subscription.dart';
+import '../shared/models/service_subscription.dart';
+import '../shared/models/shop_subscription.dart';
 import 'auth_repository.dart';
 
 final businessRepositoryProvider = Provider<BusinessRepository>((ref) {
@@ -33,12 +38,67 @@ final businessOperatorsProvider = FutureProvider.autoDispose
       .listOperators(businessId: businessId);
 });
 
+final serviceSubscriptionProvider = FutureProvider.autoDispose
+    .family<ServiceSubscription, String>((ref, id) async {
+  Timer? timer;
+  var disposed = false;
+  ref.onDispose(() {
+    disposed = true;
+    timer?.cancel();
+  });
+  final result = await ref.watch(businessRepositoryProvider).serviceSubscription(id);
+  final expiry = result.expiresAt;
+  if (!disposed && result.status == 'ACTIVE' && expiry != null) {
+    final left = expiry.difference(DateTime.now());
+    // A 30-day delay exceeds the web timer's signed 32-bit millisecond limit.
+    if (left > Duration.zero) {
+      const maximum = Duration(days: 24);
+      timer = Timer(left > maximum ? maximum : left, ref.invalidateSelf);
+    }
+  }
+  return result;
+});
+
+final shopSubscriptionProvider = FutureProvider.autoDispose
+    .family<ShopSubscription, String>((ref, id) async {
+  Timer? timer;
+  var disposed = false;
+  ref.onDispose(() {
+    disposed = true;
+    timer?.cancel();
+  });
+  final result = await ref.watch(businessRepositoryProvider).shopSubscription(id);
+  // Reload on plan expiry and the Indian calendar-day quota boundary.
+  final now = DateTime.now().toUtc();
+  const india = Duration(hours: 5, minutes: 30);
+  final local = now.add(india);
+  var next = DateTime.utc(local.year, local.month, local.day + 1).subtract(india);
+  final expiry = result.expiresAt;
+  if (expiry != null && expiry.isAfter(now) && expiry.isBefore(next)) {
+    next = expiry;
+  }
+  if (!disposed) timer = Timer(next.difference(now), ref.invalidateSelf);
+  return result;
+});
+
+/// Open calendars listen for a scoped change. Resume and reconnect invalidate
+/// all watched calendars to recover missed changes.
+final serviceCalendarRevisionProvider =
+    Provider.autoDispose.family<Object, String>((ref, id) => Object());
+
 /// Reconcile both sides of an invitation or ownership transfer. Only watched
 /// lists reload, and the API remains the source of role and access information.
-void invalidateBusinessAccess(WidgetRef ref) {
+void invalidateBusinessAccess(WidgetRef ref, {String? businessId}) {
+  if (businessId == null) {
+    ref.invalidate(serviceCalendarRevisionProvider);
+  } else {
+    ref.invalidate(serviceCalendarRevisionProvider(businessId));
+  }
   ref.invalidate(myBusinessesProvider);
   ref.invalidate(myOperatorAccessProvider);
   ref.invalidate(businessOperatorsProvider);
+  ref.invalidate(shopSubscriptionProvider);
+  ref.invalidate(serviceSubscriptionProvider);
 }
 
 class BusinessRepository {
@@ -97,6 +157,49 @@ class BusinessRepository {
     return (res.data as List)
         .map((row) => Map<String, dynamic>.from(row as Map))
         .toList();
+  }
+
+  Future<ShopSubscription> shopSubscription(String id) async {
+    final response = await _dio.get('/businesses/$id/subscription');
+    return ShopSubscription.fromJson(response.data as Map);
+  }
+
+  Future<void> saveShopGallery(String id, List<String> photos) async {
+    await _dio.patch('/businesses/$id/shop-gallery', data: {'photos': photos});
+  }
+
+  Future<ServiceSubscription> serviceSubscription(String id) async {
+    final response = await _dio.get('/businesses/$id/service-subscription');
+    return ServiceSubscription.fromJson(response.data as Map);
+  }
+
+  Future<Map<String, dynamic>> createShopOrder(
+      String id, ShopPlan plan, String? grantId) =>
+      createSubscriptionOrder(id, plan, grantId);
+
+  Future<Map<String, dynamic>> createSubscriptionOrder(
+      String id, BusinessPlan plan, String? grantId) async {
+    final category = plan is ServicePlan ? 'service' : 'shop';
+    final response = await _dio.post('/payments/$category-subscription/order', data: {
+      'businessId': id,
+      'planCode': plan.code,
+      'grantId': grantId,
+      'amountPaise': plan.amountPaise,
+    });
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> shopOperatorSummary(String id) async {
+    final response = await _dio.get('/businesses/$id/operator-summary');
+    return List<Map<String, dynamic>>.from(response.data as List);
+  }
+
+  Future<void> endShopOffer(String id, String offerId) async {
+    await _dio.post('/businesses/$id/offers/$offerId/end');
+  }
+
+  Future<void> cancelShopCoupon(String id, String claimId) async {
+    await _dio.post('/businesses/$id/offer-claims/$claimId/cancel');
   }
 
   Future<Map<String, dynamic>> claimShopOffer(String offerId) async {

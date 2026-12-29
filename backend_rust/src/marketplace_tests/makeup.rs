@@ -43,6 +43,7 @@ async fn makeup_customer_discovery_interest_same_day_booking_and_review() {
            SELECT $2,'Studio','SERVICE','Village','VERIFIED','["MAKEUP"]',id,'Near the church','Bridal' FROM c
            RETURNING id,"cityId""#,
     ).bind(Uuid::new_v4().to_string()).bind(owner_id).fetch_one(&state.db).await.unwrap();
+    super::service_subscriptions::paid(&state, id, "STARTER").await;
     let cut = salon_item();
     let mut premium = salon_item();
     premium["listPrice"] = json!(600);
@@ -320,6 +321,7 @@ async fn makeup_archive_protects_verification_catalogue_and_operator_membership(
         .execute(&state.db)
         .await
         .unwrap();
+    super::service_subscriptions::paid(&state, id, "STARTER").await;
     sqlx::query(r#"INSERT INTO business_operators ("businessId","userId",role,status) VALUES ($1,$2,'OPERATOR','ACTIVE')"#)
        .bind(id).bind(staff_id).execute(&state.db).await.unwrap();
     let data = json!({"revision":0,"catalogue":{"items":[draft_package()],"photos":[]}});
@@ -400,6 +402,7 @@ async fn makeup_published_services_and_requests_respect_scope_capacity_and_conse
            INSERT INTO businesses ("ownerId",name,type,location,status,"eventServices","cityId","locationId")
            SELECT $2,'Salon','SERVICE','Village','VERIFIED','["MAKEUP"]',id,'p'||$1 FROM c RETURNING id,"cityId""#,
     ).bind(&area).bind(owner_id).fetch_one(&state.db).await.unwrap();
+    super::service_subscriptions::paid(&state, id, "STARTER").await;
     sqlx::query(r#"INSERT INTO business_operators ("businessId","userId",role,status) VALUES ($1,$2,'OPERATOR','ACTIVE')"#)
        .bind(id).bind(staff_id).execute(&state.db).await.unwrap();
     let catalogue = format!("/events/catalogues/{id}/MAKEUP");

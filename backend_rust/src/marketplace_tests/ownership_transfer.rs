@@ -271,6 +271,8 @@ async fn ownership_transfer_enforces_identity_hold_and_one_time_handover() {
     .fetch_one(&c.state.db)
     .await
     .unwrap();
+    super::shop_subscriptions::paid(&c.state, unrelated, "STARTER").await;
+    super::service_subscriptions::paid(&c.state, c.business, "STARTER").await;
     sqlx::query(
         r#"INSERT INTO business_operators ("businessId","userId",role,status)
            VALUES ($1,$2,'MANAGER','ACTIVE'),($3,$2,'CASHIER','ACTIVE'),($1,$4,'OPERATOR','INVITED')"#,

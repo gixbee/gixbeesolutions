@@ -7,6 +7,7 @@ import 'package:gixbee/features/hall_owner/hall_operators_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/business_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
+import 'service_subscription_fixture.dart';
 
 const _hall = '/businesses/venue/halls/first';
 
@@ -17,6 +18,10 @@ Future<void> _open(WidgetTester tester, Object Function(RequestOptions) respond,
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final dio = Dio();
   dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
+    if (request.path == '/businesses/venue/service-subscription') {
+      return handler.resolve(Response(requestOptions: request,
+          data: servicePlanFixture('STARTER')..remove('expiresAt')));
+    }
     if (request.path == '/businesses/my-operator-access') {
       return handler.resolve(Response(requestOptions: request, data: [
         {

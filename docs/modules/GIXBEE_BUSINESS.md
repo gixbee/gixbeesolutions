@@ -99,7 +99,52 @@ Each business can have one open request. An owner can start three requests per h
 
 Completion checks the recipient's plan, current ownership and verification again. Active bookings, outstanding holds or refunds, unsettled hiring campaigns, inconsistent inventory ownership and conflicts with a recipient's active application can block the handover. If a service business has sent a live quote for the recipient's own event, the recipient must decline it or wait for it to expire. Resolve any conflicts and retry before the transfer expires.
 
-The database transaction moves inventory, active openings and delivered hiring requests, removes business and hall access including invitations, and records the change. Personal balances, plans, payments and closed hiring records stay with the original accounts. Shop coupons claimed by the new owner cannot be redeemed while they own the shop. Other customers keep their coupons.
+The database transaction moves inventory, active openings and delivered hiring requests, removes business and hall access including invitations, and records the change. Personal balances, account plans, payments and closed hiring records stay with the original accounts. Shop subscriptions stay with the shop. Shop coupons claimed by the new owner cannot be redeemed while they own the shop. Other customers keep their coupons.
+
+## Service business subscriptions
+
+Open **Service plans** from an owned Service business. The listing and owner access continue on every tier. The owner can pay once the business is verified.
+
+| Plan | Price | Active packages | Business photos | Additional operators | Offline and online calendars |
+|---|---|---|---|---|---|
+| Free | ₹0, no expiry | 3 | 3 | 0 | Locked |
+| Starter | ₹199 for 30 days | 8 | 6 | 2 | Included |
+| Pro | ₹399 for 30 days | 20 | 12 | 5 | Included |
+
+**Billing and renewal**
+
+- Razorpay capture activates a grant for one verified business. A renewal extends the current expiry by 30 days. A Starter upgrade keeps the expiry and charges the ₹200 difference multiplied by the remaining fraction of a 30-day term, including prepaid renewals, rounded up to the nearest rupee. For example, exactly 15 remaining days cost ₹100.
+- A checkout is tied to the current owner, business type, grant and quote. Captures with stale terms enter refund recovery. Replaying a captured payment cannot extend the term twice.
+- After expiry the effective tier is Free. Owners can then buy either paid tier. Existing packages and images stay visible. Owners can edit existing records and reduce usage. Adding or reactivating a package and adding a new photo require room on the current plan.
+
+**Counting and access**
+
+- A business shares one allowance across its service categories. Each active catalogue package and each active hall with a saved package uses one slot. Individual items and add-ons are separate. Business photos are distinct gallery, hall cover and hall media URLs. Per-item work samples are separate.
+- An invitation reserves an operator seat. Multiple hall assignments for the same account share a seat with the business roster. The owner is excluded. On a downgrade, active accounts take priority, followed by invitations, in assignment order. Excess assignments stay on record with access suspended. Existing role and hall scope checks still apply.
+- Calendar changes require an active paid tier. Existing reservations, manual blocks and audit history survive expiry. Customer requests and confirmations still respect the saved blocks. Calendar updates notify the owner and authorized operators after commit.
+- **Pricing policies** controls the numeric limits. **Businesses → Service subscriptions** reports plan dates, usage, calendar access and payment history. Shop offers and coupons are outside this plan.
+
+**Rollout**
+
+Apply `scripts/service_subscriptions.sql` after `scripts/shop_subscriptions.sql` and before rolling out the API and clients. The deployment script and contract database use this order. At cutover, unexpired legacy Service Standard and Pro purchases give Pro for their remaining term on the owner's existing service businesses. The migration records imported orders so reruns cannot assign them to new listings.
+
+## Shop subscriptions
+
+The owner opens **Shop plans** on a shop. Every shop starts on Free. All packages include the listing, photos, gallery and coupon history. The owner can manage coupons on paid packages. Cashiers and managers can redeem a customer code for their assigned shop. Only the owner can cancel a coupon or manage the plan.
+
+| Package | Price and term | Live general offers | Daily batches | Coupons per batch | Additional operators |
+| --- | --- | --- | --- | --- | --- |
+| Free | ₹0, no expiry | 1 | Locked | — | 0 |
+| Starter | ₹199 for 30 days | 3 | 1 | 20 | 1 |
+| Pro | ₹399 for 30 days | Unlimited | 5 | 100 | 5 |
+
+These are the initial limits. **Pricing policies** edits the numeric limits in the shared shop catalogue and records an audit entry. **Businesses → Shop subscriptions** shows usage, payments and coupon activity. Other business categories use their own rules.
+
+- A captured Razorpay payment activates one subscription for the selected shop. An early renewal adds 30 days to the current expiry. A Starter upgrade covers all remaining prepaid time at the difference between the two prices, prorated to the second and rounded up to the next rupee. The expiry stays the same. For example, 15 days remaining costs ₹100. To switch from Pro to Starter, let Pro expire before buying Starter.
+- A checkout is tied to the owner, current subscription and quoted terms. A replay cannot grant more time. A conflicting or stale capture enters payment recovery for a refund.
+- Daily quotas reset at midnight in India. A batch ends at that boundary or at an earlier selected end time. Repeating yesterday's setup creates a new batch. Ending a batch or cancelling a coupon does not restore a quota. Enquiry packages share the general offer allowance.
+- On expiry the newest general offer stays live. Excess offers and operator access pause without deleting the records. Active operators have priority over invitations, then earlier assignments have priority. Invitations reserve seats. Renewal restores access within the new limits.
+- Apply `scripts/shop_subscriptions.sql` after the existing shop and platform payment migrations, before updating the API and clients. Both the deployment and isolated test scripts include it. Existing paid Shop Standard access converts once to Pro for the remaining term on each existing shop. Google Sheets export is pending a product decision.
 
 The previous owner's login number is removed if used as the business phone. A separate public business number stays in place. Verification documents are detached. Hiring businesses need the new owner's verification details. Other businesses with a detached document return to pending review. The new owner should check contact details and reassign staff.
 

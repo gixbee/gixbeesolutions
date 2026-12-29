@@ -9,6 +9,8 @@ import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_empty.dart';
 import '../../repositories/events_repository.dart';
+import '../../repositories/business_repository.dart';
+import '../business/service_subscription_screen.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import 'event_plan_detail_screen.dart';
@@ -76,7 +78,26 @@ class _PhotographyOwnerCalendarScreenState
   void initState() {
     super.initState();
     _blocked.addAll(widget.business.offlineDays.map(_key));
+    ref.listenManual(serviceCalendarRevisionProvider(widget.business.id),
+        (_, __) => _reconcileAvailability());
     _loadSettings();
+  }
+
+  Future<void> _reconcileAvailability() async {
+    if (!mounted) return;
+    setState(() => _bookings = _loadBookings());
+    try {
+      final units = await ref.read(myBusinessesProvider.future);
+      if (!mounted) return;
+      final unit = units.where((b) => b.id == widget.business.id).firstOrNull;
+      if (unit != null) {
+        setState(() => _blocked
+          ..clear()
+          ..addAll(unit.offlineDays.map(_key)));
+      }
+    } catch (_) {
+      // Retain the last known blocks while dashboard access is unavailable.
+    }
   }
 
   Future<List<Map<String, dynamic>>> _loadBookings() =>
@@ -149,6 +170,7 @@ class _PhotographyOwnerCalendarScreenState
         }
       });
     } catch (error) {
+      if (mounted && await handleServiceRestriction(context, ref, widget.business, error)) return;
       if (mounted) showGxSnack(context, eventError(error));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -175,6 +197,7 @@ class _PhotographyOwnerCalendarScreenState
       });
       showGxSnack(context, 'Booking settings saved');
     } catch (error) {
+      if (mounted && await handleServiceRestriction(context, ref, widget.business, error)) return;
       if (mounted) showGxSnack(context, eventError(error));
     } finally {
       if (mounted) setState(() => _busy = false);

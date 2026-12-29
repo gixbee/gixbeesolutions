@@ -25,6 +25,53 @@ class _Access extends UserAccessController {
 }
 
 void main() {
+  for (final kind in ['board_application', 'hiring_status']) {
+    testWidgets('$kind inbox tap opens the matching candidate application',
+        (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final event = {
+        'id': 'notification',
+        'type': kind,
+        'title': 'Application update',
+        'body': 'You have been shortlisted!',
+        'applicationId': 'my-application',
+        'timestamp': '2026-12-28T08:00:00Z',
+      };
+      final dio = Dio()
+        ..interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
+          h.resolve(Response(requestOptions: o, data: [
+            {
+              'id': 'my-application',
+              'candidateStatus': 'SHORTLISTED',
+              'createdAt': DateTime.now().toUtc().toIso8601String(),
+              'jobPost': {'title': 'Driver', 'businessName': 'GreenBuild'},
+            },
+          ]));
+        }));
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          currentUserProvider
+              .overrideWith((_) => User(id: 'seeker', phone: '')),
+          notificationsProvider.overrideWith(
+              (_) async => mergeNotifications([], [event], 'seeker')),
+          userAccessProvider.overrideWith(() => _Access(false)),
+          dioProvider.overrideWithValue(dio),
+          journeyTrackerProvider.overrideWithValue(RecordingJourneyTracker()),
+        ],
+        child: const MaterialApp(home: NotificationsScreen()),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Application update'));
+      await tester.pumpAndSettle();
+      final module = tester.widget<FindJobModule>(
+          find.byType(FindJobModule, skipOffstage: false));
+      expect(module.initialIndex, 1);
+      expect(module.focusApplicationId, 'my-application');
+      expect(find.text('Application for Driver'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   for (final restricted in [false, true]) {
     testWidgets(
         'offer inbox routes a request through Find a Job (blocked $restricted)',

@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import '../../repositories/hiring_repository.dart';
 import '../../repositories/matching_repository.dart';
 import '../../services/hiring_offer_refresh.dart';
+import '../../shared/models/job_post.dart' show CandidateApplicationStatus;
 import 'live_offer_detail_screen.dart';
 import 'matched_job_detail_screen.dart';
 import 'hiring_catalog.dart';
@@ -32,7 +33,8 @@ class HiringOffersScreen extends ConsumerStatefulWidget {
   ConsumerState<HiringOffersScreen> createState() => _HiringOffersScreenState();
 }
 
-class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
+class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
+    with WidgetsBindingObserver {
   List<Map<String, dynamic>> _offers = [];
   bool _loading = true;
   String _filter = 'All';
@@ -43,7 +45,19 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _load();
   }
 
   Future<void> _load() async {
@@ -206,7 +220,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
   }
 
   String _statusLabel(Map<String, dynamic> o) {
-    return hiringPipelineLabel(
+    final stage = o['applicationStatus']?.toString() ?? hiringPipelineLabel(
       response: o['response']?.toString() ?? 'PENDING',
       decision: o['decision']?.toString() ?? 'PENDING',
       progress: {
@@ -215,13 +229,15 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
         'contactShared': o['contactShared'] == true,
       },
     ).replaceAll('_', ' ');
+    if (o['response'] != 'INTERESTED' || stage == 'WITHDRAWN') return stage;
+    return CandidateApplicationStatus.fromCode(stage).label;
   }
 
   Color _statusColor(Map<String, dynamic> o) {
     final d = o['decision']?.toString();
-    if (d == 'HIRED') return GixbeeTheme.accentGreen;
-    if (d == 'SHORTLISTED') return GixbeeTheme.accentBlue;
+    if (d == 'HIRED' || d == 'SHORTLISTED') return context.gxSuccessInk;
     if (d == 'REJECTED') return GixbeeTheme.brandRed;
+    if (o['response'] == 'INTERESTED') return context.gxWarningInk;
     if (o['open'] == true) return GixbeeTheme.brandOrange;
     return context.gx.ink.withValues(alpha: 0.45);
   }
@@ -317,6 +333,11 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                               final o = _filtered[i];
                               final savedUntil = _savedUntil(o);
                               final requestId = o['requestId'] as String?;
+                              final boardInvite = o['boardInvite'] == true;
+                              final openOffer = !boardInvite &&
+                                  requestId != null &&
+                                  o['open'] == true &&
+                                  o['response'] == 'PENDING';
                               final salaryLine = formatOfferSalary(o);
                               final arrangements = workModesLabel(o);
                               final location = workLocationLabel(o['location'],
@@ -349,12 +370,16 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                                 ),
                                               ),
                                             ),
-                                            Text(
-                                              _statusLabel(o),
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w800,
-                                                color: _statusColor(o),
+                                            const SizedBox(width: 8),
+                                            Flexible(
+                                              child: Text(
+                                                _statusLabel(o),
+                                                textAlign: TextAlign.end,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: _statusColor(o),
+                                                ),
                                               ),
                                             ),
                                           ],
@@ -415,8 +440,11 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             ),
                                           ),
                                         ],
-                                        if (o['boardInvite'] == true ||
-                                            (o['open'] == true && requestId != null)) ...[
+                                        if (openOffer ||
+                                            (boardInvite &&
+                                                o['open'] == true &&
+                                                o['applicationId'] == null &&
+                                                o['response'] != 'INTERESTED')) ...[
                                           const SizedBox(height: 12),
                                           GxButton(
                                             label: 'View job',
@@ -445,7 +473,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             },
                                           ),
                                         ],
-                                        if (o['boardInvite'] != true && o['invited'] == true &&
+                                        if (!boardInvite && o['invited'] == true &&
                                             o['response'] == 'PENDING') ...[
                                           const SizedBox(height: 8),
                                           Text(
@@ -457,7 +485,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             ),
                                           ),
                                         ],
-                                        if (hiringCanChat(
+                                        if (!boardInvite && requestId != null && hiringCanChat(
                                           response:
                                               o['response']?.toString() ??
                                                   'PENDING',
@@ -521,9 +549,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             ),
                                           ],
                                         ],
-                                        if (o['response'] == 'PENDING' &&
-                                            o['invited'] == true &&
-                                            o['open'] == true) ...[
+                                        if (openOffer && o['invited'] == true) ...[
                                           const SizedBox(height: 14),
                                           Row(
                                             children: [
@@ -545,7 +571,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                               ),
                                             ],
                                           ),
-                                        ] else if (o['response'] == 'PENDING' &&
+                                        ] else if (!boardInvite && o['response'] == 'PENDING' &&
                                             o['invited'] == true) ...[
                                           const SizedBox(height: 14),
                                           Text(
@@ -555,7 +581,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                                   .withValues(alpha: 0.6),
                                             ),
                                           ),
-                                        ] else if (o['open'] == true && requestId != null) ...[
+                                        ] else if (openOffer) ...[
                                           const SizedBox(height: 14),
                                           Row(
                                             children: [
@@ -578,7 +604,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen> {
                                             ],
                                           ),
                                         ],
-                                        if (o['open'] == true && requestId != null)
+                                        if (openOffer)
                                           TextButton.icon(
                                             icon: Icon(savedUntil == null
                                                 ? Icons.schedule

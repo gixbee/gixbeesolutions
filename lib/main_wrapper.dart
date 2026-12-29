@@ -336,7 +336,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       final id = data['id'] as String?;
 
       if (event == 'business_status') {
-        invalidateBusinessAccess(ref);
+        invalidateBusinessAccess(ref, businessId: data['businessId']?.toString());
         ref.invalidate(notificationsProvider);
       } else if (event == 'hiring_offer') {
         if (!ref.read(userAccessProvider).allows('find_job')) return;
@@ -344,6 +344,11 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         refreshHiringOffers(ref,
             requestId: data['requestId']?.toString(), closed: closed);
         if (!closed) ref.invalidate(notificationsProvider);
+      } else if (event == 'hiring_application') {
+        if (ref.read(userAccessProvider).allows('find_job')) {
+          refreshHiringOffers(ref);
+          ref.invalidate(notificationsProvider);
+        }
       } else if (event == 'worker_job_access') {
         if (!ref.read(userAccessProvider).allows('earn_hourly')) return;
         ref.invalidate(workerShellDashboardProvider);
@@ -471,6 +476,14 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     final type = data['type'];
     final bookingId = data['bookingId'];
 
+    if (data['audience'] != 'employer' &&
+        const {'board_application', 'hiring_progress', 'hiring_status'}
+            .contains(type) &&
+        ref.read(userAccessProvider).allows('find_job')) {
+      // Refresh mounted candidate lists even when the notification isn't tapped.
+      refreshHiringOffers(ref);
+    }
+
     if (type == 'worker_job_access') {
       await handleWorkerJobAccessNotification(
         context,
@@ -585,7 +598,9 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       }
       return;
     }
-    if (type == 'board_application') {
+    if (type == 'board_application' ||
+        (type == 'hiring_status' && data['audience'] == 'candidate' &&
+            data['applicationId']?.isNotEmpty == true)) {
       final jobId = data['jobId']?.toString() ?? '';
       final audience = data['audience']?.toString() ?? '';
       if (fromUserGesture && mounted) {
@@ -597,15 +612,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
             ),
           );
         } else {
-          await Navigator.push(
-            context,
-            ModuleRoute.findJob(
-              builder: (_) => FindJobModule(
-                initialIndex: 1,
-                focusApplicationId: data['applicationId']?.toString(),
-              ),
-            ),
-          );
+          await openCandidateApplication(context, data['applicationId']);
         }
       }
       return;

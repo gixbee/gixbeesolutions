@@ -7,6 +7,7 @@ import '../../repositories/hall_repository.dart';
 import '../../shared/media/profile_photo.dart';
 import '../../shared/models/business.dart';
 import 'hall_access.dart';
+import '../business/service_subscription_screen.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 
@@ -65,9 +66,13 @@ class _HallPhotosScreenState extends ConsumerState<_HallPhotos> {
   }
 
   Future<void> _pick({bool cover = false}) async {
+    final replacing = cover && (_cover ?? '').isNotEmpty;
+    if (!await allowServiceFeature(context, ref, widget.business,
+        ServiceFeature.photos, delta: replacing ? -1 : 0)) return;
+    if (!mounted) return;
     final picked = await ImagePicker()
         .pickImage(source: ImageSource.gallery, maxWidth: 1600);
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     try {
       final bytes = await picked.readAsBytes();
       final url = await ref
@@ -86,9 +91,12 @@ class _HallPhotosScreenState extends ConsumerState<_HallPhotos> {
               url,
             );
       }
+      if (!mounted) return;
+      ref.invalidate(serviceSubscriptionProvider(widget.business.id));
       _load();
     } catch (e) {
       if (!mounted) return;
+      if (await handleServiceRestriction(context, ref, widget.business, e) || !mounted) return;
       showGxSnack(context, '$e', type: GxSnackType.error);
     }
   }
@@ -136,6 +144,8 @@ class _HallPhotosScreenState extends ConsumerState<_HallPhotos> {
                                   widget.hallId,
                                   m['id'] as String,
                                 );
+                            if (!mounted) return;
+                            ref.invalidate(serviceSubscriptionProvider(widget.business.id));
                             _load();
                           },
                         ),

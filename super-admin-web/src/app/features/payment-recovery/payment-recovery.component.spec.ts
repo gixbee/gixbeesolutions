@@ -42,6 +42,14 @@ describe('Payment operations', () => {
     expect(element.textContent).toContain('Pending provider update');
     expect(element.textContent).toContain('Check refund');
     expect(element.textContent).not.toContain('Retry refund');
+    for (const purpose of ['SHOP_SUBSCRIPTION', 'SERVICE_SUBSCRIPTION']) {
+      const subscription = { ...item, purpose, status: 'REFUND_REQUIRED',
+        razorpayPaymentId: 'payment', deliveryStatus: undefined };
+      expect(view.action(subscription)).toBe('Retry refund');
+      expect(view.action({ ...subscription, status: 'REFUND_PENDING' })).toBeNull();
+      expect(view.action({ ...subscription, status: 'REFUND_PENDING', razorpayRefundId: 'refund' })).toBe('Check refund');
+      expect(view.action({ ...subscription, status: 'CREDITED' })).toBeNull();
+    }
     http.verify();
   });
 });

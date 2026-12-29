@@ -110,8 +110,7 @@ class EventsRepository {
       service == 'HALL' ? '/halls/discover' : '/events/catalogues',
       queryParameters: {
         'cityId': cityId,
-        if (day != null && const {'HALL', 'DECORATION', 'MAKEUP'}.contains(service))
-          'day': day,
+        if (day != null) 'day': day,
         if (service != 'HALL') 'serviceType': service,
         if (vendorId != null) 'vendorId': vendorId,
         if (packageCategory != null) 'packageCategory': packageCategory,

@@ -1,5 +1,303 @@
 use super::*;
 
+// Exercise real quote validation, persistence, capture and polling without
+// opening a gateway connection. Only the provider order and capture are fixtures.
+async fn subscription_order(
+    state: &AppState,
+    owner: Uuid,
+    purpose: &str,
+    selection: Value,
+) -> crate::error::AppResult<(String, Value)> {
+    let id = Uuid::new_v4();
+    let order = format!("order_{id}");
+    let amount = selection["amountPaise"].as_i64().unwrap();
+    let rupees = (amount / 100) as i32;
+    let mut tx = state.db.begin().await?;
+    let meta = crate::payments::prepare_subscription_checkout(
+        &mut tx,
+        owner,
+        purpose,
+        Some(&selection),
+        rupees,
+    )
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO payment_orders(id,"userId",amount,purpose,status,"razorpayOrderId",meta)
+           VALUES($1,$2,$3,$6::text::payment_orders_purpose_enum,'CREATED',$4,$5)"#,
+    )
+    .bind(id)
+    .bind(owner)
+    .bind(rupees)
+    .bind(&order)
+    .bind(meta)
+    .bind(purpose)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let capture = json!({"id":format!("pay_{id}"),"order_id":order,"status":"captured","amount":amount,"currency":"INR"});
+    Ok((order, capture))
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL"]
+async fn shop_capture_is_owner_bound_idempotent_and_refunds_stale_orders() {
+    subscription_contract("SHOP_SUBSCRIPTION", "shop").await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL"]
+async fn service_capture_is_scoped_to_service_and_preserves_shop_access() {
+    subscription_contract("SERVICE_SUBSCRIPTION", "service").await;
+
+    // Retired account orders are no longer offered for payment. A verified
+    // late capture must still honor the paid term and its original capacity.
+    let (state, app) = fixture().await;
+    let (owner, token) = user(&state).await;
+    let service: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO businesses ("ownerId",name,location,type,"serviceType",status)
+           VALUES ($1,'Legacy service','Kollam','SERVICE','CATERING','VERIFIED') RETURNING id"#,
+    )
+    .bind(owner)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    for (tier, code, capacity) in [
+        ("STANDARD", "service_standard", 2),
+        ("PRO", "service_pro", 0),
+    ] {
+        let id = Uuid::new_v4();
+        let order = format!("order_{id}");
+        sqlx::query(
+            r#"INSERT INTO payment_orders(id,"userId",amount,purpose,status,"razorpayOrderId",meta)
+                VALUES($1,$2,299,'PLATFORM_PLAN','CREATED',$3,$4)"#,
+        )
+        .bind(id)
+        .bind(owner)
+        .bind(&order)
+        .bind(json!({"family":"SERVICE","tier":tier,"planCode":code,"capacity":capacity,"days":30}))
+        .execute(&state.db)
+        .await
+        .unwrap();
+        let (status, pending) = api(&app, &token, "GET", "/payments/pending", Value::Null).await;
+        assert_eq!(status, 200);
+        assert_eq!(pending, json!([]));
+        let capture = json!({"id":format!("pay_{id}"),"order_id":order,"status":"captured","amount":29900,"currency":"INR"});
+        for _ in 0..2 {
+            crate::payments::fulfil_captured_order(&state, &order, &capture)
+                .await
+                .unwrap();
+        }
+        let imported: (i64, i32) = sqlx::query_as(
+            r#"SELECT count(*),p.capacity FROM service_subscription_grants g
+               JOIN platform_plan_grants p ON p.payment_order_id=g.legacy_order_id
+               WHERE g.business_id=$1 AND g.legacy_order_id=$2 AND g.action='LEGACY'
+               GROUP BY p.capacity"#,
+        )
+        .bind(service)
+        .bind(id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        assert_eq!(imported, (1, capacity));
+    }
+}
+
+async fn subscription_contract(purpose: &'static str, prefix: &'static str) {
+    use crate::payments::fulfil_captured_order;
+    let (state, app) = fixture().await;
+    let (owner, token) = user(&state).await;
+    let (other, _) = user(&state).await;
+    let (shop, service) = (Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query(
+        r#"INSERT INTO businesses (id,"ownerId",name,location,type,"serviceType",status)
+            VALUES ($1,$3,'Contract Shop','Kollam','SHOP',NULL,'VERIFIED'),
+                   ($2,$3,'Contract Service','Kollam','SERVICE','CATERING','VERIFIED')"#,
+    )
+    .bind(shop)
+    .bind(service)
+    .bind(owner)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let (business, name, wrong_purpose, untouched_plan) = if prefix == "service" {
+        (
+            service,
+            "Contract Service",
+            "SHOP_SUBSCRIPTION",
+            "SELECT plan_code FROM shop_current_plan($1)",
+        )
+    } else {
+        (
+            shop,
+            "Contract Shop",
+            "SERVICE_SUBSCRIPTION",
+            "SELECT plan_code FROM service_current_plan($1)",
+        )
+    };
+    let checkout = |selection| subscription_order(&state, owner, purpose, selection);
+    let starter = json!({"businessId":business,"planCode":"STARTER","amountPaise":19900});
+    assert!(subscription_order(&state, other, purpose, starter.clone())
+        .await
+        .is_err());
+    assert!(
+        subscription_order(&state, owner, wrong_purpose, starter.clone())
+            .await
+            .is_err()
+    );
+    let mut invalid = starter.clone();
+    invalid["amountPaise"] = json!(100);
+    assert!(checkout(invalid).await.is_err());
+    let (order, capture) = checkout(starter.clone()).await.unwrap();
+    let (stale, late) =
+        checkout(json!({"businessId":business,"planCode":"PRO","amountPaise":39900}))
+            .await
+            .unwrap();
+    let (status, pending) = api(&app, &token, "GET", "/payments/pending", Value::Null).await;
+    assert_eq!(status, 200, "{pending}");
+    assert_eq!(pending.as_array().unwrap().len(), 2);
+    assert_eq!(pending[0]["meta"]["businessName"], name);
+    assert_eq!(pending[0]["purpose"], purpose);
+    let mut bad = capture.clone();
+    bad["status"] = json!("authorized");
+    assert!(fulfil_captured_order(&state, &order, &bad).await.is_err());
+    bad["status"] = json!("captured");
+    bad["amount"] = json!(100);
+    assert!(fulfil_captured_order(&state, &order, &bad).await.is_err());
+    let plan =
+        format!("SELECT grant_id,plan_code,starts_at,expires_at FROM {prefix}_current_plan($1)");
+    let current: String =
+        sqlx::query_scalar(&format!("SELECT plan_code FROM {prefix}_current_plan($1)"))
+            .bind(business)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    assert_eq!(current, "FREE");
+    sqlx::query(
+        r#"INSERT INTO outbox_events (id,type,"aggregateId",payload)
+            SELECT id,'payment.captured',id,$2 FROM payment_orders WHERE "razorpayOrderId"=$1"#,
+    )
+    .bind(&order)
+    .bind(json!({"orderId":order,"payment":capture}))
+    .execute(&state.db)
+    .await
+    .unwrap();
+    assert!(checkout(starter.clone()).await.is_err());
+    assert_eq!(
+        api(&app, &token, "GET", "/payments/pending", Value::Null)
+            .await
+            .1,
+        json!([])
+    );
+    assert_eq!(
+        api(
+            &app,
+            &token,
+            "GET",
+            &format!("/payments/orders/{order}"),
+            Value::Null
+        )
+        .await
+        .1["status"],
+        "PROCESSING"
+    );
+    let (first, replay) = tokio::join!(
+        fulfil_captured_order(&state, &order, &capture),
+        fulfil_captured_order(&state, &order, &capture)
+    );
+    first.unwrap();
+    replay.unwrap();
+    assert_eq!(
+        api(
+            &app,
+            &token,
+            "GET",
+            &format!("/payments/orders/{stale}"),
+            Value::Null
+        )
+        .await
+        .1["status"],
+        "EXPIRED"
+    );
+    assert_eq!(
+        api(&app, &token, "GET", "/payments/pending", Value::Null)
+            .await
+            .1,
+        json!([])
+    );
+    for _ in 0..2 {
+        fulfil_captured_order(&state, &stale, &late).await.unwrap();
+    }
+    let (status, refunds): (String, i64) = sqlx::query_as(
+        r#"SELECT status::text,(SELECT count(*) FROM outbox_events WHERE "aggregateId"=p.id AND type='payment.refund_required')
+            FROM payment_orders p WHERE "razorpayOrderId"=$1"#,
+    ).bind(stale).fetch_one(&state.db).await.unwrap();
+    assert_eq!((status.as_str(), refunds), ("REFUND_REQUIRED", 1));
+    assert!(checkout(starter.clone()).await.is_err());
+    type Term = (
+        Uuid,
+        String,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+    );
+    let (grant, code, start, end): Term = sqlx::query_as(&plan)
+        .bind(business)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(code, "STARTER");
+    assert_eq!(end - start, chrono::Duration::days(30));
+    let mut renewal = starter;
+    renewal["grantId"] = json!(grant);
+    // Separate paid orders can race (e.g. two devices). Exactly one may
+    // consume this quote; the other must be refunded, never extend twice.
+    let (second_order, second_capture) = checkout(renewal.clone()).await.unwrap();
+    let (order, capture) = checkout(renewal).await.unwrap();
+    let (a, b) = tokio::join!(
+        fulfil_captured_order(&state, &order, &capture),
+        fulfil_captured_order(&state, &second_order, &second_capture)
+    );
+    a.unwrap();
+    b.unwrap();
+    let statuses: Vec<String> = sqlx::query_scalar(
+        r#"SELECT status::text FROM payment_orders WHERE "razorpayOrderId" IN ($1,$2) ORDER BY status::text"#,
+    ).bind(order).bind(second_order).fetch_all(&state.db).await.unwrap();
+    assert_eq!(statuses, ["CREDITED", "REFUND_REQUIRED"]);
+    let (grant, _, renewed_start, renewed_end): Term = sqlx::query_as(&plan)
+        .bind(business)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(renewed_start, start);
+    assert_eq!(renewed_end - end, chrono::Duration::days(30));
+    let upgrade =
+        json!({"businessId":business,"planCode":"PRO","amountPaise":40000,"grantId":grant});
+    let (order, capture) = checkout(upgrade).await.unwrap();
+    fulfil_captured_order(&state, &order, &capture)
+        .await
+        .unwrap();
+    let (_, code, _, pro_end): Term = sqlx::query_as(&plan)
+        .bind(business)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(code, "PRO");
+    assert_eq!(pro_end, renewed_end);
+    let count: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM {prefix}_subscription_grants WHERE business_id=$1"
+    ))
+    .bind(business)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(count, 3);
+    let untouched: String = sqlx::query_scalar(untouched_plan)
+        .bind(if business == shop { service } else { shop })
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(untouched, "FREE");
+}
+
 fn staff(state: &AppState, role: &str) -> String {
     sign_access(
         state,

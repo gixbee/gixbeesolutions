@@ -118,7 +118,7 @@ export class PaymentRecoveryComponent implements OnInit, OnDestroy {
 
   action(item: PaymentItem): string | null {
     if (this.queue === 'refund-failures') {
-      if (!['HIRING_MATCH_FEE', 'RENTAL_ADVANCE'].includes(item.purpose)
+      if (!['HIRING_MATCH_FEE', 'RENTAL_ADVANCE', 'SHOP_SUBSCRIPTION', 'SERVICE_SUBSCRIPTION'].includes(item.purpose)
           || !item.razorpayPaymentId || !item.razorpayOrderId) return null;
       if (item.status === 'REFUND_PENDING') return item.razorpayRefundId ? 'Check refund' : null;
       if (item.status !== 'REFUND_REQUIRED') return null;

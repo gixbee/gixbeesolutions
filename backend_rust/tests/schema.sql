@@ -58,3 +58,5 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 \ir ../../scripts/job_board_applications.sql
 \ir ../../scripts/user_journeys.sql
 \ir ../../scripts/user_access_control.sql
+\ir ../../scripts/shop_subscriptions.sql
+\ir ../../scripts/service_subscriptions.sql

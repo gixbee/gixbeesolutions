@@ -685,6 +685,105 @@ async fn optional_feedback_dismisses_only_for_the_signed_in_candidate() {
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn board_invitation_tracks_one_application_alongside_older_live_interest() {
+    let (state, app) = fixture().await;
+    let (seeker, token) = user(&state).await;
+    let (company, employer) = business(&state).await;
+    let preference = profile(&state, seeker, "Electrician", "Wiring").await;
+    let job = post(&state, company, preference, 1).await;
+    let applications = "/hiring/my-applications";
+    let invite = format!("/hiring/jobs/{job}/matches/{seeker}/invite");
+    ok(&app, &employer, "POST", &invite, json!({})).await;
+    assert_eq!(get(&app, &token, applications).await, json!([]));
+    let path = format!("/hiring/jobs/{job}/interest");
+    let body = json!({"profileId":preference});
+    let applied = ok(&app, &token, "POST", &path, body.clone()).await;
+    let id = applied["id"].as_str().unwrap();
+    let update = format!("/hiring/applications/{id}/status");
+    let pending = get(&app, &token, applications).await;
+    assert_eq!(pending[0]["candidateStatus"], "UNDER_REVIEW");
+    assert_eq!(pending[0]["canChat"], true);
+    assert_eq!(pending[0]["contactShared"], false);
+    for _ in 0..2 {
+        ok(
+            &app,
+            &employer,
+            "PATCH",
+            &update,
+            json!({"status":"INTERVIEW"}),
+        )
+        .await;
+    }
+    let alerts = get(&app, &token, "/notifications/inbox").await;
+    assert_eq!(
+        alerts
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["applicationId"] == id)
+            .count(),
+        1
+    );
+    let retry = ok(&app, &token, "POST", &path, body).await;
+    assert_eq!(retry["id"], id);
+    let mine = get(&app, &token, applications).await;
+    let invites = get(&app, &token, "/hiring/match/offers").await;
+    assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(invites.as_array().unwrap().len(), 1);
+    assert_eq!(mine[0]["id"], id);
+    assert_eq!(mine[0]["status"], "INTERVIEW");
+    assert_eq!(mine[0]["candidateStatus"], "SHORTLISTED");
+    assert_eq!(mine[0]["canChat"], true);
+    assert_eq!(invites[0]["applicationId"], id);
+    assert_eq!(invites[0]["applicationStatus"], mine[0]["status"]);
+    assert_eq!(invites[0]["response"], "INTERESTED");
+    assert_eq!(invites[0]["open"], false);
+
+    // A prior response remains in history after the listing closes. Pagination
+    // and expiry use submission dates across both sources, not last updates.
+    let old: Uuid = sqlx::query_scalar(
+        r#"WITH req AS (
+               INSERT INTO hiring_requests ("businessId","employerId","jobType","createdAt","deadlineAt")
+               SELECT id,"ownerId",'Electrician',NOW()-INTERVAL '6 days',NOW()-INTERVAL '5 days'
+               FROM businesses WHERE id=$1 RETURNING id
+           )
+           INSERT INTO hiring_interests ("requestId","candidateId","preferenceId",response,"respondedAt")
+           SELECT id,$2,$3,'INTERESTED',NOW()-INTERVAL '5 days' FROM req RETURNING id"#,
+    )
+    .bind(company)
+    .bind(seeker)
+    .bind(preference)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    let first = get(&app, &token, &format!("{applications}?limit=1")).await;
+    let next = get(&app, &token, &format!("{applications}?limit=1&page=2")).await;
+    assert_eq!(first, mine);
+    assert_eq!(next.as_array().unwrap().len(), 1);
+    assert_eq!(next[0]["id"], json!(old));
+    sqlx::query(
+        r#"UPDATE hiring_interests SET "respondedAt"=NOW()-INTERVAL '3 months 2 days' WHERE id=$1"#,
+    )
+    .bind(old)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(get(&app, &token, applications).await, mine);
+    ok(
+        &app,
+        &employer,
+        "PATCH",
+        &update,
+        json!({"status":"SELECTED"}),
+    )
+    .await;
+    let selected = get(&app, &token, applications).await;
+    assert_eq!(selected[0]["candidateStatus"], "SHORTLISTED");
+    assert_eq!(get(&app, &token, "/notifications/inbox").await, alerts);
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
 async fn interest_shares_only_the_matching_profile_and_requires_job_specific_contact_consent() {
     let (state, app) = fixture().await;
     let (seeker, token) = user(&state).await;

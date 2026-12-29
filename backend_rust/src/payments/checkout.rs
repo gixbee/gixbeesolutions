@@ -53,6 +53,10 @@ pub(crate) async fn create_razorpay_order(
         "SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE"
     };
     sqlx::query(lock_sql).bind(uid).fetch_one(&mut *tx).await?;
+    if matches!(purpose, super::PURPOSE_SHOP | super::PURPOSE_SERVICE) {
+        meta =
+            Some(super::subscription::prepare(&mut tx, uid, purpose, meta.as_ref(), rupees).await?);
+    }
     let hiring = if let Some(basic) = hiring_basic {
         let details = meta
             .as_mut()
@@ -155,6 +159,8 @@ pub(crate) async fn create_razorpay_order(
             | PURPOSE_LATE_CANCEL
             | PURPOSE_RENTAL_ADVANCE
             | PURPOSE_RENTAL_SETTLEMENT
+            | super::PURPOSE_SHOP
+            | super::PURPOSE_SERVICE
     ) {
         let existing = sqlx::query(
             r#"SELECT id, "razorpayOrderId" FROM payment_orders

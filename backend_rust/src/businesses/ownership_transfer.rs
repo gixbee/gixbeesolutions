@@ -293,9 +293,6 @@ async fn act(
         ("complete", "SERVICE") => {
             crate::master_admin::plan_value(&state.db, "service_basic_limit").await?
         }
-        ("complete", "SHOP") => {
-            crate::master_admin::plan_value(&state.db, "shop_basic_limit").await?
-        }
         ("complete", "RENTAL") => {
             crate::master_admin::plan_value(&state.db, "rental_basic_limit").await?
         }
@@ -415,9 +412,8 @@ async fn complete(
         from_owner_id: from,
         to_owner_id: to,
     } = *parties;
-    // Services count against the account. Offer and inventory limits apply
-    // per business. Live hiring campaigns must settle before handover.
-    if kind != "HIRING" {
+    // Paid shop access stays with the shop, independent of the recipient's account.
+    if !matches!(kind.as_str(), "HIRING" | "SHOP") {
         let limit = crate::plans::capacity(tx, to, kind).await?.unwrap_or(basic);
         if limit > 0 {
             let (sql, key) = match kind.as_str() {
@@ -428,11 +424,6 @@ async fn complete(
                 ),
                 "RENTAL" => (
                     r#"SELECT COUNT(*) FROM rental_items WHERE "businessId"=$1"#,
-                    business,
-                ),
-                "SHOP" => (
-                    r#"SELECT COUNT(*) FROM shop_offers WHERE "businessId"=$1
-                   AND "isActive" AND ("endsAt" IS NULL OR "endsAt">NOW())"#,
                     business,
                 ),
                 _ => return Err(AppError::BadRequest("Unsupported business type".into())),

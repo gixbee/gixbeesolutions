@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/business/business_operators_screen.dart';
 import 'package:gixbee/repositories/business_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
+import 'service_subscription_fixture.dart';
 
 const _accessPath = '/businesses/my-operator-access';
 const _staffPath = '/businesses/unit/operators';
@@ -41,6 +42,10 @@ Future<List<RequestOptions>> _open(
   final requests = <RequestOptions>[];
   final dio = Dio();
   dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+    if (options.path == '/businesses/unit/service-subscription') {
+      return handler.resolve(Response(requestOptions: options,
+          data: servicePlanFixture('PRO')..remove('expiresAt')));
+    }
     requests.add(options);
     handler.resolve(Response(requestOptions: options, data: reply(options)));
   }));
@@ -129,6 +134,28 @@ void main() {
       (tester) async {
     var invited = false;
     final requests = await _open(tester, _owner('SHOP'), (request) {
+      if (request.path == '/businesses/unit/subscription') {
+        return {
+          'planCode': 'STARTER',
+          'status': 'ACTIVE',
+          'usage': {
+            'liveOffers': 0,
+            'dailyBatches': 0,
+            'activeOperators': 0,
+            'pendingOperators': invited ? 1 : 0,
+          },
+          'plans': [
+            {
+              'code': 'STARTER',
+              'pricePaise': 19900,
+              'validityDays': 30,
+              'dailyBatches': 1,
+              'couponsPerBatch': 20,
+              'operators': 1,
+            },
+          ],
+        };
+      }
       if (request.method == 'POST') {
         invited = true;
         return {'status': 'INVITED'};
@@ -147,7 +174,7 @@ void main() {
           }
       ];
     }, width: 320);
-    expect(requests.single.path, _staffPath);
+    expect(requests.map((r) => r.path), contains(_staffPath));
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     expect(find.text('Manager'), findsWidgets);
@@ -159,6 +186,8 @@ void main() {
     final invite = requests.singleWhere((r) => r.method == 'POST');
     expect(invite.path, _staffPath);
     expect(invite.data, {'role': 'CASHIER', 'phone': '9876543210'});
+    expect(find.text('Upgrade to Pro'), findsOneWidget);
+    expect(find.text('Send in-app invitation'), findsNothing);
     expect(find.text('Sam'), findsOneWidget);
     expect(find.text('Mobile number unavailable'), findsOneWidget);
     expect(find.text('+91 98765 43210'), findsNothing);
@@ -168,6 +197,8 @@ void main() {
     expect(requests.singleWhere((r) => r.method == 'DELETE').path,
         '$_staffPath/staff');
     expect(find.text('Sam'), findsNothing);
+    expect(find.text('Send in-app invitation'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets(

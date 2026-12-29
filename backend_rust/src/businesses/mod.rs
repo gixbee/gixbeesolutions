@@ -24,8 +24,11 @@ mod transfer_otp;
 mod transfer_records;
 pub(crate) mod verification;
 
+pub(crate) mod service_plans;
 mod service_schedule;
 mod shop_claims;
+mod shop_plans;
+mod subscription_admin;
 pub(crate) use service_schedule::require_schedule_access;
 
 // Dashboard thumbnails are listing photos only. Verification documents are private.
@@ -122,6 +125,9 @@ pub fn routes() -> Router<AppState> {
         .merge(operator_hiring::routes())
         .merge(ownership_transfer::routes())
         .merge(operator_rentals::routes())
+        .merge(subscription_admin::routes())
+        .merge(shop_plans::routes())
+        .merge(service_plans::routes())
         .merge(verification::routes())
         .route("/", post(create))
         .route("/my", get(list))
@@ -158,6 +164,10 @@ pub fn routes() -> Router<AppState> {
         .route("/{id}/operator-schedule", get(service_schedule::get))
         .route("/{id}/offers", get(list_own_offers).post(create_shop_offer))
         .route("/{id}/offer-claims", get(shop_claims::list))
+        .route(
+            "/{id}/offer-claims/{claim_id}/cancel",
+            post(shop_claims::cancel),
+        )
         .route(
             "/{id}/offer-claims/{claim_id}/redeem",
             post(shop_claims::redeem),
@@ -260,7 +270,12 @@ async fn check_service_capacity(db: &mut sqlx::PgConnection, uid: Uuid) -> AppRe
     .bind(uid)
     .fetch_one(db)
     .await?;
-    crate::plans::check_limit(count, limit)
+    if limit > 0 && count >= i64::from(limit) {
+        return Err(AppError::Conflict(
+            "Your account has reached its service business listing limit. Contact support to add another business.".into(),
+        ));
+    }
+    Ok(())
 }
 
 async fn business_coverage(
@@ -655,14 +670,27 @@ async fn remove(
     let owner = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
     let draft = sqlx::query(
-        r#"SELECT id FROM businesses WHERE id = $1 AND "ownerId" = $2 AND "deletedAt" IS NULL AND status::text != 'VERIFIED' FOR UPDATE"#,
+        r#"SELECT type IN ('SHOP','SERVICE') AS subscribable FROM businesses WHERE id = $1 AND "ownerId" = $2 AND "deletedAt" IS NULL AND status::text != 'VERIFIED' FOR UPDATE"#,
     )
     .bind(bid)
     .bind(owner)
     .fetch_optional(&mut *tx)
     .await?;
-    if draft.is_none() {
+    let Some(draft) = draft else {
         return Err(AppError::BadRequest("Only your unverified draft can be deleted; contact support to close a verified business".into()));
+    };
+    if draft.get::<bool, _>("subscribable")
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM shop_subscription_grants WHERE business_id=$1
+                           UNION ALL SELECT FROM service_subscription_grants WHERE business_id=$1)",
+        )
+        .bind(bid)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(AppError::Conflict(
+            "This business has payment history. Contact support to close it.".into(),
+        ));
     }
     let mut refresh = operators::recipients(&mut tx, bid).await?;
     refresh.push(owner);
@@ -875,11 +903,13 @@ async fn change_offline_day(
     let mut tx = state.db.begin().await?;
     let access = require_schedule_access(&mut tx, bid, actor, true).await?;
     if access.is_hall {
+        service_plans::require_calendar(&mut tx, bid, true).await?;
         set_hall_unavailable_day(&mut tx, bid, actor, day, add).await?;
     } else {
         crate::events::set_vendor_unavailable_day(&mut tx, bid, actor, day, add).await?;
     }
     tx.commit().await?;
+    service_plans::notify_calendar(state, bid);
     Ok(())
 }
 
@@ -1485,6 +1515,7 @@ struct ShopOfferBody {
     code: String,
     claimMode: Option<String>,
     claimLimit: Option<i32>,
+    repeatFromId: Option<Uuid>,
     discount: Option<String>,
     category: Option<String>,
     endsAt: Option<String>,
@@ -1508,12 +1539,12 @@ struct OwnedShop {
     category: Option<String>,
 }
 
-// Hold the owner check through the protected query so a transfer cannot split them.
+// Serialize quota checks, entitlement changes and transfers on the same shop row.
 async fn owned_shop(db: &mut sqlx::PgConnection, uid: Uuid, id: &str) -> AppResult<OwnedShop> {
     let bid = Uuid::parse_str(id)?;
     let row = sqlx::query(
         r#"SELECT "ownerId", type::text AS type, "hiringProfile"->>'shopCategory' AS category
-           FROM businesses WHERE id = $1 FOR SHARE"#,
+           FROM businesses WHERE id = $1 AND "deletedAt" IS NULL FOR UPDATE"#,
     )
     .bind(bid)
     .fetch_optional(db)
@@ -1540,16 +1571,15 @@ async fn shop_directory(
         return Err(AppError::BadRequest("Unknown shop category".into()));
     }
     let rows = sqlx::query(
-        r#"SELECT b.id, b.name, b.location, b.phone, b.description, b."hiringProfile",
+        r#"SELECT b.id, b.name, b.location, b.phone, b.description, b.shop_photos,
                   COALESCE((
                     SELECT json_agg(json_build_object(
                       'id', o.id, 'title', o.title, 'discount', o.discount, 'kind', o.kind
                     ) ORDER BY o."createdAt" DESC)
-                    FROM shop_offers o
-                    WHERE o."businessId" = b.id AND o."isActive" = true AND o.kind = 'PACKAGE'
+                    FROM shop_live_offers(b.id) o WHERE o.kind = 'PACKAGE'
                   )::text, '[]') AS packages
            FROM businesses b
-           WHERE b.type::text = 'SHOP' AND b.status::text = 'VERIFIED'
+           WHERE b.type = 'SHOP' AND b.status = 'VERIFIED' AND b."deletedAt" IS NULL
              AND b."hiringProfile"->>'shopCategory' = $1
            ORDER BY b.name
            LIMIT 100"#,
@@ -1567,6 +1597,7 @@ async fn shop_directory(
                 "phone": row.get::<Option<String>, _>("phone"),
                 "description": row.get::<Option<String>, _>("description"),
                 "category": category,
+                "photos": row.get::<Vec<String>, _>("shop_photos"),
                 "packages": serde_json::from_str::<Value>(
                     row.get::<String, _>("packages").as_str()
                 ).unwrap_or(json!([])),
@@ -1581,13 +1612,13 @@ async fn list_shop_offers(
     Query(q): Query<ShopCategoryQuery>,
 ) -> AppResult<Json<Vec<Value>>> {
     let rows = sqlx::query(
-        r#"SELECT o.id, o.title, o.code, o.discount, o.category, o.kind, o."endsAt", o."claimMode", b.name
-           FROM shop_offers o
-           JOIN businesses b ON b.id = o."businessId"
-           WHERE o."isActive" = true
+        r#"SELECT o.id, o.title, o.code, o.discount, o.category, o.kind, o."endsAt", o."claimMode", b.name,
+                  LEAST(o."endsAt", CASE WHEN s.status='ACTIVE' THEN s.expires_at END) AS refresh_at
+           FROM businesses b CROSS JOIN LATERAL shop_live_offers(b.id) o
+           CROSS JOIN LATERAL shop_current_plan(b.id) s
+           WHERE b.type='SHOP' AND b."deletedAt" IS NULL
              AND o.kind IN ('FLASH', 'NORMAL')
              AND b.status::text = 'VERIFIED'
-             AND (o."endsAt" IS NULL OR o."endsAt" > NOW())
              AND ($1::text IS NULL OR o.category = $1)
            ORDER BY o."createdAt" DESC
            LIMIT 200"#,
@@ -1608,6 +1639,7 @@ async fn list_shop_offers(
                 "kind": row.get::<String, _>("kind"),
                 "businessName": row.get::<String, _>("name"),
                 "endsAt": crate::common::pg::date_json(row, "endsAt"),
+                "refreshAt": crate::common::pg::date_json(row, "refresh_at"),
             })
         })
         .collect();
@@ -1622,8 +1654,10 @@ async fn list_own_offers(
     let mut tx = state.db.begin().await?;
     let shop = owned_shop(&mut tx, Uuid::parse_str(&user.user_id)?, &id).await?;
     let rows = sqlx::query(
-        r#"SELECT id, title, code, discount, category, kind, "endsAt", "isActive", "claimMode", "claimLimit"
-           FROM shop_offers WHERE "businessId" = $1 ORDER BY "createdAt" DESC"#,
+        r#"SELECT o.*, live.id IS NOT NULL AS visible,
+                  o."isActive" AND (o."endsAt" IS NULL OR o."endsAt">statement_timestamp()) AS can_end
+           FROM shop_offers o LEFT JOIN shop_live_offers($1) live ON live.id=o.id
+           WHERE o."businessId" = $1 ORDER BY o."createdAt" DESC"#,
     )
     .bind(shop.id)
     .fetch_all(&mut *tx)
@@ -1639,7 +1673,8 @@ async fn list_own_offers(
                 "discount": row.get::<Option<String>, _>("discount"),
                 "category": row.get::<String, _>("category"),
                 "kind": row.get::<String, _>("kind"),
-                "isActive": row.get::<bool, _>("isActive"),
+                "isActive": row.get::<bool, _>("visible"),
+                "canEnd": row.get::<bool, _>("can_end"),
                 "claimMode": row.get::<String, _>("claimMode"),
                 "claimLimit": row.get::<Option<i32>, _>("claimLimit"),
                 "endsAt": crate::common::pg::date_json(row, "endsAt"),
@@ -1688,10 +1723,11 @@ async fn create_shop_offer(
         None => None,
     };
     let uid = Uuid::parse_str(&user.user_id)?;
-    let basic = crate::master_admin::plan_value(&state.db, "shop_basic_limit").await?;
     let mut tx = state.db.begin().await?;
-    crate::plans::lock_account(&mut tx, uid).await?;
     let shop = owned_shop(&mut tx, uid, &id).await?;
+    if ends_at.is_some_and(|end| end <= chrono::Utc::now()) {
+        return Err(AppError::BadRequest("Choose a future end time".into()));
+    }
     let category = body
         .category
         .as_deref()
@@ -1702,21 +1738,20 @@ async fn create_shop_offer(
     if !shop_category_ok(category) {
         return Err(AppError::BadRequest("Choose the shop category".into()));
     }
-    let limit = crate::plans::capacity(&mut tx, uid, "SHOP")
-        .await?
-        .unwrap_or(basic);
-    let count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM shop_offers WHERE "businessId"=$1
-           AND "isActive" AND ("endsAt" IS NULL OR "endsAt">NOW())"#,
+    shop_plans::check_offer(
+        &mut tx,
+        shop.id,
+        claim_mode,
+        body.claimLimit,
+        body.repeatFromId,
     )
-    .bind(shop.id)
-    .fetch_one(&mut *tx)
     .await?;
-    crate::plans::check_limit(count, limit)?;
     let offer_id = Uuid::new_v4();
     sqlx::query(
-        r#"INSERT INTO shop_offers (id, "businessId", kind, title, code, discount, category, "endsAt", "claimMode", "claimLimit")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"#,
+        r#"INSERT INTO shop_offers (id, "businessId", kind, title, code, discount, category, "endsAt", "claimMode", "claimLimit", repeated_from,"createdAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7,
+                   CASE WHEN $9='CLAIM' THEN LEAST($8::timestamptz,shop_day_start()+interval '24 hours') ELSE $8 END,
+                   $9, $10, $11, statement_timestamp())"#,
     )
     .bind(offer_id)
     .bind(shop.id)
@@ -1728,6 +1763,7 @@ async fn create_shop_offer(
     .bind(ends_at)
     .bind(mode)
     .bind(body.claimLimit)
+    .bind(body.repeatFromId)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

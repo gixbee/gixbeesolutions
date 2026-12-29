@@ -147,9 +147,7 @@ class _PlatformPlansScreenState extends ConsumerState<PlatformPlansScreen> {
 
   String get _unit => switch (widget.family) {
         'CAREER' => 'career profiles',
-        'SERVICE' => 'service listings',
         'RENTAL' => 'rental items per business',
-        'SHOP' => 'active offers per shop',
         _ => 'collecting hiring requests per business',
       };
 
@@ -263,8 +261,7 @@ class _PlatformPlansScreenState extends ConsumerState<PlatformPlansScreen> {
                                     const SizedBox(height: 4),
                                     Text(
                                       '${plan['days']} days · ${plan['capacity'] == 0 ? 'Unlimited' : 'Up to ${plan['capacity']}'} $_unit'
-                                      '${widget.family == 'CAREER' ? '\nPriority among eligible matches' : ''}'
-                                      '${widget.family == 'SERVICE' ? '\nPriority placement in event listings' : ''}',
+                                      '${widget.family == 'CAREER' ? '\nPriority among eligible matches' : ''}',
                                     ),
                                     if ('${plan['hint'] ?? ''}'.isNotEmpty) ...[
                                       const SizedBox(height: 6),

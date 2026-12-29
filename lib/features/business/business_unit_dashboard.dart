@@ -39,6 +39,9 @@ import 'hiring_requests_screen.dart';
 import 'recommended_candidates_screen.dart';
 import 'list_business_type_screen.dart';
 import 'shop_offers_screen.dart';
+import 'shop_subscription_screen.dart';
+import 'service_subscription_screen.dart';
+import 'shop_gallery_screen.dart';
 import 'business_operators_screen.dart';
 import 'business_activity.dart';
 import 'business_thumbnail.dart';
@@ -678,8 +681,12 @@ class _BusinessCard extends ConsumerWidget {
         () => open(BusinessOperatorsScreen(business: business)));
     final menu = <_Action>[
       if (_verified && !hiringOnly) ...[
-        _action(Icons.workspace_premium_outlined, 'Plans & billing',
-            () => open(PlatformPlansScreen(family: business.type))),
+        if (business.type == 'SERVICE')
+          _action(Icons.workspace_premium_outlined, 'Service plans',
+              () => open(ServiceSubscriptionScreen(business: business)))
+        else if (business.type != 'SHOP')
+          _action(Icons.workspace_premium_outlined, 'Plans & billing',
+              () => open(PlatformPlansScreen(family: business.type))),
         _action(
           Icons.swap_horiz_rounded,
           'Transfer ownership',
@@ -768,11 +775,17 @@ class _BusinessCard extends ConsumerWidget {
       case 'SHOP':
         return (
           [
+            _action(Icons.workspace_premium_outlined, 'Shop plans',
+                () => open(ShopSubscriptionScreen(business: business))),
             operators,
             _action(Icons.local_offer_outlined, 'Offers & enquiries',
-                () => open(ShopOffersScreen(business: business)))
+                () => open(ShopOffersScreen(business: business))),
           ],
-          menu
+          [
+            _action(Icons.photo_library_outlined, 'Shop gallery',
+                () => open(ShopGalleryScreen(business: business))),
+            ...menu,
+          ]
         );
     }
 
@@ -916,7 +929,8 @@ class _BusinessCard extends ConsumerWidget {
         return;
       }
       await _open(
-          context, ref, HallCalendarScreen(business: business, hallId: id));
+          context, ref, ServiceCalendarGate(business: business,
+              child: HallCalendarScreen(business: business, hallId: id)));
     } catch (_) {
       if (context.mounted) {
         showGxSnack(context, 'Could not open the hall calendar.',
@@ -933,6 +947,8 @@ class _BusinessCard extends ConsumerWidget {
       if (_offers('MAKEUP')) 'MAKEUP',
     ];
     if (services.isEmpty) {
+      if (!await allowServiceFeature(context, ref, business, ServiceFeature.offlineCalendar) ||
+          !context.mounted) return;
       await _manageOfflineDays(context, ref, business);
       return;
     }
@@ -954,17 +970,18 @@ class _BusinessCard extends ConsumerWidget {
             ]),
           );
     if (!context.mounted || service == null) return;
-    if (service == 'MAKEUP') {
-      await _open(context, ref, MakeupCalendarScreen(business: business));
-      return;
-    }
     await _open(
         context,
         ref,
-        service == 'CATERING'
-            ? CateringOwnerCalendarScreen(business: business)
-            : PhotographyOwnerCalendarScreen(
-                business: business, service: service));
+        ServiceCalendarGate(
+          business: business,
+          child: switch (service) {
+            'MAKEUP' => MakeupCalendarScreen(business: business),
+            'CATERING' => CateringOwnerCalendarScreen(business: business),
+            _ => PhotographyOwnerCalendarScreen(
+                business: business, service: service),
+          },
+        ));
   }
 
   /// Classic job-board applications — pick a real job id (never `all`).
@@ -1097,7 +1114,8 @@ class _BusinessCard extends ConsumerWidget {
           type: GxSnackType.success,
         );
       }
-    } catch (_) {
+    } catch (error) {
+      if (context.mounted && await handleServiceRestriction(context, ref, biz, error)) return;
       if (context.mounted) {
         showGxSnack(context, 'Could not update calendar',
             type: GxSnackType.error);
@@ -1136,7 +1154,8 @@ class _BusinessCard extends ConsumerWidget {
           type: GxSnackType.success,
         );
       }
-    } catch (_) {
+    } catch (error) {
+      if (context.mounted && await handleServiceRestriction(context, ref, biz, error)) return;
       if (context.mounted) {
         showGxSnack(context, 'Could not update calendar',
             type: GxSnackType.error);

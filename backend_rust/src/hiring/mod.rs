@@ -18,8 +18,10 @@ use crate::matching::terms::{request_modes, work_modes, work_schedules};
 use crate::matching::{id_list, validate_catalogue_fields, validate_job_mapping};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
-pub(crate) use applications::cleanup_applications;
 use applications::{apply, job_applications, my_applications};
+pub(crate) use applications::{
+    cleanup_applications, notify_status, refresh_applications, ApplicationSource,
+};
 pub(crate) use privacy::redact_job;
 
 // Shared by the board, Smart Hiring and employer workspaces. An absent or
@@ -433,8 +435,9 @@ async fn update_application_status(
         ));
     }
     let mut tx = state.db.begin().await?;
-    let changed = sqlx::query(&format!(
-        r#"UPDATE job_applications a SET status=$1::job_applications_status_enum,"updatedAt"=NOW()
+    // Serialize decisions so a retry cannot send the same status alert twice.
+    let application = sqlx::query(&format!(
+        r#"SELECT a."applicantId",a."jobPostId",a.status::text AS status FROM job_applications a
         WHERE a.id=$2 AND job_application_expiry(a."createdAt") > NOW()
           AND a."sharedWith"=$3 AND EXISTS (
             SELECT 1 FROM job_posts j JOIN {ELIGIBLE_EMPLOYERS} b
@@ -443,7 +446,7 @@ async fn update_application_status(
         )
         AND (a.status::text=$1 OR (a.status='APPLIED' AND $1 IN ('INTERVIEW','REJECTED'))
             OR (a.status='INTERVIEW' AND $1 IN ('SELECTED','REJECTED')))
-        RETURNING a."applicantId",a."jobPostId""#
+        FOR UPDATE OF a"#
     ))
     .bind(&body.status)
     .bind(aid)
@@ -453,15 +456,39 @@ async fn update_application_status(
     .ok_or_else(|| {
         AppError::Conflict("Application unavailable or transition not allowed".into())
     })?;
-    crate::outbox::notify(&mut tx,changed.get("jobPostId"),changed.get("applicantId"),"Job application update",
-        &format!("Your application is now {}.",body.status.to_lowercase()),json!({"type":"board_application","jobId":changed.get::<Uuid,_>("jobPostId"),"audience":"candidate"})).await?;
+    let previous = application.get::<&str, _>("status");
+    if previous == body.status {
+        tx.commit().await?;
+        return Ok(Json(json!({ "status": body.status })));
+    }
+    let job: Uuid = application.get("jobPostId");
+    let candidate: Uuid = application.get("applicantId");
+    sqlx::query(
+        r#"UPDATE job_applications SET status=$1::job_applications_status_enum,"updatedAt"=NOW()
+           WHERE id=$2"#,
+    )
+    .bind(&body.status)
+    .bind(aid)
+    .execute(&mut *tx)
+    .await?;
+    if applications::candidate_status(previous) != applications::candidate_status(&body.status) {
+        notify_status(
+            &mut tx,
+            ApplicationSource::Board(job),
+            candidate,
+            aid,
+            &body.status,
+        )
+        .await?;
+    }
     tx.commit().await?;
+    refresh_applications(&state, candidate);
     if let Some(kind) = crate::match_engine::events::pipeline_event(&body.status) {
         let _ = crate::match_engine::events::record(
             &state,
             Some(Uuid::parse_str(&user.user_id)?),
-            Some(changed.get("jobPostId")),
-            Some(changed.get("applicantId")),
+            Some(job),
+            Some(candidate),
             None,
             kind,
             None,

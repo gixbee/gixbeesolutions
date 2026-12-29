@@ -6,6 +6,8 @@ import 'package:gixbee/features/hall_owner/hall_package_wizard_screen.dart';
 import 'package:gixbee/repositories/business_repository.dart';
 import 'package:gixbee/repositories/hall_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
+import 'package:gixbee/shared/models/service_subscription.dart';
+import '../../service_subscription_fixture.dart';
 
 class SavedHallRepository extends HallRepository {
   SavedHallRepository() : super(Dio());
@@ -74,6 +76,8 @@ void main() {
       await tester.pumpWidget(ProviderScope(
           overrides: [
             hallRepositoryProvider.overrideWithValue(repository),
+            serviceSubscriptionProvider(venue.id).overrideWith((_) async =>
+                ServiceSubscription.fromJson(servicePlanFixture('FREE'))),
             myBusinessesProvider.overrideWith((ref) async => [venue]),
           ],
           child: MaterialApp(
@@ -97,6 +101,8 @@ void main() {
     expect(find.text('AC operating schedule'), findsWidgets);
     expect(find.text('With AC'), findsWidgets);
     await next();
+    expect(find.text('Upgrade to Starter'), findsOneWidget);
+    expect(find.text('Min notice (days)'), findsNothing);
     await next();
     await tester.scrollUntilVisible(find.text('Update Package'), 500,
         scrollable: find.byType(Scrollable).first);

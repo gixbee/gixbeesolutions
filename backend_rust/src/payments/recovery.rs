@@ -260,7 +260,7 @@ pub(super) async fn retry_refund(
     let mut tx = state.db.begin().await?;
     let row = sqlx::query(
         r#"SELECT "razorpayOrderId", "razorpayPaymentId" FROM payment_orders
-           WHERE id=$1 AND purpose::text IN ('HIRING_MATCH_FEE','RENTAL_ADVANCE')
+           WHERE id=$1 AND purpose::text IN ('HIRING_MATCH_FEE','RENTAL_ADVANCE','SHOP_SUBSCRIPTION','SERVICE_SUBSCRIPTION')
              AND "razorpayPaymentId" IS NOT NULL AND "razorpayOrderId" IS NOT NULL
              AND (status='REFUND_REQUIRED' OR (status='REFUND_PENDING' AND "razorpayRefundId" IS NOT NULL))
            FOR UPDATE"#,
@@ -372,6 +372,7 @@ pub(super) async fn admin_retry(
 fn blocked_checkout(user: &AuthUser, order: &sqlx::postgres::PgRow) -> Option<&'static str> {
     let scope = match order.get::<&str, _>("purpose") {
         PURPOSE_HIRING_MATCH => "hire_service",
+        PURPOSE_SHOP | PURPOSE_SERVICE => "business",
         PURPOSE_EXTRA_JOB_TYPE => "find_job",
         PURPOSE_PERIOD_FEE => "earn_hourly",
         PURPOSE_LATE_CANCEL => "instant_help",
@@ -390,9 +391,13 @@ fn blocked_checkout(user: &AuthUser, order: &sqlx::postgres::PgRow) -> Option<&'
 
 fn checkout_eligible() -> String {
     format!(
-        r#"(p.purpose<>'HIRING_MATCH_FEE' OR EXISTS (
+        r#"((p.purpose<>'HIRING_MATCH_FEE' OR EXISTS (
         SELECT FROM {ELIGIBLE_EMPLOYERS} b
-        WHERE b."ownerId"=p."userId" AND b.id::text=p.meta->>'businessId'))"#
+        WHERE b."ownerId"=p."userId" AND b.id::text=p.meta->>'businessId'))
+        AND (p.purpose<>'PLATFORM_PLAN' OR COALESCE(p.meta->>'family','') NOT IN ('SHOP','SERVICE'))
+        AND {} AND {})"#,
+        subscription::SHOP.resume_guard(),
+        subscription::SERVICE.resume_guard()
     )
 }
 
@@ -404,7 +409,7 @@ pub(super) async fn pending(
         r#"SELECT "razorpayOrderId",amount,purpose::text AS purpose,meta,"createdAt"
         FROM payment_orders p WHERE "userId"=$1 AND status='CREATED' AND "razorpayOrderId" IS NOT NULL
           AND "creditReleasedAt" IS NULL
-          AND purpose::text IN ('HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN')
+          AND purpose::text IN ('HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN','SHOP_SUBSCRIPTION','SERVICE_SUBSCRIPTION')
           AND {}
         ORDER BY "createdAt" DESC LIMIT 100"#, checkout_eligible()
     ))
@@ -546,7 +551,7 @@ async fn owned(state: &AppState, user: &AuthUser, id: &str) -> AppResult<sqlx::p
                 SELECT 1 FROM outbox_events e WHERE e.id=p.id AND e.type='payment.captured'
             )) AS captured FROM payment_orders p
         WHERE "razorpayOrderId"=$1 AND "userId"=$2 AND purpose::text IN (
-            'HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN',
+            'HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN','SHOP_SUBSCRIPTION','SERVICE_SUBSCRIPTION',
             'PERIOD_FEE','LATE_CANCEL_COMPENSATION','RENTAL_ADVANCE','RENTAL_SETTLEMENT'
         )"#,
         checkout_eligible()

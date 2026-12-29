@@ -9,7 +9,7 @@ import { SettingsPanelComponent } from '../master-settings/settings-panel.compon
     <app-settings-panel
       mode="pricing"
       title="Pricing & policies"
-      subtitle="Values stored as CONFIGURATION master entries and read by the Rust backend. Existing orders keep their snapshots; changes apply to new calculations only."
+      subtitle="Set prices and limits for each category. Shop and service subscription limits are managed separately."
     />
   `,
 })

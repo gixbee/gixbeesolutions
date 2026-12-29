@@ -44,6 +44,7 @@ async fn decoration_management_requires_verification_for_primary_and_secondary_l
         .fetch_one(&state.db)
         .await
         .unwrap();
+        super::service_subscriptions::paid(&state, id, "STARTER").await;
         let business = format!("/businesses/{id}");
         let catalogue = format!("/events/catalogues/{id}/DECORATION");
         let calendar = format!("/events/vendor/calendar/{id}");
@@ -553,6 +554,7 @@ async fn hall_management_unlocks_only_after_admin_approval() {
     )
     .await;
     let id = registration["id"].as_str().unwrap();
+    super::service_subscriptions::paid(&state, Uuid::parse_str(id).unwrap(), "STARTER").await;
     let base = format!("/businesses/{id}");
     let review = format!("/businesses/admin/{id}/status");
     let reason = "Correct the registered business name";

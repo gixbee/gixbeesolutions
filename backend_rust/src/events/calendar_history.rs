@@ -1,5 +1,5 @@
 use super::{
-    calendar::require_outside_calendar, AppError, AppResult, AppState, AuthUser, Json, Path, State,
+    calendar::require_outside_access, AppError, AppResult, AppState, AuthUser, Json, Path, State,
     Uuid,
 };
 use serde_json::{json, Value};
@@ -36,7 +36,7 @@ pub(super) async fn list(
     Path((business, entry)): Path<(Uuid, Uuid)>,
 ) -> AppResult<Json<Value>> {
     let mut conn = state.db.acquire().await?;
-    require_outside_calendar(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
+    require_outside_access(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
     let data: Option<Value> = sqlx::query_scalar(
         r#"SELECT COALESCE((
              SELECT jsonb_agg(jsonb_build_object('action',h.action,'actorName',h."actorName",

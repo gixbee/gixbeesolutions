@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../repositories/business_repository.dart';
 import '../../shared/widgets/access_guard.dart';
 import '../../shared/models/business.dart';
+import '../../shared/models/business_subscription.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
@@ -13,6 +14,8 @@ import '../hall_owner/hall_operator_workspace.dart';
 import 'operator_hiring_screen.dart';
 import 'operator_rental_screen.dart';
 import 'operator_schedule_screen.dart';
+import 'shop_subscription_screen.dart';
+import 'service_subscription_screen.dart';
 
 const _roles = {
   'OPERATOR': 'Operator',
@@ -175,6 +178,15 @@ class _BusinessOperatorsScreenState
     super.dispose();
   }
 
+  void _refreshPlan() {
+    final business = widget.business;
+    if (business.type == 'SHOP') {
+      ref.invalidate(shopSubscriptionProvider(business.id));
+    } else if (business.type == 'SERVICE') {
+      ref.invalidate(serviceSubscriptionProvider(business.id));
+    }
+  }
+
   Future<void> _invite() async {
     final role = _role;
     if (role == null || _busy) return;
@@ -192,8 +204,10 @@ class _BusinessOperatorsScreenState
       if (!mounted) return;
       _phone.clear();
       ref.invalidate(businessOperatorsProvider(widget.business.id));
+      _refreshPlan();
       setState(() => _invitedNumber = national);
     } catch (error) {
+      if (mounted && await handleServiceRestriction(context, ref, widget.business, error)) return;
       if (mounted) _showError(context, error, 'Could not invite this operator');
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -293,6 +307,7 @@ class _BusinessOperatorsScreenState
       if (!mounted) return;
       setState(() => _invitedNumber = null);
       ref.invalidate(businessOperatorsProvider(widget.business.id));
+      _refreshPlan();
     } catch (error) {
       if (mounted) _showError(context, error, 'Could not update access');
     } finally {
@@ -301,8 +316,21 @@ class _BusinessOperatorsScreenState
   }
 
   @override
-  Widget build(BuildContext context) =>
-      BusinessWorkspace(builder: _buildWorkspace);
+  Widget build(BuildContext context) {
+    void refreshOnPlanChange(AsyncValue<BusinessSubscription<BusinessPlan>>? previous,
+        AsyncValue<BusinessSubscription<BusinessPlan>> next) {
+      if (previous?.value != null && next.value != null &&
+          previous?.value?.current.code != next.value?.current.code) {
+        ref.invalidate(businessOperatorsProvider(widget.business.id));
+      }
+    }
+    if (widget.business.type == 'SHOP') {
+      ref.listen(shopSubscriptionProvider(widget.business.id), refreshOnPlanChange);
+    } else if (widget.business.type == 'SERVICE') {
+      ref.listen(serviceSubscriptionProvider(widget.business.id), refreshOnPlanChange);
+    }
+    return BusinessWorkspace(builder: _buildWorkspace);
+  }
 
   Widget _operatorCard(
       BuildContext context, Map<String, dynamic> row, List<String>? roles) {
@@ -340,7 +368,7 @@ class _BusinessOperatorsScreenState
                         Text(_operatorName(row),
                             style: text.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w800)),
-                        Text('$role · ${invited ? 'Invited' : 'Active'}',
+                        Text('$role · ${row['planAllowed'] == false ? 'Paused by plan' : invited ? 'Invited' : 'Active'}',
                             style: text.bodyMedium
                                 ?.copyWith(color: context.gxMutedInk)),
                         const SizedBox(height: 4),
@@ -366,7 +394,7 @@ class _BusinessOperatorsScreenState
                 if (roles != null) ...[
                   Expanded(
                     child: TextButton.icon(
-                      onPressed: _busy ? null : () => _editRole(row),
+                      onPressed: _busy || row['planAllowed'] == false ? null : () => _editRole(row),
                       icon: const Icon(Icons.edit_outlined, size: 19),
                       label: const Text('Edit role'),
                     ),
@@ -398,11 +426,20 @@ class _BusinessOperatorsScreenState
     final operators = ref.watch(provider);
     final number = _invitedNumber;
     final type = widget.business.type;
+    final AsyncValue<BusinessSubscription<BusinessPlan>>? access = switch (type) {
+      'SHOP' => ref.watch(shopSubscriptionProvider(widget.business.id)),
+      'SERVICE' => ref.watch(serviceSubscriptionProvider(widget.business.id)),
+      _ => null,
+    };
+    final sub = access?.value;
     final roles = _businessRoles[type];
     return Scaffold(
       appBar: AppBar(title: const Text('Operators')),
       body: RefreshIndicator(
-        onRefresh: () => ref.refresh(provider.future),
+        onRefresh: () {
+          _refreshPlan();
+          return ref.refresh(provider.future);
+        },
         child: ListView(
           padding: const EdgeInsets.all(16),
           physics: const AlwaysScrollableScrollPhysics(),
@@ -413,8 +450,30 @@ class _BusinessOperatorsScreenState
               subtitle: 'Invite staff and manage their access.',
             ),
             const SizedBox(height: 16),
+            if (sub != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text('${sub.current.name} · ${sub.activeOperators} active · ${sub.pendingOperators} invited\n'
+                    'Additional operator limit: ${sub.current.operators}. Invitations reserve a place.'),
+              ),
             if (roles == null)
               const Text('Staff roles are unavailable for this business type.')
+            else if (access != null && sub == null)
+              access.hasError
+                  ? TextButton(onPressed: _refreshPlan,
+                      child: const Text('Could not load operator limits. Retry'))
+                  : const LinearProgressIndicator()
+            else if (sub is ServiceSubscription && sub.fullOperators)
+              ServicePlanNotice(business: widget.business, subscription: sub,
+                  feature: ServiceFeature.operators)
+            else if (sub != null && sub.fullOperators)
+              ShopPlanNotice(
+                business: widget.business,
+                message: sub.current.operators == 0
+                    ? 'Only the owner can manage this shop on Free.'
+                    : 'Operator limit reached. Remove an operator or cancel an invitation to free up a place.',
+                suggestedPlan: sub.nextPlan,
+              )
             else ...[
               TextField(
                 controller: _phone,

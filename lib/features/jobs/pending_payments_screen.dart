@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../repositories/auth_repository.dart';
+import '../../repositories/business_repository.dart';
 import '../../repositories/matching_repository.dart';
 import '../../repositories/events_repository.dart' show eventMoney, eventError, eventDate;
 import '../../services/journey_tracker.dart';
@@ -42,7 +43,17 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
     final id = order['orderId'];
     if (id is! String || !_confirmedOrders.add(id)) return;
     final request = result['hiringRequestId'];
-    if (order['purpose'] == 'HIRING_MATCH_FEE' &&
+    if (order['purpose'] == 'SHOP_SUBSCRIPTION' || order['purpose'] == 'SERVICE_SUBSCRIPTION') {
+      final business = order['meta']?['businessId'];
+      if (business is String) {
+        if (order['purpose'] == 'SERVICE_SUBSCRIPTION') {
+          ref.invalidate(serviceSubscriptionProvider(business));
+        } else {
+          ref.invalidate(shopSubscriptionProvider(business));
+        }
+        ref.invalidate(businessOperatorsProvider(business));
+      }
+    } else if (order['purpose'] == 'HIRING_MATCH_FEE' &&
         request is String &&
         request.isNotEmpty) {
       ref.read(journeyTrackerProvider)
@@ -118,6 +129,7 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
     // Opening a saved checkout must match the access check for a new order.
     final scope = switch (order['purpose']) {
       'HIRING_MATCH_FEE' => 'hire_service',
+      'SHOP_SUBSCRIPTION' || 'SERVICE_SUBSCRIPTION' => 'business',
       'EXTRA_JOB_TYPE_FEE' => 'find_job',
       'PLATFORM_PLAN' => switch (meta['family']) {
         'CAREER' => 'find_job',
@@ -127,10 +139,20 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
       _ => null,
     };
     if (scope != null && !allowModuleAccess(context, ref, scope)) return;
+    final summary = switch (order['purpose']) {
+      'SHOP_SUBSCRIPTION' || 'SERVICE_SUBSCRIPTION' => '${meta['businessName']} · ${switch (meta['action']) {
+        'UPGRADE' => 'Prorated upgrade, keeping your existing expiry',
+        'RENEW' => 'Renew for ${meta['validityDays']} days',
+        _ => 'Subscribe for ${meta['validityDays']} days',
+      }}',
+      'HIRING_MATCH_FEE' => _hiringSummary(meta),
+      'PLATFORM_PLAN' => '${meta['days']} days of plan access',
+      _ => 'Career profile: ${meta['durationDays'] ?? 30} days of matching access',
+    };
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
       title: const Text('Resume saved payment?'), content: SingleChildScrollView(child: Text(
         '${meta['jobType'] ?? meta['planName'] ?? ''}\nPay ${eventMoney((num.tryParse('${order['amount']}') ?? 0) / 100)}\n\n'
-        '${order['purpose'] == 'HIRING_MATCH_FEE' ? _hiringSummary(meta) : order['purpose'] == 'PLATFORM_PLAN' ? '${meta['days']} days of plan access' : 'Career profile: ${meta['durationDays'] ?? 30} days of matching access'}\n\n'
+        '$summary\n\n'
         'This uses the saved order and its original details. If you have already paid, check confirmation first.')),
       actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Go back')),
         TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Resume'))],
@@ -206,7 +228,13 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
         if (_orders!.isEmpty) const Text('No pending payments.'),
         for (final order in _orders!) Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('${order['meta']?['jobType'] ?? order['meta']?['planName'] ?? 'Saved purchase'}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          Text(order['purpose'] == 'HIRING_MATCH_FEE' ? 'Hiring match fee' : order['purpose'] == 'PLATFORM_PLAN' ? 'Plan purchase' : 'Career profile access'),
+          Text(switch (order['purpose']) {
+            'SHOP_SUBSCRIPTION' => 'Shop subscription · ${order['meta']?['businessName']}',
+            'SERVICE_SUBSCRIPTION' => 'Service subscription · ${order['meta']?['businessName']}',
+            'HIRING_MATCH_FEE' => 'Hiring match fee',
+            'PLATFORM_PLAN' => 'Plan purchase',
+            _ => 'Career profile access',
+          }),
           Text(eventMoney((num.tryParse('${order['amount']}') ?? 0) / 100)),
           Text(eventDate(order['createdAt'])), const SizedBox(height: 12),
           GxButton(label: 'Resume payment', onTap: _busy ? null : () => _resume(order)),

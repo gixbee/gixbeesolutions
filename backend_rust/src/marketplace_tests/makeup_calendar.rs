@@ -15,6 +15,7 @@ async fn makeup_calendar_shares_ist_days_with_operators_and_serializes_daily_cap
     .fetch_one(&state.db)
     .await
     .unwrap();
+    super::service_subscriptions::paid(&state, business, "STARTER").await;
     sqlx::query(
         r#"INSERT INTO business_operators ("businessId","userId",role,status)
         VALUES ($1,$2,'OPERATOR','ACTIVE'),($1,$3,'OPERATOR','INVITED')"#,

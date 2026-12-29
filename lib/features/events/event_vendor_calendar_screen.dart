@@ -3,6 +3,7 @@ import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/events_repository.dart';
+import '../../repositories/business_repository.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_empty.dart';
@@ -39,6 +40,14 @@ class _EventVendorCalendarScreenState
     extends ConsumerState<EventVendorCalendarScreen> {
   late Future<List<Map<String, dynamic>>> _entries = _load();
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(serviceCalendarRevisionProvider(widget.businessId), (_, __) {
+      if (mounted) setState(() => _entries = _load());
+    });
+  }
 
   Future<List<Map<String, dynamic>>> _load() =>
       ref.read(eventsRepositoryProvider).vendorCalendar(widget.businessId);

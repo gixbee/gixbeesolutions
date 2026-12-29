@@ -1,0 +1,206 @@
+@if (businessId) {
+  <a class="btn btn-sm btn-outline-primary mb-3" [routerLink]="listPath">
+    <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>All {{ plural }}
+  </a>
+}
+<header class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+  <div>
+    <h1 class="gx-page-title">{{ report?.business?.name || title }}</h1>
+    @if (report?.business; as business) {
+      <p class="gx-page-sub mb-0">
+        @if (business.ownerName) { {{ business.ownerName }} · }
+        @if (business.location) { {{ business.location }} · }
+        {{ business.businessStatus | titlecase }}
+      </p>
+    } @else if (!businessId) {
+      <p class="gx-page-sub mb-0">{{ service ? 'Review packages, photos, operators, calendar access and payments.' : 'Review plan limits, payments and coupon activity by shop.' }}</p>
+    }
+  </div>
+  <button type="button" class="btn btn-outline-primary" [disabled]="loading" (click)="load(offset)">
+    <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Refresh
+  </button>
+</header>
+
+@if (!businessId) {
+  <form class="card gx-toolbar mb-3" role="search" (ngSubmit)="find(query)">
+    <input class="form-control" name="query" type="search" maxlength="100" [(ngModel)]="query"
+           placeholder="Search by name, location or ID" [attr.aria-label]="nameLabel + ' name, location or ID'">
+    <button class="btn btn-primary" type="submit"><i class="bi bi-search me-1" aria-hidden="true"></i>Search</button>
+    <button class="btn btn-outline-secondary" type="button" (click)="find('')">Reset</button>
+  </form>
+}
+
+@if (loading) {
+  <p role="status" class="gx-empty">Loading subscription records…</p>
+} @else if (error) {
+  <div role="alert" class="alert alert-danger">{{ error }}
+    <button class="btn btn-sm btn-light ms-2" type="button" (click)="load(offset)">Try again</button>
+  </div>
+} @else if (report) {
+  @let business = report.business;
+  <section class="card mb-3" aria-label="Plan and usage">
+    <div class="plan">
+      <div>
+        <div class="small text-muted">Current plan</div>
+        <strong>{{ business.plan | titlecase }}</strong>
+        <span class="badge ms-2" [class.bg-warning]="business.status === 'EXPIRED'" [class.bg-success]="business.status !== 'EXPIRED'">
+          {{ business.status === 'EXPIRED' ? ((business.lastPlan | titlecase) + ' expired') : business.status === 'FREE' ? 'No expiry' : 'Active' }}
+        </span>
+      </div>
+      @if (business.startsAt) {
+        <div><div class="small text-muted">Activated</div>{{ business.startsAt | date:dateFormat:'+0530' }}</div>
+      }
+      @if (business.expiresAt) {
+        <div><div class="small text-muted">{{ business.status === 'EXPIRED' ? 'Expired' : 'Expires' }}</div>
+          {{ business.expiresAt | date:dateFormat:'+0530' }}</div>
+      }
+    </div>
+    <div class="usage">
+      @if (isService(business)) {
+        <div>
+          <i class="bi bi-box-seam" aria-hidden="true"></i> Service packages
+          <strong>{{ business.packages }} / {{ business.limits.packages }}</strong>
+          @if (business.packages > business.limits.packages) { <small>Over limit · Existing packages retained</small> }
+        </div>
+        <div>
+          <i class="bi bi-images" aria-hidden="true"></i> Business photos
+          <strong>{{ business.photos }} / {{ business.limits.photos }}</strong>
+          @if (business.photos > business.limits.photos) { <small>Over limit · Existing photos retained</small> }
+        </div>
+        <div class="calendar">
+          <i class="bi bi-calendar2-check" aria-hidden="true"></i> Calendar access
+          <div>Offline <span class="badge" [ngClass]="business.offlineCalendar ? 'bg-success' : 'bg-secondary'">{{ business.offlineCalendar ? 'Enabled' : 'Locked' }}</span></div>
+          <div>Online <span class="badge" [ngClass]="business.onlineCalendar ? 'bg-success' : 'bg-secondary'">{{ business.onlineCalendar ? 'Enabled' : 'Locked' }}</span></div>
+        </div>
+      } @else {
+        <div>
+          <i class="bi bi-tags" aria-hidden="true"></i> Live offers
+          <strong>{{ business.liveOffers }} / {{ business.limits.generalOffers ?? 'Unlimited' }}</strong>
+        </div>
+        <div>
+          <i class="bi bi-ticket-perforated" aria-hidden="true"></i> Coupon batches today
+          <strong>{{ business.dailyBatches }} / {{ business.limits.dailyBatches }}</strong>
+          <small>{{ business.limits.couponsPerBatch ? business.limits.couponsPerBatch + ' coupons per batch' : 'Creation locked' }}</small>
+        </div>
+      }
+      <div>
+        <i class="bi bi-people" aria-hidden="true"></i> Additional operators
+        <strong>{{ business.activeOperators }} / {{ business.limits.operators }}</strong>
+        <small>{{ business.pendingOperators }} pending invitations</small>
+      </div>
+    </div>
+  </section>
+  <section class="card" aria-label="Subscription records">
+    @if (service) {
+      <h2 class="card-header h5 mb-0">Payments &amp; renewals</h2>
+    } @else {
+      <div class="card-header gx-toolbar" role="group" aria-label="History">
+        <button class="btn btn-outline-primary" [class.active]="section === 'payments'"
+            [attr.aria-pressed]="section === 'payments'" (click)="load(0, 'payments')">Payments &amp; renewals</button>
+        <button class="btn btn-outline-primary" [class.active]="section === 'coupons'"
+            [attr.aria-pressed]="section === 'coupons'" (click)="load(0, 'coupons')">Coupon activity</button>
+      </div>
+    }
+    <div class="gx-records table-responsive">
+      @if (section === 'payments') {
+        <table class="table table-hover align-middle" aria-label="Payments and renewals">
+          <thead><tr>
+            <th scope="col">Order</th><th scope="col">Plan</th><th scope="col">Amount</th>
+            <th scope="col">Payment</th><th scope="col">Validity</th>
+          </tr></thead>
+          <tbody>
+            @for (row of report.payments; track $index) {
+              <tr>
+                <td class="gx-record-title">{{ row.createdAt | date:dateFormat:'+0530' }}
+                  <div class="text-muted small">Ref ••••{{ row.reference }}</div></td>
+                <td data-label="Plan"><strong>{{ row.plan | titlecase }}</strong><div>{{ actions[row.action] }}</div></td>
+                <td data-label="Amount" class="gx-money">{{ row.amount | currency:'INR' }}</td>
+                <td data-label="Payment">
+                  <span class="badge" [class.bg-success]="row.activatedAt" [class.bg-secondary]="!row.activatedAt">
+                    {{ row.status === 'CREATED' ? 'Awaiting payment' : row.status === 'CREDITED' ? 'Confirmed' : (row.status.replaceAll('_', ' ') | titlecase) }}
+                  </span>
+                </td>
+                <td data-label="Validity">
+                  @if (row.activatedAt) {
+                    <div>{{ row.startsAt | date:dateFormat:'+0530' }}</div>
+                    <div class="text-muted">until {{ row.expiresAt | date:dateFormat:'+0530' }}</div>
+                  } @else { Not activated }
+                </td>
+              </tr>
+            } @empty { <tr><td colspan="5" class="gx-empty">No payment records for this business.</td></tr> }
+          </tbody>
+        </table>
+      } @else {
+        <table class="table table-hover align-middle" aria-label="Coupon activity">
+          <thead><tr>
+            <th scope="col">Offer</th><th scope="col">Claimed</th><th scope="col">Last action</th>
+            <th scope="col">Processed by</th>
+          </tr></thead>
+          <tbody>
+            @for (row of report.coupons; track $index) {
+              <tr>
+                <td class="gx-record-title">{{ row.title }}<div class="text-muted small">Ref ••••{{ row.reference }}</div></td>
+                <td data-label="Claimed">{{ row.claimedAt | date:dateFormat:'+0530' }}</td>
+                <td data-label="Last action">
+                  <span class="badge" [ngClass]="row.status === 'CANCELLED' ? 'bg-danger' : row.status === 'REDEEMED' ? 'bg-success' : 'bg-secondary'">
+                    {{ row.status | titlecase }}
+                  </span>
+                  @if (row.processedAt) { <div class="small mt-1">{{ row.processedAt | date:dateFormat:'+0530' }}</div> }
+                </td>
+                <td data-label="Processed by">{{ row.processedBy || '—' }}</td>
+              </tr>
+            } @empty { <tr><td colspan="4" class="gx-empty">No coupons claimed for this business.</td></tr> }
+          </tbody>
+        </table>
+      }
+    </div>
+  </section>
+} @else {
+  <div class="card gx-records table-responsive">
+    <table class="table table-hover align-middle" [attr.aria-label]="title">
+      <thead><tr>
+        <th scope="col">{{ nameLabel }}</th><th scope="col">Current plan</th><th scope="col">Expiry</th>
+        @if (service) {
+          <th scope="col">Packages</th><th scope="col">Photos</th>
+        } @else {
+          <th scope="col">Live offers</th><th scope="col">Batches today</th>
+        }
+        <th scope="col">Operators</th>
+        <th scope="col">History</th>
+      </tr></thead>
+      <tbody>
+        @for (row of businesses; track row.id) {
+          <tr>
+            <td class="gx-record-title"><strong>{{ row.name }}</strong><div class="small text-muted">{{ row.location }}</div></td>
+            <td data-label="Plan"><strong>{{ row.plan | titlecase }}</strong>
+              @if (row.status === 'EXPIRED') { <div class="small text-muted">{{ row.lastPlan | titlecase }} expired</div> }
+              @if (row.status === 'ACTIVE') { <span class="badge bg-success ms-2">Active</span> }
+            </td>
+            <td data-label="Expiry">{{ (row.expiresAt | date:dateFormat:'+0530') || 'No expiry' }}</td>
+            @if (isService(row)) {
+              <td data-label="Packages">{{ row.packages }} / {{ row.limits.packages }}</td>
+              <td data-label="Photos">{{ row.photos }} / {{ row.limits.photos }}</td>
+            } @else {
+              <td data-label="Live offers">{{ row.liveOffers }} / {{ row.limits.generalOffers ?? 'Unlimited' }}</td>
+              <td data-label="Batches today">{{ row.dailyBatches }} / {{ row.limits.dailyBatches }}</td>
+            }
+            <td data-label="Operators">{{ row.activeOperators }} / {{ row.limits.operators }}</td>
+            <td class="gx-record-actions"><a class="btn btn-sm btn-outline-primary" [routerLink]="listPath"
+              [queryParams]="service ? { business: row.id } : { shop: row.id }" [attr.aria-label]="'View details for ' + row.name">View details</a></td>
+          </tr>
+        } @empty { <tr><td colspan="7" class="gx-empty">No matching {{ plural }}.</td></tr> }
+      </tbody>
+    </table>
+  </div>
+}
+
+<footer class="gx-toolbar px-0">
+  <span class="text-muted small">All times in IST</span>
+  @if (offset || hasMore) {
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <button class="btn btn-sm btn-outline-secondary" [disabled]="loading || !offset" (click)="load(offset - pageSize)">Previous</button>
+      <span>Page {{ offset / pageSize + 1 }}</span>
+      <button class="btn btn-sm btn-outline-secondary" [disabled]="loading || !hasMore" (click)="load(offset + pageSize)">Next</button>
+    </div>
+  }
+</footer>

@@ -46,6 +46,7 @@ async fn service_handover_waits_only_for_the_recipients_own_live_offer() {
 #[ignore = "Requires the isolated PostgreSQL business and shop schema"]
 async fn shop_handover_prevents_redeeming_the_new_owners_coupon_only() {
     let c = Case::for_type("SHOP").await;
+    super::shop_subscriptions::paid(&c.state, c.business, "STARTER").await;
     let (_, customer) = user(&c.state).await;
     let (staff, cashier) = user(&c.state).await;
     let offer: Uuid = sqlx::query_scalar(

@@ -23,22 +23,7 @@ List<ApplicationStatus> nextApplicationStages(ApplicationStatus current) {
   }
 }
 
-String applicationStageLabel(ApplicationStatus stage) {
-  switch (stage) {
-    case ApplicationStatus.applied:
-      return 'Applied';
-    case ApplicationStatus.interview:
-      return 'Interview';
-    case ApplicationStatus.selected:
-      return 'Hired';
-    case ApplicationStatus.rejected:
-      return 'Not Selected';
-    case ApplicationStatus.withdrawn:
-      return 'Withdrawn';
-    case ApplicationStatus.noShow:
-      return 'No-show';
-  }
-}
+String applicationStageLabel(ApplicationStatus stage) => stage.label;
 
 class HiringPipelineScreen extends ConsumerStatefulWidget {
   final String jobId;

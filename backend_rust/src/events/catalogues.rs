@@ -71,7 +71,7 @@ async fn discover(
         return makeup_search::discover(&state.db, Uuid::parse_str(&user.user_id)?, query).await;
     }
     let decoration = query.service_type == "DECORATION";
-    let day = query.day.filter(|_| decoration);
+    let day = query.day;
     // Named lookups refresh a vendor's entire menu, independently of the
     // original search budget. Both paths still enforce ownership and dates.
     let search = decoration && query.vendor_id.is_none();
@@ -80,11 +80,10 @@ async fn discover(
         r#"
         SELECT jsonb_build_object('businessId', b.id, 'name', b.name,
                'location', b.location, 'catalogue',
-               CASE WHEN $1 = 'DECORATION' THEN jsonb_set(c.catalogue,'{items}',
+               jsonb_set(c.catalogue,'{items}',
                   (SELECT jsonb_agg(item ORDER BY ord)
                    FROM jsonb_array_elements(c.catalogue->'items') WITH ORDINALITY AS t(item,ord)
-                   WHERE item->'active' IS DISTINCT FROM 'false'::jsonb))
-               ELSE c.catalogue END)
+                   WHERE item->'active' IS DISTINCT FROM 'false'::jsonb)))
            FROM covered c JOIN businesses b ON b.id=c.id
            CROSS JOIN (SELECT $3::date AS day) requested
            WHERE ($1 <> 'DECORATION' OR b."ownerId" <> $4)
@@ -169,7 +168,7 @@ async fn save_catalogue(
         sqlx::query_as(&format!(
             r#"SELECT status::text, {OFFERS_CATERING}, {OFFERS_HALL}, {OFFERS_DECORATION_OR_MAKEUP}
            FROM businesses b WHERE id=$1 AND "ownerId"=$2 AND type='SERVICE'
-           AND ("serviceType"::text=$3 OR "eventServices" ? $3) FOR UPDATE"#,
+           AND b."deletedAt" IS NULL AND ("serviceType"::text=$3 OR "eventServices" ? $3) FOR UPDATE"#,
         ))
         .bind(business)
         .bind(Uuid::parse_str(&user.user_id)?)
@@ -178,18 +177,34 @@ async fn save_catalogue(
         .await?
         .ok_or_else(|| AppError::NotFound("Business service not found".into()))?;
     require_service_verification(&status, catering, hall, decor_or_makeup)?;
-    let revision: i32 = sqlx::query_scalar(
-        r#"SELECT revision FROM event_service_catalogues WHERE "businessId"=$1 AND "serviceType"=$2"#,
+    let (revision, previous): (i32,Value) = sqlx::query_as(
+        r#"SELECT revision,catalogue FROM event_service_catalogues WHERE "businessId"=$1 AND "serviceType"=$2"#,
     )
     .bind(business)
     .bind(&service)
     .fetch_optional(&mut *tx)
     .await?
-    .unwrap_or(0);
+    .unwrap_or((0,Value::Null));
     if revision != input.revision {
         return Err(AppError::Conflict(
             "Catalogue changed. Reload before saving again.".into(),
         ));
+    }
+    // Defaults are also sent by older clients on a first catalogue save. Only an
+    // actual availability policy change needs calendar access.
+    let makeup = service == "MAKEUP";
+    let policy_changed = [
+        ("minNoticeDays", if makeup { 2 } else { 0 }),
+        ("maxAdvanceDays", if makeup { 180 } else { 730 }),
+        ("maxBookingsPerDay", if makeup { 3 } else { 1 }),
+    ]
+    .iter()
+    .any(|&(field, default)| {
+        previous[field].as_i64().unwrap_or(default)
+            != input.catalogue[field].as_i64().unwrap_or(default)
+    });
+    if policy_changed {
+        crate::businesses::service_plans::require_calendar(&mut tx, business, false).await?;
     }
     let service_cities: Vec<Uuid> = input.catalogue["serviceCityIds"]
         .as_array()
@@ -231,6 +246,7 @@ async fn save_catalogue(
             ));
         }
     }
+    let before = crate::businesses::service_plans::usage(&mut tx, business).await?;
     let revision: i32 = sqlx::query_scalar(
         r#"INSERT INTO event_service_catalogues ("businessId","serviceType",catalogue)
            VALUES ($1,$2,$3)
@@ -243,7 +259,11 @@ async fn save_catalogue(
     .bind(&value["catalogue"])
     .fetch_one(&mut *tx)
     .await?;
+    crate::businesses::service_plans::check_changes(&mut tx, business, before).await?;
     tx.commit().await?;
+    if policy_changed {
+        crate::businesses::service_plans::notify_calendar(&state, business);
+    }
     value["revision"] = json!(revision);
     Ok(Json(value))
 }
@@ -730,12 +750,14 @@ pub(super) async fn selection(
     ))
     .bind(business)
     .bind(service)
-    .bind((service=="DECORATION").then(|| india_day(start)))
+    .bind((service!="MAKEUP").then(|| india_day(start)))
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| {
         if service == "DECORATION" {
             AppError::Conflict("This decorator is unavailable on the selected date".into())
+        } else if service != "MAKEUP" {
+            AppError::Conflict("This provider is unavailable on the selected date".into())
         } else {
             AppError::NotFound("This catalogue is no longer available".into())
         }
@@ -902,7 +924,7 @@ pub(super) async fn check_daily_limit(
         return Ok(());
     }
     let limit: Option<i64> = sqlx::query_scalar::<_, Option<i64>>(
-        r#"SELECT (catalogue->>'maxBookingsPerDay')::bigint FROM event_service_catalogues
+        r#"SELECT COALESCE((catalogue->>'maxBookingsPerDay')::bigint,1) FROM event_service_catalogues
            WHERE "businessId"=$1 AND "serviceType"=$2"#,
     )
     .bind(business)
@@ -915,10 +937,11 @@ pub(super) async fn check_daily_limit(
             r#"SELECT EXISTS (
                   SELECT 1 FROM generate_series($4::date::timestamp,$5::date::timestamp,interval '1 day') day
                   JOIN (
-                    SELECT p."startTime" AS starts, p."endTime" AS ends
+                    SELECT COALESCE(q."intervalStart",p."startTime") AS starts,
+                           COALESCE(q."intervalEnd",p."endTime") AS ends
                     FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
                     WHERE q."businessId"=$1 AND q."serviceType"=$2 AND q."planId"<>$3
-                      AND q.status IN ('CONFIRMED','CANCEL_REQUESTED','COMPLETED')
+                      AND q.status IN ('CONFIRMED','CANCEL_REQUESTED','COMPLETED') AND p."cancelledAt" IS NULL
                     UNION ALL
                     SELECT "startAt","endAt" FROM event_vendor_calendar
                     WHERE "businessId"=$1 AND "cancelledAt" IS NULL

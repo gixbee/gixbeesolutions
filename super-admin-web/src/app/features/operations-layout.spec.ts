@@ -2,10 +2,12 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { BookingsComponent } from './bookings/bookings.component';
 import { BusinessesComponent } from './businesses/businesses.component';
 import { DisputesComponent } from './disputes/disputes.component';
 import { PaymentRecoveryComponent } from './payment-recovery/payment-recovery.component';
+import { BusinessSubscriptionsComponent } from './business-subscriptions/business-subscriptions.component';
 import { SupportComponent } from './support/support.component';
 import { VerificationsComponent } from './verifications/verifications.component';
 
@@ -21,8 +23,11 @@ describe('Admin operations layout', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      imports: [BookingsComponent, BusinessesComponent, DisputesComponent, PaymentRecoveryComponent, SupportComponent, VerificationsComponent],
-      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      imports: [BookingsComponent, BusinessesComponent, DisputesComponent, PaymentRecoveryComponent,
+        BusinessSubscriptionsComponent, SupportComponent, VerificationsComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([
+        { path: 'service-subscriptions', component: BusinessSubscriptionsComponent, data: { category: 'service' } },
+      ])],
     });
     http = TestBed.inject(HttpTestingController);
   });
@@ -42,6 +47,44 @@ describe('Admin operations layout', () => {
       else expect(label).toBe('none');
     }
   }
+
+  it('fits the shop subscription search, long shop names and usage counts', () => {
+    const fixture = TestBed.createComponent(BusinessSubscriptionsComponent);
+    fixture.detectChanges();
+    http.expectOne('/api/businesses/admin/shop-subscriptions?q=&offset=0').flush({
+      items: [{ ...business, type: 'SHOP', location: longName, plan: 'PRO', status: 'ACTIVE',
+        liveOffers: 100, dailyBatches: 4, activeOperators: 2,
+        limits: { generalOffers: null, dailyBatches: 5, operators: 5 } }],
+      hasMore: true,
+    });
+    fixture.detectChanges();
+    checkWidths(fixture.nativeElement);
+  });
+
+  it('fits service usage, calendar access and payment history at phone and desktop widths', async () => {
+    const router = await RouterTestingHarness.create();
+    const url = '/service-subscriptions';
+    const endpoint = '/api/businesses/admin' + url;
+    const service = {
+      ...business, id: 'svc', type: 'SERVICE', location: longName, plan: 'STARTER', status: 'ACTIVE',
+      startsAt: '2026-12-20T12:00:00Z', expiresAt: '2027-01-19T12:00:00Z',
+      packages: 7, photos: 4, activeOperators: 1, pendingOperators: 1,
+      onlineCalendar: true, offlineCalendar: true, limits: { packages: 8, photos: 6, operators: 2 },
+    };
+    await router.navigateByUrl(url);
+    http.expectOne(endpoint + '?q=&offset=0').flush({ items: [service], hasMore: true });
+    router.detectChanges();
+    checkWidths(router.routeNativeElement!);
+    await router.navigateByUrl(url + '?business=svc');
+    http.expectOne(endpoint + '/svc?offset=0').flush({
+      business: service, hasMore: false, payments: [{
+        reference: '12345678', action: 'PURCHASE', plan: service.plan, amount: 199, status: 'CREDITED',
+        createdAt: service.startsAt, activatedAt: service.startsAt, startsAt: service.startsAt, expiresAt: service.expiresAt,
+      }],
+    });
+    router.detectChanges();
+    checkWidths(router.routeNativeElement!);
+  });
 
   it('fits the booking filter, payment state, long addresses and navigation', () => {
     const fixture = TestBed.createComponent(BookingsComponent);

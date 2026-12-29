@@ -47,38 +47,11 @@ const PLANS: &[Plan] = &[
         limit: None,
     },
     Plan {
-        code: "service_standard",
-        family: "SERVICE",
-        tier: "STANDARD",
-        name: "Standard",
-        price: "service_standard",
-        days: "business_plan_days",
-        limit: Some("service_standard_limit"),
-    },
-    Plan {
-        code: "service_pro",
-        family: "SERVICE",
-        tier: "PRO",
-        name: "Pro",
-        price: "service_pro",
-        days: "business_plan_days",
-        limit: None,
-    },
-    Plan {
         code: "rental_standard",
         family: "RENTAL",
         tier: "STANDARD",
         name: "Standard",
         price: "rental_standard",
-        days: "business_plan_days",
-        limit: None,
-    },
-    Plan {
-        code: "shop_standard",
-        family: "SHOP",
-        tier: "STANDARD",
-        name: "Standard",
-        price: "shop_standard",
         days: "business_plan_days",
         limit: None,
     },
@@ -103,9 +76,7 @@ pub fn routes() -> Router<AppState> {
 fn allowance(family: &str) -> AppResult<Option<&'static str>> {
     match family {
         "CAREER" => Ok(None),
-        "SERVICE" => Ok(Some("service_basic_limit")),
         "RENTAL" => Ok(Some("rental_basic_limit")),
-        "SHOP" => Ok(Some("shop_basic_limit")),
         "HIRING" => Ok(Some("hiring_basic_limit")),
         _ => Err(AppError::NotFound("Unknown plan category".into())),
     }
@@ -380,6 +351,15 @@ pub async fn fulfil(state: &AppState, user_id: &str, order: Uuid, meta: &Value) 
         ON CONFLICT (payment_order_id) DO NOTHING")
         .bind(Uuid::new_v4()).bind(uid).bind(order).bind(field("family")?).bind(field("tier")?)
         .bind(field("planCode")?).bind(capacity).bind(days).execute(&mut *tx).await?;
+    // In-flight account orders can settle after per-business plans launch.
+    let import = match field("family")? {
+        "SHOP" => Some("SELECT import_shop_standard($1)"),
+        "SERVICE" => Some("SELECT import_service_standard($1)"),
+        _ => None,
+    };
+    if let Some(sql) = import {
+        sqlx::query(sql).bind(order).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     Ok(())
 }

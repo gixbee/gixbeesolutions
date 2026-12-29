@@ -162,6 +162,16 @@ pub(super) async fn offer(
             plan.get("endTime"),
         )
         .await?;
+    } else if input.service_type != "HALL" {
+        super::calendar::check_service_slot(
+            &mut tx,
+            input.business_id,
+            &input.service_type,
+            plan_id,
+            plan.get("startTime"),
+            plan.get("endTime"),
+        )
+        .await?;
     }
 
     let is_hall = if input.service_type == "HALL" {
@@ -231,6 +241,9 @@ pub(super) async fn offer(
     )
     .await?;
     tx.commit().await?;
+    if is_hall {
+        crate::businesses::service_plans::notify_calendar(&state, input.business_id);
+    }
     Ok(Json(row.get("data")))
 }
 
@@ -645,9 +658,7 @@ pub(super) async fn action(
             } else if service_type == "MAKEUP" {
                 super::catalogues::check_makeup_availability(&mut tx, biz_id, start, end).await?;
             } else {
-                // Legacy path (non-hall).
-                super::calendar::check_overlap(&mut tx, biz_id, start, end).await?;
-                super::catalogues::check_daily_limit(
+                super::calendar::check_service_slot(
                     &mut tx,
                     biz_id,
                     &service_type,
@@ -656,22 +667,6 @@ pub(super) async fn action(
                     end,
                 )
                 .await?;
-                let conflict: bool = sqlx::query_scalar(
-                    r#"SELECT EXISTS(SELECT 1 FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
-                WHERE q."businessId"=$1 AND q.status IN ('CONFIRMED','CANCEL_REQUESTED') AND p."startTime"<$3 AND p."endTime">$2
-                    AND q."planId"<>$4)"#,
-                )
-                .bind(biz_id)
-                .bind(start)
-                .bind(end)
-                .bind(plan_id)
-                .fetch_one(&mut *tx)
-                .await?;
-                if conflict {
-                    return Err(AppError::Conflict(
-                        "The business has another event at this time".into(),
-                    ));
-                }
             }
 
             let selected: bool = sqlx::query_scalar(
@@ -968,5 +963,8 @@ pub(super) async fn action(
     )
     .await?;
     tx.commit().await?;
+    if !matches!(action.as_str(), "refund" | "payment") {
+        crate::businesses::service_plans::notify_calendar(&state, business_id);
+    }
     super::detail(State(state), user, Path(plan_id.to_string())).await
 }

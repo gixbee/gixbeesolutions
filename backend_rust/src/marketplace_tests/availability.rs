@@ -1269,6 +1269,178 @@ async fn car_driver_step_four_count_tracks_availability_and_matches_published_re
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn interested_offers_follow_the_same_application_history_as_invites() {
+    use super::admin_dispatch::ok;
+    let (state, app) = fixture().await;
+    let (candidate, token) = ready_seeker(&state, &app).await;
+    let (owner, employer) = user(&state).await;
+    let company = super::direct_employer(&state, owner).await;
+    let profile = create_profile(&state, &app, &token, "Electrical Engineer").await;
+    let request = opening(&state, company, candidate, profile, true).await;
+    let declined = opening(&state, company, candidate, profile, true).await;
+    let invites = "/hiring/match/offers";
+    let applications = "/hiring/my-applications";
+    let mine = || ok(&app, &token, "GET", applications, Value::Null);
+    ok(
+        &app,
+        &token,
+        "POST",
+        &format!("{invites}/{declined}/respond"),
+        json!({"interested":false}),
+    )
+    .await;
+    // Neither an unanswered invitation nor a declined one is an application.
+    assert_eq!(mine().await, json!([]));
+    let reply = format!("{invites}/{request}/respond");
+    let interested = json!({"interested":true});
+    ok(&app, &token, "POST", &reply, interested.clone()).await;
+    let rows = mine().await;
+    assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
+    let first = &rows[0];
+    assert_eq!(first["jobPost"]["requestId"], json!(request));
+    assert_eq!(first["jobPost"]["title"], "Electrical Engineer");
+    assert_eq!(first["jobPost"]["businessName"], "Contract Company");
+    assert_eq!(first["pipelineStage"], "CHATTING");
+    assert_eq!(first["status"], "APPLIED");
+    assert_eq!(first["candidateStatus"], "UNDER_REVIEW");
+    assert_eq!(first["canChat"], true);
+    assert_eq!(first["jobPost"]["employerId"], json!(owner));
+    assert_eq!(first["contactRequested"], false);
+    let (interest, responded): (Uuid, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
+        r#"SELECT id,"respondedAt" FROM hiring_interests WHERE "requestId"=$1 AND "candidateId"=$2"#,
+    )
+    .bind(request)
+    .bind(candidate)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(first["id"], json!(interest));
+    let created: chrono::DateTime<chrono::Utc> =
+        first["createdAt"].as_str().unwrap().parse().unwrap();
+    assert_eq!(created, responded);
+    // A retried tap cannot duplicate the application or reset the submission date.
+    let _ = api(&app, &token, "POST", &reply, interested).await;
+    assert_eq!(mine().await, rows);
+    assert_eq!(
+        ok(&app, &employer, "GET", applications, Value::Null).await,
+        json!([])
+    );
+
+    let actions = format!("/hiring/match/interests/{interest}/progress");
+    let request_contact = format!("{actions}/request-contact");
+    let share = format!("{actions}/share-contact");
+    ok(&app, &employer, "POST", &request_contact, json!({})).await;
+    let requested = mine().await;
+    assert_eq!(requested[0]["contactRequested"], true);
+    assert_eq!(requested[0]["contactShared"], false);
+    assert_eq!(requested[0]["candidateStatus"], "UNDER_REVIEW");
+    let decision = format!("/hiring/match/interests/{interest}/decision");
+    for _ in 0..2 {
+        ok(
+            &app,
+            &employer,
+            "PATCH",
+            &decision,
+            json!({"decision":"SHORTLISTED"}),
+        )
+        .await;
+    }
+    let shortlisted = mine().await;
+    assert_eq!(shortlisted[0]["candidateStatus"], "SHORTLISTED");
+    assert_eq!(shortlisted[0]["canChat"], true);
+    // Status changed while the candidate was deciding whether to share contact.
+    let stale = json!({"revision":requested[0]["revision"]});
+    assert_eq!(api(&app, &token, "POST", &share, stale).await.0, 409);
+    let consent = json!({"revision":shortlisted[0]["revision"]});
+    ok(&app, &token, "POST", &share, consent).await;
+    let shared = mine().await;
+    assert_eq!(shared[0]["contactShared"], true);
+    assert_eq!(shared[0]["contactRequested"], false);
+    for _ in 0..2 {
+        ok(
+            &app,
+            &employer,
+            "PATCH",
+            &decision,
+            json!({"decision":"REJECTED"}),
+        )
+        .await;
+    }
+    assert_eq!(api(&app, &token, "POST", &share, json!({})).await.0, 409);
+    let alerts = ok(&app, &token, "GET", "/notifications/inbox", Value::Null).await;
+    let notices = alerts
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["type"] == "hiring_status" && n["applicationId"] == json!(interest))
+        .collect::<Vec<_>>();
+    assert_eq!(notices.len(), 2);
+    assert!(notices
+        .iter()
+        .any(|n| n["title"].as_str().unwrap().contains("shortlisted")));
+    assert!(notices
+        .iter()
+        .any(|n| n["body"].as_str().unwrap().contains("other opportunities")));
+    let history = ok(&app, &token, "GET", invites, Value::Null).await;
+    let invite = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(interest))
+        .unwrap();
+    let updated = mine().await;
+    assert_eq!(updated.as_array().unwrap().len(), 1);
+    assert_eq!(updated[0]["id"], first["id"]);
+    assert_eq!(updated[0]["status"], "REJECTED");
+    assert_eq!(updated[0]["candidateStatus"], "REJECTED");
+    assert_eq!(updated[0]["canChat"], false);
+    assert_eq!(updated[0]["contactRequested"], false);
+    assert_eq!(updated[0]["pipelineStage"], "NOT_SELECTED");
+    assert_eq!(updated[0]["pipelineStage"], invite["pipelineStage"]);
+    assert_eq!(updated[0]["createdAt"], first["createdAt"]);
+
+    // Accepting an explicit employer invitation uses the same history without
+    // creating a board application. The two openings can have identical titles.
+    let invited = opening(&state, company, candidate, profile, true).await;
+    let invite_id: Uuid = sqlx::query_scalar(
+        r#"UPDATE hiring_interests SET progress='{"invited":true,"stage":"INVITED"}'
+           WHERE "requestId"=$1 AND "candidateId"=$2 RETURNING id"#,
+    )
+    .bind(invited)
+    .bind(candidate)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(mine().await, updated);
+    ok(
+        &app,
+        &token,
+        "POST",
+        &format!("/hiring/match/interests/{invite_id}/progress/accept-invite"),
+        json!({}),
+    )
+    .await;
+    let both = mine().await;
+    assert_eq!(both.as_array().unwrap().len(), 2);
+    assert_eq!(both[0]["id"], json!(invite_id));
+    assert_eq!(both[0]["pipelineStage"], "CHATTING");
+    assert_eq!(both[1], updated[0]);
+    assert!(both[0].get("progress").is_none());
+    assert!(both[0]["jobPostId"].is_null());
+    // Even a rejected application can open an existing conversation.
+    sqlx::query(
+        r#"INSERT INTO messages ("senderId","recipientId",body) VALUES ($1,$2,'Thank you')"#,
+    )
+    .bind(owner)
+    .bind(candidate)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(mine().await[1]["canChat"], true);
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
 async fn live_offers_and_board_jobs_share_profile_filters_pagination_and_expiry() {
     use super::admin_dispatch::ok;
     let (state, app) = fixture().await;

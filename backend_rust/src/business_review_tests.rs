@@ -33,6 +33,7 @@ async fn hall_and_catering_remain_accessible_with_either_primary_service() {
         .execute(&state.db)
         .await
         .unwrap();
+    super::service_subscriptions::paid(&state, id, "STARTER").await;
     sqlx::query(
         r#"INSERT INTO business_halls (id,"businessId","hallNumber",name)
         VALUES ($1,$2,1,'Auditorium')"#,

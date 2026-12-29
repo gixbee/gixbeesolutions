@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/business_repository.dart';
+import '../../shared/widgets/shop_gallery.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
@@ -157,6 +158,7 @@ class _PlaceDetailState extends ConsumerState<_PlaceDetail> {
 
   @override
   Widget build(BuildContext context) {
+    final photos = List<String>.from(widget.place['photos'] as List? ?? const []);
     final noun = switch (widget.category.kind) {
       'gym' => 'membership',
       'clinic' => 'treatment',
@@ -168,6 +170,10 @@ class _PlaceDetailState extends ConsumerState<_PlaceDetail> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (photos.isNotEmpty) ...[
+            ShopGallery(photos: photos),
+            const SizedBox(height: 12),
+          ],
           Text(widget.place['location']?.toString() ?? '',
               style: TextStyle(color: context.gx.ink.withValues(alpha: 0.7))),
           if ((widget.place['description']?.toString() ?? '').isNotEmpty) ...[

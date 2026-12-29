@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::businesses::OFFERS_HALL;
+use crate::businesses::{service_plans, OFFERS_HALL};
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
@@ -96,7 +96,7 @@ pub(crate) async fn require_hall_owner<'e>(
 ) -> AppResult<()> {
     let (owner, status): (Uuid, String) = sqlx::query_as(&format!(
         r#"SELECT "ownerId", status::text FROM businesses b
-           WHERE id = $1 AND {OFFERS_HALL} FOR SHARE"#,
+           WHERE id = $1 AND b."deletedAt" IS NULL AND {OFFERS_HALL} FOR SHARE"#,
     ))
     .bind(business_id)
     .fetch_optional(db)
@@ -121,6 +121,8 @@ pub(crate) async fn operator_assignments(db: &sqlx::PgPool, uid: Uuid) -> AppRes
            JOIN businesses b ON b.id = h."businessId"
            WHERE o."userId" = $1 AND h."archivedAt" IS NULL
              AND b."ownerId" <> $1 AND b.status = 'VERIFIED' AND {OFFERS_HALL}
+             AND b."deletedAt" IS NULL
+             AND EXISTS (SELECT 1 FROM service_operator_seats(b.id) WHERE user_id = $1)
            ORDER BY b.name, b.id, h."hallNumber""#,
     ))
     .bind(uid)
@@ -139,12 +141,15 @@ async fn require_perm<'e>(
 ) -> AppResult<bool> {
     let access = sqlx::query(&format!(
         r#"SELECT b."ownerId" = $3 AS owner, b.status::text AS status,
-                  o."userId" IS NOT NULL AS assigned
+                  o."userId" IS NOT NULL AND EXISTS (
+                      SELECT 1 FROM service_operator_seats(b.id) WHERE user_id = $3
+                  ) AS assigned
            FROM businesses b
            LEFT JOIN business_halls h ON h."businessId" = b.id
                 AND h.id = $2 AND h."archivedAt" IS NULL
            LEFT JOIN business_hall_operators o ON o."hallId" = h.id AND o."userId" = $3
-           WHERE b.id = $1 AND {OFFERS_HALL} AND ($2::uuid IS NULL OR h.id IS NOT NULL)"#,
+           WHERE b.id = $1 AND b."deletedAt" IS NULL AND {OFFERS_HALL}
+             AND ($2::uuid IS NULL OR h.id IS NOT NULL)"#,
     ))
     .bind(business_id)
     .bind(hall_id)
@@ -228,6 +233,21 @@ async fn patch_venue(
     acquire_hall_scope_locks(&mut tx, business_id, Some(&[])).await?;
     // Verification or ownership may have changed while waiting for the row lock.
     require_hall_owner(&mut *tx, business_id, uid).await?;
+    if body.assign_hold_hours.is_some() || body.timezone.is_some() {
+        let changed: bool = sqlx::query_scalar(
+            r#"SELECT ($2::int IS NOT NULL AND "assignHoldHours" IS DISTINCT FROM $2)
+                   OR ($3::text IS NOT NULL AND timezone IS DISTINCT FROM $3)
+               FROM business_hall_venue WHERE "businessId"=$1"#,
+        )
+        .bind(business_id)
+        .bind(body.assign_hold_hours)
+        .bind(body.timezone.as_deref())
+        .fetch_one(&mut *tx)
+        .await?;
+        if changed {
+            service_plans::require_calendar(&mut tx, business_id, false).await?;
+        }
+    }
     sqlx::query(
         r#"UPDATE business_hall_venue SET
            "plannedHallCount" = COALESCE($2, "plannedHallCount"),
@@ -259,6 +279,9 @@ async fn patch_venue(
     .await?;
     bump_hall_caches(&mut tx, business_id, None).await?;
     tx.commit().await?;
+    if body.assign_hold_hours.is_some() || body.timezone.is_some() {
+        service_plans::notify_calendar(&state, business_id);
+    }
     get_venue(State(state), user, Path(business_id)).await
 }
 
@@ -277,8 +300,9 @@ async fn list_halls(
              AND b.status = 'VERIFIED'
              AND (b."ownerId" = $2 OR EXISTS (
                  SELECT 1 FROM business_hall_operators o WHERE o."hallId" = h.id AND o."userId" = $2
+                   AND EXISTS (SELECT 1 FROM service_operator_seats($1) WHERE user_id = $2)
              ))
-           WHERE b.id = $1 AND {OFFERS_HALL}
+           WHERE b.id = $1 AND b."deletedAt" IS NULL AND {OFFERS_HALL}
            ORDER BY h."hallNumber""#,
     ))
     .bind(business_id)
@@ -438,6 +462,7 @@ async fn patch_hall(
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[hall_id])).await?;
     require_perm(&mut *tx, business_id, Some(hall_id), uid, Perm::Owner).await?;
+    let before = service_plans::usage(&mut tx, business_id).await?;
     sqlx::query(
         r#"UPDATE business_halls SET
            name = COALESCE($3, name),
@@ -457,6 +482,7 @@ async fn patch_hall(
     .bind(body.cover_image_url.as_deref())
     .execute(&mut *tx)
     .await?;
+    service_plans::check_changes(&mut tx, business_id, before).await?;
     write_audit(
         &mut *tx,
         business_id,
@@ -585,12 +611,29 @@ async fn put_package(
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[hall_id])).await?;
     require_perm(&mut *tx, business_id, Some(hall_id), uid, Perm::Owner).await?;
-    let next_rev: i32 = sqlx::query_scalar(
-        r#"SELECT COALESCE(MAX(revision), 0) + 1 FROM business_hall_package_revisions WHERE "hallId" = $1"#,
+    let before = service_plans::usage(&mut tx, business_id).await?;
+    // The package wizard also saves booking settings. Accept its initial
+    // defaults and unchanged settings so a downgrade never prevents edits.
+    let (next_rev, previous): (i32, Option<Value>) = sqlx::query_as(
+        r#"SELECT (SELECT COALESCE(MAX(revision), 0) + 1 FROM business_hall_package_revisions WHERE "hallId"=$1),
+                  r.package
+           FROM business_halls h LEFT JOIN business_hall_package_revisions r ON r.id=h."packageRevisionId"
+           WHERE h.id=$1"#,
     )
     .bind(hall_id)
     .fetch_one(&mut *tx)
     .await?;
+    let previous = previous.unwrap_or(Value::Null);
+    let window_changed =
+        [("minNoticeDays", 3), ("bookWindowMonths", 6)]
+            .iter()
+            .any(|&(field, default)| {
+                previous[field].as_i64().unwrap_or(default)
+                    != pkg[field].as_i64().unwrap_or(default)
+            });
+    if window_changed {
+        service_plans::require_calendar(&mut tx, business_id, false).await?;
+    }
     let rev_id = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO business_hall_package_revisions
@@ -614,6 +657,7 @@ async fn put_package(
     .bind(rev_id)
     .execute(&mut *tx)
     .await?;
+    service_plans::check_changes(&mut tx, business_id, before).await?;
     // Do NOT delete calendar blocks when slots are disabled.
     write_audit(
         &mut *tx,
@@ -628,6 +672,7 @@ async fn put_package(
     .await?;
     bump_hall_caches(&mut tx, business_id, Some(hall_id)).await?;
     tx.commit().await?;
+    service_plans::notify_calendar(&state, business_id);
     Ok(Json(json!({
         "packageSaved": true,
         "revision": next_rev,
@@ -941,14 +986,16 @@ async fn get_calendar(
     Query(q): Query<CalQuery>,
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
+    let mut conn = state.db.acquire().await?;
     require_perm(
-        &state.db,
+        &mut *conn,
         business_id,
         Some(hall_id),
         uid,
         Perm::HallCalendar,
     )
     .await?;
+    service_plans::require_calendar(&mut conn, business_id, false).await?;
     let from = parse_ts(&q.from)?;
     let to = parse_ts(&q.to)?;
     if to <= from {
@@ -957,7 +1004,7 @@ async fn get_calendar(
     let tz: String =
         sqlx::query_scalar(r#"SELECT timezone FROM business_hall_venue WHERE "businessId" = $1"#)
             .bind(business_id)
-            .fetch_optional(&state.db)
+            .fetch_optional(&mut *conn)
             .await?
             .unwrap_or_else(|| "Asia/Kolkata".into());
 
@@ -972,7 +1019,7 @@ async fn get_calendar(
     .bind(hall_id)
     .bind(from)
     .bind(to)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *conn)
     .await?;
 
     let reservations = sqlx::query(
@@ -987,7 +1034,7 @@ async fn get_calendar(
     .bind(from)
     .bind(to)
     .bind(business_id)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *conn)
     .await?;
 
     let hall = sqlx::query(
@@ -996,7 +1043,7 @@ async fn get_calendar(
            FROM business_halls h WHERE h.id = $1"#,
     )
     .bind(hall_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(|| AppError::NotFound("Hall not found".into()))?;
 
@@ -1069,6 +1116,7 @@ async fn create_block_inner(
     acquire_hall_scope_locks(&mut *tx, business_id, lock_ids.as_deref()).await?;
     // Operator removal takes these same locks. Re-read membership after waiting.
     require_perm(&mut *tx, business_id, hall_id, uid, Perm::HallCalendar).await?;
+    service_plans::require_calendar(&mut tx, business_id, true).await?;
     availability_check(&mut *tx, business_id, hall_id, interval, None).await?;
     let id = Uuid::new_v4();
     sqlx::query(
@@ -1099,6 +1147,7 @@ async fn create_block_inner(
     .await?;
     bump_hall_caches(&mut tx, business_id, hall_id).await?;
     tx.commit().await?;
+    service_plans::notify_calendar(&state, business_id);
     Ok(Json(json!({"id": id, "releasedAt": null})))
 }
 
@@ -1128,6 +1177,7 @@ async fn release_block(
     let lock = hall_id.map(|h| vec![h]);
     acquire_hall_scope_locks(&mut *tx, business_id, lock.as_deref()).await?;
     require_perm(&mut *tx, business_id, hall_id, uid, perm).await?;
+    service_plans::require_calendar(&mut tx, business_id, true).await?;
     let result = sqlx::query(
         r#"UPDATE hall_calendar_blocks
            SET "releasedAt" = NOW(), "releasedBy" = $2
@@ -1156,6 +1206,7 @@ async fn release_block(
     .await?;
     bump_hall_caches(&mut tx, business_id, hall_id).await?;
     tx.commit().await?;
+    service_plans::notify_calendar(&state, business_id);
     Ok(Json(json!({"id": block_id, "released": true})))
 }
 
@@ -1168,7 +1219,8 @@ async fn list_operators(
     require_perm(&state.db, business_id, Some(hall_id), uid, Perm::Owner).await?;
     let rows = sqlx::query(
         r#"SELECT jsonb_build_object(
-             'userId', o."userId", 'name', u.name, 'phoneNumber', u."phoneNumber"
+             'userId', o."userId", 'name', u.name, 'phoneNumber', u."phoneNumber",
+             'planAllowed', o."userId" IN (SELECT user_id FROM service_operator_seats($2))
            ) AS data
            FROM business_hall_operators o
            JOIN users u ON u.id = o."userId"
@@ -1203,6 +1255,7 @@ async fn add_operator(
     if body.user_id == uid {
         return Err(AppError::BadRequest("You already own this hall".into()));
     }
+    service_plans::check_operator(&mut tx, business_id, body.user_id).await?;
     let result = sqlx::query(
         r#"INSERT INTO business_hall_operators ("hallId", "userId")
            SELECT $1, id FROM users WHERE id = $2
@@ -1318,6 +1371,7 @@ async fn add_media(
     let mut tx = state.db.begin().await?;
     acquire_hall_scope_locks(&mut *tx, business_id, Some(&[hall_id])).await?;
     require_perm(&mut *tx, business_id, Some(hall_id), uid, Perm::Owner).await?;
+    let before = service_plans::usage(&mut tx, business_id).await?;
     let id = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO business_hall_media (id, "hallId", url, "sortOrder")
@@ -1331,6 +1385,7 @@ async fn add_media(
     .bind(business_id)
     .execute(&mut *tx)
     .await?;
+    service_plans::check_changes(&mut tx, business_id, before).await?;
     write_audit(
         &mut *tx,
         business_id,

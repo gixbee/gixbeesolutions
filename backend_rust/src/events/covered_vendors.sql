@@ -31,7 +31,7 @@ WITH city AS (
   SELECT b.id, c."businessId", c."serviceType", c.catalogue
   FROM city s CROSS JOIN businesses b
   LEFT JOIN event_service_catalogues c ON c."businessId"=b.id AND c."serviceType"=$1
-  WHERE b.type='SERVICE' AND b.status='VERIFIED'
+  WHERE b.type='SERVICE' AND b.status='VERIFIED' AND b."deletedAt" IS NULL
     AND (b."serviceType"::text=$1 OR b."eventServices" ? $1)
     AND (b."cityId"=s.id OR c.catalogue->'serviceCityIds' ? s.id::text
          OR c.catalogue->'serviceAreaIds' ?| ARRAY(SELECT id FROM areas))

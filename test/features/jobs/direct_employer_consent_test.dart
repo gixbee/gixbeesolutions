@@ -127,6 +127,29 @@ void main() {
     expect(repo.actions, isEmpty);
   });
 
+  testWidgets('an applied board invite uses board status and cannot be submitted again',
+      (tester) async {
+    final repo = _Offers();
+    repo.offer.addAll({
+      'boardInvite': true,
+      'jobId': 'job',
+      'requestId': null,
+      'response': 'INTERESTED',
+      'decision': 'SHORTLISTED',
+      'applicationStatus': 'INTERVIEW',
+      'applicationId': 'board-application',
+      'open': false,
+    });
+    await open(tester, repo);
+    await press(tester, 'Interested');
+    expect(find.text('Shortlisted'), findsOneWidget);
+    expect(find.text('View job'), findsNothing);
+    expect(find.text('Open chat'), findsNothing);
+    expect(find.text('Application progress'), findsNothing);
+    expect(find.text("I'm Interested"), findsNothing);
+    expect(repo.actions, isEmpty);
+  });
+
   testWidgets('A seeker sees the employer and the published requirements',
       (tester) async {
     final now = DateTime.utc(2026, 12, 19);

@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../../shared/widgets/access_guard.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/matching_repository.dart';
+import '../../shared/models/job_post.dart' show CandidateApplicationStatus;
 import '../../repositories/events_repository.dart' show eventDate, eventMoney, eventError;
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_calendar.dart';
@@ -13,8 +14,13 @@ import '../messages/chat_thread_screen.dart';
 import 'hiring_flow.dart';
 
 class HiringProgressScreen extends ConsumerStatefulWidget {
-  const HiringProgressScreen({super.key, required this.interestId});
+  const HiringProgressScreen({
+    super.key,
+    required this.interestId,
+    this.fromApplications = false,
+  });
   final String interestId;
+  final bool fromApplications;
   @override
   ConsumerState<HiringProgressScreen> createState() => _HiringProgressScreenState();
 }
@@ -112,6 +118,7 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
     }
     final p = data?['progress'] as Map? ?? {};
     final employer = data?['isEmployer'] == true;
+    final summary = widget.fromApplications && !employer;
     final response = '${data?['response'] ?? 'PENDING'}';
     final decision = '${data?['decision'] ?? 'PENDING'}';
     final pipeline = hiringPipelineLabel(
@@ -144,7 +151,8 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
           Text(employer ? '${data['candidateName'] ?? 'Candidate'}' : '${data['businessName'] ?? 'Employer'}'),
           Text('${data['location'] ?? ''}'),
           const SizedBox(height: 12),
-          Text(pipeline, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          Text(summary ? CandidateApplicationStatus.fromCode(pipeline).label : pipeline,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           Text(
             contactUnlocked && phone != null
@@ -187,12 +195,12 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
             Text(hiringInterviewTypeLabels[p['interviewType']?.toString() ?? 'IN_PERSON'] ?? 'Interview'),
             Text(eventDate(p['interviewAt'])), SelectableText('${p['interviewPlace'] ?? ''}'),
           ],
-          if (p['offerTerms'] != null) ...[
+          if (!summary && p['offerTerms'] != null) ...[
             const Divider(height: 32), const Text('Offer', style: TextStyle(fontWeight: FontWeight.w800)),
             Text('${eventMoney(p['salary'])} per month'),
             Text('Joining: ${eventDate(p['joiningAt'])}'), SelectableText('${p['offerTerms']}'),
           ],
-          if (stage == 'ACCEPTED' || stage == 'JOINED') ...[
+          if (!summary && (stage == 'ACCEPTED' || stage == 'JOINED')) ...[
             const SizedBox(height: 16),
             Text('Joining: employer ${p['employerJoinedAt'] == null ? 'pending' : 'confirmed'}, '
               'candidate ${p['candidateJoinedAt'] == null ? 'pending' : 'confirmed'}'),
@@ -213,19 +221,19 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
                 _button('Decline interview', () => _confirm('decline-interview', 'Decline this interview time?',
                   'The employer can suggest another time.')),
               ],
-              if (stage == 'OFFERED') ...[
+              if (!summary && stage == 'OFFERED') ...[
                 _button('Accept employment offer', () => _confirm('accept-offer', 'Accept this offer?',
                   'Monthly salary: ${eventMoney(p['salary'])}\nJoining: ${eventDate(p['joiningAt'])}\n\n${p['offerTerms']}')),
                 _button('Decline employment offer', () => _confirm('decline-offer', 'Decline this offer?',
                   'The employer will see your response and may send a revised offer.')),
               ],
             ],
-            if (stage == 'ACCEPTED' && p[employer ? 'employerJoinedAt' : 'candidateJoinedAt'] == null)
+            if (!summary && stage == 'ACCEPTED' && p[employer ? 'employerJoinedAt' : 'candidateJoinedAt'] == null)
               _button(employer ? 'Confirm candidate joined' : 'Confirm I joined', () => _confirm('joined', 'Confirm joining?',
                 'Confirm actual joining on or after the agreed start time. The hire is recorded once both parties acknowledge joining.')),
             _button(employer ? 'Close application / withdraw offer' : 'Withdraw application', () => _form('withdraw')),
           ],
-          if (history.isNotEmpty) ...[
+          if (!summary && history.isNotEmpty) ...[
             const Divider(height: 32), const Text('Activity', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
             for (final entry in history) ListTile(contentPadding: EdgeInsets.zero,
               title: Text('${entry['by']} · ${entry['action']}'.replaceAll('-', ' ')),

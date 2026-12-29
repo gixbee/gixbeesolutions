@@ -202,7 +202,7 @@ void main() {
     expect(calls, isEmpty);
   });
   testWidgets(
-      'registered event service with no legacy subtype opens all six actions and area summary',
+      'registered event service with no legacy subtype opens all actions and area summary',
       (tester) async {
     await _show(
         tester,
@@ -232,6 +232,7 @@ void main() {
       'Photos & Gallery',
       'Booking Requests',
       'Operators',
+      'Service plans',
       'Deleted business'
     ]) {
       expect(find.text(action), findsOneWidget);

@@ -2,6 +2,8 @@ import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/hall_repository.dart';
+import '../../repositories/business_repository.dart';
+import '../business/service_subscription_screen.dart';
 import '../../shared/models/business.dart';
 import 'hall_access.dart';
 import '../../shared/widgets/glass_container.dart';
@@ -70,15 +72,21 @@ class _HallBusinessHomeScreenState
   }
 
   Future<void> _toggleListing(Map<String, dynamic> hall, bool on) async {
+    if (on && hall['packageSaved'] == true &&
+        !await allowServiceFeature(context, ref, widget.business, ServiceFeature.packages)) return;
+    if (!mounted) return;
     try {
       await ref.read(hallRepositoryProvider).patchHall(
         widget.business.id,
         hall['id'] as String,
         {'listingActive': on},
       );
+      if (!mounted) return;
+      ref.invalidate(serviceSubscriptionProvider(widget.business.id));
       _reload();
     } catch (e) {
       if (!mounted) return;
+      if (await handleServiceRestriction(context, ref, widget.business, e) || !mounted) return;
       showGxSnack(context, '$e', type: GxSnackType.error);
     }
   }

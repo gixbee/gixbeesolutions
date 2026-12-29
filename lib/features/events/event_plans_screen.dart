@@ -7,6 +7,7 @@ import '../../shared/models/business.dart';
 import '../hall_owner/hall_access.dart';
 import 'event_plan_detail_screen.dart';
 import 'event_vendor_calendar_screen.dart';
+import '../business/service_subscription_screen.dart';
 import 'makeup_customer_model.dart' show makeupRequestDate;
 
 class EventPlansScreen extends ConsumerStatefulWidget {
@@ -173,7 +174,8 @@ class _EventPlansScreenState extends ConsumerState<EventPlansScreen> {
                   MaterialPageRoute(
                     builder: (_) => HallAccessScreen.guard(
                       widget.business,
-                      EventVendorCalendarScreen(businessId: widget.business!.id),
+                      ServiceCalendarGate(business: widget.business!,
+                          child: EventVendorCalendarScreen(businessId: widget.business!.id)),
                     ),
                   ),
                 ),

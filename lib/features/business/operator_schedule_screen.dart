@@ -10,8 +10,10 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../events/event_vendor_calendar_screen.dart';
 
 final _scheduleProvider = FutureProvider.autoDispose
-    .family<Map<String, dynamic>, String>((ref, businessId) =>
-        ref.watch(businessRepositoryProvider).operatorSchedule(businessId));
+    .family<Map<String, dynamic>, String>((ref, businessId) {
+      ref.watch(serviceCalendarRevisionProvider(businessId));
+      return ref.watch(businessRepositoryProvider).operatorSchedule(businessId);
+    });
 
 class OperatorScheduleScreen extends ConsumerStatefulWidget {
   const OperatorScheduleScreen({

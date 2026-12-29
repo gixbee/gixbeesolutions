@@ -100,7 +100,8 @@ class _PhotographyCustomerSearchScreenState
     }
     setState(() {
       _vendors = ref.read(eventsRepositoryProvider)
-          .discover('PHOTOGRAPHY', _city!);
+          .discover('PHOTOGRAPHY', _city!,
+              day: DateFormat('yyyy-MM-dd', 'en_US').format(_day));
       _searched = true;
     });
   }

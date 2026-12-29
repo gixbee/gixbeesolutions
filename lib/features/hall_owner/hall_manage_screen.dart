@@ -6,6 +6,7 @@ import '../../shared/models/business.dart';
 import 'hall_access.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import 'hall_calendar_screen.dart';
+import '../business/service_subscription_screen.dart';
 import 'hall_enquiries_inbox_screen.dart';
 import 'hall_operators_screen.dart';
 import 'hall_package_wizard_screen.dart';
@@ -72,7 +73,7 @@ class _HallManageScreenState extends ConsumerState<_HallManage> {
         builder: (ctx) => AlertDialog(
           title: const Text('Package required'),
           content: const Text(
-            'Open Price & packages, complete all steps, and tap Save Package on Review. Then Calendar, Operators, and Booking requests unlock for this hall.',
+            'First complete Price & packages and tap Save Package on Review. Calendar and operator access also depend on your service plan.',
           ),
           actions: [
             TextButton(
@@ -84,6 +85,10 @@ class _HallManageScreenState extends ConsumerState<_HallManage> {
       );
       return;
     }
+    if (screen is HallPackageWizardScreen && !_packageSaved &&
+        _hall?['listingActive'] != false &&
+        !await allowServiceFeature(context, ref, widget.business, ServiceFeature.packages)) return;
+    if (!mounted) return;
     await Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
     _load();
   }
@@ -184,6 +189,15 @@ class _HallManageScreenState extends ConsumerState<_HallManage> {
                   ),
                 ),
                 _tile(
+                  Icons.workspace_premium_outlined,
+                  'Service plans',
+                  'Package, photo and operator limits',
+                  () => _openGuarded(
+                    ServiceSubscriptionScreen(business: widget.business),
+                    needsPackage: false,
+                  ),
+                ),
+                _tile(
                   Icons.currency_rupee,
                   'Price & packages',
                   'Slots, pricing, cancellation policy',
@@ -200,10 +214,11 @@ class _HallManageScreenState extends ConsumerState<_HallManage> {
                   'Calendar',
                   'Availability and blocked dates',
                   () => _openGuarded(
-                    HallCalendarScreen(
-                      business: widget.business,
-                      hallId: widget.hallId,
-                    ),
+                    ServiceCalendarGate(business: widget.business,
+                        child: HallCalendarScreen(
+                          business: widget.business,
+                          hallId: widget.hallId,
+                        )),
                     needsPackage: true,
                   ),
                 ),

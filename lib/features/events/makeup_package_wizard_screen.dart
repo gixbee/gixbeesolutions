@@ -13,6 +13,7 @@ class MakeupPackageWizardScreen extends StatefulWidget {
     super.key,
     required this.business,
     required this.onSave,
+    this.canActivate,
     this.initial,
     this.items = const [],
   });
@@ -21,6 +22,7 @@ class MakeupPackageWizardScreen extends StatefulWidget {
   final Map<String, dynamic>? initial;
   final List<Map<String, dynamic>> items;
   final Future<void> Function(Map<String, dynamic>) onSave;
+  final Future<bool> Function()? canActivate;
 
   @override
   State<MakeupPackageWizardScreen> createState() =>
@@ -114,6 +116,12 @@ class _MakeupPackageWizardScreenState extends State<MakeupPackageWizardScreen> {
       _error = null;
     });
     try {
+      final check = widget.canActivate;
+      if (active && check != null && !await check()) {
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
+      if (!mounted) return;
       await widget.onSave(_draft.toEntry(active: active));
       if (!mounted) return;
       if (!active) {

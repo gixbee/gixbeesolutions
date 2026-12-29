@@ -192,6 +192,8 @@ export class LayoutComponent {
         { page: 'disputes', path: '/strikes', label: 'Strike Appeals', icon: 'bi-hammer' },
         { page: 'support', path: '/support', label: 'Support', icon: 'bi-life-preserver' },
         { page: 'businesses', path: '/businesses', label: 'Businesses', icon: 'bi-shop' },
+        { page: 'businesses', path: '/shop-subscriptions', label: 'Shop subscriptions', icon: 'bi-ticket-perforated' },
+        { page: 'businesses', path: '/service-subscriptions', label: 'Service subscriptions', icon: 'bi-calendar2-check' },
         { page: 'business-verification', path: '/business-verification', label: 'Business verification', icon: 'bi-shop' },
         { page: 'advertisements', path: '/advertisements', label: 'Advertisements', icon: 'bi-megaphone' },
       ],

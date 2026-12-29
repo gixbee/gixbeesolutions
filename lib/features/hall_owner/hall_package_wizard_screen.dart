@@ -6,6 +6,8 @@ import '../../theme.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
 import 'hall_access.dart';
+import '../business/service_subscription_screen.dart';
+import '../../repositories/business_repository.dart';
 import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
@@ -126,6 +128,7 @@ class _HallPackageWizardScreenState
 
   final _bookMonths = TextEditingController(text: '6');
   final _minNotice = TextEditingController(text: '3');
+  String _savedMonths = '6', _savedNotice = '3';
 
   bool get _offersAc => _spaceType != 'outdoor' && _facilities.contains('AC');
 
@@ -134,6 +137,15 @@ class _HallPackageWizardScreenState
     super.initState();
     _cancelFields = [for (final tier in _cancel) _TierEditors(tier)];
     _rescheduleFields = [for (final tier in _reschedule) _TierEditors(tier)];
+    ref.listenManual(serviceSubscriptionProvider(widget.business.id), (previous, next) {
+      if (mounted && previous?.value?.current.onlineCalendar == true &&
+          next.value?.current.onlineCalendar == false) {
+        setState(() {
+          _bookMonths.text = _savedMonths;
+          _minNotice.text = _savedNotice;
+        });
+      }
+    });
     _hydrate();
   }
 
@@ -235,6 +247,8 @@ class _HallPackageWizardScreenState
     if (basis == 'ADVANCE' || basis == 'TOTAL_QUOTE') _deductionBasis = basis!;
     _setNum(_bookMonths, m['bookWindowMonths']);
     _setNum(_minNotice, m['minNoticeDays']);
+    _savedMonths = _bookMonths.text;
+    _savedNotice = _minNotice.text;
     final cr = m['cancelRules'];
     if (cr is List && cr.isNotEmpty) {
       _cancel = [
@@ -576,10 +590,12 @@ class _HallPackageWizardScreenState
             _buildPackage(),
           );
       if (!mounted) return;
+      ref.invalidate(serviceSubscriptionProvider(widget.business.id));
       showGxSnack(context, _editing ? 'Package updated' : 'Package saved');
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
+      if (await handleServiceRestriction(context, ref, widget.business, e) || !mounted) return;
       showGxSnack(context, '$e', type: GxSnackType.error);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -1191,15 +1207,26 @@ class _HallPackageWizardScreenState
         const SizedBox(height: 12),
         _policyEditor('Reschedule policy', _rescheduleFields),
         const SizedBox(height: 8),
-        GxTextField(
-            controller: _bookMonths,
-            label: 'Book window (months)',
-            keyboardType: TextInputType.number),
-        const SizedBox(height: 8),
-        GxTextField(
-            controller: _minNotice,
-            label: 'Min notice (days)',
-            keyboardType: TextInputType.number),
+        ref.watch(serviceSubscriptionProvider(widget.business.id)).when(
+          loading: () => const LinearProgressIndicator(),
+          error: (_, __) => TextButton(
+            onPressed: () => ref.invalidate(serviceSubscriptionProvider(widget.business.id)),
+            child: const Text('Could not load calendar access. Retry')),
+          data: (sub) => sub.current.onlineCalendar
+              ? Column(children: [
+                  GxTextField(
+                      controller: _bookMonths,
+                      label: 'Book window (months)',
+                      keyboardType: TextInputType.number),
+                  const SizedBox(height: 8),
+                  GxTextField(
+                      controller: _minNotice,
+                      label: 'Min notice (days)',
+                      keyboardType: TextInputType.number),
+                ])
+              : ServicePlanNotice(business: widget.business, subscription: sub,
+                  feature: ServiceFeature.onlineCalendar),
+        ),
       ],
     );
   }

@@ -1,0 +1,23 @@
+:host { display: block; min-width: 0; overflow-wrap: anywhere; }
+.gx-toolbar { flex-direction: row; justify-content: flex-start; }
+form input { flex: 1 1 18rem; min-width: 0; }
+.plan, .usage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+  padding: 1.25rem;
+}
+.plan { background: #edf7f0; border-radius: var(--gx-radius) var(--gx-radius) 0 0; }
+.plan .badge { max-width: 100%; white-space: normal; }
+.plan strong, .usage strong { font-size: 1.35rem; color: var(--gx-primary-hover); }
+.usage strong { display: block; margin-top: .25rem; font-variant-numeric: tabular-nums; }
+.usage i { color: var(--gx-primary); margin-right: .25rem; }
+.usage small { color: var(--gx-text-muted); }
+.calendar div { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-top: .35rem; }
+header > div { min-width: 0; }
+footer.gx-toolbar { justify-content: space-between; }
+@media (max-width: 575px) {
+  .card-header .btn { flex: 1 1 100%; }
+  form input { flex-basis: 100%; }
+  form .btn { flex: 1; }
+}

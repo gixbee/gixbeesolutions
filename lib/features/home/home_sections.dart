@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -237,7 +238,26 @@ final _cityDeals = FutureProvider.autoDispose
 });
 
 final _shopDeals = FutureProvider.autoDispose<List<DealEntry>>((ref) async {
+  Timer? timer;
+  var disposed = false;
+  ref.onDispose(() {
+    disposed = true;
+    timer?.cancel();
+  });
   final posted = await ref.watch(businessRepositoryProvider).shopOffers();
+  // A plan can expire before the offer itself. Refresh the shop portion
+  // of the feed at the first such boundary while the feed is on screen.
+  DateTime? next;
+  final now = DateTime.now();
+  for (final row in posted) {
+    final at = DateTime.tryParse('${row['refreshAt']}');
+    if (at != null && at.isAfter(now) && (next == null || at.isBefore(next))) {
+      next = at;
+    }
+  }
+  if (!disposed && next != null) {
+    timer = Timer(next.difference(now), ref.invalidateSelf);
+  }
   return [
     for (final row in posted)
       DealEntry(
@@ -684,7 +704,7 @@ class _ClaimDealSheetState extends ConsumerState<ClaimDealSheet> {
     final claimedCode = _claim?['code'] as String?;
     final code = deal.requiresClaim ? claimedCode : deal.code;
     final status = _claim?['status'];
-    final inactive = status == 'REDEEMED' || status == 'EXPIRED';
+    final inactive = status != null && status != 'ACTIVE';
     final endsAt =
         (DateTime.tryParse('${_claim?['endsAt'] ?? ''}') ?? deal.endsAt)
             ?.toLocal();
@@ -711,7 +731,12 @@ class _ClaimDealSheetState extends ConsumerState<ClaimDealSheet> {
               style: Theme.of(context).textTheme.headlineSmall),
         ],
         if (inactive)
-          Text(status == 'REDEEMED' ? 'Coupon redeemed' : 'Coupon expired',
+          Text(
+              switch (status) {
+                'REDEEMED' => 'Coupon redeemed',
+                'CANCELLED' => 'Coupon cancelled',
+                _ => 'Coupon expired',
+              },
               textAlign: TextAlign.center),
         if (endsAt != null && !inactive)
           Text(

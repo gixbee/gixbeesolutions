@@ -206,7 +206,7 @@ pub(super) async fn action(
         }
         "request-contact" => {
             require_role(is_employer, true)?;
-            if next_response != "INTERESTED" {
+            if !super::flow::can_chat(&next_response, &decision) {
                 return Err(AppError::Conflict(
                     "Chat must be open before requesting contact".into(),
                 ));
@@ -215,9 +215,17 @@ pub(super) async fn action(
         }
         "share-contact" => {
             require_role(is_employer, false)?;
-            if next_response != "INTERESTED" || stage == "WITHDRAWN" {
+            if !super::flow::can_chat(&next_response, &decision) || stage == "WITHDRAWN" {
                 return Err(AppError::Conflict(
-                    "Share contact after you mark Interested".into(),
+                    "Contact sharing is unavailable for this application".into(),
+                ));
+            }
+            if body
+                .get("revision")
+                .is_some_and(|v| v.as_i64() != Some(i64::from(revision)))
+            {
+                return Err(AppError::Conflict(
+                    "The application has changed. Refresh and review the latest details".into(),
                 ));
             }
             super::flow::merge_progress(
@@ -415,6 +423,9 @@ pub(super) async fn action(
         .await?;
     }
     tx.commit().await?;
+    if is_employer && action != "view" {
+        crate::hiring::refresh_applications(&state, candidate);
+    }
     if action == "accept-invite" {
         super::engine::maybe_deliver_on_response(&state, request_id).await?;
     }

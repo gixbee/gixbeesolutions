@@ -225,6 +225,11 @@
                   @if (canAssign && b.type === 'HIRING') {
                     <a class="btn btn-sm btn-outline-primary" [routerLink]="['/businesses', b.id, 'hiring']">Hiring requests</a>
                   }
+                  @if (canAssign && b.type === 'SHOP') {
+                    <a class="btn btn-sm btn-outline-primary" routerLink="/shop-subscriptions" [queryParams]="{ shop: b.id }">Subscription</a>
+                  } @else if (canAssign && b.type === 'SERVICE') {
+                    <a class="btn btn-sm btn-outline-primary" routerLink="/service-subscriptions" [queryParams]="{ business: b.id }">Subscription</a>
+                  }
                   @if ((canAssign || isOpen(b.status)) && b.status !== 'VERIFIED') {
                     <button class="btn btn-sm btn-primary" [disabled]="saving" (click)="decide(b, 'VERIFIED')">
                       <i class="bi bi-check-lg me-1"></i>Verify

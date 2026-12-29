@@ -305,6 +305,7 @@ class _MyCouponsScreen extends ConsumerWidget {
                     final coupon = items[index];
                     final status = switch (coupon['status']) {
                       'REDEEMED' => 'Redeemed',
+                      'CANCELLED' => 'Cancelled',
                       'EXPIRED' => 'Expired',
                       _ => 'Active',
                     };

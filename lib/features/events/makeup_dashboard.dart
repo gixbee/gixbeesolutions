@@ -10,6 +10,7 @@ import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/module_route.dart';
 import '../business/business_operators_screen.dart';
+import '../business/service_subscription_screen.dart';
 import '../business/deleted_businesses_screen.dart';
 import '../profile/profile_subscreens.dart';
 import 'event_service_catalogue_screen.dart';
@@ -118,7 +119,8 @@ class MakeupDashboard extends ConsumerWidget {
         tile(Icons.inventory_2_outlined, Colors.pink.shade700,
             'Packages & Services', MakeupHub(business: current)),
         tile(Icons.calendar_month_outlined, Colors.blue.shade800, 'Calendar',
-            MakeupCalendarScreen(business: current)),
+            ServiceCalendarGate(business: current,
+                child: MakeupCalendarScreen(business: current))),
         tile(
             Icons.collections_outlined,
             Colors.indigo,
@@ -130,6 +132,8 @@ class MakeupDashboard extends ConsumerWidget {
             count: pending),
         tile(Icons.groups_outlined, Colors.teal.shade800, 'Operators',
             BusinessOperatorsScreen(business: current)),
+        tile(Icons.workspace_premium_outlined, Colors.green.shade800,
+            'Service plans', ServiceSubscriptionScreen(business: current)),
         tile(Icons.delete_outline, Colors.blueGrey, 'Deleted business',
             const DeletedBusinessesScreen(),
             count: deleted),
@@ -272,7 +276,9 @@ class MakeupDashboard extends ConsumerWidget {
                                           children: [
                                         for (int j = 0; j < columns; j++) ...[
                                           if (j > 0) const SizedBox(width: 10),
-                                          Expanded(child: actions[i + j]),
+                                          Expanded(child: i + j < actions.length
+                                              ? actions[i + j]
+                                              : const SizedBox.shrink()),
                                         ]
                                       ])))
                           ]);

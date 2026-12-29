@@ -32,6 +32,15 @@ Future<void> openHiringOffer(BuildContext context, String? requestId) async {
   );
 }
 
+/// Resolve the candidate's application from their own history on every tap.
+Future<void> openCandidateApplication(BuildContext context, String? id) =>
+    Navigator.push<void>(
+      context,
+      ModuleRoute.findJob(
+        builder: (_) => FindJobModule(initialIndex: 1, focusApplicationId: id),
+      ),
+    );
+
 /// Inbox and push taps share a guarded destination. A push is a refresh hint,
 /// never permission to activate a service or switch the worker online.
 Future<void> handleWorkerJobAccessNotification(
@@ -108,9 +117,13 @@ List<AppNotification> mergeNotifications(
       body: event['body']?.toString() ?? '',
       type: event['type']?.toString() ?? 'marketplace',
       timestamp: timestamp.toLocal(),
-      data: event['type'] == 'hiring_offer' && event['requestId'] is String
-          ? {'requestId': event['requestId']}
-          : null,
+      data: switch (event['type']) {
+        'hiring_offer' when event['requestId'] is String =>
+          {'requestId': event['requestId']},
+        'hiring_status' || 'board_application' when event['applicationId'] is String =>
+          {'applicationId': event['applicationId']},
+        _ => null,
+      },
     ));
   }
 
@@ -490,6 +503,8 @@ class _InboxState extends ConsumerState<_Inbox> {
     final VoidCallback? onTap = switch (notif.type) {
       'hiring_offer' => () =>
           openHiringOffer(context, notif.data?['requestId'] as String?),
+      'hiring_status' || 'board_application' when notif.data?['applicationId'] is String =>
+          () => openCandidateApplication(context, notif.data!['applicationId'] as String),
       'worker_job_access' => () =>
           handleWorkerJobAccessNotification(context, ref, fromUserGesture: true),
       'business_transfer' => () =>
@@ -512,6 +527,7 @@ class _InboxState extends ConsumerState<_Inbox> {
       case 'worker_job_access':
         return Icons.bolt_rounded;
       case 'board_application':
+      case 'hiring_status':
       case 'hiring_offer':
       case 'hiring_progress':
         return Icons.work_outline;

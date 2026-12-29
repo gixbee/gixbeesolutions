@@ -5,6 +5,7 @@ import '../../repositories/business_repository.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
 import 'hall_access.dart';
+import '../business/service_subscription_screen.dart';
 import '../../shared/utils/api_error_message.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/gx_text_field.dart';
@@ -93,15 +94,21 @@ class _HallOperatorsScreenState extends ConsumerState<_HallOperators> {
   Future<void> _setAccess(String userId, {required bool grant}) async {
     setState(() => _saving = true);
     try {
+      if (grant && !await allowServiceFeature(context, ref, widget.business,
+          ServiceFeature.operators, userId: userId)) return;
+      if (!mounted) return;
       final repo = ref.read(hallRepositoryProvider);
       final update = grant ? repo.addOperator : repo.removeOperator;
       await update(widget.business.id, widget.hallId, userId);
       if (!mounted) return;
+      ref.invalidate(serviceSubscriptionProvider(widget.business.id));
+      ref.invalidate(businessOperatorsProvider(widget.business.id));
       _search.clear();
       setState(() => _hits = []);
       await _load();
     } catch (e) {
       if (!mounted) return;
+      if (await handleServiceRestriction(context, ref, widget.business, e) || !mounted) return;
       showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -113,6 +120,8 @@ class _HallOperatorsScreenState extends ConsumerState<_HallOperators> {
       BusinessWorkspace(builder: _buildWorkspace);
 
   Widget _buildWorkspace(BuildContext context) {
+    final access = ref.watch(serviceSubscriptionProvider(widget.business.id));
+    final sub = access.value;
     return Scaffold(
       appBar: AppBar(title: const Text('Hall operators')),
       body: _loading
@@ -128,7 +137,8 @@ class _HallOperatorsScreenState extends ConsumerState<_HallOperators> {
                   return ListTile(
                     title:
                         Text((o['name'] as String?) ?? o['userId'] as String),
-                    subtitle: Text((o['phoneNumber'] as String?) ?? ''),
+                    subtitle: Text(sub != null && !sub.operatorIds.contains(o['userId'])
+                        ? 'Paused by plan' : (o['phoneNumber'] as String?) ?? ''),
                     trailing: IconButton(
                       icon: const Icon(Icons.remove_circle_outline),
                       tooltip: 'Remove hall operator',
@@ -140,6 +150,19 @@ class _HallOperatorsScreenState extends ConsumerState<_HallOperators> {
                   );
                 }),
                 const Divider(),
+                if (sub == null)
+                  access.hasError
+                      ? TextButton(
+                          onPressed: () => ref.invalidate(serviceSubscriptionProvider(widget.business.id)),
+                          child: const Text('Could not load operator limits. Retry'))
+                      : const LinearProgressIndicator()
+                else if (sub.current.operators == 0)
+                  ServicePlanNotice(business: widget.business, subscription: sub, feature: ServiceFeature.operators)
+                else ...[
+                Text('${sub.current.name} · ${sub.activeOperators} active · ${sub.pendingOperators} invited · ${sub.current.operators} allowed'),
+                if (sub.fullOperators)
+                  const Text('You can assign existing operators to another hall without using another place.'),
+                const SizedBox(height: 12),
                 GxTextField(
                   controller: _search,
                   label: 'Search users to add',
@@ -157,6 +180,7 @@ class _HallOperatorsScreenState extends ConsumerState<_HallOperators> {
                     ),
                   );
                 }),
+                ],
               ],
             ),
     );

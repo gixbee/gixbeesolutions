@@ -22,7 +22,7 @@ extension PublishedJobInfo on JobPost {
           .firstOrNull ??
       '';
 
-  String get _pay {
+  String get publishedPay {
     if (internshipPay == 'UNPAID') return 'Unpaid internship';
     String rupees(num value) => '₹${_amount.format(value)}';
     final low = salaryMin;
@@ -55,7 +55,7 @@ extension PublishedJobInfo on JobPost {
         _employer,
         location,
         jobType,
-        _pay,
+        publishedPay,
         requiredSkills.join(', '),
       ].where((line) => line.isNotEmpty).join('\n');
 }
@@ -67,7 +67,7 @@ class JobRequirements extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final green = context.gxSuccessInk;
-    final pay = job._pay;
+    final pay = job.publishedPay;
     final joining = job._joining;
     final experience = job._experience;
     final marks = job.minimumMarksBps;

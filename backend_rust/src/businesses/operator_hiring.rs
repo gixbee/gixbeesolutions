@@ -180,7 +180,8 @@ async fn shortlist(
     let mut tx = state.db.begin().await?;
     require_access(&mut *tx, business, uid, Permission::Hiring, true).await?;
     let row = sqlx::query(
-        r#"SELECT r.status::text, i.decision::text, i.progress, i.revision
+        r#"SELECT r.status::text, i.decision::text, i.progress, i.revision, i."requestId", i."candidateId",
+                  job_application_expiry(COALESCE(i."respondedAt",i."notifiedAt",i."createdAt"))>NOW() AS retained
            FROM hiring_requests r JOIN hiring_interests i ON r.id=i."requestId"
            JOIN businesses b ON b.id=r."businessId" AND b."ownerId"=r."employerId"
            WHERE b.id=$1 AND i.id=$2 AND i."candidateId"<>$3 AND i.response='INTERESTED'
@@ -209,7 +210,25 @@ async fn shortlist(
                          ELSE (progress - 'operatorShortlisted') || '{"stage":"CHATTING"}'::jsonb END,
            revision=revision+1, "updatedAt"=NOW() WHERE id=$1 RETURNING revision"#,
     ).bind(interest).bind(body.shortlisted).fetch_one(&mut *tx).await?;
+    let candidate: Uuid = row.get("candidateId");
+    if row.get::<bool, _>("retained") {
+        let request: Uuid = row.get("requestId");
+        let decision = if body.shortlisted {
+            "SHORTLISTED"
+        } else {
+            "PENDING"
+        };
+        crate::hiring::notify_status(
+            &mut tx,
+            crate::hiring::ApplicationSource::Match(request),
+            candidate,
+            interest,
+            decision,
+        )
+        .await?;
+    }
     tx.commit().await?;
+    crate::hiring::refresh_applications(&state, candidate);
     Ok(Json(
         json!({"shortlisted": body.shortlisted, "revision": revision}),
     ))

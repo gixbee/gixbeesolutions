@@ -28,9 +28,24 @@ jobs:
       - run: cargo fmt --all --check --manifest-path backend_rust/Cargo.toml
       - run: cargo check --locked --manifest-path backend_rust/Cargo.toml
       - run: cargo test --locked --manifest-path backend_rust/Cargo.toml --no-run
-      - name: Run Rust tests with a local API for HTTP contracts
+      - name: Test business subscriptions, candidate applications and HTTP contracts with local PostgreSQL
         run: |
           source .github/scripts/contract-db.sh
+          cargo test --locked --manifest-path backend_rust/Cargo.toml --bin gixbee-backend -- \
+            --include-ignored --test-threads=1 \
+            marketplace_tests::shop_subscriptions \
+            marketplace_tests::service_subscriptions \
+            marketplace_tests::service_calendar \
+            service_capture_is_scoped_to_service_and_preserves_shop_access \
+            shop_capture_is_owner_bound_idempotent_and_refunds_stale_orders \
+            operator_shop_redemption_requires_verified_active_access_and_a_valid_role \
+            shop_handover_prevents_redeeming_the_new_owners_coupon_only \
+            ownership_transfer_enforces_identity_hold_and_one_time_handover \
+            operator_dashboard_separates_owned_pending_active_and_revoked_businesses \
+            tracker_shows_only_three_statuses_across_both_pipelines \
+            operator_hiring_is_scoped_redacted_reversible_and_revocable \
+            interested_offers_follow_the_same_application_history_as_invites \
+            board_invitation_tracks_one_application_alongside_older_live_interest
           export API_BASE=http://127.0.0.1:53000
           (
             env -i NODE_ENV=test PORT=53000 DATABASE_URL="$GIXBEE_TEST_DATABASE_URL" \
@@ -55,3 +70,9 @@ jobs:
           cache-dependency-path: super-admin-web/package-lock.json
       - run: npm ci
       - run: npm run build
+      - name: Test business subscription reports and refund actions
+        run: |
+          npm test -- --watch=false --browsers=ChromeHeadless \
+            --include=src/app/features/business-subscriptions/business-subscriptions.component.spec.ts \
+            --include=src/app/features/payment-recovery/payment-recovery.component.spec.ts \
+            --include=src/app/features/operations-layout.spec.ts

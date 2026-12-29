@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 /// A hint for mounted candidate screens. Eligibility comes from the API.
-/// A null requestId means the connection was restored after a gap.
+/// A null requestId signals a reconnect or a change to an application.
 class HiringOfferRefresh {
   HiringOfferRefresh({this.requestId, this.closed = false});
 

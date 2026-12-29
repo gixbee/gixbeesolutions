@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
 import 'hall_access.dart';
+import '../business/service_subscription_screen.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 
 /// Hall-specific customer booking constraints. The package is always
@@ -102,6 +103,7 @@ class _HallBookingSettingsScreenState
       showGxSnack(context,'Booking settings saved');
       Navigator.pop(context,true);
     } catch(error){
+      if (mounted && await handleServiceRestriction(context, ref, widget.business, error)) return;
       if(mounted) {
         showGxSnack(context,'Unable to save: $error',
         type:GxSnackType.error);

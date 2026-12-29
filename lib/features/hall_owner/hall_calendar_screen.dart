@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../repositories/hall_repository.dart';
+import '../../repositories/business_repository.dart';
 import 'hall_month_grid.dart';
 import 'hall_booking_settings_screen.dart';
 import 'hall_enquiries_inbox_screen.dart';
@@ -86,6 +87,9 @@ class _HallCalendarScreenState extends ConsumerState<_HallCalendar> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual(serviceCalendarRevisionProvider(widget.business.id), (_, __) {
+      if (mounted) _load();
+    });
     final now = _venueNow(_tz);
     _month = DateTime(now.year, now.month);
     _load();
@@ -94,7 +98,9 @@ class _HallCalendarScreenState extends ConsumerState<_HallCalendar> {
   DateTime get _from => _venueMidnightUtc(_tz, _month.year, _month.month);
   DateTime get _to => _venueMidnightUtc(_tz, _month.year, _month.month + 1);
 
+  int _generation = 0;
   Future<void> _load() async {
+    final generation = ++_generation;
     setState(() {
       _loading = true;
       _loadError = null;
@@ -106,7 +112,7 @@ class _HallCalendarScreenState extends ConsumerState<_HallCalendar> {
             from: _from,
             to: _to,
           );
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       final tz = (data['venueTimezone'] as String?) ?? 'Asia/Kolkata';
       if (tz != _tz) {
         final now = _venueNow(tz);
@@ -123,7 +129,7 @@ class _HallCalendarScreenState extends ConsumerState<_HallCalendar> {
         _loadError = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _data = null;
         _loading = false;

@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gixbee/features/jobs/application_tracker_screen.dart';
 import 'package:gixbee/features/jobs/find_job_module.dart';
 import 'package:gixbee/features/jobs/hiring_catalog.dart';
 import 'package:gixbee/features/jobs/job_alerts_screen.dart';
@@ -129,7 +130,10 @@ class _JobsApi {
 
 class _DriverApi extends _JobsApi {
   static const offer = '/hiring/match/offers/request-1';
+  static const accept =
+      '/hiring/match/interests/interest-1/progress/accept-invite';
   bool closed = false;
+  bool invited = false;
 
   _DriverApi() {
     profiles
@@ -147,6 +151,7 @@ class _DriverApi extends _JobsApi {
           'id': 'interest-1',
           'title': 'Car Driver',
           'requestId': 'request-1',
+          'employerId': 'employer-1',
           'businessName': 'City Cabs',
           'isActive': !closed,
         },
@@ -155,6 +160,16 @@ class _DriverApi extends _JobsApi {
   @override
   Object _response(RequestOptions request) {
     switch (request.path) {
+      case '/hiring/match/offers':
+        return [
+          {
+            ...job('driver'),
+            'jobType': 'Car Driver',
+            'invited': invited,
+            'response': applications.isEmpty ? 'PENDING' : 'INTERESTED',
+            'open': applications.isEmpty,
+          },
+        ];
       case offer:
         return job('driver');
       case '$offer/saved':
@@ -164,11 +179,30 @@ class _DriverApi extends _JobsApi {
           saved.remove('job-driver');
         }
         return {};
+      case accept:
       case '$offer/respond':
         available.remove('driver');
+        final shared =
+            request.path == accept || request.data['interested'] == true;
+        if (shared) {
+          applications.add({
+            'id': 'interest-1',
+            'createdAt': DateTime.now().toUtc().toIso8601String(),
+            'jobPost': job('driver'),
+            'status': 'APPLIED',
+            'pipelineStage': 'CHATTING',
+            'canChat': true,
+            'candidateStatus': 'UNDER_REVIEW',
+          });
+        }
+        return {'response': shared ? 'INTERESTED' : 'NOT_INTERESTED'};
+      case '/hiring/match/interests/interest-1/progress':
         return {
-          'response':
-              request.data['interested'] ? 'INTERESTED' : 'NOT_INTERESTED',
+          'jobType': 'Car Driver',
+          'businessName': 'City Cabs',
+          'response': 'INTERESTED',
+          'decision': 'PENDING',
+          'progress': <String, dynamic>{},
         };
       default:
         return super._response(request);
@@ -294,6 +328,83 @@ void main() {
     expect(api.actions.single.data, {'interested': true});
     expect(find.text('Job Details'), findsNothing);
     expect(find.text('City Cabs'), findsNothing);
+  });
+
+  for (final invited in [false, true]) {
+    testWidgets(
+        'returning from Invites refreshes Applications (invited $invited)',
+        (tester) async {
+      final api = _DriverApi()..invited = invited;
+      await _open(tester, api, screen: const FindJobModule(initialIndex: 1));
+      expect(find.text('No applications yet'), findsOneWidget);
+      await tester.tap(find.byTooltip('Job invitations'));
+      await tester.pumpAndSettle();
+      await _tap(tester, invited ? 'Accept invite' : "I'm Interested");
+      await _tap(tester, 'Share profile');
+      expect(api.actions.single.path,
+          invited ? _DriverApi.accept : '${_DriverApi.offer}/respond');
+      expect(find.text('Under Review'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('All (1)'), findsOneWidget);
+      expect(find.text('Recent (1)'), findsOneWidget);
+      expect(find.text('City Cabs'), findsOneWidget);
+      expect(find.text('Under Review'), findsOneWidget);
+      expect(find.text('CHATTING'), findsNothing);
+    });
+  }
+
+  testWidgets(
+      'Interested on an offer tracks one application through employer decisions',
+      (tester) async {
+    final api = _DriverApi();
+    await _open(tester, api, screen: const FindJobModule());
+    await _tap(tester, 'Interested');
+    await _tap(tester, 'Share Profile');
+    expect(api.actions.single.path, '${_DriverApi.offer}/respond');
+    await tester
+        .tap(find.widgetWithText(NavigationDestination, 'Applications'));
+    await tester.pumpAndSettle();
+    expect(find.text('All (1)'), findsOneWidget);
+    expect(find.text('Recent (1)'), findsOneWidget);
+    expect(find.text('Car Driver'), findsOneWidget);
+    expect(find.text('City Cabs'), findsOneWidget);
+    expect(find.text('Under Review'), findsOneWidget);
+    expect(find.text('Open Chat'), findsOneWidget);
+    expect(find.text('Company Details'), findsNothing);
+    await _tap(tester, 'Car Driver');
+    expect(
+        api.requests.where(
+            (r) => r.path == '/hiring/match/interests/interest-1/progress'),
+        hasLength(1));
+    expect(find.text('Under Review'), findsOneWidget);
+    expect(find.text('CHATTING'), findsNothing);
+    expect(find.text('Withdraw application'), findsNothing);
+    api.applications.single.addAll({
+      'pipelineStage': 'INTERVIEW_PROPOSED',
+      'candidateStatus': 'SHORTLISTED',
+    });
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Shortlisted'), findsOneWidget);
+    expect(find.text('Open Chat'), findsOneWidget);
+    api.applications.single.addAll({
+      'status': 'REJECTED',
+      'pipelineStage': 'NOT_SELECTED',
+      'candidateStatus': 'REJECTED',
+      'canChat': false,
+    });
+    final page = tester.element(find.byType(ApplicationTrackerScreen));
+    ProviderScope.containerOf(page, listen: false)
+        .read(hiringOfferRefreshProvider.notifier)
+        .state = HiringOfferRefresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Rejected'), findsOneWidget);
+    expect(find.text('Shortlisted'), findsNothing);
+    expect(find.text('Open Chat'), findsNothing);
+    expect(find.text('All (1)'), findsOneWidget);
+    expect(find.text('Recent (1)'), findsOneWidget);
+    expect(api.actions, hasLength(1));
   });
 
   testWidgets('a closure disables an open offer detail and removes its listing',
@@ -619,8 +730,15 @@ void main() {
     await tester
         .tap(find.widgetWithText(NavigationDestination, 'Applications'));
     await tester.pumpAndSettle();
-    expect(find.text('Recent'), findsOneWidget);
+    expect(find.text('Recent (1)'), findsOneWidget);
     expect(find.text('GreenBuild'), findsOneWidget);
+    expect(find.text('Under Review'), findsOneWidget);
+    api.applications.single['status'] = 'INTERVIEW';
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('Shortlisted'), findsOneWidget);
+    expect(find.text('All (1)'), findsOneWidget);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Profile'));
     await tester.pumpAndSettle();
     expect(find.byType(JobTypesScreen), findsOneWidget);

@@ -27,9 +27,12 @@ async fn inbox(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<
                 'type', kind, 'title', title, 'body', body)
                 || CASE WHEN kind='hiring_offer' AND e.id IS NOT NULL
                    THEN jsonb_build_object('requestId', e.payload->'data'->>'requestId')
+                   WHEN kind IN ('hiring_status','board_application') AND n.audience='candidate'
+                        AND e.payload->'data'->>'applicationId' IS NOT NULL
+                   THEN jsonb_build_object('applicationId', e.payload->'data'->>'applicationId')
                    ELSE '{}'::jsonb END
            FROM user_notifications n
-           LEFT JOIN outbox_events e ON n.kind='hiring_offer' AND e.id=n.event_id
+           LEFT JOIN outbox_events e ON n.kind IN ('hiring_offer','hiring_status','board_application') AND e.id=n.event_id
              AND e.payload->>'userId'=n.user_id::text
            WHERE user_id = $1
              AND NOT (user_notification_scope(kind,audience) = ANY($2::text[]))
