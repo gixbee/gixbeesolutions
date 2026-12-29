@@ -226,9 +226,9 @@ def build_templates() -> list[dict]:
                 "overtime_rate": 0,
                 "min_billing_mode": "min_hours",
                 "min_hours": 4,
-                "fuel_policy": "Not applicable",
-                "operator_policy": "Self-operated",
-                "delivery_policy": "Quoted by distance",
+                "fuel_policy": "As per package (driver-managed)",
+                "operator_policy": "Driver included",
+                "delivery_policy": "Pickup per business address & service areas",
                 "deposit_inr": deposit_for(sub, ps),
             })
     return out
@@ -256,8 +256,6 @@ def main() -> None:
         "  const parts = [seat, t.fuel_type || t.fuel, t.use_case].filter(Boolean);",
         "  return parts.join(' · ');",
         "}",
-        "",
-        "const VEHICLE_MASTER_CATALOG = " + json.dumps(VEHICLE_MASTER_CATALOG, indent=2) + ";",
         "",
         "const CAR_RENTALS_MASTER_ITEMS = " + json.dumps(templates, indent=2) + ";",
         "",

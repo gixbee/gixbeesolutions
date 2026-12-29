@@ -17,7 +17,7 @@ const RENTAL_TRACKS = [
   {
     id: TRACK_VEHICLE,
     label: 'Car & Traveller Rentals',
-    subtitle: 'Sedans, MUVs, SUVs & AC Tempo Travellers (With driver or commercial self-drive)',
+    subtitle: 'Hatchbacks through luxury coaches & Volvo buses — 9 catalogue types, with driver or self-drive fleet',
     icon: '🚗',
   },
 ];
@@ -154,8 +154,8 @@ const ONBOARDING_ACT = {
     }
     load();
     const biz = makeBusiness({
-      name: name, name_locked: true, rental_track: track, primary_category_slug: '',
-      brief_description: desc, asset_types: [], phone: phone, address: addr, documents: clone(a.documents), status: 'active',
+      name: name, name_locked: true, rental_track: track,
+      brief_description: desc, phone: phone, address: addr, documents: clone(a.documents), status: 'active',
       items: [],
       default_fleet_mode: track === TRACK_VEHICLE ? (a.fleet_mode || 'with_driver') : 'with_driver',
       fleet_black_plate_confirmed: track === TRACK_VEHICLE ? !!a.fleet_black_plate_confirmed : false,
@@ -178,7 +178,6 @@ const ONBOARDING_ACT = {
     root.active_business_id = biz.id;
     scopeTo(biz);
     save();
-    ui.items = {};
     push('dash');
   },
 };

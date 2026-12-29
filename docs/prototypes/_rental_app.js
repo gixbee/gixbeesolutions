@@ -1,8 +1,7 @@
-/** Gixbee Rental Services prototype UI. */
+/** Gixbee Rental Services owner UI. */
 
 const ui = {
   stacks: { owner: [{ s: 'types' }] },
-  items: {},
   cal: { item: 'all', tab: 'calendar', month: '' },
   reqs: { item: 'all', status: 'all', q: '' },
   wiz: null,
@@ -111,20 +110,9 @@ function bufferOwnerHelp(item) {
     '</div>';
 }
 
-function customerFlowBanner() {
-  return '<div class="card" style="background:#F8FAFC;border-style:dashed"><p style="margin:0 0 8px;font-weight:800">Customer request flow (production)</p>' +
-    '<ol class="flow-steps">' +
-    '<li><b>Pending</b> — customer (or Simulate) asks for a slot; price estimate uses frozen catalogue terms when you confirm.</li>' +
-    '<li><b>Confirmed</b> — you accept; overlap check includes <b>buffer minutes</b> after each active booking.</li>' +
-    '<li><b>Dispatched</b> — hour-meter / odometer out; asset is on site.</li>' +
-    '<li><b>Returned</b> — final bill (overtime / extra km); qty freed — buffer still applies until end time + turnaround.</li>' +
-    '</ol><p class="mut" style="margin:8px 0 0">Use <b>Simulate Request</b> to rehearse exactly what a Gixbee customer sees before go-live.</p></div>';
-}
 function st(s, label) { return '<span class="st ' + s + '">' + esc(label || s) + '</span>'; }
 function itemStatusBadge(item) {
-  if (item.status === 'available') return st('available', 'Active');
-  if (item.status === 'maintenance') return st('maintenance', 'Maintenance');
-  return st('inactive', 'Inactive');
+  return item.status === 'available' ? st('available', 'Active') : st('inactive', 'Inactive');
 }
 function itemActiveToggleHtml(item) {
   const on = item.status === 'available';
@@ -309,7 +297,14 @@ function startWizard(item) {
   const track = businessTrack(db);
   const d = Object.assign(blankItem(), item ? clone(item) : {});
   if (item) d.category = item.category;
-  else if (track === TRACK_VEHICLE) d.category = 'car_rentals';
+  else if (track === TRACK_VEHICLE) {
+    d.category = 'car_rentals';
+    if (!item) {
+      d.rental_mode = db.default_fleet_mode || 'with_driver';
+      if (d.rental_mode === 'with_driver') d.black_plate_confirmed = false;
+      else d.black_plate_confirmed = !!db.fleet_black_plate_confirmed;
+    }
+  }
   const on = {};
   RATE_FIELDS.forEach(function (r) { on[r[0]] = item ? num(d[r[0]]) > 0 : r[0] === 'hourly_rate'; });
   ui.wiz = {
@@ -413,7 +408,7 @@ function viewWizard() {
       h += '<div class="card" style="margin-top:10px">' + field('Item name *', 'name', d.name) +
         field('Variant spec' + (c ? ' · ' + c.spec_label : '') + ' *', 'variant_spec', d.variant_spec) +
         field('Total quantity *', 'total_qty', d.total_qty, { type: 'number', min: 1, step: 1 }) +
-        '<p class="mut" style="margin-top:8px">After save, use <b>Active on Gixbee</b> on the catalogue card to go live for customers.</p></div>';
+        '<p class="mut" style="margin-top:8px">Saves as inactive — turn on <b>Active on Gixbee</b> on the catalogue card when ready.</p></div>';
     }
   } else if (w.step === 2 && isVehicle(d)) {
     h += '<div class="card"><span class="fl">Rental mode</span>' + seg('rentalMode', [['with_driver', 'With driver'], ['self_drive', 'Self drive']], d.rental_mode);
@@ -439,7 +434,7 @@ function viewWizard() {
       '<div class="card"><span class="fl">Live test estimate</span>' + field('Test hours', 'test', w.test, { type: 'number', min: 1, bind: 'test' }) + '<div id="testOut">' + testBox() + '</div></div>';
   } else if (w.step === 3 && isVehicle(d)) {
     const districts = (db.service_areas && db.service_areas.districts || []).join(', ');
-    h += '<div class="card"><p class="note" style="margin-top:0">Pickup & service zone use your <b>business address</b> and <b>service areas</b> — not a separate field per vehicle.</p>' +
+    h += '<div class="card"><p class="note" style="margin-top:0">Pickup uses your <b>business address</b> and <b>service areas</b> (profile & Service Areas) — set once for the fleet.</p>' +
       '<p class="mut" style="margin:6px 0 0"><b>Yard / office:</b> ' + esc(db.address || 'Set in Business profile') + '</p>' +
       (districts ? '<p class="mut" style="margin:4px 0 0"><b>Districts served:</b> ' + esc(districts) + '</p>' : '<p class="mut" style="margin:4px 0 0"><button type="button" class="link" data-act="go" data-to="areas">Add service areas →</button></p>') +
       '</div><div class="card">' + field('AC / comfort note', 'ac_note', d.ac_note) +
@@ -610,10 +605,9 @@ function viewRequests() {
   if (scoped) h += seg('reqScope', [['item', 'Item → Requests'], ['all', 'All Requests']], f.item === scoped ? 'item' : 'all');
   h += itemChips('reqItem', f.item);
   h += chips('reqStatus', ['all', 'pending', 'confirmed', 'dispatched', 'returned', 'cancelled', 'expired'].map(function (s) { return [s, s[0].toUpperCase() + s.slice(1)]; }), f.status);
-  h += customerFlowBanner();
   h += '<input class="in" id="reqSearch" type="search" placeholder="Search RN-XX, first name, or last 4 digits" value="' + esc(f.q) + '" style="margin-bottom:8px">' +
     '<div class="between" style="margin-bottom:10px"><span class="mut">Acting as ' + esc(currentActorName()) + '</span>' +
-    '<span><button type="button" class="sm" data-act="helpBuffer">Buffer help</button> <button type="button" class="sm" data-act="sweep">Run Expired Sweep</button></span></div>';
+    '<button type="button" class="sm" data-act="helpBuffer">Buffer help</button></div>';
   return h + '<div id="reqList">' + reqList() + '</div>';
 }
 
@@ -656,13 +650,15 @@ function viewOperators() {
 
 function viewProfile() {
   const track = businessTrack(db);
-  let h = '<div class="card"><span class="tag">' + esc(trackLabel(track)) + '</span><h3>Application details</h3>';
-  h += kv('Brief description', db.brief_description || '—');
-  h += kv('Catalogue', db.items.length ? db.items.length + ' item(s) across categories' : 'Add items from the Items tab');
-  h += kv('Documents', (db.documents || []).map(function (d) { return d.type; }).join(', ') || '—');
-  h += kv('Status', db.status) + '</div>';
+  const districts = (db.service_areas && db.service_areas.districts || []).join(', ') || 'None';
+  let h = '<div class="card"><span class="tag">' + esc(trackLabel(track)) + '</span><h3>Business profile</h3>';
+  h += kv('Description', db.brief_description || '—');
+  h += kv('Pickup / yard address', db.address || '—');
+  h += kv('Districts served', districts);
+  h += kv('Documents on file', (db.documents || []).map(function (d) { return d.type; }).join(', ') || '—') + '</div>';
   return h + '<div class="card">' + inp('Legal business name 🔒', 'pName', db.name, 'text', 'disabled') +
     inp('Address', 'pAddr', db.address) + inp('Phone', 'pPhone', db.phone, 'tel') + inp('Hours', 'pHours', db.hours) +
+    '<button type="button" class="link" data-act="go" data-to="areas" style="margin:8px 0 12px">Edit service areas →</button>' +
     '<button type="button" class="btn" data-act="saveProfile">Save profile</button></div>';
 }
 
@@ -700,7 +696,6 @@ function render(top) {
     const veh = db && businessTrack(db) === TRACK_VEHICLE;
     title = ui.wiz.d.id ? (veh ? 'Edit Vehicle' : 'Edit Item') : (veh ? 'Add Vehicle' : 'Add Item');
   }
-  if (c.s === 'cat') title = category(c.cat).display_label;
   $('title').innerHTML = '<em>Gixbee</em> | ' + esc(title);
   $('backBtn').disabled = ui.stacks.owner.length < 2;
   const scrolls = Array.prototype.map.call(document.querySelectorAll('#main .chips'), function (x) { return x.scrollLeft; });
@@ -743,7 +738,6 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     useRoot(root);
     save();
     ui.stacks = { owner: [{ s: 'types' }] };
-    ui.items = {};
     ui.app = null;
     closeSheet();
     render(true);
@@ -943,14 +937,6 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
       body += '<div class="note"><p class="mut" style="margin:0">Select an item chip above, or open <b>Calendar → Settings</b> per item. Buffer is the unpaid gap after rental end before the next customer can book.</p></div>';
     }
     openSheet(body + '<button type="button" class="btn ghost" data-act="close">Close</button>', true);
-  },
-  sweep: function () {
-    load();
-    if (!assertActiveActor()) return;
-    const n = sweepExpiredRequests();
-    save();
-    render();
-    toast(n ? n + ' request(s) expired' : 'No requests to expire');
   },
   history: function (b) {
     const r = findReq(b.dataset.id);

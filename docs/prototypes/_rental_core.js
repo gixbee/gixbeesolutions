@@ -191,9 +191,17 @@ function validRoot(d) {
   return !!(d && Array.isArray(d.businesses) && typeof d.active_business_id === 'string');
 }
 
+function normalizeItemStatus(item) {
+  if (item && item.status === 'maintenance') item.status = 'inactive';
+}
+
 function useRoot(d) {
   root = d;
   if (!root.next_code) root.next_code = 13;
+  root.businesses.forEach(function (b) {
+    (b.items || []).forEach(normalizeItemStatus);
+    if (b.asset_types && !b.asset_types.length) delete b.asset_types;
+  });
   let biz = findBiz(root.active_business_id);
   if (!biz && root.businesses.length) biz = root.businesses[0];
   if (biz) {
@@ -228,9 +236,9 @@ function getOverride(itemId, date) { const b = bizOfItem(itemId); return (b && b
 function slotBlock(itemId, startIso, endIso, qty, excludeId) {
   const item = findItem(itemId);
   if (!item) return 'This item no longer exists.';
-  if (item.status === 'inactive') return item.name + ' is not active on Gixbee yet.';
-  if (item.status === 'maintenance') return item.name + ' is under maintenance.';
-  if (item.status !== 'available') return item.name + ' is not available for booking.';
+  if (item.status !== 'available') {
+    return item.name + (item.status === 'inactive' ? ' is not active on Gixbee yet.' : ' is not available for booking.');
+  }
   const s = Date.parse(startIso);
   const e = Date.parse(endIso);
   for (let d = istDate(s); istMs(d) < e; d = addDays(d, 1)) {
@@ -402,9 +410,9 @@ function demoOperators() {
 
 function makeBusiness(o) {
   return Object.assign({
-    id: 'biz_' + Date.now().toString(36), name: '', name_locked: true, rental_track: TRACK_EQUIPMENT, primary_category_slug: '', brief_description: '',
+    id: 'biz_' + Date.now().toString(36), name: '', name_locked: true, rental_track: TRACK_EQUIPMENT, brief_description: '',
     default_fleet_mode: 'with_driver', fleet_black_plate_confirmed: false,
-    asset_types: [], phone: '', address: '', documents: [], status: 'submitted', hours: '6:00 AM – 10:00 PM IST',
+    phone: '', address: '', documents: [], status: 'active', hours: '6:00 AM – 10:00 PM IST',
     deleted_at: null, restore_days_left: 30,
     service_areas: { states: ['Kerala'], districts: ['Pathanamthitta', 'Alappuzha', 'Kottayam'] },
     operators: [], active_actor_id: 'op_1', items: [], requests: [], calendar_overrides: {}, gallery: [],
@@ -432,9 +440,9 @@ function seedData() {
   const malabarItems = itemsFromMasterNames('power_generators', malabarAssetNames).concat(
     itemsFromMasterNames('event_furniture_pandal', malabarFurnNames));
   const malabar = makeBusiness({
-    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', rental_track: TRACK_EQUIPMENT, primary_category_slug: '', status: 'active',
+    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', rental_track: TRACK_EQUIPMENT, status: 'active',
     brief_description: 'Silent diesel generators, event furniture and tents for weddings and stage events in Thiruvalla',
-    asset_types: malabarAssetNames.concat(malabarFurnNames), phone: '9847011223',
+    phone: '9847011223',
     address: 'MC Road, Near Private Bus Stand, Thiruvalla, Pathanamthitta, Kerala 689101',
     documents: clone(equipDocs), operators: demoOperators(),
     items: malabarItems,
@@ -444,9 +452,9 @@ function seedData() {
     ],
   });
   const devika = makeBusiness({
-    id: 'biz_devika', name: 'Devika Mike and Sounds', rental_track: TRACK_EQUIPMENT, primary_category_slug: '', status: 'active',
+    id: 'biz_devika', name: 'Devika Mike and Sounds', rental_track: TRACK_EQUIPMENT, status: 'active',
     brief_description: 'Wireless mikes, PA systems, stage lighting and event sound setups across Thiruvalla',
-    asset_types: devikaAssetNames.slice(), phone: '9847011223',
+    phone: '9847011223',
     address: 'MC Road, Thiruvalla, Pathanamthitta, Kerala 689101',
     documents: clone(equipDocs), operators: demoOperators(),
     items: itemsFromMasterNames('sound_mike_lighting', devikaAssetNames),
@@ -461,9 +469,9 @@ function seedData() {
     'Maruti Suzuki Dzire / Tour S',
   ];
   const periyar = makeBusiness({
-    id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, primary_category_slug: '', status: 'active',
+    id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, status: 'active',
     brief_description: 'Innova, Dzire and AC Tempo Traveller packages with driver across Pathanamthitta and Kottayam',
-    asset_types: periyarNames.slice(), phone: '9847055667', default_fleet_mode: 'with_driver',
+    phone: '9847055667', default_fleet_mode: 'with_driver',
     address: 'Bypass Junction, Thiruvalla, Pathanamthitta, Kerala 689101',
     documents: clone(vehDocs), operators: demoOperators(),
     items: itemsFromMasterNames('car_rentals', periyarNames),

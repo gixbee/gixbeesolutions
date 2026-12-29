@@ -139,7 +139,7 @@ h2{font-size:16px;margin:0 0 10px}
   <header class="topbar">
     <div class="tb-row">
       <button type="button" class="back" id="backBtn" data-act="back" aria-label="Back">←</button>
-      <div class="title" id="title"><em>Gixbee</em> | Rental Services</div>
+      <div class="title" id="title"><em>Gixbee</em> | Rental Owner</div>
       <span class="clock" id="clock">IST</span>
     </div>
     <div class="tb-row tb-actions">
@@ -345,9 +345,17 @@ function validRoot(d) {
   return !!(d && Array.isArray(d.businesses) && typeof d.active_business_id === 'string');
 }
 
+function normalizeItemStatus(item) {
+  if (item && item.status === 'maintenance') item.status = 'inactive';
+}
+
 function useRoot(d) {
   root = d;
   if (!root.next_code) root.next_code = 13;
+  root.businesses.forEach(function (b) {
+    (b.items || []).forEach(normalizeItemStatus);
+    if (b.asset_types && !b.asset_types.length) delete b.asset_types;
+  });
   let biz = findBiz(root.active_business_id);
   if (!biz && root.businesses.length) biz = root.businesses[0];
   if (biz) {
@@ -382,9 +390,9 @@ function getOverride(itemId, date) { const b = bizOfItem(itemId); return (b && b
 function slotBlock(itemId, startIso, endIso, qty, excludeId) {
   const item = findItem(itemId);
   if (!item) return 'This item no longer exists.';
-  if (item.status === 'inactive') return item.name + ' is not active on Gixbee yet.';
-  if (item.status === 'maintenance') return item.name + ' is under maintenance.';
-  if (item.status !== 'available') return item.name + ' is not available for booking.';
+  if (item.status !== 'available') {
+    return item.name + (item.status === 'inactive' ? ' is not active on Gixbee yet.' : ' is not available for booking.');
+  }
   const s = Date.parse(startIso);
   const e = Date.parse(endIso);
   for (let d = istDate(s); istMs(d) < e; d = addDays(d, 1)) {
@@ -556,9 +564,9 @@ function demoOperators() {
 
 function makeBusiness(o) {
   return Object.assign({
-    id: 'biz_' + Date.now().toString(36), name: '', name_locked: true, rental_track: TRACK_EQUIPMENT, primary_category_slug: '', brief_description: '',
+    id: 'biz_' + Date.now().toString(36), name: '', name_locked: true, rental_track: TRACK_EQUIPMENT, brief_description: '',
     default_fleet_mode: 'with_driver', fleet_black_plate_confirmed: false,
-    asset_types: [], phone: '', address: '', documents: [], status: 'submitted', hours: '6:00 AM – 10:00 PM IST',
+    phone: '', address: '', documents: [], status: 'active', hours: '6:00 AM – 10:00 PM IST',
     deleted_at: null, restore_days_left: 30,
     service_areas: { states: ['Kerala'], districts: ['Pathanamthitta', 'Alappuzha', 'Kottayam'] },
     operators: [], active_actor_id: 'op_1', items: [], requests: [], calendar_overrides: {}, gallery: [],
@@ -586,9 +594,9 @@ function seedData() {
   const malabarItems = itemsFromMasterNames('power_generators', malabarAssetNames).concat(
     itemsFromMasterNames('event_furniture_pandal', malabarFurnNames));
   const malabar = makeBusiness({
-    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', rental_track: TRACK_EQUIPMENT, primary_category_slug: '', status: 'active',
+    id: 'biz_malabar', name: 'Malabar Power & Event Rentals', rental_track: TRACK_EQUIPMENT, status: 'active',
     brief_description: 'Silent diesel generators, event furniture and tents for weddings and stage events in Thiruvalla',
-    asset_types: malabarAssetNames.concat(malabarFurnNames), phone: '9847011223',
+    phone: '9847011223',
     address: 'MC Road, Near Private Bus Stand, Thiruvalla, Pathanamthitta, Kerala 689101',
     documents: clone(equipDocs), operators: demoOperators(),
     items: malabarItems,
@@ -598,9 +606,9 @@ function seedData() {
     ],
   });
   const devika = makeBusiness({
-    id: 'biz_devika', name: 'Devika Mike and Sounds', rental_track: TRACK_EQUIPMENT, primary_category_slug: '', status: 'active',
+    id: 'biz_devika', name: 'Devika Mike and Sounds', rental_track: TRACK_EQUIPMENT, status: 'active',
     brief_description: 'Wireless mikes, PA systems, stage lighting and event sound setups across Thiruvalla',
-    asset_types: devikaAssetNames.slice(), phone: '9847011223',
+    phone: '9847011223',
     address: 'MC Road, Thiruvalla, Pathanamthitta, Kerala 689101',
     documents: clone(equipDocs), operators: demoOperators(),
     items: itemsFromMasterNames('sound_mike_lighting', devikaAssetNames),
@@ -615,9 +623,9 @@ function seedData() {
     'Maruti Suzuki Dzire / Tour S',
   ];
   const periyar = makeBusiness({
-    id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, primary_category_slug: '', status: 'active',
+    id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, status: 'active',
     brief_description: 'Innova, Dzire and AC Tempo Traveller packages with driver across Pathanamthitta and Kottayam',
-    asset_types: periyarNames.slice(), phone: '9847055667', default_fleet_mode: 'with_driver',
+    phone: '9847055667', default_fleet_mode: 'with_driver',
     address: 'Bypass Junction, Thiruvalla, Pathanamthitta, Kerala 689101',
     documents: clone(vehDocs), operators: demoOperators(),
     items: itemsFromMasterNames('car_rentals', periyarNames),
@@ -1831,735 +1839,6 @@ function vehicleVariantSpec(t) {
   return parts.join(' · ');
 }
 
-const VEHICLE_MASTER_CATALOG = {
-  "hatchbacks": [
-    {
-      "name": "Maruti Suzuki Alto K10",
-      "passenger_seats": 4,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1000,
-      "pkg_8h_80km": 1600,
-      "per_day": 1600,
-      "extra_km": 12,
-      "extra_hr": 120,
-      "driver_batta": 400,
-      "night_halt": 350
-    },
-    {
-      "name": "Maruti Suzuki WagonR / Tour H3",
-      "passenger_seats": 4,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1100,
-      "pkg_8h_80km": 1800,
-      "per_day": 1800,
-      "extra_km": 13,
-      "extra_hr": 130,
-      "driver_batta": 400,
-      "night_halt": 350
-    },
-    {
-      "name": "Maruti Suzuki Swift",
-      "passenger_seats": 4,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1200,
-      "pkg_8h_80km": 1900,
-      "per_day": 1900,
-      "extra_km": 14,
-      "extra_hr": 140,
-      "driver_batta": 400,
-      "night_halt": 350
-    },
-    {
-      "name": "Maruti Suzuki Baleno / Toyota Glanza",
-      "passenger_seats": 4,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1350,
-      "pkg_8h_80km": 2100,
-      "per_day": 2100,
-      "extra_km": 15,
-      "extra_hr": 150,
-      "driver_batta": 450,
-      "night_halt": 400
-    },
-    {
-      "name": "Hyundai Grand i10 Nios",
-      "passenger_seats": 4,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1200,
-      "pkg_8h_80km": 1900,
-      "per_day": 1900,
-      "extra_km": 14,
-      "extra_hr": 140,
-      "driver_batta": 400,
-      "night_halt": 350
-    },
-    {
-      "name": "Hyundai i20",
-      "passenger_seats": 4,
-      "fuel": "Petrol",
-      "pkg_4h_40km": 1400,
-      "pkg_8h_80km": 2200,
-      "per_day": 2200,
-      "extra_km": 15,
-      "extra_hr": 160,
-      "driver_batta": 450,
-      "night_halt": 400
-    },
-    {
-      "name": "Tata Tiago / Altroz",
-      "passenger_seats": 4,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1250,
-      "pkg_8h_80km": 2000,
-      "per_day": 2000,
-      "extra_km": 14,
-      "extra_hr": 150,
-      "driver_batta": 400,
-      "night_halt": 350
-    }
-  ],
-  "sedans": [
-    {
-      "name": "Maruti Suzuki Dzire / Tour S",
-      "passenger_seats": 4,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1600,
-      "pkg_8h_80km": 2500,
-      "per_day": 2500,
-      "extra_km": 17,
-      "extra_hr": 180,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "Toyota Etios",
-      "passenger_seats": 4,
-      "fuel": "Diesel / Petrol",
-      "pkg_4h_40km": 1600,
-      "pkg_8h_80km": 2500,
-      "per_day": 2500,
-      "extra_km": 17,
-      "extra_hr": 180,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "Hyundai Aura",
-      "passenger_seats": 4,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1600,
-      "pkg_8h_80km": 2500,
-      "per_day": 2500,
-      "extra_km": 17,
-      "extra_hr": 180,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "Honda Amaze",
-      "passenger_seats": 4,
-      "fuel": "Petrol",
-      "pkg_4h_40km": 1650,
-      "pkg_8h_80km": 2600,
-      "per_day": 2600,
-      "extra_km": 17,
-      "extra_hr": 180,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "Honda City",
-      "passenger_seats": 4,
-      "fuel": "Petrol / Hybrid",
-      "pkg_4h_40km": 2100,
-      "pkg_8h_80km": 3400,
-      "per_day": 3400,
-      "extra_km": 21,
-      "extra_hr": 240,
-      "driver_batta": 500,
-      "night_halt": 500
-    },
-    {
-      "name": "Volkswagen Virtus / Skoda Slavia",
-      "passenger_seats": 4,
-      "fuel": "Petrol",
-      "pkg_4h_40km": 2200,
-      "pkg_8h_80km": 3500,
-      "per_day": 3500,
-      "extra_km": 22,
-      "extra_hr": 250,
-      "driver_batta": 500,
-      "night_halt": 500
-    },
-    {
-      "name": "Toyota Camry Hybrid",
-      "passenger_seats": 4,
-      "fuel": "Strong Hybrid",
-      "pkg_4h_40km": 4800,
-      "pkg_8h_80km": 7500,
-      "per_day": 7500,
-      "extra_km": 45,
-      "extra_hr": 500,
-      "driver_batta": 700,
-      "night_halt": 700
-    }
-  ],
-  "muvs_mpvs": [
-    {
-      "name": "Renault Triber (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Petrol",
-      "pkg_4h_40km": 1700,
-      "pkg_8h_80km": 2600,
-      "per_day": 2600,
-      "extra_km": 17,
-      "extra_hr": 190,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "Maruti Suzuki Ertiga / Tour M (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1900,
-      "pkg_8h_80km": 2800,
-      "per_day": 2800,
-      "extra_km": 18,
-      "extra_hr": 200,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "Toyota Rumion (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1900,
-      "pkg_8h_80km": 2800,
-      "per_day": 2800,
-      "extra_km": 18,
-      "extra_hr": 200,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "Maruti Suzuki XL6 (5+D Captain)",
-      "passenger_seats": 5,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 2000,
-      "pkg_8h_80km": 3000,
-      "per_day": 3000,
-      "extra_km": 19,
-      "extra_hr": 210,
-      "driver_batta": 500,
-      "night_halt": 450
-    },
-    {
-      "name": "Kia Carens / Carens Clavis (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Petrol / Diesel",
-      "pkg_4h_40km": 2100,
-      "pkg_8h_80km": 3200,
-      "per_day": 3200,
-      "extra_km": 20,
-      "extra_hr": 220,
-      "driver_batta": 500,
-      "night_halt": 450
-    },
-    {
-      "name": "Mahindra Marazzo (7+D)",
-      "passenger_seats": 7,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 2100,
-      "pkg_8h_80km": 3200,
-      "per_day": 3200,
-      "extra_km": 20,
-      "extra_hr": 220,
-      "driver_batta": 500,
-      "night_halt": 450
-    },
-    {
-      "name": "Toyota Innova Crysta (6+D Captain)",
-      "passenger_seats": 6,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 2200,
-      "pkg_8h_80km": 3500,
-      "per_day": 3500,
-      "extra_km": 23,
-      "extra_hr": 250,
-      "driver_batta": 500,
-      "night_halt": 500
-    },
-    {
-      "name": "Toyota Innova Crysta (7+D Bench)",
-      "passenger_seats": 7,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 2200,
-      "pkg_8h_80km": 3500,
-      "per_day": 3500,
-      "extra_km": 23,
-      "extra_hr": 250,
-      "driver_batta": 500,
-      "night_halt": 500
-    },
-    {
-      "name": "Toyota Innova Hycross / Invicto (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Strong Hybrid",
-      "pkg_4h_40km": 2600,
-      "pkg_8h_80km": 4100,
-      "per_day": 4100,
-      "extra_km": 26,
-      "extra_hr": 300,
-      "driver_batta": 550,
-      "night_halt": 550
-    },
-    {
-      "name": "Mahindra Bolero Neo Plus (8+D)",
-      "passenger_seats": 8,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 2100,
-      "pkg_8h_80km": 3300,
-      "per_day": 3300,
-      "extra_km": 21,
-      "extra_hr": 230,
-      "driver_batta": 500,
-      "night_halt": 500
-    }
-  ],
-  "suvs": [
-    {
-      "name": "Tata Punch / Hyundai Exter",
-      "passenger_seats": 4,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1400,
-      "pkg_8h_80km": 2200,
-      "per_day": 2200,
-      "extra_km": 15,
-      "extra_hr": 160,
-      "driver_batta": 450,
-      "night_halt": 400
-    },
-    {
-      "name": "Maruti Suzuki Brezza / Fronx",
-      "passenger_seats": 4,
-      "fuel": "Petrol / CNG",
-      "pkg_4h_40km": 1650,
-      "pkg_8h_80km": 2600,
-      "per_day": 2600,
-      "extra_km": 17,
-      "extra_hr": 180,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "Tata Nexon",
-      "passenger_seats": 4,
-      "fuel": "Petrol / Diesel",
-      "pkg_4h_40km": 1650,
-      "pkg_8h_80km": 2600,
-      "per_day": 2600,
-      "extra_km": 17,
-      "extra_hr": 180,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "Hyundai Creta / Kia Seltos",
-      "passenger_seats": 4,
-      "fuel": "Petrol / Diesel",
-      "pkg_4h_40km": 2000,
-      "pkg_8h_80km": 3200,
-      "per_day": 3200,
-      "extra_km": 20,
-      "extra_hr": 220,
-      "driver_batta": 500,
-      "night_halt": 450
-    },
-    {
-      "name": "Mahindra Thar 3-Door (3+D)",
-      "passenger_seats": 3,
-      "fuel": "Diesel / Petrol",
-      "pkg_4h_40km": 2200,
-      "pkg_8h_80km": 3500,
-      "per_day": 3500,
-      "extra_km": 22,
-      "extra_hr": 250,
-      "driver_batta": 500,
-      "night_halt": 500
-    },
-    {
-      "name": "Mahindra Thar Roxx 5-Door (4+D)",
-      "passenger_seats": 4,
-      "fuel": "Diesel / Petrol",
-      "pkg_4h_40km": 2500,
-      "pkg_8h_80km": 3900,
-      "per_day": 3900,
-      "extra_km": 24,
-      "extra_hr": 280,
-      "driver_batta": 550,
-      "night_halt": 500
-    },
-    {
-      "name": "Mahindra Scorpio Classic / Scorpio-N (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 2300,
-      "pkg_8h_80km": 3600,
-      "per_day": 3600,
-      "extra_km": 23,
-      "extra_hr": 260,
-      "driver_batta": 500,
-      "night_halt": 500
-    },
-    {
-      "name": "Mahindra XUV700 / Tata Safari (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Diesel / Petrol",
-      "pkg_4h_40km": 2600,
-      "pkg_8h_80km": 4100,
-      "per_day": 4100,
-      "extra_km": 26,
-      "extra_hr": 300,
-      "driver_batta": 550,
-      "night_halt": 550
-    },
-    {
-      "name": "Toyota Fortuner / Legender (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 4500,
-      "pkg_8h_80km": 7200,
-      "per_day": 7200,
-      "extra_km": 42,
-      "extra_hr": 480,
-      "driver_batta": 700,
-      "night_halt": 700
-    }
-  ],
-  "ev_cars": [
-    {
-      "name": "Tata Tigor EV / Xpres-T EV",
-      "passenger_seats": 4,
-      "fuel": "Electric",
-      "pkg_4h_40km": 1500,
-      "pkg_8h_80km": 2400,
-      "per_day": 2400,
-      "extra_km": 15,
-      "extra_hr": 170,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "Tata Punch EV / Nexon EV",
-      "passenger_seats": 4,
-      "fuel": "Electric",
-      "pkg_4h_40km": 1700,
-      "pkg_8h_80km": 2700,
-      "per_day": 2700,
-      "extra_km": 16,
-      "extra_hr": 190,
-      "driver_batta": 500,
-      "night_halt": 400
-    },
-    {
-      "name": "MG Windsor EV",
-      "passenger_seats": 4,
-      "fuel": "Electric",
-      "pkg_4h_40km": 1900,
-      "pkg_8h_80km": 3000,
-      "per_day": 3000,
-      "extra_km": 18,
-      "extra_hr": 210,
-      "driver_batta": 500,
-      "night_halt": 450
-    },
-    {
-      "name": "Kia Carens Clavis EV (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Electric",
-      "pkg_4h_40km": 2300,
-      "pkg_8h_80km": 3600,
-      "per_day": 3600,
-      "extra_km": 21,
-      "extra_hr": 250,
-      "driver_batta": 550,
-      "night_halt": 500
-    },
-    {
-      "name": "BYD eMAX 7 (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Electric",
-      "pkg_4h_40km": 2800,
-      "pkg_8h_80km": 4400,
-      "per_day": 4400,
-      "extra_km": 26,
-      "extra_hr": 300,
-      "driver_batta": 600,
-      "night_halt": 550
-    },
-    {
-      "name": "Mahindra XEV 9S (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Electric",
-      "pkg_4h_40km": 2500,
-      "pkg_8h_80km": 3900,
-      "per_day": 3900,
-      "extra_km": 23,
-      "extra_hr": 270,
-      "driver_batta": 550,
-      "night_halt": 500
-    }
-  ],
-  "luxury_wedding": [
-    {
-      "name": "Mercedes-Benz E-Class / BMW 5 Series / Audi A6",
-      "passenger_seats": 4,
-      "fuel": "Petrol / Diesel",
-      "pkg_4h_40km": 6500,
-      "pkg_8h_80km": 10500,
-      "per_day": 10500,
-      "extra_km": 65,
-      "extra_hr": 750,
-      "driver_batta": 800,
-      "night_halt": 800
-    },
-    {
-      "name": "Mercedes-Benz S-Class / BMW i7",
-      "passenger_seats": 4,
-      "fuel": "Hybrid / Electric",
-      "pkg_4h_40km": 12000,
-      "pkg_8h_80km": 19000,
-      "per_day": 19000,
-      "extra_km": 110,
-      "extra_hr": 1200,
-      "driver_batta": 1000,
-      "night_halt": 1000
-    },
-    {
-      "name": "Kia Carnival Limousine (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 5500,
-      "pkg_8h_80km": 8800,
-      "per_day": 8800,
-      "extra_km": 52,
-      "extra_hr": 600,
-      "driver_batta": 750,
-      "night_halt": 750
-    },
-    {
-      "name": "Toyota Vellfire / MG M9 EV (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Hybrid / Electric",
-      "pkg_4h_40km": 11500,
-      "pkg_8h_80km": 18000,
-      "per_day": 18000,
-      "extra_km": 100,
-      "extra_hr": 1100,
-      "driver_batta": 1000,
-      "night_halt": 1000
-    },
-    {
-      "name": "Mercedes-Benz V-Class (6+D)",
-      "passenger_seats": 6,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 9500,
-      "pkg_8h_80km": 15000,
-      "per_day": 15000,
-      "extra_km": 85,
-      "extra_hr": 950,
-      "driver_batta": 900,
-      "night_halt": 900
-    }
-  ],
-  "tempo_travellers": [
-    {
-      "name": "Force Traveller 3050WB (9+D Luxury)",
-      "passenger_seats": 9,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 2600,
-      "pkg_8h_80km": 4200,
-      "per_day": 4200,
-      "extra_km": 20,
-      "extra_hr": 280,
-      "driver_batta": 600,
-      "night_halt": 600
-    },
-    {
-      "name": "Force Traveller 3350WB (12+D AC)",
-      "passenger_seats": 12,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 2800,
-      "pkg_8h_80km": 4500,
-      "per_day": 4500,
-      "extra_km": 20,
-      "extra_hr": 300,
-      "driver_batta": 600,
-      "night_halt": 600
-    },
-    {
-      "name": "Force Traveller 3350WB (14+D AC)",
-      "passenger_seats": 14,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 3100,
-      "pkg_8h_80km": 4900,
-      "per_day": 4900,
-      "extra_km": 22,
-      "extra_hr": 320,
-      "driver_batta": 650,
-      "night_halt": 650
-    },
-    {
-      "name": "Force Traveller 3700WB (17+D AC)",
-      "passenger_seats": 17,
-      "fuel": "Diesel / CNG",
-      "pkg_4h_40km": 3400,
-      "pkg_8h_80km": 5400,
-      "per_day": 5400,
-      "extra_km": 24,
-      "extra_hr": 350,
-      "driver_batta": 700,
-      "night_halt": 700
-    },
-    {
-      "name": "Force Traveller 4020WB (20+D AC)",
-      "passenger_seats": 20,
-      "fuel": "Diesel / CNG",
-      "pkg_4h_40km": 3800,
-      "pkg_8h_80km": 6000,
-      "per_day": 6000,
-      "extra_km": 26,
-      "extra_hr": 400,
-      "driver_batta": 750,
-      "night_halt": 750
-    },
-    {
-      "name": "Force Traveller 26 (26+D AC)",
-      "passenger_seats": 26,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 4200,
-      "pkg_8h_80km": 6800,
-      "per_day": 6800,
-      "extra_km": 28,
-      "extra_hr": 450,
-      "driver_batta": 800,
-      "night_halt": 800
-    }
-  ],
-  "force_urbania": [
-    {
-      "name": "Force Urbania 3350WB (9+D / 10 Total)",
-      "passenger_seats": 9,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 4200,
-      "pkg_8h_80km": 6500,
-      "per_day": 6500,
-      "extra_km": 32,
-      "extra_hr": 450,
-      "driver_batta": 700,
-      "night_halt": 700
-    },
-    {
-      "name": "Force Urbania 3615WB (12+D / 13 Total)",
-      "passenger_seats": 12,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 4800,
-      "pkg_8h_80km": 7500,
-      "per_day": 7500,
-      "extra_km": 35,
-      "extra_hr": 500,
-      "driver_batta": 750,
-      "night_halt": 750
-    },
-    {
-      "name": "Force Urbania 4400WB (16+D / 17 Total)",
-      "passenger_seats": 16,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 5500,
-      "pkg_8h_80km": 8800,
-      "per_day": 8800,
-      "extra_km": 40,
-      "extra_hr": 550,
-      "driver_batta": 800,
-      "night_halt": 800
-    }
-  ],
-  "tourist_buses": [
-    {
-      "name": "Executive Mini Bus / Benz Mini Glider (22+D)",
-      "passenger_seats": 22,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 5800,
-      "pkg_8h_80km": 9000,
-      "per_day": 9000,
-      "extra_km": 42,
-      "extra_hr": 600,
-      "driver_batta": 800,
-      "night_halt": 800
-    },
-    {
-      "name": "Tourist Coach 2+2 AC (32+D)",
-      "passenger_seats": 32,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 6500,
-      "pkg_8h_80km": 10000,
-      "per_day": 10000,
-      "extra_km": 48,
-      "extra_hr": 700,
-      "driver_batta": 900,
-      "night_halt": 900
-    },
-    {
-      "name": "BharatBenz Tourist Bus 2+2 AC (35+D)",
-      "passenger_seats": 35,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 7800,
-      "pkg_8h_80km": 12500,
-      "per_day": 12500,
-      "extra_km": 55,
-      "extra_hr": 800,
-      "driver_batta": 900,
-      "night_halt": 900
-    },
-    {
-      "name": "BharatBenz / Benz Glider 2+2 AC (45+D)",
-      "passenger_seats": 45,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 10500,
-      "pkg_8h_80km": 17000,
-      "per_day": 17000,
-      "extra_km": 70,
-      "extra_hr": 1000,
-      "driver_batta": 1000,
-      "night_halt": 1000
-    },
-    {
-      "name": "Volvo B8R / 9600 Semi-Sleeper AC (45+D)",
-      "passenger_seats": 45,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 11000,
-      "pkg_8h_80km": 17000,
-      "per_day": 17000,
-      "extra_km": 70,
-      "extra_hr": 1000,
-      "driver_batta": 1000,
-      "night_halt": 1000
-    },
-    {
-      "name": "Ashok Leyland / Standard Air Bus 2+3 (49+D)",
-      "passenger_seats": 49,
-      "fuel": "Diesel",
-      "pkg_4h_40km": 8200,
-      "pkg_8h_80km": 12500,
-      "per_day": 12500,
-      "extra_km": 58,
-      "extra_hr": 850,
-      "driver_batta": 1000,
-      "night_halt": 1000
-    }
-  ]
-};
-
 const CAR_RENTALS_MASTER_ITEMS = [
   {
     "category_slug": "car_rentals",
@@ -2589,9 +1868,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2622,9 +1901,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2655,9 +1934,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2688,9 +1967,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2721,9 +2000,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2754,9 +2033,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2787,9 +2066,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2820,9 +2099,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2853,9 +2132,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2886,9 +2165,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2919,9 +2198,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2952,9 +2231,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -2985,9 +2264,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3018,9 +2297,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3051,9 +2330,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3084,9 +2363,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3117,9 +2396,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3150,9 +2429,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3183,9 +2462,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3216,9 +2495,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3249,9 +2528,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3282,9 +2561,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3315,9 +2594,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3348,9 +2627,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3381,9 +2660,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3414,9 +2693,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3447,9 +2726,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3480,9 +2759,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3513,9 +2792,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3546,9 +2825,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3579,9 +2858,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3612,9 +2891,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3645,9 +2924,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3678,9 +2957,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3711,9 +2990,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3744,9 +3023,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 2000
   },
   {
@@ -3777,9 +3056,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3810,9 +3089,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3843,9 +3122,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 3000
   },
   {
@@ -3876,9 +3155,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 25000
   },
   {
@@ -3909,9 +3188,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 25000
   },
   {
@@ -3942,9 +3221,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 25000
   },
   {
@@ -3975,9 +3254,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 25000
   },
   {
@@ -4008,9 +3287,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 25000
   },
   {
@@ -4041,9 +3320,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 5000
   },
   {
@@ -4074,9 +3353,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 5000
   },
   {
@@ -4107,9 +3386,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 5000
   },
   {
@@ -4140,9 +3419,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 5000
   },
   {
@@ -4173,9 +3452,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 5000
   },
   {
@@ -4206,9 +3485,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 5000
   },
   {
@@ -4239,9 +3518,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 5000
   },
   {
@@ -4272,9 +3551,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 5000
   },
   {
@@ -4305,9 +3584,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 5000
   },
   {
@@ -4338,9 +3617,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 15000
   },
   {
@@ -4371,9 +3650,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 15000
   },
   {
@@ -4404,9 +3683,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 15000
   },
   {
@@ -4437,9 +3716,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 15000
   },
   {
@@ -4470,9 +3749,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 15000
   },
   {
@@ -4503,9 +3782,9 @@ const CAR_RENTALS_MASTER_ITEMS = [
     "overtime_rate": 0,
     "min_billing_mode": "min_hours",
     "min_hours": 4,
-    "fuel_policy": "Not applicable",
-    "operator_policy": "Self-operated",
-    "delivery_policy": "Quoted by distance",
+    "fuel_policy": "As per package (driver-managed)",
+    "operator_policy": "Driver included",
+    "delivery_policy": "Pickup per business address & service areas",
     "deposit_inr": 15000
   }
 ];
@@ -4539,7 +3818,7 @@ const RENTAL_TRACKS = [
   {
     id: TRACK_VEHICLE,
     label: 'Car & Traveller Rentals',
-    subtitle: 'Sedans, MUVs, SUVs & AC Tempo Travellers (With driver or commercial self-drive)',
+    subtitle: 'Hatchbacks through luxury coaches & Volvo buses — 9 catalogue types, with driver or self-drive fleet',
     icon: '🚗',
   },
 ];
@@ -4676,8 +3955,8 @@ const ONBOARDING_ACT = {
     }
     load();
     const biz = makeBusiness({
-      name: name, name_locked: true, rental_track: track, primary_category_slug: '',
-      brief_description: desc, asset_types: [], phone: phone, address: addr, documents: clone(a.documents), status: 'active',
+      name: name, name_locked: true, rental_track: track,
+      brief_description: desc, phone: phone, address: addr, documents: clone(a.documents), status: 'active',
       items: [],
       default_fleet_mode: track === TRACK_VEHICLE ? (a.fleet_mode || 'with_driver') : 'with_driver',
       fleet_black_plate_confirmed: track === TRACK_VEHICLE ? !!a.fleet_black_plate_confirmed : false,
@@ -4700,7 +3979,6 @@ const ONBOARDING_ACT = {
     root.active_business_id = biz.id;
     scopeTo(biz);
     save();
-    ui.items = {};
     push('dash');
   },
 };
@@ -4867,11 +4145,10 @@ const SIM_ACT = {
     render(true);
   },
 };
-/** Gixbee Rental Services prototype UI. */
+/** Gixbee Rental Services owner UI. */
 
 const ui = {
   stacks: { owner: [{ s: 'types' }] },
-  items: {},
   cal: { item: 'all', tab: 'calendar', month: '' },
   reqs: { item: 'all', status: 'all', q: '' },
   wiz: null,
@@ -4980,20 +4257,9 @@ function bufferOwnerHelp(item) {
     '</div>';
 }
 
-function customerFlowBanner() {
-  return '<div class="card" style="background:#F8FAFC;border-style:dashed"><p style="margin:0 0 8px;font-weight:800">Customer request flow (production)</p>' +
-    '<ol class="flow-steps">' +
-    '<li><b>Pending</b> — customer (or Simulate) asks for a slot; price estimate uses frozen catalogue terms when you confirm.</li>' +
-    '<li><b>Confirmed</b> — you accept; overlap check includes <b>buffer minutes</b> after each active booking.</li>' +
-    '<li><b>Dispatched</b> — hour-meter / odometer out; asset is on site.</li>' +
-    '<li><b>Returned</b> — final bill (overtime / extra km); qty freed — buffer still applies until end time + turnaround.</li>' +
-    '</ol><p class="mut" style="margin:8px 0 0">Use <b>Simulate Request</b> to rehearse exactly what a Gixbee customer sees before go-live.</p></div>';
-}
 function st(s, label) { return '<span class="st ' + s + '">' + esc(label || s) + '</span>'; }
 function itemStatusBadge(item) {
-  if (item.status === 'available') return st('available', 'Active');
-  if (item.status === 'maintenance') return st('maintenance', 'Maintenance');
-  return st('inactive', 'Inactive');
+  return item.status === 'available' ? st('available', 'Active') : st('inactive', 'Inactive');
 }
 function itemActiveToggleHtml(item) {
   const on = item.status === 'available';
@@ -5178,7 +4444,14 @@ function startWizard(item) {
   const track = businessTrack(db);
   const d = Object.assign(blankItem(), item ? clone(item) : {});
   if (item) d.category = item.category;
-  else if (track === TRACK_VEHICLE) d.category = 'car_rentals';
+  else if (track === TRACK_VEHICLE) {
+    d.category = 'car_rentals';
+    if (!item) {
+      d.rental_mode = db.default_fleet_mode || 'with_driver';
+      if (d.rental_mode === 'with_driver') d.black_plate_confirmed = false;
+      else d.black_plate_confirmed = !!db.fleet_black_plate_confirmed;
+    }
+  }
   const on = {};
   RATE_FIELDS.forEach(function (r) { on[r[0]] = item ? num(d[r[0]]) > 0 : r[0] === 'hourly_rate'; });
   ui.wiz = {
@@ -5282,7 +4555,7 @@ function viewWizard() {
       h += '<div class="card" style="margin-top:10px">' + field('Item name *', 'name', d.name) +
         field('Variant spec' + (c ? ' · ' + c.spec_label : '') + ' *', 'variant_spec', d.variant_spec) +
         field('Total quantity *', 'total_qty', d.total_qty, { type: 'number', min: 1, step: 1 }) +
-        '<p class="mut" style="margin-top:8px">After save, use <b>Active on Gixbee</b> on the catalogue card to go live for customers.</p></div>';
+        '<p class="mut" style="margin-top:8px">Saves as inactive — turn on <b>Active on Gixbee</b> on the catalogue card when ready.</p></div>';
     }
   } else if (w.step === 2 && isVehicle(d)) {
     h += '<div class="card"><span class="fl">Rental mode</span>' + seg('rentalMode', [['with_driver', 'With driver'], ['self_drive', 'Self drive']], d.rental_mode);
@@ -5308,7 +4581,7 @@ function viewWizard() {
       '<div class="card"><span class="fl">Live test estimate</span>' + field('Test hours', 'test', w.test, { type: 'number', min: 1, bind: 'test' }) + '<div id="testOut">' + testBox() + '</div></div>';
   } else if (w.step === 3 && isVehicle(d)) {
     const districts = (db.service_areas && db.service_areas.districts || []).join(', ');
-    h += '<div class="card"><p class="note" style="margin-top:0">Pickup & service zone use your <b>business address</b> and <b>service areas</b> — not a separate field per vehicle.</p>' +
+    h += '<div class="card"><p class="note" style="margin-top:0">Pickup uses your <b>business address</b> and <b>service areas</b> (profile & Service Areas) — set once for the fleet.</p>' +
       '<p class="mut" style="margin:6px 0 0"><b>Yard / office:</b> ' + esc(db.address || 'Set in Business profile') + '</p>' +
       (districts ? '<p class="mut" style="margin:4px 0 0"><b>Districts served:</b> ' + esc(districts) + '</p>' : '<p class="mut" style="margin:4px 0 0"><button type="button" class="link" data-act="go" data-to="areas">Add service areas →</button></p>') +
       '</div><div class="card">' + field('AC / comfort note', 'ac_note', d.ac_note) +
@@ -5479,10 +4752,9 @@ function viewRequests() {
   if (scoped) h += seg('reqScope', [['item', 'Item → Requests'], ['all', 'All Requests']], f.item === scoped ? 'item' : 'all');
   h += itemChips('reqItem', f.item);
   h += chips('reqStatus', ['all', 'pending', 'confirmed', 'dispatched', 'returned', 'cancelled', 'expired'].map(function (s) { return [s, s[0].toUpperCase() + s.slice(1)]; }), f.status);
-  h += customerFlowBanner();
   h += '<input class="in" id="reqSearch" type="search" placeholder="Search RN-XX, first name, or last 4 digits" value="' + esc(f.q) + '" style="margin-bottom:8px">' +
     '<div class="between" style="margin-bottom:10px"><span class="mut">Acting as ' + esc(currentActorName()) + '</span>' +
-    '<span><button type="button" class="sm" data-act="helpBuffer">Buffer help</button> <button type="button" class="sm" data-act="sweep">Run Expired Sweep</button></span></div>';
+    '<button type="button" class="sm" data-act="helpBuffer">Buffer help</button></div>';
   return h + '<div id="reqList">' + reqList() + '</div>';
 }
 
@@ -5525,13 +4797,15 @@ function viewOperators() {
 
 function viewProfile() {
   const track = businessTrack(db);
-  let h = '<div class="card"><span class="tag">' + esc(trackLabel(track)) + '</span><h3>Application details</h3>';
-  h += kv('Brief description', db.brief_description || '—');
-  h += kv('Catalogue', db.items.length ? db.items.length + ' item(s) across categories' : 'Add items from the Items tab');
-  h += kv('Documents', (db.documents || []).map(function (d) { return d.type; }).join(', ') || '—');
-  h += kv('Status', db.status) + '</div>';
+  const districts = (db.service_areas && db.service_areas.districts || []).join(', ') || 'None';
+  let h = '<div class="card"><span class="tag">' + esc(trackLabel(track)) + '</span><h3>Business profile</h3>';
+  h += kv('Description', db.brief_description || '—');
+  h += kv('Pickup / yard address', db.address || '—');
+  h += kv('Districts served', districts);
+  h += kv('Documents on file', (db.documents || []).map(function (d) { return d.type; }).join(', ') || '—') + '</div>';
   return h + '<div class="card">' + inp('Legal business name 🔒', 'pName', db.name, 'text', 'disabled') +
     inp('Address', 'pAddr', db.address) + inp('Phone', 'pPhone', db.phone, 'tel') + inp('Hours', 'pHours', db.hours) +
+    '<button type="button" class="link" data-act="go" data-to="areas" style="margin:8px 0 12px">Edit service areas →</button>' +
     '<button type="button" class="btn" data-act="saveProfile">Save profile</button></div>';
 }
 
@@ -5569,7 +4843,6 @@ function render(top) {
     const veh = db && businessTrack(db) === TRACK_VEHICLE;
     title = ui.wiz.d.id ? (veh ? 'Edit Vehicle' : 'Edit Item') : (veh ? 'Add Vehicle' : 'Add Item');
   }
-  if (c.s === 'cat') title = category(c.cat).display_label;
   $('title').innerHTML = '<em>Gixbee</em> | ' + esc(title);
   $('backBtn').disabled = ui.stacks.owner.length < 2;
   const scrolls = Array.prototype.map.call(document.querySelectorAll('#main .chips'), function (x) { return x.scrollLeft; });
@@ -5612,7 +4885,6 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     useRoot(root);
     save();
     ui.stacks = { owner: [{ s: 'types' }] };
-    ui.items = {};
     ui.app = null;
     closeSheet();
     render(true);
@@ -5812,14 +5084,6 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
       body += '<div class="note"><p class="mut" style="margin:0">Select an item chip above, or open <b>Calendar → Settings</b> per item. Buffer is the unpaid gap after rental end before the next customer can book.</p></div>';
     }
     openSheet(body + '<button type="button" class="btn ghost" data-act="close">Close</button>', true);
-  },
-  sweep: function () {
-    load();
-    if (!assertActiveActor()) return;
-    const n = sweepExpiredRequests();
-    save();
-    render();
-    toast(n ? n + ' request(s) expired' : 'No requests to expire');
   },
   history: function (b) {
     const r = findReq(b.dataset.id);
