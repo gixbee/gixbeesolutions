@@ -47,7 +47,10 @@ class ApplicationDateFilter {
   Future<ApplicationDateFilter?> choose(BuildContext context, DateTime today) =>
       showGxSheet<ApplicationDateFilter>(
         context,
-        child: _DateSheet(filter: this, today: today),
+        child: Material(
+          type: MaterialType.transparency,
+          child: _DateSheet(filter: this, today: today),
+        ),
       );
 }
 

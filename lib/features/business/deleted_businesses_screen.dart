@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../repositories/business_repository.dart';
+import '../../shared/models/business.dart';
 import '../../shared/utils/api_error_message.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_network_error.dart';
@@ -13,7 +14,10 @@ final deletedBusinessesProvider =
         (ref) => ref.watch(businessRepositoryProvider).deletedBusinesses());
 
 class DeletedBusinessesScreen extends ConsumerStatefulWidget {
-  const DeletedBusinessesScreen({super.key});
+  const DeletedBusinessesScreen(
+      {super.key, this.shopOnly = false, this.currentShop});
+  final bool shopOnly;
+  final Business? currentShop;
   @override
   ConsumerState<DeletedBusinessesScreen> createState() =>
       _DeletedBusinessesScreenState();
@@ -47,6 +51,7 @@ class _DeletedBusinessesScreenState
   Widget _row(Map<String, dynamic> row) {
     final deleted = DateTime.tryParse(row['deletedAt'] ?? '')?.toLocal();
     final days = row['remainingDays'];
+    final kept = row['kept'];
     return Card(
         child: Padding(
             padding: const EdgeInsets.all(16),
@@ -58,11 +63,17 @@ class _DeletedBusinessesScreenState
                   if (deleted != null)
                     Text('Deleted ${DateFormat.yMMMd().format(deleted)}'),
                   Text('$days ${days == 1 ? "day" : "days"} left to restore'),
+                  if (kept is Map)
+                    Text(
+                        '${kept["offers"]} offers · ${kept["coupons"]} coupon records · ${kept["refunds"]} refunds kept'),
                   const SizedBox(height: 10),
                   FilledButton.icon(
-                      onPressed: _busy ? null : () => _restore(row),
+                      onPressed:
+                          _busy || days == 0 ? null : () => _restore(row),
                       icon: const Icon(Icons.restore),
-                      label: const Text('Restore')),
+                      label: Text(row['type'] == 'SHOP'
+                          ? 'Restore Business'
+                          : 'Restore')),
                 ])));
   }
 
@@ -77,15 +88,90 @@ class _DeletedBusinessesScreenState
                   error: (e, _) => GxNetworkError(
                       error: e,
                       onRetry: () => ref.invalidate(deletedBusinessesProvider)),
-                  data: (rows) =>
-                      ListView(padding: const EdgeInsets.all(16), children: [
-                        if (_busy) const LinearProgressIndicator(),
-                        if (rows.isEmpty)
-                          Text('No deleted businesses',
-                              style: Theme.of(context).textTheme.titleLarge),
-                        const Text(
-                            'You can restore a deleted Makeup & Beauty listing for 30 days.'),
-                        const SizedBox(height: 12),
-                        for (final row in rows) _row(row),
-                      ])))));
+                  data: (all) {
+                    final rows = all.where(
+                        (row) => !widget.shopOnly || row['type'] == 'SHOP');
+                    return Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 700),
+                            child: ListView(
+                                padding: const EdgeInsets.all(16),
+                                children: [
+                                  if (_busy) const LinearProgressIndicator(),
+                                  if (rows.isEmpty)
+                                    Text('No deleted businesses',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleLarge),
+                                  Text(widget.shopOnly
+                                      ? 'Deleted shops are hidden from customer search. Photos, offers, coupon history and refund records are kept. You can restore a shop within 30 days.'
+                                      : 'You can restore deleted Shop and Makeup & Beauty listings within 30 days.'),
+                                  const SizedBox(height: 12),
+                                  for (final row in rows) _row(row),
+                                  if (!_busy &&
+                                      widget.currentShop?.status == 'VERIFIED')
+                                    DeleteShopButton(
+                                        business: widget.currentShop!),
+                                ])));
+                  }))));
+}
+
+/// Both entry points return true after deletion, so the dashboard can close.
+class DeleteShopButton extends ConsumerStatefulWidget {
+  const DeleteShopButton({super.key, required this.business});
+  final Business business;
+
+  @override
+  ConsumerState<DeleteShopButton> createState() => _DeleteShopButtonState();
+}
+
+class _DeleteShopButtonState extends ConsumerState<DeleteShopButton> {
+  bool _busy = false;
+
+  Future<void> _delete() async {
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+              title: const Text('Delete business?'),
+              content: Text(
+                  '${widget.business.name} will be hidden from customer search. '
+                  'You can restore it within 30 days. Existing records are kept.'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(dialog, false),
+                    child: const Text('Cancel')),
+                FilledButton(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: Theme.of(dialog).colorScheme.error),
+                    onPressed: () => Navigator.pop(dialog, true),
+                    child: const Text('Delete')),
+              ],
+            ));
+    if (!mounted || confirmed != true || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await ref
+          .read(businessRepositoryProvider)
+          .archiveBusiness(widget.business.id);
+      if (!mounted) return;
+      ref.invalidate(deletedBusinessesProvider);
+      invalidateBusinessAccess(ref);
+      showGxSnack(context, 'Shop deleted. You can restore it within 30 days.');
+      Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      showGxSnack(context, apiErrorMessage(error), type: GxSnackType.error);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+        onPressed: _busy ? null : _delete,
+        style: OutlinedButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error),
+        icon: const Icon(Icons.delete_outline),
+        label: Text(_busy ? 'Deleting…' : 'Delete Business'),
+      );
 }

@@ -30,9 +30,9 @@ fn rule<'a>(method: &Method, segments: &[&'a str]) -> Rule<'a> {
     let read = matches!(*method, Method::GET | Method::HEAD);
     match segments {
         // These are shopper-facing, even though they share the businesses router.
-        ["businesses", "shop-directory" | "shop-offers" | "shop-offer-claims" | "shop-enquiries", ..] => {
-            Open
-        }
+        ["businesses", "shop-directory" | "shop-offers" | "shop-offer-claims" | "shop-enquiries"
+        | "shop-coins", ..]
+        | ["payments", "shop-coins", "order"] => Open,
         ["businesses", _, "operator-hiring", ..] => Module(HIRE),
         ["admin-user-list", "search"] => Module(BUSINESS), // Hall operator picker
         ["businesses" | "business-verification-uploads", ..] => Module(BUSINESS),
@@ -205,6 +205,8 @@ mod tests {
                 Some(BUSINESS),
             ),
             (Method::POST, "/businesses/shop-offers/offer/claim", None),
+            (Method::GET, "/businesses/shop-coins", None),
+            (Method::POST, "/payments/shop-coins/order", None),
             (Method::POST, "/events/abc/quotes", Some(BUSINESS)),
             (Method::GET, "/events/catalogues", None),
             (Method::GET, "/workers/nearby", Some(INSTANT)),

@@ -409,7 +409,7 @@ pub(super) async fn pending(
         r#"SELECT "razorpayOrderId",amount,purpose::text AS purpose,meta,"createdAt"
         FROM payment_orders p WHERE "userId"=$1 AND status='CREATED' AND "razorpayOrderId" IS NOT NULL
           AND "creditReleasedAt" IS NULL
-          AND purpose::text IN ('HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN','SHOP_SUBSCRIPTION','SERVICE_SUBSCRIPTION')
+          AND purpose::text IN ('HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN','SHOP_SUBSCRIPTION','SERVICE_SUBSCRIPTION','SHOP_COUPON_COINS')
           AND {}
         ORDER BY "createdAt" DESC LIMIT 100"#, checkout_eligible()
     ))
@@ -551,7 +551,7 @@ async fn owned(state: &AppState, user: &AuthUser, id: &str) -> AppResult<sqlx::p
                 SELECT 1 FROM outbox_events e WHERE e.id=p.id AND e.type='payment.captured'
             )) AS captured FROM payment_orders p
         WHERE "razorpayOrderId"=$1 AND "userId"=$2 AND purpose::text IN (
-            'HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN','SHOP_SUBSCRIPTION','SERVICE_SUBSCRIPTION',
+            'HIRING_MATCH_FEE','EXTRA_JOB_TYPE_FEE','PLATFORM_PLAN','SHOP_SUBSCRIPTION','SERVICE_SUBSCRIPTION','SHOP_COUPON_COINS',
             'PERIOD_FEE','LATE_CANCEL_COMPENSATION','RENTAL_ADVANCE','RENTAL_SETTLEMENT'
         )"#,
         checkout_eligible()

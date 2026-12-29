@@ -14,6 +14,7 @@ const PAGE_LABELS: Record<string, string> = {
   bookings: 'Bookings',
   verifications: 'Verifications',
   disputes: 'Disputes',
+  'chat-reports': 'Job chat reports and reported messages',
   support: 'Support',
   businesses: 'Businesses',
   'business-verification': 'Business verification (assigned only)',

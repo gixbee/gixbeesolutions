@@ -192,6 +192,7 @@ class _DriverApi extends _JobsApi {
             'status': 'APPLIED',
             'pipelineStage': 'CHATTING',
             'canChat': true,
+            'jobChatId': 'interest-1',
             'candidateStatus': 'UNDER_REVIEW',
           });
         }
@@ -401,7 +402,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Rejected'), findsOneWidget);
     expect(find.text('Shortlisted'), findsNothing);
-    expect(find.text('Open Chat'), findsNothing);
+    // Retain access to the read-only conversation until its deadline.
+    expect(find.text('Open Chat'), findsOneWidget);
     expect(find.text('All (1)'), findsOneWidget);
     expect(find.text('Recent (1)'), findsOneWidget);
     expect(api.actions, hasLength(1));

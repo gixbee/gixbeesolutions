@@ -31,6 +31,7 @@ pub(super) enum Permission {
     ViewSchedule,
     ManageSchedule,
     Redeem,
+    ManageOffers,
     Hiring,
     Rental,
 }
@@ -42,7 +43,8 @@ fn permissions(kind: &str, role: &str) -> &'static [Permission] {
     match (kind, role) {
         ("SERVICE", "OPERATOR" | "MANAGER" | "RECEPTIONIST") => &[ViewSchedule, ManageSchedule],
         ("SERVICE", "TRAINER") => &[ViewSchedule],
-        ("SHOP", "CASHIER" | "MANAGER") => &[Redeem],
+        ("SHOP", "CASHIER") => &[Redeem],
+        ("SHOP", "MANAGER") => &[Redeem, ManageOffers],
         ("HIRING", "OPERATOR" | "MANAGER") => &[Hiring],
         ("RENTAL", "OPERATOR" | "MANAGER") => &[Rental],
         _ => &[],
@@ -285,7 +287,7 @@ pub(super) async fn invite(
         r#"INSERT INTO business_operators ("businessId","userId",role,status)
            VALUES ($1,$2,$3,'INVITED')
            ON CONFLICT ("businessId","userId") DO UPDATE
-           SET status='INVITED',role=EXCLUDED.role,"updatedAt"=NOW(),assigned_at=NOW()
+           SET status='INVITED',shop_disabled=false,role=EXCLUDED.role,"updatedAt"=NOW(),assigned_at=NOW()
            WHERE business_operators.status IN ('DECLINED','REMOVED')
            RETURNING status"#,
     )
@@ -323,7 +325,7 @@ pub(super) async fn list(
         .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
     require_service_verification(&status, catering, hall, decor_or_makeup)?;
     let rows = sqlx::query(
-        r#"SELECT o."userId",o.role,o.status,u.name,u."phoneNumber",
+        r#"SELECT o."userId",o.role,o.status,o.shop_disabled,u.name,u."phoneNumber",
                   CASE b.type WHEN 'SHOP' THEN EXISTS (SELECT FROM shop_operator_seats($1) s WHERE s.user_id=o."userId")
                       WHEN 'SERVICE' THEN EXISTS (SELECT FROM service_operator_seats($1) s WHERE s.user_id=o."userId")
                       ELSE true END AS allowed
@@ -342,6 +344,7 @@ pub(super) async fn list(
                 json!({
                     "userId": row.get::<Uuid, _>("userId"),
                     "planAllowed": row.get::<bool,_>("allowed"),
+                    "shopDisabled": row.get::<bool,_>("shop_disabled"),
                     "role": row.get::<String, _>("role"),
                     "status": row.get::<String, _>("status"),
                     "name": row.get::<Option<String>, _>("name"),
@@ -419,10 +422,10 @@ pub(super) async fn respond(
 ) -> AppResult<Json<Value>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    let (owner,kind) = sqlx::query_as::<_, (Uuid,String)>(&format!(
-        r#"SELECT b."ownerId",b.type::text FROM businesses b JOIN business_operators o ON o."businessId"=b.id
+    let (owner,kind,prior) = sqlx::query_as::<_, (Uuid,String,String)>(&format!(
+        r#"SELECT b."ownerId",b.type::text,o.status::text FROM businesses b JOIN business_operators o ON o."businessId"=b.id
            WHERE b.id=$1 AND o."userId"=$2 AND b."ownerId"<>$2
-             AND (NOT $3 OR NOT ({OFFERS_HALL} OR {OFFERS_DECORATION_OR_MAKEUP}) OR b.status='VERIFIED') FOR UPDATE OF b"#,
+             AND (NOT $3 OR NOT ({OFFERS_HALL} OR {OFFERS_DECORATION_OR_MAKEUP}) OR b.status='VERIFIED') FOR UPDATE OF b,o"#,
     ))
     .bind(business)
     .bind(uid)
@@ -430,26 +433,27 @@ pub(super) async fn respond(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Invitation not found".into()))?;
+    let status = if body.accept { "ACTIVE" } else { "DECLINED" };
+    // A revoked invitation is stale, even if the plan also lost its seat.
+    if prior != "INVITED" && prior != status {
+        return Err(AppError::Conflict(
+            "This invitation is no longer pending".into(),
+        ));
+    }
     if kind == "SHOP" && body.accept {
         super::shop_plans::require_seat(&mut tx, business, uid).await?;
     } else if kind == "SERVICE" && body.accept {
         super::service_plans::require_seat(&mut tx, business, uid).await?;
     }
-    let status = if body.accept { "ACTIVE" } else { "DECLINED" };
-    let changed = sqlx::query(
+    sqlx::query(
         r#"UPDATE business_operators SET status=$3,"updatedAt"=NOW()
-           WHERE "businessId"=$1 AND "userId"=$2 AND status IN ('INVITED',$3)"#,
+           WHERE "businessId"=$1 AND "userId"=$2"#,
     )
     .bind(business)
     .bind(uid)
     .bind(status)
     .execute(&mut *tx)
     .await?;
-    if changed.rows_affected() == 0 {
-        return Err(AppError::Conflict(
-            "This invitation is no longer pending".into(),
-        ));
-    }
     sync_legacy_ids(&mut tx, business).await?;
     tx.commit().await?;
     business_changed(&state, business, [uid, owner]);
@@ -480,13 +484,14 @@ pub(super) async fn remove(
     Ok(Json(json!({"status": "REMOVED"})))
 }
 
-async fn sync_legacy_ids(
+pub(super) async fn sync_legacy_ids(
     tx: &mut Transaction<'_, Postgres>,
     business: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"UPDATE businesses b SET "operatorIds"=(SELECT string_agg("userId"::text,',' ORDER BY "userId")
-           FROM business_operators WHERE "businessId"=b.id AND status='ACTIVE') WHERE b.id=$1"#,
+           FROM business_operators WHERE "businessId"=b.id AND status='ACTIVE'
+             AND NOT shop_disabled) WHERE b.id=$1"#,
     ).bind(business).execute(&mut **tx).await?;
     Ok(())
 }

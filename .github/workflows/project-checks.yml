@@ -34,8 +34,15 @@ jobs:
           cargo test --locked --manifest-path backend_rust/Cargo.toml --bin gixbee-backend -- \
             --include-ignored --test-threads=1 \
             marketplace_tests::shop_subscriptions \
+            marketplace_tests::shop_owner \
             marketplace_tests::service_subscriptions \
             marketplace_tests::service_calendar \
+            marketplace_tests::job_chat \
+            messages::jobs::tests \
+            messages::moderation::tests \
+            booking_chat_is_scoped_by_participant_even_without_a_booking_tag \
+            consent_and_profile_belong_to_one_submission_and_one_employer \
+            interest_shares_only_the_matching_profile_and_requires_job_specific_contact_consent \
             service_capture_is_scoped_to_service_and_preserves_shop_access \
             shop_capture_is_owner_bound_idempotent_and_refunds_stale_orders \
             operator_shop_redemption_requires_verified_active_access_and_a_valid_role \
@@ -73,6 +80,7 @@ jobs:
       - name: Test business subscription reports and refund actions
         run: |
           npm test -- --watch=false --browsers=ChromeHeadless \
+            --include=src/app/features/chat-reports/chat-reports.component.spec.ts \
             --include=src/app/features/business-subscriptions/business-subscriptions.component.spec.ts \
             --include=src/app/features/payment-recovery/payment-recovery.component.spec.ts \
             --include=src/app/features/operations-layout.spec.ts

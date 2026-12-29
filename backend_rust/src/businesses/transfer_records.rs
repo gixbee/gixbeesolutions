@@ -14,8 +14,26 @@ pub(super) async fn handover(
         "RENTAL" => rental(tx, business, from, to).await?,
         "HIRING" => hiring(tx, business, from, to).await?,
         "SERVICE" => check_bookings(tx, business, to).await?,
-        // Offers, redemptions and enquiries already belong to the business.
-        "SHOP" => {}
+        // A new owner cannot redeem their own outstanding customer coupon.
+        "SHOP" => {
+            let pending: bool = sqlx::query_scalar(
+                r#"SELECT EXISTS(SELECT FROM shop_offer_claims c
+                   JOIN shop_offers o ON o.id=c."offerId"
+                   WHERE o."businessId"=$1 AND c."customerId"=$2 AND c.coins_charged>0
+                     AND c."redeemedAt" IS NULL AND c."cancelledAt" IS NULL
+                     AND o."isActive" AND o."createdAt">=shop_day_start()
+                     AND (o."endsAt" IS NULL OR o."endsAt">statement_timestamp()))"#,
+            )
+            .bind(business)
+            .bind(to)
+            .fetch_one(&mut **tx)
+            .await?;
+            if pending {
+                return Err(AppError::Conflict(
+                    "Resolve the recipient’s active coupon before transferring this shop.".into(),
+                ));
+            }
+        }
         _ => return Err(AppError::BadRequest("Unsupported business type".into())),
     }
 

@@ -29,10 +29,15 @@ impl RealtimeHub {
             let Some(uid) = uuid(Some(user_id)) else {
                 return;
             };
-            let blocked = sqlx::query_scalar::<_,bool>("SELECT user_chat_restriction($1,$2,$3,
-                ARRAY(SELECT scope FROM user_access_restrictions WHERE user_id=$1
-                    AND ended_at IS NULL AND (expires_at IS NULL OR expires_at>now()))) IS NOT NULL")
+            let blocked = sqlx::query_scalar::<_,bool>("SELECT job_chat_blocked($1,$2) OR
+                CASE WHEN $4::uuid IS NOT NULL THEN NOT EXISTS (
+                  SELECT FROM job_chats WHERE id=$4 AND job_chat_accessible(id)
+                  AND ((candidate_id=$1 AND employer_id=$2) OR (candidate_id=$2 AND employer_id=$1))
+                ) ELSE user_chat_restriction($1,$2,$3,
+                  ARRAY(SELECT scope FROM user_access_restrictions WHERE user_id=$1
+                    AND ended_at IS NULL AND (expires_at IS NULL OR expires_at>now()))) IS NOT NULL END")
                 .bind(uid).bind(uuid(payload["senderId"].as_str())).bind(uuid(payload["bookingId"].as_str()))
+                .bind(uuid(payload["jobChatId"].as_str()))
                 .fetch_one(db).await.unwrap_or(true);
             if blocked {
                 return;

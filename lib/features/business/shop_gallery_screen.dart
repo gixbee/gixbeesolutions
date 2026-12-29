@@ -10,8 +10,10 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/shop_gallery.dart';
 
 class ShopGalleryScreen extends ConsumerStatefulWidget {
-  const ShopGalleryScreen({super.key, required this.business});
+  const ShopGalleryScreen(
+      {super.key, required this.business, this.isOperator = false});
   final Business business;
+  final bool isOperator;
 
   @override
   ConsumerState<ShopGalleryScreen> createState() => _ShopGalleryScreenState();
@@ -20,13 +22,15 @@ class ShopGalleryScreen extends ConsumerStatefulWidget {
 class _ShopGalleryScreenState extends ConsumerState<ShopGalleryScreen> {
   bool _busy = false;
 
-  Future<void> _update(List<String> photos, {String? remove}) async {
-    if (_busy) return;
+  Future<void> _update(List<String> photos, {int? index, int? moveTo}) async {
+    if (_busy || widget.isOperator) return;
     setState(() => _busy = true);
     try {
       final repo = ref.read(businessRepositoryProvider);
       final result = [...photos];
-      if (remove != null) {
+      if (index != null && moveTo != null) {
+        result.insert(moveTo, result.removeAt(index));
+      } else if (index != null) {
         final confirmed = await showDialog<bool>(
             context: context,
             builder: (context) => AlertDialog(
@@ -40,26 +44,32 @@ class _ShopGalleryScreenState extends ConsumerState<ShopGalleryScreen> {
                           child: const Text('Remove')),
                     ]));
         if (!mounted || confirmed != true) return;
-        result.remove(remove);
+        result.removeAt(index);
       } else {
-        final image = await ImagePicker().pickImage(
-            source: ImageSource.gallery,
-            maxWidth: 1800,
-            maxHeight: 1800,
-            imageQuality: 85);
-        if (!mounted || image == null) return;
-        if (!RegExp(r'\.(jpe?g|png|webp)$', caseSensitive: false)
-            .hasMatch(image.name)) {
+        final images = await ImagePicker()
+            .pickMultiImage(maxWidth: 1800, maxHeight: 1800, imageQuality: 85);
+        if (!mounted || images.isEmpty) return;
+        if (result.length + images.length > 20) {
+          showGxSnack(
+              context, 'You can add up to ${20 - result.length} more photos.');
+          return;
+        }
+        final supported = RegExp(r'\.(jpe?g|png|webp)$', caseSensitive: false);
+        if (!images.every((image) => supported.hasMatch(image.name))) {
           showGxSnack(context, 'Choose a JPEG, PNG or WebP image.');
           return;
         }
-        result
-            .add(await repo.uploadImage(await image.readAsBytes(), image.name));
+        for (final image in images) {
+          if (!mounted) return;
+          result.add(
+              await repo.uploadImage(await image.readAsBytes(), image.name));
+        }
       }
       if (!mounted) return;
       await repo.saveShopGallery(widget.business.id, result);
       if (!mounted) return;
       ref.invalidate(shopSubscriptionProvider(widget.business.id));
+      ref.invalidate(myBusinessesProvider);
       showGxSnack(context, 'Shop gallery updated', type: GxSnackType.success);
     } catch (error) {
       if (mounted) {
@@ -70,13 +80,61 @@ class _ShopGalleryScreenState extends ConsumerState<ShopGalleryScreen> {
     }
   }
 
+  Widget _photo(
+      BuildContext context, List<String> photos, int index, bool busy) {
+    final cover = index == 0;
+    return Card(
+        clipBehavior: Clip.antiAlias,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Stack(children: [
+            Center(
+                child: SizedBox(
+                    width: 220, child: ShopGallery(photos: [photos[index]]))),
+            if (cover)
+              const Positioned(
+                  top: 8,
+                  left: 8,
+                  child: IgnorePointer(
+                      child: Chip(
+                          avatar: Icon(Icons.check_circle_outline),
+                          label: Text('Cover')))),
+          ]),
+          if (!widget.isOperator)
+            Wrap(alignment: WrapAlignment.center, children: [
+              IconButton(
+                  tooltip: 'Move earlier',
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: busy || cover
+                      ? null
+                      : () => _update(photos, index: index, moveTo: index - 1)),
+              IconButton(
+                  tooltip: 'Move later',
+                  icon: const Icon(Icons.arrow_forward),
+                  onPressed: busy || index == photos.length - 1
+                      ? null
+                      : () => _update(photos, index: index, moveTo: index + 1)),
+              IconButton(
+                  tooltip: 'Set as cover',
+                  icon: Icon(cover ? Icons.star : Icons.star_outline),
+                  onPressed: busy || cover
+                      ? null
+                      : () => _update(photos, index: index, moveTo: 0)),
+              IconButton(
+                  tooltip: 'Remove photo',
+                  icon: Icon(Icons.delete_outline,
+                      color: Theme.of(context).colorScheme.error),
+                  onPressed: busy ? null : () => _update(photos, index: index)),
+            ]),
+        ]));
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = shopSubscriptionProvider(widget.business.id);
     final snapshot = ref.watch(provider);
     return BusinessWorkspace(
         builder: (context) => Scaffold(
-              appBar: AppBar(title: const Text('Shop gallery')),
+              appBar: AppBar(title: const Text('Photos & Gallery')),
               body: snapshot.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
                 error: (error, _) => Center(
@@ -95,28 +153,44 @@ class _ShopGalleryScreenState extends ConsumerState<ShopGalleryScreen> {
                                       Theme.of(context).textTheme.titleLarge),
                               const SizedBox(height: 10),
                               const Text(
-                                  'Customers can see these photos in your public shop listing. Only add shop images. Keep private documents out of the gallery.'),
+                                  'The first photo is your cover. Customers can see this gallery. Keep private documents out of it.'),
                               const SizedBox(height: 16),
-                              if (sub.photos.isNotEmpty)
-                                ShopGallery(
-                                    photos: sub.photos,
-                                    onRemove: _busy || snapshot.isLoading
-                                        ? null
-                                        : (photo) =>
-                                            _update(sub.photos, remove: photo)),
+                              if (sub.photos.isEmpty)
+                                const Text('No photos yet.'),
+                              LayoutBuilder(builder: (context, constraints) {
+                                final columns = (constraints.maxWidth / 230)
+                                    .floor()
+                                    .clamp(1, 3);
+                                return Wrap(
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      for (var i = 0;
+                                          i < sub.photos.length;
+                                          i++)
+                                        SizedBox(
+                                            width:
+                                                constraints.maxWidth / columns,
+                                            child: _photo(
+                                                context,
+                                                sub.photos,
+                                                i,
+                                                _busy || snapshot.isLoading)),
+                                    ]);
+                              }),
                               const SizedBox(height: 16),
                               Text(
                                   '${sub.photos.length} of 20 photos · JPEG, PNG or WebP'),
                               const SizedBox(height: 10),
-                              FilledButton.icon(
-                                  onPressed: _busy ||
-                                          snapshot.isLoading ||
-                                          sub.photos.length >= 20
-                                      ? null
-                                      : () => _update(sub.photos),
-                                  icon: const Icon(
-                                      Icons.add_photo_alternate_outlined),
-                                  label: const Text('Add public photo')),
+                              if (!widget.isOperator)
+                                FilledButton.icon(
+                                    onPressed: _busy ||
+                                            snapshot.isLoading ||
+                                            sub.photos.length >= 20
+                                        ? null
+                                        : () => _update(sub.photos),
+                                    icon: const Icon(
+                                        Icons.add_photo_alternate_outlined),
+                                    label: const Text('Upload Photos')),
                               if (_busy) const LinearProgressIndicator(),
                             ]))),
               ),

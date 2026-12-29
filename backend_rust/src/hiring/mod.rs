@@ -24,6 +24,34 @@ pub(crate) use applications::{
 };
 pub(crate) use privacy::redact_job;
 
+// Contact requests, explicit consent and résumé sharing follow the same
+// restrictions as sending a message. Serialize with pair-wide block changes,
+// then recheck against a fresh snapshot in case the lock had to wait.
+pub(crate) async fn require_open_chat(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+    employer: Uuid,
+    candidate: Uuid,
+) -> AppResult<()> {
+    crate::messages::lock_pair(tx, employer, candidate).await?;
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM job_chats
+            WHERE id=$1 AND employer_id=$2 AND candidate_id=$3
+              AND job_chat_sendable(id) AND NOT job_chat_blocked(employer_id,candidate_id))",
+    )
+    .bind(id)
+    .bind(employer)
+    .bind(candidate)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !allowed {
+        return Err(AppError::Forbidden(
+            "Sharing is unavailable for this application".into(),
+        ));
+    }
+    Ok(())
+}
+
 // Shared by the board, Smart Hiring and employer workspaces. An absent or
 // unknown kind is never evidence that the business hires for itself.
 pub(crate) const ELIGIBLE_EMPLOYERS: &str = if crate::businesses::STAFFING_ENABLED {

@@ -57,17 +57,14 @@ pub(crate) fn application_history() -> String {
         r#"SELECT hi.id, NULL::uuid AS "jobPostId", hi."candidateId" AS "applicantId",
                   hi.response::text AS status, {submitted} AS "createdAt",
                   NULL::jsonb AS "sharedProfile", COALESCE(hi.progress->'contactShared'='true'::jsonb,false) AS "contactShared",
+                  chat.id AS "jobChatId",
+                  COALESCE(chat.sendable,false) AND NOT job_chat_blocked(hr."employerId",hi."candidateId") AS "canChat",
                   {job} AS "jobPost", NULL::text AS "coverLetter", NULL::text AS "resumeUrl",
                   hi.decision::text AS decision, hi.progress->>'stage' AS stage,
                   COALESCE(hi.progress->'contactRequested'='true'::jsonb,false) AS "contactRequested",
-                  hi.revision,
-                  NOT user_access_blocked(hr."employerId",'hire_service')
-                  AND (hi.decision<>'REJECTED' OR EXISTS (
-                      SELECT FROM messages m WHERE m."bookingId" IS NULL AND
-                        ((m."senderId"=$1 AND m."recipientId"=hr."employerId")
-                         OR (m."senderId"=hr."employerId" AND m."recipientId"=$1))
-                  )) AS "canChat"
+                  hi.revision
            FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
+           LEFT JOIN LATERAL job_chat_link(hi.id) chat ON true
            LEFT JOIN job_preferences profile ON profile.id=hi."preferenceId" AND profile."userId"=hi."candidateId"
            LEFT JOIN hiring_qualifications q ON q.id=hr."qualificationId"
            LEFT JOIN hiring_positions pos ON pos.id=hr."positionId"

@@ -144,9 +144,12 @@ class BusinessRepository {
         .toList();
   }
 
-  Future<List<Map<String, dynamic>>> shopOffers({String? category}) async {
+  Future<List<Map<String, dynamic>>> shopOffers({String? category, String? offerId}) async {
     final res = await _dio.get('/businesses/shop-offers',
-        queryParameters: {if (category != null) 'category': category});
+        queryParameters: {
+          if (category != null) 'category': category,
+          if (offerId != null) 'offerId': offerId,
+        });
     return (res.data as List)
         .map((row) => Map<String, dynamic>.from(row as Map))
         .toList();
@@ -198,12 +201,20 @@ class BusinessRepository {
     await _dio.post('/businesses/$id/offers/$offerId/end');
   }
 
-  Future<void> cancelShopCoupon(String id, String claimId) async {
-    await _dio.post('/businesses/$id/offer-claims/$claimId/cancel');
+  Future<void> cancelShopCoupon(String id, String claimId, {required String reason}) async {
+    await _dio.post('/businesses/$id/offer-claims/$claimId/cancel', data: {'reason': reason});
+  }
+
+  Future<int> shopCoinBalance() async =>
+      ((await _dio.get('/businesses/shop-coins')).data['balance'] as num).toInt();
+
+  Future<Map<String, dynamic>> createShopCoinOrder() async {
+    final response = await _dio.post('/payments/shop-coins/order');
+    return Map<String, dynamic>.from(response.data as Map);
   }
 
   Future<Map<String, dynamic>> claimShopOffer(String offerId) async {
-    final res = await _dio.post('/businesses/shop-offers/$offerId/claim');
+    final res = await _dio.post('/businesses/shop-offers/$offerId/claim', data: {'acceptCoins': 2});
     return Map<String, dynamic>.from(res.data as Map);
   }
 
@@ -219,6 +230,28 @@ class BusinessRepository {
 
   Future<void> redeemShopOffer(String businessId, String claimId) async {
     await _dio.post('/businesses/$businessId/offer-claims/$claimId/redeem');
+  }
+
+  Future<void> saveShopOffer(String id, Map<String, dynamic> data) async {
+    await _dio.post('/businesses/$id/shop-offers', data: data);
+  }
+
+  Future<void> updateShopOffer(String id, String offerId, Map<String, dynamic> data) async {
+    await _dio.patch('/businesses/$id/shop-offers/$offerId', data: data);
+  }
+
+  Future<Map<String, dynamic>> shopProfile(String id) async {
+    final response = await _dio.get('/businesses/$id/shop-profile');
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  Future<Map<String, dynamic>> updateShopProfile(String id, Map<String, dynamic> fields) async {
+    final response = await _dio.patch('/businesses/$id/shop-profile', data: fields);
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  Future<void> setShopOperatorEnabled(String id, String userId, bool enabled) async {
+    await _dio.patch('/businesses/$id/operators/$userId/access', data: {'enabled': enabled});
   }
 
   Future<void> createShopOffer(

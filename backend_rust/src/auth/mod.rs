@@ -795,6 +795,7 @@ pub(crate) fn admin_portal_pages() -> Vec<String> {
         "job-seekers".into(),
         "bookings".into(),
         "disputes".into(),
+        "chat-reports".into(),
         "businesses".into(),
         "business-verification".into(),
         "verifications".into(),

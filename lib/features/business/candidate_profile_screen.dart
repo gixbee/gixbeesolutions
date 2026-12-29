@@ -10,7 +10,7 @@ import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../jobs/hiring_catalog.dart';
-import '../messages/chat_thread_screen.dart';
+import '../messages/job_chat_screen.dart';
 import 'hiring_location_pay.dart';
 
 class CandidateProfileScreen extends StatelessWidget {
@@ -259,17 +259,15 @@ class CandidateProfileScreen extends StatelessWidget {
   }
 
   void _messageCandidate(BuildContext context) {
-    if (application.applicantId.isEmpty) {
-      showGxSnack(context, 'Candidate contact unavailable');
+    final chatId = application.jobChatId;
+    if (chatId == null || chatId.isEmpty) {
+      showGxSnack(context, 'Chat unavailable for this application');
       return;
     }
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => ChatThreadScreen(
-          otherUserId: application.applicantId,
-          otherUserName: application.applicantName ?? 'Candidate',
-        ),
+        builder: (_) => JobChatScreen(jobChatId: chatId),
       ),
     );
   }

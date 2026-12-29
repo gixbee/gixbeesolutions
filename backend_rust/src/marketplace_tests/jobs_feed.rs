@@ -695,6 +695,7 @@ async fn board_invitation_tracks_one_application_alongside_older_live_interest()
     let invite = format!("/hiring/jobs/{job}/matches/{seeker}/invite");
     ok(&app, &employer, "POST", &invite, json!({})).await;
     assert_eq!(get(&app, &token, applications).await, json!([]));
+    assert!(get(&app, &token, "/hiring/match/offers").await[0]["jobChatId"].is_null());
     let path = format!("/hiring/jobs/{job}/interest");
     let body = json!({"profileId":preference});
     let applied = ok(&app, &token, "POST", &path, body.clone()).await;
@@ -703,6 +704,24 @@ async fn board_invitation_tracks_one_application_alongside_older_live_interest()
     let pending = get(&app, &token, applications).await;
     assert_eq!(pending[0]["candidateStatus"], "UNDER_REVIEW");
     assert_eq!(pending[0]["canChat"], true);
+    assert_eq!(pending[0]["jobChatId"], id);
+    assert_eq!(applied["jobChatId"], id);
+    let thread = format!("/messages/jobs/{id}");
+    let chat = get(&app, &token, &thread).await;
+    assert_eq!(chat["employerName"], "GreenBuild");
+    assert_eq!(chat["verifiedEmployer"], true);
+    assert_eq!(chat["candidateId"], json!(seeker));
+    assert_eq!(chat["messages"], json!([]));
+    let exact_window: bool = sqlx::query_scalar(
+        r#"SELECT c.accepted_at=a."createdAt" AND c.delete_at-c.accepted_at=INTERVAL '2160 hours'
+           FROM job_chats c JOIN job_applications a ON c.id=a.id
+           WHERE c.id=$1 AND c.source='APPLICATION'"#,
+    )
+    .bind(Uuid::parse_str(id).unwrap())
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert!(exact_window);
     assert_eq!(pending[0]["contactShared"], false);
     for _ in 0..2 {
         ok(
@@ -726,6 +745,10 @@ async fn board_invitation_tracks_one_application_alongside_older_live_interest()
     );
     let retry = ok(&app, &token, "POST", &path, body).await;
     assert_eq!(retry["id"], id);
+    assert_eq!(retry["jobChatId"], id);
+    let employer_chat = get(&app, &employer, &thread).await;
+    assert_eq!(employer_chat["acceptedAt"], chat["acceptedAt"]);
+    assert_eq!(employer_chat["deleteAt"], chat["deleteAt"]);
     let mine = get(&app, &token, applications).await;
     let invites = get(&app, &token, "/hiring/match/offers").await;
     assert_eq!(mine.as_array().unwrap().len(), 1);
@@ -735,6 +758,7 @@ async fn board_invitation_tracks_one_application_alongside_older_live_interest()
     assert_eq!(mine[0]["candidateStatus"], "SHORTLISTED");
     assert_eq!(mine[0]["canChat"], true);
     assert_eq!(invites[0]["applicationId"], id);
+    assert_eq!(invites[0]["jobChatId"], id);
     assert_eq!(invites[0]["applicationStatus"], mine[0]["status"]);
     assert_eq!(invites[0]["response"], "INTERESTED");
     assert_eq!(invites[0]["open"], false);
@@ -761,6 +785,8 @@ async fn board_invitation_tracks_one_application_alongside_older_live_interest()
     assert_eq!(first, mine);
     assert_eq!(next.as_array().unwrap().len(), 1);
     assert_eq!(next[0]["id"], json!(old));
+    assert_eq!(next[0]["jobChatId"], json!(old));
+    assert_ne!(next[0]["jobChatId"], mine[0]["jobChatId"]);
     sqlx::query(
         r#"UPDATE hiring_interests SET "respondedAt"=NOW()-INTERVAL '3 months 2 days' WHERE id=$1"#,
     )
@@ -815,6 +841,8 @@ async fn interest_shares_only_the_matching_profile_and_requires_job_specific_con
         let rows = get(&app, &employer, &path).await;
         assert_eq!(rows.as_array().unwrap().len(), 1);
         let entry = &rows[0];
+        assert_eq!(entry["jobChatId"], entry["id"]);
+        assert_eq!(entry["canChat"], true);
         assert_eq!(entry["sharedProfile"]["id"], json!(id));
         assert_eq!(entry["sharedProfile"]["name"], "Electrician");
         assert_eq!(entry["sharedProfile"]["position"], "Electrician");
@@ -843,21 +871,25 @@ async fn interest_shares_only_the_matching_profile_and_requires_job_specific_con
     let path = format!("/hiring/jobs/matched?category={company}");
     assert_eq!(get(&app, &token, &path).await["total"], 0);
 
-    // Retention follows the submission, even when an employer edited the record today.
+    // Seed historical submissions with their real acceptance times. Updating
+    // createdAt on a live application cannot move its separate chat deadline.
+    let (historical, _) = user(&state).await;
     sqlx::query(
-        r#"UPDATE job_applications SET "updatedAt"=NOW(), "createdAt"=NOW()-INTERVAL '3 months'
-           + CASE WHEN "jobPostId"=$2 THEN INTERVAL '-3 days' ELSE INTERVAL '3 days' END
-           WHERE "applicantId"=$1"#,
+        r#"INSERT INTO job_applications ("jobPostId","applicantId","sharedWith","createdAt","updatedAt")
+           SELECT id,$1,"employerId",NOW()-INTERVAL '3 months'
+              + CASE WHEN id=$2 THEN INTERVAL '-3 days' ELSE INTERVAL '3 days' END,NOW()
+           FROM job_posts WHERE id IN ($2,$3)"#,
     )
-    .bind(seeker)
+    .bind(historical)
     .bind(private)
+    .bind(shared)
     .execute(&state.db)
     .await
     .unwrap();
     crate::hiring::cleanup_applications(&state).await.unwrap();
     let retained: Vec<Uuid> =
         sqlx::query_scalar(r#"SELECT "jobPostId" FROM job_applications WHERE "applicantId"=$1"#)
-            .bind(seeker)
+            .bind(historical)
             .fetch_all(&state.db)
             .await
             .unwrap();
@@ -886,10 +918,17 @@ async fn consent_and_profile_belong_to_one_submission_and_one_employer() {
     };
 
     // Only a fresh submission after withdrawal may change consent or the shared snapshot.
+    let mut previous_chat: Option<String> = None;
     for (share, original, edited) in [(false, "Wiring", "Lighting"), (true, "Lighting", "Meter")] {
         let (status, submitted) = submit(share).await;
         assert_eq!(status, 200, "{submitted}");
         let application = submitted["id"].as_str().unwrap();
+        let chat = format!("/messages/jobs/{application}");
+        if let Some(old) = previous_chat.as_deref() {
+            assert_ne!(old, chat);
+            assert_eq!(api(&app, &token, "GET", old, Value::Null).await.0, 404);
+        }
+        assert_eq!(get(&app, &token, &chat).await["canSend"], true);
         sqlx::query("UPDATE job_preferences SET skills=$2 WHERE id=$1")
             .bind(id)
             .bind(edited)
@@ -917,6 +956,9 @@ async fn consent_and_profile_belong_to_one_submission_and_one_employer() {
         );
         let rows = get(&app, &employer, &applications).await;
         assert_eq!(rows[0]["status"], "WITHDRAWN");
+        assert!(rows[0]["jobChatId"].is_null());
+        assert_eq!(api(&app, &employer, "GET", &chat, Value::Null).await.0, 404);
+        previous_chat = Some(chat);
         assert_eq!(rows[0]["contactShared"], false);
         assert!(rows[0]["sharedProfile"].is_null());
         assert!(!rows.to_string().contains(&phone));
@@ -941,6 +983,10 @@ async fn consent_and_profile_belong_to_one_submission_and_one_employer() {
     .await
     .unwrap();
     assert_eq!(get(&app, &next, &applications).await, json!([]));
+    let thread = format!("/messages/jobs/{}", rows[0]["id"].as_str().unwrap());
+    for actor in [&token, &employer, &next] {
+        assert_eq!(api(&app, actor, "GET", &thread, Value::Null).await.0, 404);
+    }
     // Never infer the recipient of an old application from the current owner.
     sqlx::query(r#"UPDATE job_applications SET "sharedWith"=NULL WHERE "jobPostId"=$1"#)
         .bind(job)

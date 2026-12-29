@@ -160,6 +160,7 @@ pub(crate) async fn create_razorpay_order(
             | PURPOSE_RENTAL_ADVANCE
             | PURPOSE_RENTAL_SETTLEMENT
             | super::PURPOSE_SHOP
+            | super::PURPOSE_SHOP_COINS
             | super::PURPOSE_SERVICE
     ) {
         let existing = sqlx::query(

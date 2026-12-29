@@ -1,4 +1,4 @@
-//! Recoverable removal of verified makeup listings. The same listing id keeps
+//! Recoverable removal of verified shops and makeup listings. The same listing id keeps
 //! catalogue, calendar, reviews and operator assignments intact on restore.
 use super::*;
 
@@ -8,8 +8,16 @@ pub(super) async fn list(
 ) -> AppResult<Json<Vec<Value>>> {
     let rows = sqlx::query(&format!(
         r#"SELECT {BUSINESS_COLS}, "deletedAt",
+           CASE WHEN type='SHOP' THEN (
+             SELECT jsonb_build_object(
+               'offers',count(DISTINCT o.id), 'coupons',count(c.id),
+               'refunds',count(c.id) FILTER (WHERE c.coins_refunded > 0))
+             FROM shop_offers o LEFT JOIN shop_offer_claims c ON c."offerId"=o.id
+             WHERE o."businessId"=businesses.id
+           ) END AS kept,
            ceil(extract(epoch FROM ("deletedAt" + interval '30 days' - now())) / 86400)::int AS remaining
-           FROM businesses WHERE "ownerId"=$1 AND type='SERVICE' AND "eventServices" ? 'MAKEUP'
+           FROM businesses WHERE "ownerId"=$1
+             AND (type='SHOP' OR (type='SERVICE' AND "eventServices" ? 'MAKEUP'))
              AND status='ARCHIVED' AND "deletedAt" > now() - interval '30 days'
            ORDER BY "deletedAt" DESC"#
     ))
@@ -22,6 +30,9 @@ pub(super) async fn list(
                 let mut business = business_json(row);
                 business["deletedAt"] = crate::common::pg::date_json(row, "deletedAt");
                 business["remainingDays"] = json!(row.get::<i32, _>("remaining"));
+                if let Some(kept) = row.get::<Option<Value>, _>("kept") {
+                    business["kept"] = kept;
+                }
                 business
             })
             .collect(),
@@ -52,21 +63,50 @@ async fn change_status(
 ) -> AppResult<Json<Value>> {
     let mut tx = state.db.begin().await?;
     crate::plans::lock_account(&mut tx, owner).await?;
-    let status: String = sqlx::query_scalar(
-        r#"SELECT status::text FROM businesses WHERE id=$1 AND "ownerId"=$2
-             AND type='SERVICE' AND "eventServices" ? 'MAKEUP'
-             AND ("deletedAt" IS NULL OR "deletedAt" > now() - interval '30 days')
+    let (status, shop): (String, bool) = sqlx::query_as(
+        r#"SELECT status::text, type='SHOP' FROM businesses WHERE id=$1 AND "ownerId"=$2
+             AND (type='SHOP' OR (type='SERVICE' AND "eventServices" ? 'MAKEUP'))
+             AND (("deletedAt" IS NULL AND NOT $3)
+                  OR ($3 AND "deletedAt" > now() - interval '30 days'))
            FOR UPDATE"#,
     )
     .bind(id)
     .bind(owner)
+    .bind(restore)
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or_else(|| AppError::NotFound("Makeup business not found on your account".into()))?;
+    .ok_or_else(|| {
+        AppError::NotFound("Business is unavailable or its restore period has expired".into())
+    })?;
     let next = match (status.as_str(), restore) {
         ("ARCHIVED", true) => {
-            check_service_capacity(&mut tx, owner).await?;
+            if !shop {
+                check_service_capacity(&mut tx, owner).await?;
+            }
             "VERIFIED"
+        }
+        ("VERIFIED", false) if shop => {
+            // The shop lock also serializes customer claims. Never strand a
+            // customer who has paid for a coupon that can still be used.
+            let busy: bool = sqlx::query_scalar(
+                r#"SELECT EXISTS(SELECT FROM business_ownership_transfers
+                     WHERE "businessId"=$1 AND status IN ('PENDING_OTP','PENDING_ACCEPTANCE','HOLD')
+                       AND "expiresAt">now())
+                   OR EXISTS(SELECT FROM shop_offers o JOIN shop_offer_claims c ON c."offerId"=o.id
+                     WHERE o."businessId"=$1 AND c."redeemedAt" IS NULL AND c."cancelledAt" IS NULL
+                       AND o."claimMode"='CLAIM' AND o."isActive" AND o."createdAt">=shop_day_start()
+                       AND (o."endsAt" IS NULL OR o."endsAt">now()))"#,
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if busy {
+                return Err(AppError::Conflict(
+                    "Resolve pending transfers and active coupon claims before deleting this shop."
+                        .into(),
+                ));
+            }
+            "ARCHIVED"
         }
         ("VERIFIED", false) => {
             transfer_records::check_bookings(&mut tx, id, owner).await?;

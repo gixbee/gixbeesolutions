@@ -55,6 +55,26 @@ ALTER TABLE shop_offer_claims
     ADD COLUMN IF NOT EXISTS "cancelledAt" timestamptz,
     ADD COLUMN IF NOT EXISTS "cancelledBy" uuid REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE shop_offers ADD COLUMN IF NOT EXISTS repeated_from uuid REFERENCES shop_offers(id) ON DELETE SET NULL;
+-- Historical claims were free. Only new claims carrying a recorded debit qualify for refunds.
+ALTER TABLE shop_offer_claims
+    ADD COLUMN IF NOT EXISTS cancel_reason text,
+    ADD COLUMN IF NOT EXISTS coins_charged integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS coins_refunded integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS terms_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE shop_offers
+    ADD COLUMN IF NOT EXISTS scenario_type text,
+    ADD COLUMN IF NOT EXISTS terms jsonb NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS valid_from date,
+    ADD COLUMN IF NOT EXISTS valid_until date,
+    ADD COLUMN IF NOT EXISTS paused boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS draft boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS source_offer_id uuid REFERENCES shop_offers(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS service_date date,
+    ADD COLUMN IF NOT EXISTS edited_by uuid REFERENCES users(id) ON DELETE SET NULL;
+UPDATE shop_offers SET service_date=("createdAt" AT TIME ZONE 'Asia/Kolkata')::date
+    WHERE "claimMode"='CLAIM' AND service_date IS NULL;
+ALTER TABLE business_operators ADD COLUMN IF NOT EXISTS shop_disabled boolean NOT NULL DEFAULT false;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS shop_opening_hours text, ADD COLUMN IF NOT EXISTS shop_gstin text;
 CREATE INDEX IF NOT EXISTS shop_offer_usage ON shop_offers ("businessId","claimMode","createdAt" DESC,id DESC);
 
 -- Honor already paid, account-wide Standard access on the shops that owner
@@ -134,7 +154,9 @@ LANGUAGE sql STABLE AS $$
         SELECT p.* FROM shop_current_plan(p_shop) s JOIN shop_subscription_plans p ON p.code=s.plan_code
     )
     (SELECT o.* FROM shop_offers o WHERE EXISTS (SELECT FROM limits) AND o."businessId"=p_shop AND o."claimMode"='DISPLAY'
-      AND o."isActive" AND (o."endsAt" IS NULL OR o."endsAt">statement_timestamp())
+      AND o."isActive" AND NOT o.paused AND NOT o.draft
+      AND (o.valid_from IS NULL OR o.valid_from <= (statement_timestamp() AT TIME ZONE 'Asia/Kolkata')::date)
+      AND (o."endsAt" IS NULL OR o."endsAt">statement_timestamp())
       ORDER BY o."createdAt" DESC,o.id DESC LIMIT (SELECT general_offers FROM limits))
     UNION ALL
     (SELECT o.* FROM shop_offers o WHERE o."businessId"=p_shop AND o."claimMode"='CLAIM'
@@ -148,7 +170,7 @@ $$;
 CREATE OR REPLACE FUNCTION shop_operator_seats(p_shop uuid)
 RETURNS TABLE(user_id uuid, seat_status text) LANGUAGE sql STABLE AS $$
     SELECT o."userId",o.status FROM business_operators o JOIN businesses b ON b.id=o."businessId"
-    WHERE b.id=p_shop AND b.type='SHOP' AND o."userId"<>b."ownerId" AND o.status IN ('ACTIVE','INVITED')
+    WHERE b.id=p_shop AND b.type='SHOP' AND o."userId"<>b."ownerId" AND NOT o.shop_disabled AND o.status IN ('ACTIVE','INVITED')
     ORDER BY (o.status='ACTIVE') DESC,o.assigned_at,o."userId"
     LIMIT (SELECT p.operators FROM shop_current_plan(p_shop) s JOIN shop_subscription_plans p ON p.code=s.plan_code)
 $$;

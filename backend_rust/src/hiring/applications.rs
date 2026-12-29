@@ -93,18 +93,19 @@ pub(super) async fn apply(
     }
     let mut tx = state.db.begin().await?;
     let employer = lock_open_job(&mut tx, pid, uid).await?;
-    let existing = sqlx::query_as::<_, (Uuid, String)>(
-        r#"SELECT id,status::text FROM job_applications WHERE "jobPostId"=$1 AND "applicantId"=$2
+    let existing = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>(
+        r#"SELECT id,status::text,CASE WHEN job_chat_accessible(id) THEN id END
+           FROM job_applications WHERE "jobPostId"=$1 AND "applicantId"=$2
            ORDER BY "createdAt" DESC, id DESC LIMIT 1 FOR UPDATE"#,
     )
     .bind(pid)
     .bind(uid)
     .fetch_optional(&mut *tx)
     .await?;
-    if let Some((id, status)) = &existing {
+    if let Some((id, status, chat)) = &existing {
         if status != "WITHDRAWN" {
             // Duplicate submissions must never silently grant contact access.
-            return Ok(Json(json!({"id":id,"status":status})));
+            return Ok(Json(json!({"id":id,"status":status,"jobChatId":chat})));
         }
     }
     let profile_id =
@@ -114,21 +115,29 @@ pub(super) async fn apply(
                 AppError::Conflict("Choose an active profile matching this job.".into())
             })?;
     let profile = shared_profile(&mut tx, profile_id, uid).await?;
-    let app_id = existing.map(|(id, _)| id).unwrap_or_else(Uuid::new_v4);
-    sqlx::query(
+    // Reuse the withdrawn row, but assign fresh consent its own identity.
+    // A reapplication must never reopen a withdrawn chat or reset its deadline.
+    let app_id = sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO job_applications
-             (id,"jobPostId","applicantId",status,"coverLetter","resumeUrl","sharedProfile","sharedWith","contactShared")
-           VALUES ($1,$2,$3,'APPLIED',$4,$5,$6,$7,$8)
-           ON CONFLICT (id) DO UPDATE SET status='APPLIED',
-             "createdAt"=NOW(), "updatedAt"=NOW(),
+             (id,"jobPostId","applicantId",status,"coverLetter","resumeUrl","sharedProfile","sharedWith","contactShared","createdAt")
+           VALUES ($1,$2,$3,'APPLIED',$4,$5,$6,$7,$8,statement_timestamp())
+           ON CONFLICT (id) DO UPDATE SET id=gen_random_uuid(), status='APPLIED',
+             "createdAt"=excluded."createdAt", "updatedAt"=excluded."createdAt",
              "coverLetter"=excluded."coverLetter", "resumeUrl"=excluded."resumeUrl",
              "sharedProfile"=excluded."sharedProfile", "sharedWith"=excluded."sharedWith",
-             "contactShared"=excluded."contactShared""#,
+             "contactShared"=excluded."contactShared"
+           WHERE job_applications.status='WITHDRAWN'
+             AND job_applications."applicantId"=excluded."applicantId"
+             AND job_applications."jobPostId"=excluded."jobPostId"
+           RETURNING id"#,
     )
-    .bind(app_id).bind(pid).bind(uid)
+    .bind(existing.map(|(id, ..)| id).unwrap_or_else(Uuid::new_v4)).bind(pid).bind(uid)
     .bind(body.cover_letter).bind(body.resume_url)
     .bind(profile).bind(employer).bind(body.share_contact)
-    .execute(&mut *tx).await?;
+    .fetch_one(&mut *tx).await?;
+    if body.share_contact {
+        super::require_open_chat(&mut tx, app_id, employer, uid).await?;
+    }
     crate::outbox::notify(
         &mut tx,
         pid,
@@ -149,13 +158,16 @@ pub(super) async fn apply(
         None,
     )
     .await;
-    Ok(Json(json!({"id":app_id,"status":"APPLIED"})))
+    Ok(Json(
+        json!({"id":app_id,"jobChatId":app_id,"status":"APPLIED"}),
+    ))
 }
 
 // Explicit public projection instead of serializing businesses, users or hiringProfile.
 const APPLICATION: &str = r#"
     a.id,a."jobPostId",a."applicantId",a.status::text AS status,a."createdAt",
-    a."sharedProfile",a."contactShared",
+    a."sharedProfile",a."contactShared",chat.id AS "jobChatId",
+    coalesce(chat.sendable,false) AND NOT job_chat_blocked(j."employerId",a."applicantId") AS "canChat",
     jsonb_build_object(
         'id',j.id, 'businessId',j."businessId", 'employerId',j."employerId",
         'title',j.title, 'location',j.location, 'jobType',j."jobType",
@@ -193,16 +205,13 @@ pub(super) async fn my_applications(
     let interests = crate::matching::live_offers::application_history();
     let rows = sqlx::query(&format!(
         r#"SELECT {APPLICATION},a."coverLetter",a."resumeUrl",NULL::text AS decision,NULL::text AS stage,
-                  false AS "contactRequested", NULL::int AS revision,
-                  a."sharedWith" IS NOT DISTINCT FROM j."employerId"
-                    AND EXISTS (SELECT FROM {ELIGIBLE_EMPLOYERS} employer
-                                WHERE employer.id=b.id AND employer."ownerId"=j."employerId")
-                    AND NOT user_access_blocked(j."employerId",'hire_service') AS "canChat"
+                  false AS "contactRequested", NULL::int AS revision
            FROM (
                SELECT DISTINCT ON ("jobPostId") * FROM job_applications
                WHERE "applicantId"=$1 AND job_application_expiry("createdAt") > NOW()
                ORDER BY "jobPostId", "createdAt" DESC, id DESC
            ) a JOIN job_posts j ON j.id=a."jobPostId"
+           LEFT JOIN LATERAL job_chat_link(a.id) chat ON true
            LEFT JOIN hiring_positions pos ON pos.id=j."positionId"
            LEFT JOIN businesses b ON b.id=j."businessId"
            WHERE a.status <> 'WITHDRAWN'
@@ -243,14 +252,18 @@ pub(super) async fn job_applications(
     // for this submission and cannot follow a business to a different owner.
     let rows = sqlx::query(&format!(
         r#"SELECT {APPLICATION},
-              CASE WHEN a."contactShared" THEN a."coverLetter" END AS "coverLetter",
-              CASE WHEN a."contactShared" THEN a."resumeUrl" END AS "resumeUrl",
+              CASE WHEN consent.unlocked THEN a."coverLetter" END AS "coverLetter",
+              CASE WHEN consent.unlocked THEN a."resumeUrl" END AS "resumeUrl",
               jsonb_strip_nulls(jsonb_build_object(
                   'id',u.id, 'fullName',u.name,
-                  'phoneNumber',CASE WHEN a."contactShared" AND a."sharedWith"=$4
-                                     AND a.status<>'WITHDRAWN' THEN u."phoneNumber" END
+                  'phoneNumber',CASE WHEN consent.unlocked THEN u."phoneNumber" END
               )) AS applicant
            FROM job_applications a JOIN job_posts j ON j.id=a."jobPostId"
+           LEFT JOIN LATERAL job_chat_link(a.id) chat ON true
+           CROSS JOIN LATERAL (
+               SELECT a."contactShared" AND chat.sendable
+                   AND NOT job_chat_blocked(j."employerId",a."applicantId") AS unlocked
+           ) consent
            LEFT JOIN hiring_positions pos ON pos.id=j."positionId"
            JOIN users u ON u.id=a."applicantId"
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=j."businessId" AND b."ownerId"=j."employerId"
@@ -277,6 +290,8 @@ fn app_json(row: &sqlx::postgres::PgRow) -> Value {
         "resumeUrl":row.get::<Option<String>,_>("resumeUrl"),
         "createdAt":crate::common::pg::date_json(row,"createdAt"),
         "jobPost":row.get::<Value,_>("jobPost"),
+        "jobChatId":row.get::<Option<Uuid>,_>("jobChatId"),
+        "canChat":row.get::<bool,_>("canChat"),
         "applicant":row.try_get::<Value,_>("applicant").ok(),
         "contactShared":row.get::<bool,_>("contactShared"),
         "sharedProfile":row.get::<Option<Value>,_>("sharedProfile"),
@@ -320,11 +335,9 @@ fn tracker_json(row: &sqlx::postgres::PgRow) -> Value {
             .as_str()
             .unwrap_or_else(|| row.get("status")),
     );
-    let can_chat: bool = row.get("canChat");
     result["candidateStatus"] = json!(status);
-    result["canChat"] = json!(can_chat);
     result["contactRequested"] = json!(
-        can_chat
+        result["canChat"] == true
             && status != "REJECTED"
             && result["contactShared"] != true
             && row.get::<bool, _>("contactRequested")
@@ -389,10 +402,13 @@ pub(crate) fn refresh_applications(state: &AppState, candidate: Uuid) {
 }
 
 pub(crate) async fn cleanup_applications(state: &AppState) -> AppResult<u64> {
-    // Multiple API replicas can drain a backlog safely in bounded batches.
+    // Three calendar months can be shorter than 90 days. Retain consent for
+    // an open chat until its deadline without extending application history.
     let result = sqlx::query(
         r#"WITH expired AS (
-             SELECT id FROM job_applications WHERE job_application_expiry("createdAt") <= NOW()
+             SELECT id FROM job_applications a WHERE job_application_expiry("createdAt") <= NOW()
+               AND NOT EXISTS (SELECT FROM job_chats c WHERE c.id=a.id AND c.source='APPLICATION'
+                               AND c.delete_at>NOW())
              ORDER BY job_application_expiry("createdAt") LIMIT 500 FOR UPDATE SKIP LOCKED
            )
            DELETE FROM job_applications a USING expired WHERE a.id=expired.id"#,

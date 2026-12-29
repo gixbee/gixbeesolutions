@@ -28,6 +28,10 @@ BEGIN
         REVOKE ALL ON verified_aadhaar_ages FROM gixbee_app;
         GRANT SELECT ON verified_aadhaar_ages TO gixbee_app;
     END IF;
+    IF to_regclass('public.job_chat_preserved_messages') IS NOT NULL THEN
+        REVOKE ALL ON TABLE public.job_chat_preserved_messages FROM gixbee_app;
+        GRANT EXECUTE ON FUNCTION public.purge_expired_chat_preservations() TO gixbee_app;
+    END IF;
 END $$;
 COMMIT;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO gixbee_app;

@@ -2,6 +2,39 @@ use super::*;
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 
+// Progress is visible to both participants. Keep only the validated fields
+// for each event, including when reading history written by earlier clients.
+fn history_details(action: &str, data: &Value) -> Value {
+    let keys: &[&str] = match action {
+        "interview" => &["interviewAt", "interviewPlace", "interviewType"],
+        "offer" => &["salary", "joiningAt", "offerTerms"],
+        "withdraw" => &["reason"],
+        _ => return Value::Null,
+    };
+    Value::Object(
+        keys.iter()
+            .filter_map(|&key| {
+                let value = data.get(key)?;
+                (if key == "salary" {
+                    value.is_number()
+                } else {
+                    value.is_string()
+                })
+                .then(|| (key.to_owned(), value.clone()))
+            })
+            .collect(),
+    )
+}
+
+fn sanitize_history(progress: &mut Value) {
+    if let Some(events) = progress.get_mut("history").and_then(Value::as_array_mut) {
+        for event in events.iter_mut().filter(|v| v.is_object()) {
+            event["details"] =
+                history_details(event["action"].as_str().unwrap_or(""), &event["details"]);
+        }
+    }
+}
+
 pub(super) async fn detail(
     State(state): State<AppState>,
     user: AuthUser,
@@ -10,10 +43,13 @@ pub(super) async fn detail(
     let row = sqlx::query(&format!(
         r#"SELECT hi.progress, hi.revision, hi.decision::text AS decision, hi.response::text AS response,
         hi."requestId", hi."candidateId", hr."jobType", hr.description, hr."displayLocation" AS location, hr."employerId",
-        u.name AS "candidateName", hr."businessName", hr."businessPhoneRaw",
-        u."phoneNumber" AS "candidatePhoneRaw",
+        u.name AS "candidateName", hr."businessName",
+        CASE WHEN hr."employerId"=$2 THEN u."phoneNumber" END AS "candidatePhoneRaw",
+        chat.id AS "jobChatId",
+        COALESCE(chat.sendable,false) AND NOT job_chat_blocked(hr."employerId",hi."candidateId") AS "canChat",
         CASE WHEN hi."candidateId"=$2 THEN p."seekerDetails"->>'resumeId' END AS "profileResumeId"
         FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
+        LEFT JOIN LATERAL job_chat_link(hi.id) chat ON true
         JOIN users u ON u.id=hi."candidateId"
         LEFT JOIN job_preferences p ON p.id=hi."preferenceId" AND p."userId"=hi."candidateId"
         WHERE hi.id=$1 AND {SAME_EMPLOYER}
@@ -25,13 +61,17 @@ pub(super) async fn detail(
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Application not found".into()))?;
-    let progress: Value = row.try_get("progress").ok().unwrap_or(json!({}));
+    let mut progress: Value = row.try_get("progress").ok().unwrap_or(json!({}));
+    sanitize_history(&mut progress);
     let decision = row.get::<String, _>("decision");
     let response = row.get::<String, _>("response");
-    let unlocked = response == "INTERESTED" && super::flow::contact_unlocked(&progress);
+    let is_employer = row.get::<Uuid, _>("employerId").to_string() == user.user_id;
+    let can_chat = row.get::<bool, _>("canChat");
+    // Candidate consent is one-way. It never discloses the business phone.
+    let shared = can_chat && super::flow::contact_unlocked(&progress);
+    let unlocked = is_employer && shared;
     let profile_resume_id: Option<String> = row.try_get("profileResumeId")?;
-    let can_share_resume = response == "INTERESTED"
-        && progress["stage"] != "WITHDRAWN"
+    let can_share_resume = can_chat
         && profile_resume_id
             .as_deref()
             .is_some_and(|id| progress["sharedResumeId"].as_str() != Some(id));
@@ -45,9 +85,10 @@ pub(super) async fn detail(
         "decision": decision,
         "response": response,
         "pipelineStage": super::flow::pipeline_label(&response, &decision, &progress),
-        "canChat": super::flow::can_chat(&response, &decision),
-        "contactShared": unlocked,
-        "contactRequested": progress.get("contactRequested").and_then(Value::as_bool).unwrap_or(false),
+        "jobChatId": row.get::<Option<Uuid>, _>("jobChatId"),
+        "canChat": can_chat,
+        "contactShared": shared,
+        "contactRequested": can_chat && super::flow::contact_requested(&progress),
         "canShareResume": can_share_resume,
         "phoneLocked": !unlocked,
         "emailLocked": !unlocked,
@@ -56,9 +97,9 @@ pub(super) async fn detail(
         "location": row.get::<Option<String>, _>("location"),
         "candidateName": row.get::<Option<String>, _>("candidateName"),
         "businessName": row.get::<Option<String>, _>("businessName"),
-        "businessPhone": if unlocked { json!(row.get::<Option<String>, _>("businessPhoneRaw")) } else { Value::Null },
+        "businessPhone": Value::Null,
         "candidatePhone": if unlocked { json!(row.get::<Option<String>, _>("candidatePhoneRaw")) } else { Value::Null },
-        "isEmployer": row.get::<Uuid, _>("employerId").to_string() == user.user_id,
+        "isEmployer": is_employer,
     });
     if !unlocked {
         crate::hiring::redact_job(&mut detail);
@@ -150,6 +191,21 @@ pub(super) async fn action(
     let mut next_decision = decision.clone();
     let mut next_response = response.clone();
     let request_id: Uuid = request.get("id");
+    // Withdrawal stays available, but a block must also suppress invitations,
+    // free-text reasons and follow-up notifications to the other participant.
+    let blocked = if notify_counterpart {
+        crate::messages::lock_pair(&mut tx, employer, candidate).await?;
+        sqlx::query_scalar::<_, bool>("SELECT job_chat_blocked($1,$2)")
+            .bind(employer)
+            .bind(candidate)
+            .fetch_one(&mut *tx)
+            .await?
+    } else {
+        false
+    };
+    if blocked && action != "withdraw" {
+        return Err(AppError::Forbidden("Communication is blocked".into()));
+    }
     match action.as_str() {
         "view" => {
             let key = if is_employer {
@@ -206,12 +262,21 @@ pub(super) async fn action(
         }
         "request-contact" => {
             require_role(is_employer, true)?;
-            if !super::flow::can_chat(&next_response, &decision) {
+            crate::hiring::require_open_chat(&mut tx, iid, employer, candidate).await?;
+            if super::flow::contact_unlocked(&progress) {
                 return Err(AppError::Conflict(
-                    "Chat must be open before requesting contact".into(),
+                    "Contact has already been shared for this application".into(),
                 ));
             }
-            super::flow::merge_progress(&mut progress, json!({"contactRequested": true}));
+            if super::flow::contact_requested(&progress) {
+                // Retried requests must not invalidate an open consent sheet.
+                tx.commit().await?;
+                return detail(State(state), user, Path(id)).await;
+            }
+            super::flow::merge_progress(
+                &mut progress,
+                json!({"contactRequested": true, "contactDeclined": false}),
+            );
         }
         "share-contact" => {
             require_role(is_employer, false)?;
@@ -220,21 +285,22 @@ pub(super) async fn action(
                     "Contact sharing is unavailable for this application".into(),
                 ));
             }
-            if body
-                .get("revision")
-                .is_some_and(|v| v.as_i64() != Some(i64::from(revision)))
+            crate::hiring::require_open_chat(&mut tx, iid, employer, candidate).await?;
+            if !super::flow::contact_requested(&progress)
+                || body.get("revision").and_then(Value::as_i64) != Some(i64::from(revision))
             {
                 return Err(AppError::Conflict(
-                    "The application has changed. Refresh and review the latest details".into(),
+                    "Refresh and confirm the current contact request for this application".into(),
                 ));
             }
             super::flow::merge_progress(
                 &mut progress,
-                json!({"contactShared": true, "contactDeclined": false, "sharedWith":employer}),
+                json!({"contactShared": true, "contactRequested": false, "contactDeclined": false, "sharedWith":employer}),
             );
         }
         "share-resume" => {
             require_role(is_employer, false)?;
+            crate::hiring::require_open_chat(&mut tx, iid, employer, candidate).await?;
             if response != "INTERESTED" || stage == "WITHDRAWN" {
                 return Err(AppError::Conflict(
                     "This application cannot share a résumé".into(),
@@ -257,6 +323,7 @@ pub(super) async fn action(
         }
         "interview" => {
             require_role(is_employer, true)?;
+            crate::hiring::require_open_chat(&mut tx, iid, employer, candidate).await?;
             if ["OFFERED", "ACCEPTED", "JOINED", "WITHDRAWN"].contains(&stage.as_str()) {
                 return Err(AppError::Conflict(
                     "Resolve the current offer before scheduling an interview".into(),
@@ -302,6 +369,7 @@ pub(super) async fn action(
         }
         "offer" => {
             require_role(is_employer, true)?;
+            crate::hiring::require_open_chat(&mut tx, iid, employer, candidate).await?;
             require_stage(
                 &stage,
                 &[
@@ -374,7 +442,11 @@ pub(super) async fn action(
             if stage == "JOINED" {
                 return Err(AppError::Conflict("Joining is already confirmed".into()));
             }
-            progress["withdrawalReason"] = json!(required_text(&body, "reason", 2000)?);
+            progress["withdrawalReason"] = if blocked {
+                Value::Null
+            } else {
+                json!(required_text(&body, "reason", 2000)?)
+            };
             progress["stage"] = json!("WITHDRAWN");
             progress["contactShared"] = json!(false);
             progress["sharedResumeId"] = Value::Null;
@@ -382,14 +454,18 @@ pub(super) async fn action(
         }
         _ => return Err(AppError::BadRequest("Unknown hiring action".into())),
     }
+    sanitize_history(&mut progress);
+    let details = match action.as_str() {
+        "withdraw" => json!({"reason": progress["withdrawalReason"]}),
+        _ => history_details(&action, &progress),
+    };
     let mut history = progress["history"].as_array().cloned().unwrap_or_default();
     history.push(json!({
         "action": action,
         "by": if is_employer { "Employer" } else { "Candidate" },
         "at": Utc::now(),
         "stage": progress["stage"],
-        "details": body.as_object().map(|m| m.iter().filter(|(k,_)| k.as_str() != "revision")
-            .map(|(k,v)| (k.clone(), v.clone())).collect::<serde_json::Map<String,Value>>())
+        "details": details
     }));
     if history.len() > 256 {
         return Err(AppError::Conflict(
@@ -401,8 +477,8 @@ pub(super) async fn action(
         r#"UPDATE hiring_interests SET progress=$1, revision=revision+1,
            decision=$2::hiring_interests_decision_enum,
            response=$3::hiring_interests_response_enum,
-           "respondedAt"=CASE WHEN $3='INTERESTED' AND response<>'INTERESTED' THEN NOW() ELSE "respondedAt" END,
-           "updatedAt"=NOW() WHERE id=$4"#,
+           "respondedAt"=CASE WHEN $3='INTERESTED' AND response<>'INTERESTED' THEN statement_timestamp() ELSE "respondedAt" END,
+           "updatedAt"=statement_timestamp() WHERE id=$4"#,
     )
     .bind(&progress)
     .bind(&next_decision)
@@ -410,7 +486,7 @@ pub(super) async fn action(
     .bind(iid)
     .execute(&mut *tx)
     .await?;
-    if notify_counterpart {
+    if notify_counterpart && !blocked {
         crate::outbox::notify(
             &mut tx,
             request_id,
@@ -468,4 +544,20 @@ fn future_time(body: &Value, key: &str) -> AppResult<DateTime<Utc>> {
         ));
     }
     Ok(at)
+}
+
+#[test]
+fn job_chat_progress_does_not_echo_unrelated_contact_fields() {
+    let mut progress = json!({"history": [
+        {"action":"view","details":{"phoneNumber":"private"}},
+        {"action":"interview","details":{"interviewPlace":"Office","phoneNumber":"private"}},
+        {"action":"offer","details":{"salary":20000,"offerTerms":{"phoneNumber":"private"}}}
+    ]});
+    sanitize_history(&mut progress);
+    assert!(progress["history"][0]["details"].is_null());
+    assert_eq!(
+        progress["history"][1]["details"],
+        json!({"interviewPlace":"Office"})
+    );
+    assert_eq!(progress["history"][2]["details"], json!({"salary":20000}));
 }

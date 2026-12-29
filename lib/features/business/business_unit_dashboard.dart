@@ -38,7 +38,7 @@ import 'hiring_listing.dart';
 import 'hiring_requests_screen.dart';
 import 'recommended_candidates_screen.dart';
 import 'list_business_type_screen.dart';
-import 'shop_offers_screen.dart';
+import 'shop_owner_dashboard.dart';
 import 'shop_subscription_screen.dart';
 import 'service_subscription_screen.dart';
 import 'shop_gallery_screen.dart';
@@ -778,8 +778,8 @@ class _BusinessCard extends ConsumerWidget {
             _action(Icons.workspace_premium_outlined, 'Shop plans',
                 () => open(ShopSubscriptionScreen(business: business))),
             operators,
-            _action(Icons.local_offer_outlined, 'Offers & enquiries',
-                () => open(ShopOffersScreen(business: business))),
+            _action(Icons.dashboard_outlined, 'Dashboard',
+                () => open(ShopOwnerDashboard(business: business))),
           ],
           [
             _action(Icons.photo_library_outlined, 'Shop gallery',
@@ -948,7 +948,9 @@ class _BusinessCard extends ConsumerWidget {
     ];
     if (services.isEmpty) {
       if (!await allowServiceFeature(context, ref, business, ServiceFeature.offlineCalendar) ||
-          !context.mounted) return;
+          !context.mounted) {
+        return;
+      }
       await _manageOfflineDays(context, ref, business);
       return;
     }

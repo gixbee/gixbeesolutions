@@ -422,6 +422,7 @@ class JobApplication {
 
   final CandidateApplicationStatus candidateStatus;
   final bool canChat;
+  final String? jobChatId;
   final bool contactRequested;
   final bool contactShared;
   final int? revision;
@@ -439,6 +440,7 @@ class JobApplication {
     required this.status,
     CandidateApplicationStatus? candidateStatus,
     this.canChat = false,
+    this.jobChatId,
     this.contactRequested = false,
     this.contactShared = false,
     this.revision,
@@ -487,6 +489,7 @@ class JobApplication {
             '',
       ),
       canChat: json['canChat'] == true,
+      jobChatId: json['jobChatId']?.toString(),
       contactRequested: json['contactRequested'] == true,
       contactShared: canContact,
       revision: (json['revision'] as num?)?.toInt(),

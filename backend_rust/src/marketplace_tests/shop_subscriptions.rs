@@ -19,6 +19,40 @@ pub(super) async fn paid(state: &AppState, shop: Uuid, plan: &str) {
       .bind(shop).bind(plan).execute(&state.db).await.unwrap();
 }
 
+pub(super) async fn buy_coins(state: &AppState, customer: Uuid) {
+    let order = format!("order_{}", Uuid::new_v4().simple());
+    sqlx::query(
+        r#"INSERT INTO payment_orders ("userId",amount,purpose,status,"razorpayOrderId",meta)
+           VALUES ($1,2,'SHOP_COUPON_COINS','CREATED',$2,'{"coins":2}')"#,
+    )
+    .bind(customer)
+    .bind(&order)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let mut payment = json!({
+        "order_id":order,"id":format!("pay_{}",Uuid::new_v4().simple()),
+        "amount":100,"currency":"INR","status":"captured"
+    });
+    assert!(
+        crate::payments::fulfil_captured_order(state, &order, &payment)
+            .await
+            .is_err()
+    );
+    payment["amount"] = json!(200);
+    let (a, b) = tokio::join!(
+        crate::payments::fulfil_captured_order(state, &order, &payment),
+        crate::payments::fulfil_captured_order(state, &order, &payment)
+    );
+    a.unwrap();
+    b.unwrap();
+    let credited: i64 = sqlx::query_scalar(
+        r#"SELECT sum(l.amount) FROM shop_coupon_coin_ledger l JOIN payment_orders p ON p.id=l.payment_id
+           WHERE p.status='CREDITED' AND p."razorpayOrderId"=$1 AND l.user_id=$2"#,
+    ).bind(&order).bind(customer).fetch_one(&state.db).await.unwrap();
+    assert_eq!(credited, 2);
+}
+
 async fn expire(state: &AppState, shop: Uuid) {
     sqlx::query("UPDATE shop_subscription_grants SET starts_at=now()-interval '30 days', expires_at=now() WHERE business_id=$1")
         .bind(shop).execute(&state.db).await.unwrap();
@@ -236,11 +270,76 @@ async fn shop_tiers_scope_limits_to_one_shop_and_preserve_listing_on_expiry() {
 
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL"]
+async fn shop_coupon_requires_redemption_coverage_for_the_entire_offer() {
+    let (state, app) = fixture().await;
+    let (owner_id, owner) = user(&state).await;
+    let (buyer_id, buyer) = user(&state).await;
+    let id = shop(&state, owner_id).await;
+    paid(&state, id, "STARTER").await;
+    buy_coins(&state, buyer_id).await;
+    let (status, offer) = api(
+        &app,
+        &owner,
+        "POST",
+        &format!("/businesses/{id}/offers"),
+        batch(1),
+    )
+    .await;
+    assert_eq!(status, 200, "{offer}");
+    let batch_id = offer["id"].as_str().unwrap();
+    let feed = format!("/businesses/shop-offers?offerId={batch_id}");
+    let claim = format!("/businesses/shop-offers/{batch_id}/claim");
+    assert_eq!(get(&app, &buyer, &feed).await[0]["id"], batch_id);
+    // Simulate a legacy batch whose paid subscription runs out before midnight IST.
+    sqlx::query(
+        r#"UPDATE shop_offers SET "endsAt"=shop_day_start()+interval '24 hours' WHERE id=$1"#,
+    )
+    .bind(Uuid::parse_str(batch_id).unwrap())
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE shop_subscription_grants SET starts_at=shop_day_start()-interval '29 days',
+        expires_at=shop_day_start()+interval '24 hours'-interval '1 second' WHERE business_id=$1",
+    )
+    .bind(id)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(get(&app, &buyer, &feed).await, json!([]));
+    assert_eq!(
+        api(&app, &buyer, "POST", &claim, json!({"acceptCoins":2}))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        get(&app, &buyer, "/businesses/shop-coins").await["balance"],
+        2
+    );
+    assert_eq!(
+        get(&app, &buyer, "/businesses/shop-offer-claims").await,
+        json!([])
+    );
+    // Equality at midnight is enough to cover the entire claim.
+    sqlx::query("UPDATE shop_subscription_grants SET expires_at=shop_day_start()+interval '24 hours' WHERE business_id=$1")
+        .bind(id).execute(&state.db).await.unwrap();
+    assert_eq!(
+        api(&app, &buyer, "POST", &claim, json!({"acceptCoins":2}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(get(&app, &buyer, &feed).await, json!([]));
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL"]
 async fn shop_batch_repeats_and_claims_obey_ist_days_and_cancellation_is_final() {
     let (state, app) = fixture().await;
     let (owner_id, owner) = user(&state).await;
-    let (_, customer) = user(&state).await;
-    let (_, buyer) = user(&state).await;
+    let (customer_id, customer) = user(&state).await;
+    let (buyer_id, buyer) = user(&state).await;
     let id = shop(&state, owner_id).await;
     let root = format!("/businesses/{id}");
     let offers = format!("{root}/offers");
@@ -290,21 +389,39 @@ async fn shop_batch_repeats_and_claims_obey_ist_days_and_cancellation_is_final()
         "/businesses/shop-offers/{}/claim",
         created["id"].as_str().unwrap()
     );
-    let (status, c) = api(&app, &customer, "POST", &claim, json!({})).await;
-    assert_eq!(status, 200, "{c}");
-    let actions = format!("{root}/offer-claims/{}", c["id"].as_str().unwrap());
+    let coins = "/businesses/shop-coins";
+    let input = json!({"acceptCoins":2});
     assert_eq!(
-        api(
-            &app,
-            &owner,
-            "POST",
-            &format!("{actions}/cancel"),
-            json!({})
-        )
-        .await
-        .0,
-        200
+        api(&app, &customer, "POST", &claim, input.clone()).await.0,
+        409
     );
+    buy_coins(&state, customer_id).await;
+    buy_coins(&state, buyer_id).await;
+    assert_eq!(api(&app, &customer, "POST", &claim, json!({})).await.0, 400);
+    assert_eq!(get(&app, &customer, coins).await["balance"], 2);
+    let ((status, c), (second, prior)) = tokio::join!(
+        api(&app, &customer, "POST", &claim, input.clone()),
+        api(&app, &customer, "POST", &claim, input.clone()),
+    );
+    assert_eq!((status, second), (200, 200), "{c} {prior}");
+    assert_eq!(c["id"], prior["id"]);
+    assert_eq!(c["coinsCharged"], 2);
+    assert_eq!(get(&app, &customer, coins).await["balance"], 0);
+    assert_eq!(
+        api(&app, &buyer, "POST", &claim, input.clone()).await.0,
+        409
+    );
+    assert_eq!(get(&app, &buyer, coins).await["balance"], 2);
+    let actions = format!("{root}/offer-claims/{}", c["id"].as_str().unwrap());
+    let cancel = format!("{actions}/cancel");
+    assert_eq!(api(&app, &owner, "POST", &cancel, json!({})).await.0, 400);
+    let reason = json!({"reason":"size_stock_unavailable"});
+    let (first, replay) = tokio::join!(
+        api(&app, &owner, "POST", &cancel, reason.clone()),
+        api(&app, &owner, "POST", &cancel, reason.clone()),
+    );
+    assert_eq!((first.0, replay.0), (200, 200), "{first:?} {replay:?}");
+    assert_eq!(get(&app, &customer, coins).await["balance"], 2);
     assert_eq!(
         api(
             &app,
@@ -317,7 +434,43 @@ async fn shop_batch_repeats_and_claims_obey_ist_days_and_cancellation_is_final()
         .0,
         409
     );
-    assert_eq!(api(&app, &buyer, "POST", &claim, json!({})).await.0, 409);
+    // A cancelled coupon releases its slot. Pausing blocks fresh claims only.
+    let batch_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    sqlx::query("UPDATE shop_offers SET paused=true WHERE id=$1")
+        .bind(batch_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        api(&app, &buyer, "POST", &claim, input.clone()).await.0,
+        409
+    );
+    sqlx::query("UPDATE shop_offers SET paused=false WHERE id=$1")
+        .bind(batch_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let (code, other) = api(&app, &buyer, "POST", &claim, input).await;
+    assert_eq!(code, 200, "{other}");
+    sqlx::query("UPDATE shop_offers SET paused=true WHERE id=$1")
+        .bind(batch_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        get(&app, &buyer, "/businesses/shop-offer-claims").await[0]["status"],
+        "ACTIVE"
+    );
+    let (status, replay) = api(&app, &buyer, "POST", &claim, json!({"acceptCoins":2})).await;
+    assert_eq!(status, 200, "{replay}");
+    assert_eq!(replay["id"], other["id"]);
+    assert_eq!(replay["status"], "ACTIVE");
+    let redeem = format!(
+        "{root}/offer-claims/{}/redeem",
+        other["id"].as_str().unwrap()
+    );
+    assert_eq!(api(&app, &owner, "POST", &redeem, json!({})).await.0, 200);
+    assert_eq!(get(&app, &buyer, coins).await["balance"], 0);
     assert_eq!(
         get(&app, &customer, "/businesses/shop-offer-claims").await[0]["status"],
         "CANCELLED"
@@ -334,10 +487,14 @@ async fn shop_batch_repeats_and_claims_obey_ist_days_and_cancellation_is_final()
         );
     }
     expire(&state, id).await;
-    assert_eq!(
-        get(&app, &owner, &format!("{root}/offer-claims")).await[0]["status"],
-        "CANCELLED"
-    );
+    let rows = get(&app, &owner, &format!("{root}/offer-claims")).await;
+    assert!(rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["status"] == "CANCELLED"
+            && row["coinsRefunded"] == 2
+            && row["cancelReason"] == "size_stock_unavailable"));
     assert_eq!(
         api(
             &app,
@@ -362,11 +519,91 @@ async fn shop_batch_repeats_and_claims_obey_ist_days_and_cancellation_is_final()
         .0,
         403
     );
-    assert_eq!(api(&app, &buyer, "POST", &claim, json!({})).await.0, 409);
+    let (_, third) = user(&state).await;
+    assert_eq!(
+        api(&app, &third, "POST", &claim, json!({"acceptCoins":2}))
+            .await
+            .0,
+        409
+    );
     assert!(get(&app, &owner, &sub).await["yesterdayBatches"]
         .as_array()
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL"]
+async fn shop_debit_cannot_overspend_across_shops_or_refund_a_legacy_free_claim() {
+    let (state, app) = fixture().await;
+    let (owner_id, owner) = user(&state).await;
+    let (customer_id, customer) = user(&state).await;
+    let (legacy_id, legacy) = user(&state).await;
+    buy_coins(&state, customer_id).await;
+    let mut paths = Vec::new();
+    for _ in 0..2 {
+        let shop = shop(&state, owner_id).await;
+        paid(&state, shop, "STARTER").await;
+        let (status, offer) = api(
+            &app,
+            &owner,
+            "POST",
+            &format!("/businesses/{shop}/offers"),
+            batch(2),
+        )
+        .await;
+        assert_eq!(status, 200, "{offer}");
+        let id = offer["id"].as_str().unwrap();
+        paths.push((
+            shop,
+            id.to_owned(),
+            format!("/businesses/shop-offers/{id}/claim"),
+        ));
+    }
+    let (a, b) = tokio::join!(
+        api(
+            &app,
+            &customer,
+            "POST",
+            &paths[0].2,
+            json!({"acceptCoins":2})
+        ),
+        api(
+            &app,
+            &customer,
+            "POST",
+            &paths[1].2,
+            json!({"acceptCoins":2})
+        ),
+    );
+    let mut result = [a.0, b.0];
+    result.sort();
+    assert_eq!(result, [200, 409]);
+    let coins = "/businesses/shop-coins";
+    assert_eq!(get(&app, &customer, coins).await["balance"], 0);
+
+    let (shop, offer, _) = &paths[0];
+    let claim: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO shop_offer_claims ("offerId","customerId",code)
+           VALUES($1,$2,gen_random_uuid()::text) RETURNING id"#,
+    )
+    .bind(Uuid::parse_str(offer).unwrap())
+    .bind(legacy_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    let cancel = format!("/businesses/{shop}/offer-claims/{claim}/cancel");
+    let reason = json!({"reason":"other"});
+    assert_ne!(
+        api(&app, &customer, "POST", &cancel, reason.clone())
+            .await
+            .0,
+        200
+    );
+    let (status, result) = api(&app, &owner, "POST", &cancel, reason).await;
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["coinsRefunded"], 0);
+    assert_eq!(get(&app, &legacy, coins).await["balance"], 0);
 }
 
 #[tokio::test]

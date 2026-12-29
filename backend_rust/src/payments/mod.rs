@@ -44,6 +44,8 @@ const PURPOSE_LATE_CANCEL: &str = "LATE_CANCEL_COMPENSATION";
 const PURPOSE_HIRING_MATCH: &str = "HIRING_MATCH_FEE";
 const PURPOSE_EXTRA_JOB_TYPE: &str = "EXTRA_JOB_TYPE_FEE";
 const PURPOSE_SHOP: &str = "SHOP_SUBSCRIPTION";
+const PURPOSE_SHOP_COINS: &str = "SHOP_COUPON_COINS";
+pub(crate) const SHOP_COUPON_COST: i32 = 2;
 const PURPOSE_SERVICE: &str = "SERVICE_SUBSCRIPTION";
 pub(crate) const PURPOSE_RENTAL_ADVANCE: &str = "RENTAL_ADVANCE";
 pub(crate) const PURPOSE_RENTAL_SETTLEMENT: &str = "RENTAL_SETTLEMENT";
@@ -55,6 +57,7 @@ const RECOVERABLE_PAYMENT_PURPOSES: &[&str] = &[
     PURPOSE_HIRING_MATCH,
     PURPOSE_EXTRA_JOB_TYPE,
     PURPOSE_SHOP,
+    PURPOSE_SHOP_COINS,
     PURPOSE_SERVICE,
     crate::plans::PURPOSE,
     "JOB_CREDITS",
@@ -69,6 +72,7 @@ fn razorpay_receipt_prefix(purpose: &str) -> &str {
         PURPOSE_HIRING_MATCH => "hmf",
         PURPOSE_EXTRA_JOB_TYPE => "ejt",
         PURPOSE_SHOP => "shp",
+        PURPOSE_SHOP_COINS => "scp",
         PURPOSE_SERVICE => "svc",
         PURPOSE_RENTAL_ADVANCE => "rad",
         PURPOSE_RENTAL_SETTLEMENT => "rst",
@@ -79,6 +83,7 @@ fn razorpay_receipt_prefix(purpose: &str) -> &str {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/gateway-status", get(gateway_status))
+        .route("/shop-coins/order", post(create_shop_coin_order))
         .route("/recharge/order", post(create_recharge_order))
         .route("/period-fee/order", post(create_period_fee_order))
         .route(
@@ -239,6 +244,22 @@ struct ExtraJobTypeBody {
     addressText: Option<String>,
     expectedSalaryPeriod: Option<String>,
     languageIds: Option<Vec<String>>,
+}
+
+// Sell only the fixed two-coin pack. The server controls the price and
+// denomination, and a verified capture is the only way to credit an order.
+async fn create_shop_coin_order(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Value>> {
+    create_razorpay_order(
+        &state,
+        &user.user_id,
+        PURPOSE_SHOP_COINS,
+        SHOP_COUPON_COST,
+        Some(json!({"coins": SHOP_COUPON_COST})),
+    )
+    .await
 }
 
 async fn create_recharge_order(
@@ -779,6 +800,7 @@ pub(crate) async fn fulfil_captured_order(
         | PURPOSE_LATE_CANCEL
         | PURPOSE_RENTAL_ADVANCE
         | PURPOSE_SHOP
+        | PURPOSE_SHOP_COINS
         | PURPOSE_SERVICE
         | PURPOSE_RENTAL_SETTLEMENT => apply_legacy_payment(state, order_id, payment).await?,
         _ => {
@@ -847,6 +869,25 @@ pub(crate) async fn apply_legacy_payment(
     let meta: Option<Value> = row.get("meta");
     let purpose = row.get::<String, _>("purpose");
     let apply_result = match purpose.as_str() {
+        PURPOSE_SHOP_COINS => {
+            if row.get::<rust_decimal::Decimal, _>("amount")
+                != rust_decimal::Decimal::from(SHOP_COUPON_COST)
+                || meta.as_ref().and_then(|m| m["coins"].as_i64())
+                    != Some(i64::from(SHOP_COUPON_COST))
+            {
+                return Err(AppError::Conflict("Invalid shop coin order".into()));
+            }
+            sqlx::query(
+                "INSERT INTO shop_coupon_coin_ledger(user_id,payment_id,entry_type,amount)
+                 VALUES($1,$2,'purchase',$3)",
+            )
+            .bind(user_id)
+            .bind(id)
+            .bind(SHOP_COUPON_COST)
+            .execute(&mut *tx)
+            .await?;
+            Ok(())
+        }
         PURPOSE_SHOP | PURPOSE_SERVICE => subscription::fulfil(&mut tx, &row, meta.as_ref()).await,
         PURPOSE_PERIOD_FEE => mark_period_fee_paid(state, &mut tx, id, user_id).await,
         PURPOSE_LATE_CANCEL => mark_late_cancel_compensation_paid(&mut tx, user_id).await,

@@ -10,8 +10,9 @@ import '../../shared/widgets/gx_calendar.dart';
 import '../../shared/widgets/gx_text_field.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
-import '../messages/chat_thread_screen.dart';
+import '../messages/job_chat_screen.dart';
 import 'hiring_flow.dart';
+import 'job_contact_consent.dart';
 
 class HiringProgressScreen extends ConsumerStatefulWidget {
   const HiringProgressScreen({
@@ -81,26 +82,16 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
   Widget _button(String label, VoidCallback? action) => Padding(padding: const EdgeInsets.only(top: 12),
     child: GxButton(label: label, onTap: _busy ? null : action, filled: false));
 
-  void _openChat() {
-    final data = _data;
-    if (data == null) return;
-    final employer = data['isEmployer'] == true;
-    final otherId = employer
-        ? '${data['candidateId'] ?? ''}'
-        : '${data['employerId'] ?? ''}';
-    final otherName = employer
-        ? '${data['candidateName'] ?? 'Candidate'}'
-        : '${data['businessName'] ?? 'Employer'}';
-    if (otherId.isEmpty) return;
-    Navigator.push(
+  Future<void> _openChat() async {
+    final chatId = _data?['jobChatId']?.toString();
+    if (chatId == null || chatId.isEmpty) return;
+    await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => ChatThreadScreen(
-          otherUserId: otherId,
-          otherUserName: otherName,
-        ),
+        builder: (_) => JobChatScreen(jobChatId: chatId),
       ),
     );
+    if (mounted) await _load();
   }
 
   @override
@@ -126,15 +117,25 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
       decision: decision,
       progress: Map<String, dynamic>.from(p),
     ).replaceAll('_', ' ');
-    final canChat = hiringCanChat(response: response, decision: decision);
-    final contactUnlocked = hiringContactUnlocked(
-      response: response,
-      progress: Map<String, dynamic>.from(p),
-    );
+    final canChat = data?['canChat'] == true &&
+        hiringCanChat(response: response, decision: decision);
+    final contactUnlocked = canChat && data?['contactShared'] == true;
+    final contactRequested = canChat && data?['contactRequested'] == true;
     final stage = '${p['stage'] ?? decision}';
     final editable = decision == 'SHORTLISTED';
     final history = (p['history'] as List? ?? []).reversed;
-    final phone = data?[employer ? 'candidatePhone' : 'businessPhone'];
+    final phone = employer && contactUnlocked && data != null
+        ? data['candidatePhone']
+        : null;
+    final contact = pendingJobContact(
+      interestId: widget.interestId,
+      chatId: data?['jobChatId']?.toString(),
+      employer: data?['businessName']?.toString(),
+      revision: (data?['revision'] as num?)?.toInt(),
+      canChat: !employer && canChat && !_busy,
+      requested: contactRequested,
+      shared: contactUnlocked,
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('Application progress'), actions: [IconButton(onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh))]),
       body: data == null ? Center(child: _error == null ? const CircularProgressIndicator()
@@ -155,33 +156,28 @@ class _HiringProgressScreenState extends ConsumerState<HiringProgressScreen> {
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           Text(
-            contactUnlocked && phone != null
-                ? 'Contact: $phone'
-                : 'Phone number hidden until the candidate shares contact',
+            employer
+                ? (phone != null ? 'Contact: $phone' : 'Candidate phone number hidden')
+                : (p['contactShared'] == true ? 'You shared your number for this application.' : 'Your phone number is private.'),
             style: TextStyle(
               fontWeight: FontWeight.w700,
-              color: contactUnlocked
+              color: phone != null
                   ? GixbeeTheme.accentBlue
                   : context.gx.ink.withValues(alpha: 0.5),
             ),
           ),
-          if (canChat) _button('Open in-app chat', _openChat),
-          if (canChat && employer && p['contactShared'] != true)
+          if (data['jobChatId'] != null) _button('Open in-app chat', _openChat),
+          if (canChat && employer && !contactUnlocked)
             _button(
-              p['contactRequested'] == true ? 'Contact requested' : 'Request contact',
-              p['contactRequested'] == true ? null : () => _send('request-contact', {}),
+              contactRequested ? 'Contact requested' : 'Request contact',
+              contactRequested ? null : () => _send('request-contact', {}),
             ),
-          if (canChat && !employer && p['contactShared'] != true) ...[
-            if (p['contactRequested'] == true)
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: Text('The employer asked to see your phone number.'),
-              ),
-            _button('Share my contact', () => _confirm(
-              'share-contact',
-              'Share your phone number?',
-              'The employer will see your registered phone number. Chat stays available either way.',
-            )),
+          if (contact != null) ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('The employer has requested your contact number.'),
+            ),
+            ShareJobContactButton(request: contact, onRefresh: _load),
             _button('Keep contact locked', () => _send('decline-contact', {})),
           ],
           if (!employer && data['canShareResume'] == true)

@@ -1,0 +1,151 @@
+<h1 class="gx-page-title">Job chat reports</h1>
+<p class="gx-page-sub">Review reports from candidates and employers. Opening a report or reading messages is logged.</p>
+
+<div class="card">
+  <div class="card-header gx-toolbar">
+    <div class="btn-group" role="group" aria-label="Report status">
+      <button class="btn" [ngClass]="!closed ? 'btn-primary' : 'btn-outline-primary'"
+              [attr.aria-pressed]="!closed" [disabled]="busy" (click)="load(false, 0)">Open</button>
+      <button class="btn" [ngClass]="closed ? 'btn-primary' : 'btn-outline-primary'"
+              [attr.aria-pressed]="closed" [disabled]="busy" (click)="load(true, 0)">Closed</button>
+    </div>
+    <button class="btn btn-outline-primary btn-sm" [disabled]="busy" (click)="load()">
+      <i class="bi bi-arrow-clockwise me-1"></i>Refresh
+    </button>
+  </div>
+  @if (success) { <div class="alert alert-success m-3" role="status">{{ success }}</div> }
+  @if (!current && error) { <div class="alert alert-danger m-3" role="alert">{{ error }}</div> }
+  @if (!current && busy) { <div role="status" class="p-3">Loading…</div> }
+  @if (queue; as page) {
+    @if (!page.items.length) {
+      <p class="p-3 text-muted mb-0">No {{ closed ? 'closed' : 'open' }} reports.</p>
+    } @else {
+      <div class="table-responsive gx-records">
+        <table class="table table-hover align-middle">
+          <thead>
+            <tr>
+              <th scope="col">Reported</th><th scope="col">Job</th><th scope="col">From</th>
+              <th scope="col">Reason</th><th scope="col">Status</th><th scope="col">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (report of page.items; track report.id) {
+              <tr>
+                <td data-label="Reported">{{ report.createdAt | date:'medium' }}</td>
+                <td data-label="Job">{{ report.position }}</td>
+                <td data-label="From">{{ report.reporter }}</td>
+                <td data-label="Reason">{{ report.reason | titlecase }}</td>
+                <td data-label="Status"><span class="badge bg-light text-dark">{{ report.status | titlecase }}</span></td>
+                <td class="gx-record-actions">
+                  <button class="btn btn-sm btn-outline-primary" [disabled]="busy" (click)="open(report)">
+                    {{ closed ? 'View report' : 'Review' }}
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <div class="card-footer d-flex gap-2 justify-content-end flex-wrap">
+        <button class="btn btn-sm btn-outline-secondary" [disabled]="busy || !offset"
+                (click)="load(closed, offset - pageSize)">Previous</button>
+        <button class="btn btn-sm btn-outline-secondary" [disabled]="busy || !page.hasMore"
+                (click)="load(closed, offset + pageSize)">Next</button>
+      </div>
+    }
+  }
+</div>
+
+@if (current && review) {
+  <dialog gxReviewDialog class="gx-dialog" aria-labelledby="report-title"
+          (cancel)="busy ? $event.preventDefault() : close()">
+    <div class="modal-header">
+      <h2 class="modal-title" id="report-title">{{ current.reason | titlecase }} · {{ current.position }}</h2>
+      <button type="button" class="btn-close" aria-label="Close report" [disabled]="busy" (click)="close()"></button>
+    </div>
+    <div class="modal-body">
+      <p class="text-muted">{{ current.reporter }} report · {{ current.createdAt | date:'medium' }}</p>
+      @if (review.details) { <p class="notes">{{ review.details }}</p> }
+      <details class="small mb-3">
+        <summary>Participant IDs</summary>
+        <div>Reporter · {{ review.reporterId }}</div>
+        <div>Reported user · {{ review.reportedId }}</div>
+      </details>
+
+      @if (review.status === 'OPEN') {
+        @if (expired) {
+          <p class="text-muted" role="status">This chat expired on {{ review.deleteAt | date:'medium' }}. Messages are unavailable.</p>
+        } @else {
+          <div class="rounded border p-3 mb-3">
+            <p class="small">Only messages sent before the report are available. Access ends {{ review.deleteAt | date:'medium' }}.</p>
+            @if (messages; as page) {
+              <button class="btn btn-sm btn-outline-secondary" (click)="hideMessages()">Hide messages</button>
+              <div class="transcript mt-2" tabindex="0" aria-label="Reported messages, newest first">
+                @for (m of page.items; track $index) {
+                  <div class="border-top pt-2">
+                    <strong>{{ m.sender }}</strong> · {{ m.at | date:'medium' }}
+                    <p class="notes">{{ m.body }}</p>
+                  </div>
+                } @empty { <p>No messages available.</p> }
+              </div>
+              <div class="d-flex flex-wrap gap-2">
+                <button class="btn btn-sm btn-outline-secondary" [disabled]="busy || !messageOffset"
+                        (click)="showMessages(messageOffset - pageSize)">Newer</button>
+                <button class="btn btn-sm btn-outline-secondary" [disabled]="busy || !page.hasMore"
+                        (click)="showMessages(messageOffset + pageSize)">Older</button>
+              </div>
+            } @else {
+              <button class="btn btn-sm btn-outline-primary" [disabled]="busy" (click)="showMessages()">Review messages</button>
+            }
+          </div>
+        }
+        <label for="decision" class="form-label">Review outcome</label>
+        <textarea class="form-control" id="decision" rows="3" maxlength="1000" [(ngModel)]="note" [disabled]="busy"></textarea>
+        <p class="form-text">Record the action taken without copying chat text or personal details.</p>
+      } @else {
+        <strong>{{ review.status | titlecase }} · {{ review.reviewedAt | date:'medium' }}</strong>
+        <p class="small">Reviewed by {{ review.reviewedBy }}</p>
+        <p class="notes">{{ review.resolution }}</p>
+      }
+
+      @if (review.hold) {
+        <p class="alert alert-warning">Preservation order active until {{ review.hold.until | date:'medium' }}.
+          It does not extend chat access.</p>
+      }
+      @if (superAdmin && (review.hold || !expired)) {
+        <details class="border-top py-2">
+          <summary class="fw-semibold">Legal preservation</summary>
+          <p class="small mt-2">Use only for a documented legal requirement. If content is removed or disabled for a violation or lawful order, preserve the required records for at least 180 days from that action, or longer if required.</p>
+          @if (review.hold) {
+            <p class="notes">{{ review.hold.reference }} · {{ review.hold.reason }}</p>
+          } @else {
+            <label for="order" class="form-label">Authority or order reference</label>
+            <input id="order" class="form-control mb-2" [(ngModel)]="reference" maxlength="200" [disabled]="busy">
+            <label for="end" class="form-label">Preserve until (local time)</label>
+            <input id="end" class="form-control mb-2" type="datetime-local" [(ngModel)]="end" [disabled]="busy">
+          }
+          <label for="reason" class="form-label">{{ review.hold ? 'Authority and reason for release' : 'Legal reason' }}</label>
+          <textarea id="reason" class="form-control mb-2" rows="2" maxlength="1000" [(ngModel)]="reason" [disabled]="busy"></textarea>
+          <button class="btn btn-outline-primary" (click)="changeHold()"
+                  [disabled]="busy || !reason.trim() || (!review.hold && (!reference.trim() || !end))">
+            {{ review.hold ? 'Release order' : 'Record preservation order' }}
+          </button>
+        </details>
+      }
+      <details class="border-top py-2 small">
+        <summary>Recent review activity</summary>
+        @for (event of review.events; track $index) {
+          <div class="mt-1">{{ event.at | date:'medium' }} · {{ event.action | titlecase }} · {{ event.actor }}</div>
+        }
+      </details>
+      @if (busy) { <p role="status">Processing…</p> }
+      @if (error) { <p class="alert alert-danger" role="alert">{{ error }}</p> }
+    </div>
+    @if (review.status === 'OPEN') {
+      <div class="modal-footer">
+        <button class="btn btn-outline-secondary" [disabled]="busy || !note.trim()" (click)="decide('DISMISSED')">Dismiss</button>
+        <button class="btn btn-primary" [disabled]="busy || !note.trim()" (click)="decide('RESOLVED')">Mark resolved</button>
+      </div>
+    }
+  </dialog>
+}

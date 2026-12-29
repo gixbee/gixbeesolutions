@@ -18,6 +18,7 @@ import 'package:gixbee/features/hall_owner/hall_venue_settings_screen.dart';
 import 'package:gixbee/features/notifications/notifications_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/shared/models/business.dart';
+import '../../service_subscription_fixture.dart';
 
 const _reason = 'Correct the venue name to match your registration.';
 const _pending = 'Business Verification Pending';
@@ -71,6 +72,8 @@ class _Api {
       }
       if (request.method == 'GET') {
         final data = switch (request.path) {
+          '/businesses/venue/service-subscription' =>
+            servicePlanFixture('STARTER'),
           '/businesses/venue/venue' => {'hallSetupComplete': false},
           '/businesses/venue/halls' => [
               {'id': 'hall', 'name': 'Main hall', 'packageSaved': true}
@@ -148,14 +151,16 @@ void main() {
     expect(api.requests, isEmpty);
   });
 
-  testWidgets('a verified owner can access the hall calendar and enquiries',
+  testWidgets(
+      'a verified Starter owner can access the hall calendar and enquiries',
       (tester) async {
     final api = _Api(_listing('VERIFIED'));
     await api.open(tester);
     await tester.tap(find.text('Calendar'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Booking settings'), findsOneWidget);
-    expect(api.requests.last.path, '/businesses/venue/halls/hall/calendar');
+    expect(api.requests.map((r) => r.path),
+        contains('/businesses/venue/halls/hall/calendar'));
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Requests'));

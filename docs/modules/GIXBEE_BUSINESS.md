@@ -30,7 +30,8 @@ See [Business verification](BUSINESS_VERIFICATION.md) for the admin queue, locat
 
 | Screen | File | Purpose |
 |---|---|---|
-| Type picker | `list_business_type_screen.dart` | SERVICE · HIRING · RENTAL (no Shop) |
+| Type picker | `list_business_type_screen.dart` | SERVICE · HIRING · RENTAL · SHOP |
+| Shop dashboard | `shop_owner_dashboard.dart` | Shop activity, offers, coupon batches, Coupon Taken, gallery, staff, profile, restoration, enquiries and plans according to role |
 | Registration | `list_business_details_screen.dart` | Name, docs, `serviceType` (Hall/Catering/Decor/Photo) |
 | Unit dashboard | `business_unit_dashboard.dart` | Per-type hub: calendar (SERVICE), Hire Employee (HIRING), rentals link (RENTAL) |
 | **Hire Employee** | `hire_employee_screen.dart` | Smart Hiring form → estimate → Razorpay/credit → `POST /hiring/match/requests` |
@@ -76,7 +77,7 @@ Owners open **Operators** on a business, choose a role, and invite a registered 
 |---|---|---|
 | Service | Operator, Manager, Receptionist | View bookings, block and release days, manage outside bookings where supported |
 | Service | Trainer | View the calendar and bookings |
-| Shop | Cashier, Manager | Redeem a customer coupon once for the assigned shop |
+| Shop | Cashier, Manager | Look up, redeem and cancel coupons at the assigned shop. Managers can also create and edit offers and manage batches. |
 | Hiring | Operator, Manager | Review openings and redacted applications, shortlist interested Smart Hiring candidates and undo staff shortlists before later stages |
 | Rental | Operator, Manager | View items and open requests, hide or restore eligible listings |
 | Hall | Hall operator | View assigned enquiries and manage calendar blocks for that hall |
@@ -130,7 +131,7 @@ Apply `scripts/service_subscriptions.sql` after `scripts/shop_subscriptions.sql`
 
 ## Shop subscriptions
 
-The owner opens **Shop plans** on a shop. Every shop starts on Free. All packages include the listing, photos, gallery and coupon history. The owner can manage coupons on paid packages. Cashiers and managers can redeem a customer code for their assigned shop. Only the owner can cancel a coupon or manage the plan.
+The owner opens **Shop plans** from the shop dashboard. Every shop starts on Free. All packages include the listing, photos, gallery and coupon history. Active staff can manage coupons for their assigned shop under a paid plan. The owner manages the plan and team, including disabling and restoring access. Restoring access requires a free seat.
 
 | Package | Price and term | Live general offers | Daily batches | Coupons per batch | Additional operators |
 | --- | --- | --- | --- | --- | --- |
@@ -143,8 +144,10 @@ These are the initial limits. **Pricing policies** edits the numeric limits in t
 - A captured Razorpay payment activates one subscription for the selected shop. An early renewal adds 30 days to the current expiry. A Starter upgrade covers all remaining prepaid time at the difference between the two prices, prorated to the second and rounded up to the next rupee. The expiry stays the same. For example, 15 days remaining costs ₹100. To switch from Pro to Starter, let Pro expire before buying Starter.
 - A checkout is tied to the owner, current subscription and quoted terms. A replay cannot grant more time. A conflicting or stale capture enters payment recovery for a refund.
 - Daily quotas reset at midnight in India. A batch ends at that boundary or at an earlier selected end time. Repeating yesterday's setup creates a new batch. Ending a batch or cancelling a coupon does not restore a quota. Enquiry packages share the general offer allowance.
+- Customers confirm a charge of 2 coupon coins (₹2) per claim. Only a captured top-up credits the dedicated balance. Gixbee checks the available slot and balance in the claim transaction. The customer keeps the original offer terms when the shop edits or pauses sales.
+- Cancelling an active paid coupon returns the charged coins once and releases its slot within the batch. Legacy free claims do not generate credits. Resolve any still-valid paid claim held by an incoming owner before completing the shop transfer. Other customers keep their claims.
 - On expiry the newest general offer stays live. Excess offers and operator access pause without deleting the records. Active operators have priority over invitations, then earlier assignments have priority. Invitations reserve seats. Renewal restores access within the new limits.
-- Apply `scripts/shop_subscriptions.sql` after the existing shop and platform payment migrations, before updating the API and clients. Both the deployment and isolated test scripts include it. Existing paid Shop Standard access converts once to Pro for the remaining term on each existing shop. Google Sheets export is pending a product decision.
+- Apply `scripts/shop_subscriptions.sql` followed by `scripts/shop_coupon_coins.sql` after the existing shop and platform payment migrations, before updating the API and clients. Both the deployment and isolated test scripts include them. Existing paid Shop Standard access converts once to Pro for the remaining term on each existing shop. Google Sheets export is pending a product decision.
 
 The previous owner's login number is removed if used as the business phone. A separate public business number stays in place. Verification documents are detached. Hiring businesses need the new owner's verification details. Other businesses with a detached document return to pending review. The new owner should check contact details and reassign staff.
 

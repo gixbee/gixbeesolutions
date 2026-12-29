@@ -15,6 +15,7 @@ import 'operator_hiring_screen.dart';
 import 'operator_rental_screen.dart';
 import 'operator_schedule_screen.dart';
 import 'shop_subscription_screen.dart';
+import 'shop_owner_dashboard.dart';
 import 'service_subscription_screen.dart';
 
 const _roles = {
@@ -278,6 +279,22 @@ class _BusinessOperatorsScreenState
     }
   }
 
+  Future<void> _setEnabled(Map<String, dynamic> row, bool enabled) async {
+    setState(() => _busy = true);
+    final id = widget.business.id;
+    try {
+      await ref.read(businessRepositoryProvider).setShopOperatorEnabled(id, row['userId'] as String, enabled);
+      if (!mounted) return;
+      ref.invalidate(businessOperatorsProvider(id));
+      _refreshPlan();
+      showGxSnack(context, enabled ? 'Operator enabled' : 'Operator disabled');
+    } catch (error) {
+      if (mounted) _showError(context, error, 'Could not change operator access');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _remove(Map<String, dynamic> operator) async {
     final invited = operator['status'] == 'INVITED';
     final action = invited ? 'Cancel invitation' : 'Remove operator';
@@ -368,7 +385,7 @@ class _BusinessOperatorsScreenState
                         Text(_operatorName(row),
                             style: text.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w800)),
-                        Text('$role · ${row['planAllowed'] == false ? 'Paused by plan' : invited ? 'Invited' : 'Active'}',
+                        Text('$role · ${row['shopDisabled'] == true ? 'Disabled' : row['planAllowed'] == false ? 'Paused by plan' : invited ? 'Invited' : 'Active'}',
                             style: text.bodyMedium
                                 ?.copyWith(color: context.gxMutedInk)),
                         const SizedBox(height: 4),
@@ -382,6 +399,13 @@ class _BusinessOperatorsScreenState
                 ),
               ],
             ),
+            if (widget.business.type == 'SHOP' && !invited)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Operator access'),
+                value: row['shopDisabled'] != true,
+                onChanged: _busy ? null : (on) => _setEnabled(row, on),
+              ),
             if (roles != null && !roles.contains(row['role']))
               const Padding(
                 padding: EdgeInsets.only(top: 8),
@@ -450,6 +474,9 @@ class _BusinessOperatorsScreenState
               subtitle: 'Invite staff and manage their access.',
             ),
             const SizedBox(height: 16),
+            if (type == 'SHOP')
+              const Padding(padding: EdgeInsets.only(bottom: 12), child: Text(
+                'Cashiers can find, redeem and cancel coupons. Managers can also publish offers and manage daily batches. Only the owner can change billing, staff or the business profile.')),
             if (sub != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -665,7 +692,14 @@ class _OperatorAssignmentActionsState
               ));
     }
     if (row['canRedeem'] == true) {
-      return action('Redeem coupon', () => _redeem(id, name));
+      return Wrap(spacing: 8, runSpacing: 8, children: [
+        action('Shop dashboard', () => _open(ShopOwnerDashboard(
+          business: Business(id: id, name: name, type: 'SHOP', ownerId: '', status: 'VERIFIED',
+              address: row['location'] as String?, coverImageUrl: row['coverImageUrl'] as String?),
+          operatorRole: role,
+        ))),
+        action('Redeem coupon', () => _redeem(id, name)),
+      ]);
     }
     if (row['canManageHiring'] == true) {
       return action(

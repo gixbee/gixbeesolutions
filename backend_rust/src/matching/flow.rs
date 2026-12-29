@@ -5,6 +5,12 @@ pub fn contact_unlocked(progress: &Value) -> bool {
     progress["contactShared"] == true && progress["stage"] != "WITHDRAWN"
 }
 
+/// Older rows can have both flags set. Already-granted consent is never a
+/// second pending request.
+pub fn contact_requested(progress: &Value) -> bool {
+    progress["contactRequested"] == true && !contact_unlocked(progress)
+}
+
 /// Shared recruitment pipeline label for employer + seeker surfaces.
 pub fn pipeline_label(response: &str, decision: &str, progress: &Value) -> String {
     let stage = progress

@@ -6,6 +6,9 @@ import 'package:carousel_slider/carousel_slider.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
+import '../../repositories/matching_repository.dart';
+import '../jobs/pending_payments_screen.dart';
 import '../../theme.dart';
 import '../../repositories/advertisement_repository.dart';
 import '../../repositories/cities_repository.dart'; // currentCityProvider
@@ -672,6 +675,115 @@ class _ClaimDealSheetState extends ConsumerState<ClaimDealSheet> {
   Map<String, dynamic>? _claim;
   String? _error;
   bool _loading = false;
+  bool _available = true;
+  int? _balance;
+  Razorpay? _gateway;
+  String? _orderId;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.deal.requiresClaim) _refresh();
+  }
+
+  @override
+  void dispose() {
+    _gateway?.clear();
+    super.dispose();
+  }
+
+  Future<void> _refresh({String? notice}) async {
+    setState(() {
+      _loading = true;
+      _error = notice;
+    });
+    final repo = ref.read(businessRepositoryProvider);
+    try {
+      final (balance, coupons) = await (
+        repo.shopCoinBalance(),
+        repo.shopOfferClaims(),
+      ).wait;
+      if (!mounted) return;
+      final id = widget.deal.id;
+      final claim = coupons.where((c) => c['offerId'] == id).firstOrNull;
+      // Issued coupons remain valid even when new claims have been paused.
+      final available = claim != null ||
+          (await repo.shopOffers(offerId: id))
+              .any((offer) => offer['id'] == id && offer['claimMode'] == 'CLAIM');
+      if (mounted) {
+        setState(() {
+          _balance = balance;
+          _claim = claim;
+          _available = available;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _balance = null;
+          _error = notice ?? 'Could not load your coupon or shop coins. Try again.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _paid(PaymentSuccessResponse response) async {
+    if (!mounted) return;
+    String? notice;
+    try {
+      final order = response.orderId;
+      final payment = response.paymentId;
+      if (order == null || order != _orderId || payment == null) {
+        throw StateError('Missing payment reference');
+      }
+      final status = await ref.read(matchingRepositoryProvider)
+          .verifyPayment(order, payment);
+      if (status != 'CREDITED') notice = paymentStateMessage(status);
+    } catch (_) {
+      notice = 'Check Pending payments to confirm this purchase before paying again.';
+    }
+    if (mounted) await _refresh(notice: notice);
+  }
+
+  Future<void> _buyCoins() async {
+    if (_loading) return;
+    // Refresh again just before checkout in case the last coupon sold
+    // or a pending payment was credited while this sheet was open.
+    await _refresh();
+    final balance = _balance;
+    if (!mounted || !_available || _claim != null || balance == null || balance >= 2) return;
+    setState(() => _loading = true);
+    try {
+      final repo = ref.read(businessRepositoryProvider);
+      final order = await repo.createShopCoinOrder();
+      if (!mounted) return;
+      _orderId = order['orderId'] as String?;
+      if (_orderId == null || order['amount'] != 200 ||
+          order['currency'] != 'INR' || order['keyId'] == null) {
+        throw StateError('The shop coin checkout changed.');
+      }
+      _gateway ??= Razorpay()
+        ..on(Razorpay.EVENT_PAYMENT_SUCCESS, _paid)
+        ..on(Razorpay.EVENT_PAYMENT_ERROR, (PaymentFailureResponse _) {
+          if (mounted) _refresh(notice: 'Payment interrupted. Check Pending payments.');
+        })
+        ..on(Razorpay.EVENT_EXTERNAL_WALLET, (_) {
+          if (mounted) _refresh(notice: 'Check Pending payments to confirm this purchase.');
+        });
+      _gateway!.open({
+        'key': order['keyId'],
+        'order_id': _orderId,
+        'amount': order['amount'],
+        'currency': 'INR',
+        'name': 'Gixbee',
+        'description': '2 shop coupon coins',
+      });
+    } catch (_) {
+      if (mounted) await _refresh(notice: 'Could not open checkout. Check Pending payments before trying again.');
+    }
+  }
 
   Future<void> _claimOffer() async {
     if (_loading) return;
@@ -718,6 +830,12 @@ class _ClaimDealSheetState extends ConsumerState<ClaimDealSheet> {
             style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 8),
         Text(deal.title, textAlign: TextAlign.center),
+        if ((deal.discount ?? '').isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(deal.discount!, textAlign: TextAlign.center,
+              style: TextStyle(color: context.gxAccentInk,
+                  fontWeight: FontWeight.w700)),
+        ],
         if ((deal.description ?? '').isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(deal.description!, textAlign: TextAlign.center),
@@ -734,11 +852,13 @@ class _ClaimDealSheetState extends ConsumerState<ClaimDealSheet> {
           Text(
               switch (status) {
                 'REDEEMED' => 'Coupon redeemed',
-                'CANCELLED' => 'Coupon cancelled',
+                'CANCELLED' => _claim?['coinsRefunded'] == 2
+                    ? 'Coupon cancelled · 2 shop coins refunded'
+                    : 'Coupon cancelled',
                 _ => 'Coupon expired',
               },
               textAlign: TextAlign.center),
-        if (endsAt != null && !inactive)
+        if (endsAt != null && !inactive && _available)
           Text(
               'Valid until ${dates.formatMediumDate(endsAt)} at ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(endsAt))}',
               textAlign: TextAlign.center),
@@ -747,9 +867,48 @@ class _ClaimDealSheetState extends ConsumerState<ClaimDealSheet> {
               textAlign: TextAlign.center,
               style: TextStyle(color: Theme.of(context).colorScheme.error)),
         const SizedBox(height: 16),
-        if (deal.requiresClaim && _claim == null)
-          GxButton(label: 'Claim coupon', loading: _loading, onTap: _claimOffer)
-        else
+        if (deal.requiresClaim && _claim == null) ...[
+          if (!_available)
+            const Text(
+              'This coupon is no longer available. Your unused coins stay in your balance.',
+              textAlign: TextAlign.center,
+            )
+          else if (_balance != null) ...[
+            Text('Your balance · $_balance shop coins',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: context.gxAccentInk, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            const Text(
+              'A claim costs 2 shop coins (₹2). The shop can cancel at the counter before expiry to return your coins. Unused coupons expire without a refund.',
+              textAlign: TextAlign.center,
+            ),
+            if (_balance! < 2)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text(
+                  'Buying coins does not reserve a coupon. If it sells out, your coins remain available for other shop coupons.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            const SizedBox(height: 12),
+          ],
+          GxButton(
+            label: !_available || _balance == null ? 'Refresh' : _balance! < 2
+                ? 'Buy 2 shop coins · ₹2' : 'Claim for 2 shop coins',
+            loading: _loading,
+            onTap: _loading ? null : !_available || _balance == null ? () => _refresh()
+                : _balance! < 2 ? _buyCoins : _claimOffer,
+          ),
+          TextButton(
+            onPressed: _loading ? null : () async {
+              await Navigator.push(context, MaterialPageRoute(
+                builder: (_) => const PendingPaymentsScreen(),
+              ));
+              if (mounted) await _refresh();
+            },
+            child: const Text('Pending payments'),
+          ),
+        ] else
           GxButton(label: 'Done', onTap: () => Navigator.pop(context)),
       ],
     );

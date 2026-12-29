@@ -207,7 +207,7 @@ async fn service_operator_seats_and_admin_history_follow_current_entitlements() 
         api(
             &app,
             &staff,
-            "POST",
+            "PATCH",
             &format!("/businesses/{id}/operator-invitation"),
             json!({"accept":true})
         )

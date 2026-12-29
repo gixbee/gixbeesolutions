@@ -27,6 +27,7 @@ mod dispatch_timing;
 mod earn_hourly;
 mod hall_operators;
 mod instant_skills;
+mod job_chat;
 mod job_seekers;
 mod jobs_feed;
 mod journeys;
@@ -38,6 +39,7 @@ mod operator_rentals;
 mod ownership_transfer;
 mod service_calendar;
 pub(crate) mod service_subscriptions;
+mod shop_owner;
 mod shop_subscriptions;
 mod transfer_records;
 mod work_modes;
@@ -1033,12 +1035,33 @@ async fn profiles_and_hiring_require_ownership_and_funding() {
         "{detail}"
     );
     let share = format!("/hiring/match/interests/{interest}/progress/share-contact");
-    assert_eq!(api(&app, &stranger, "POST", &share, json!({})).await.0, 200);
+    let request_contact = format!("/hiring/match/interests/{interest}/progress/request-contact");
+    let requested = admin_dispatch::ok(&app, &owner, "POST", &request_contact, json!({})).await;
+    let consent = json!({"revision":requested["revision"]});
+    let candidate_view = admin_dispatch::ok(&app, &stranger, "POST", &share, consent.clone()).await;
+    // Candidate consent cannot implicitly share the employer's number.
+    assert_eq!(candidate_view["contactShared"], true);
+    assert!(candidate_view["businessPhone"].is_null());
+    assert!(candidate_view["candidatePhone"].is_null());
     let (_, detail) = api(&app, &owner, "GET", &path, Value::Null).await;
     assert!(
         candidate_by_id(&detail, candidate_id)["phone"].is_string(),
         "{detail}"
     );
+    let block = format!("/messages/jobs/{interest}/block");
+    admin_dispatch::ok(&app, &stranger, "POST", &block, json!({"blocked":true})).await;
+    let blocked = admin_dispatch::ok(&app, &owner, "GET", &path, Value::Null).await;
+    let row = candidate_by_id(&blocked, candidate_id);
+    assert!(row["phone"].is_null());
+    assert_eq!(row["canChat"], false);
+    assert_eq!(row["jobChatId"], interest);
+    assert_eq!(
+        api(&app, &owner, "POST", &request_contact, json!({}))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(api(&app, &stranger, "POST", &share, consent).await.0, 403);
 }
 
 #[tokio::test]

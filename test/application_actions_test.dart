@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/jobs/application_actions.dart';
-import 'package:gixbee/features/messages/chat_thread_screen.dart';
+import 'package:gixbee/features/messages/chat_policies_screen.dart';
+import 'package:gixbee/features/messages/job_chat_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:gixbee/repositories/chat_repository.dart';
 import 'package:gixbee/repositories/matching_repository.dart';
 import 'package:gixbee/shared/models/job_post.dart';
+import 'package:gixbee/shared/models/user.dart';
 
 class _Chat extends ChatRepository {
   _Chat() : super(Dio());
@@ -15,9 +17,20 @@ class _Chat extends ChatRepository {
   String? thread;
 
   @override
-  Future<List<ChatMessage>> getThread(String userId) async {
-    thread = userId;
-    return [];
+  Future<JobChat> getJobChat(String id) async {
+    thread = id;
+    return JobChat.fromMap({
+      'jobChatId': id,
+      'employerId': 'employer',
+      'candidateId': 'candidate',
+      'employerName': 'GreenBuild',
+      'position': 'Electrician',
+      'canSend': true,
+      'acceptedAt': '2026-12-28T09:51:00Z',
+      'deleteAt': '2027-03-28T09:51:00Z',
+      'serverTime': '2026-12-29T09:51:00Z',
+      'messages': [],
+    });
   }
 }
 
@@ -38,20 +51,23 @@ JobApplication _app({
   bool smart = true,
   bool canChat = true,
   bool shared = false,
+  bool requested = true,
+  String company = 'GreenBuild',
   int revision = 3,
 }) =>
     JobApplication.fromJson({
       'id': 'application',
       'candidateStatus': status,
       'canChat': canChat,
-      'contactRequested': true,
+      if (canChat) 'jobChatId': 'application',
+      'contactRequested': requested,
       'contactShared': shared,
       'revision': revision,
       'jobPost': {
         'id': 'job',
         'title': 'Electrician',
         'employerId': 'employer',
-        'businessName': 'GreenBuild',
+        'businessName': company,
         if (smart) 'requestId': 'request',
       },
     });
@@ -75,7 +91,8 @@ void main() {
       overrides: [
         chatRepositoryProvider.overrideWithValue(chat),
         matchingRepositoryProvider.overrideWithValue(matching),
-        currentUserProvider.overrideWith((_) async => null),
+        currentUserProvider
+            .overrideWith((_) async => User(id: 'candidate', phone: 'hidden')),
       ],
       child: MaterialApp(
         home: Scaffold(
@@ -97,6 +114,7 @@ void main() {
   }
 
   Future<void> press(WidgetTester tester, String text) async {
+    await tester.ensureVisible(find.text(text));
     await tester.tap(find.text(text));
     await tester.pumpAndSettle();
   }
@@ -107,11 +125,11 @@ void main() {
     await open(tester);
     expect(find.text('Share My Contact Number'), findsNothing);
     await press(tester, 'Open Chat');
-    expect(find.byType(ChatThreadScreen), findsOneWidget);
-    expect(chat.thread, 'employer');
+    expect(find.byType(JobChatScreen), findsOneWidget);
+    expect(chat.thread, 'application');
     expect(find.text('GreenBuild'), findsOneWidget);
     expect(matching.actions, isEmpty);
-    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(refreshes, 1);
   });
@@ -134,11 +152,15 @@ void main() {
       (tester) async {
     await open(tester);
     await press(tester, 'Share My Contact Number');
-    expect(find.textContaining('GreenBuild will see'), findsOneWidget);
+    expect(find.text('Share your contact number?'), findsOneWidget);
+    expect(find.textContaining('The employer, GreenBuild', findRichText: true),
+        findsOneWidget);
+    expect(find.textContaining('only after you confirm'), findsOneWidget);
+    expect(find.textContaining('hidden'), findsNothing);
     await press(tester, 'Cancel');
     expect(matching.actions, isEmpty);
     await press(tester, 'Share My Contact Number');
-    await press(tester, 'Share contact');
+    await press(tester, 'Confirm & Share');
     final action = matching.actions.single;
     expect(action.$1, 'application');
     expect(action.$2, 'share-contact');
@@ -155,9 +177,51 @@ void main() {
     await press(tester, 'Share My Contact Number');
     application.value = _app(status: 'REJECTED', revision: 4);
     await tester.pump();
-    await press(tester, 'Share contact');
+    await press(tester, 'Confirm & Share');
     expect(matching.actions, isEmpty);
     expect(find.text('Share My Contact Number'), findsNothing);
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets(
+      'reading privacy, closing the sheet or going back never shares a number',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await open(tester);
+    await press(tester, 'Share My Contact Number');
+    await press(tester, 'Privacy Policy');
+    expect(find.byType(ChatPoliciesScreen), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm & Share'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Close'));
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    await press(tester, 'Share My Contact Number');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm & Share'), findsNothing);
+    expect(matching.actions, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a new request cannot inherit consent from the previous sheet',
+      (tester) async {
+    await open(tester);
+    await press(tester, 'Share My Contact Number');
+    application.value = _app(company: 'Different employer', revision: 4);
+    await tester.pump();
+    await press(tester, 'Confirm & Share');
+    expect(matching.actions, isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('chat remains available when contact has not been requested',
+      (tester) async {
+    application.value = _app(requested: false);
+    await open(tester);
+    expect(find.text('Open Chat'), findsOneWidget);
+    expect(find.text('Share My Contact Number'), findsNothing);
   });
 }

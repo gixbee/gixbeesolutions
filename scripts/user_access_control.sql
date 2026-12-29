@@ -71,8 +71,9 @@ RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     END
 $$;
 
--- A conversation can represent multiple relationships. A tagged message
--- belongs to its booking. Otherwise keep any independent permitted channel.
+-- This function controls only general, booking and event conversations.
+-- A job has its own application-scoped authorization in job_chat_link.
+-- It cannot grant access to an unrelated conversation with the same peer.
 CREATE OR REPLACE FUNCTION user_chat_restriction(actor uuid, peer uuid, booking uuid, denied text[])
 RETURNS text LANGUAGE sql STABLE AS $$
     SELECT CASE WHEN cardinality(denied)=0 THEN NULL
@@ -91,20 +92,6 @@ RETURNS text LANGUAGE sql STABLE AS $$
                 FROM bookings b
                 WHERE (b."customerId"=actor AND b."operatorId"=peer)
                    OR (b."customerId"=peer AND b."operatorId"=actor)
-                UNION ALL
-                SELECT CASE WHEN h."employerId"=actor THEN 'hire_service' ELSE 'find_job' END
-                FROM hiring_interests i JOIN hiring_requests h ON i."requestId"=h.id
-                WHERE (i."candidateId"=actor AND h."employerId"=peer)
-                   OR (i."candidateId"=peer AND h."employerId"=actor)
-                UNION ALL
-                SELECT CASE WHEN j."employerId"=actor THEN 'hire_service' ELSE 'find_job' END
-                FROM job_posts j JOIN (
-                    SELECT "jobPostId", "applicantId" AS candidate FROM job_applications
-                    UNION ALL
-                    SELECT "jobPostId", "candidateId" FROM matching_events WHERE "eventType"='EMPLOYER_INVITE'
-                ) links ON links."jobPostId"=j.id
-                WHERE (candidate=actor AND j."employerId"=peer)
-                   OR (candidate=peer AND j."employerId"=actor)
                 UNION ALL
                 SELECT CASE WHEN v."ownerId"=actor THEN 'business' ELSE 'general' END
                 FROM event_plans p JOIN businesses v ON p."targetBusinessId"=v.id

@@ -18,6 +18,7 @@ export const routes: Routes = [
       { path: 'payment-recovery', loadComponent: () => import('./features/payment-recovery/payment-recovery.component').then(m => m.PaymentRecoveryComponent), canActivate: [pageGuard], data: { page: 'payment-recovery' } },
       { path: 'verifications', loadComponent: () => import('./features/verifications/verifications.component').then(m => m.VerificationsComponent), canActivate: [pageGuard], data: { page: 'verifications' } },
       { path: 'disputes', loadComponent: () => import('./features/disputes/disputes.component').then(m => m.DisputesComponent), canActivate: [pageGuard], data: { page: 'disputes' } },
+      { path: 'chat-reports', loadComponent: () => import('./features/chat-reports/chat-reports.component').then(m => m.ChatReportsComponent), canActivate: [pageGuard], data: { page: 'chat-reports' } },
       // Strike appeals share the disputes permission — same operational job
       // (reviewing worker conduct), so no staff-permission change needed.
       { path: 'strikes', loadComponent: () => import('./features/strikes/strikes.component').then(m => m.StrikesComponent), canActivate: [pageGuard], data: { page: 'disputes' } },

@@ -10,7 +10,7 @@
 // 'U' avatar initial; missing cover letter → the standard placeholder).
 //
 // No platform channels are touched at render: `url_launcher` (résumé) and
-// `ChatThreadScreen` navigation are reached only from taps, which no test
+// `JobChatScreen` navigation are reached only from taps, which no test
 // triggers. The screen is a `SingleChildScrollView`, which builds all children
 // eagerly, so every text node is in the tree regardless of scroll offset — plain
 // bounded `pump()`s suffice (no repeating animation to settle, so no

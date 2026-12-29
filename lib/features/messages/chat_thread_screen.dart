@@ -95,6 +95,7 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
 
   void _onIncoming(Map<String, dynamic> data) {
     if (!mounted) return;
+    if (data['jobChatId'] != null) return;
     final msg = ChatMessage.fromMap(data);
     // Only messages belonging to this thread
     final inThread = msg.senderId == widget.otherUserId ||

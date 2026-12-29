@@ -27,15 +27,17 @@ pub(crate) mod verification;
 pub(crate) mod service_plans;
 mod service_schedule;
 mod shop_claims;
+mod shop_flow;
 mod shop_plans;
+mod shop_profile;
 mod subscription_admin;
 pub(crate) use service_schedule::require_schedule_access;
 
 // Dashboard thumbnails are listing photos only. Verification documents are private.
-const LISTING_COVER: &str = r#"(SELECT h."coverImageUrl" FROM business_halls h
+const LISTING_COVER: &str = r#"CASE WHEN businesses.type='SHOP' THEN businesses.shop_photos[1] ELSE (SELECT h."coverImageUrl" FROM business_halls h
     WHERE h."businessId"=businesses.id AND h."archivedAt" IS NULL
       AND h."listingActive" AND NULLIF(btrim(h."coverImageUrl"), '') IS NOT NULL
-    ORDER BY h."hallNumber", h.id LIMIT 1)"#;
+    ORDER BY h."hallNumber", h.id LIMIT 1) END"#;
 
 /// An invalidation hint, never an access grant. Only send after committing the
 /// change. A slow or disconnected device must not block the HTTP response.
@@ -127,6 +129,17 @@ pub fn routes() -> Router<AppState> {
         .merge(operator_rentals::routes())
         .merge(subscription_admin::routes())
         .merge(shop_plans::routes())
+        .route(
+            "/{id}/shop-profile",
+            get(shop_profile::get_profile).patch(shop_profile::update),
+        )
+        .route("/{id}/shop-offers", post(shop_flow::save))
+        .route("/{id}/shop-offers/{offer}", patch(shop_flow::change))
+        .route(
+            "/{id}/operators/{user_id}/access",
+            patch(shop_flow::set_operator),
+        )
+        .route("/shop-coins", get(shop_claims::balance))
         .merge(service_plans::routes())
         .merge(verification::routes())
         .route("/", post(create))
@@ -162,7 +175,7 @@ pub fn routes() -> Router<AppState> {
             post(shop_claims::redeem_as_operator),
         )
         .route("/{id}/operator-schedule", get(service_schedule::get))
-        .route("/{id}/offers", get(list_own_offers).post(create_shop_offer))
+        .route("/{id}/offers", get(shop_flow::list).post(create_shop_offer))
         .route("/{id}/offer-claims", get(shop_claims::list))
         .route(
             "/{id}/offer-claims/{claim_id}/cancel",
@@ -1505,6 +1518,8 @@ mod hiring_profile_tests {
 #[derive(Deserialize)]
 struct ShopCategoryQuery {
     category: Option<String>,
+    #[serde(rename = "offerId")]
+    offer_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -1571,7 +1586,7 @@ async fn shop_directory(
         return Err(AppError::BadRequest("Unknown shop category".into()));
     }
     let rows = sqlx::query(
-        r#"SELECT b.id, b.name, b.location, b.phone, b.description, b.shop_photos,
+        r#"SELECT b.id, b.name, b.location, b.phone, b.description, b.shop_photos, b.shop_opening_hours,
                   COALESCE((
                     SELECT json_agg(json_build_object(
                       'id', o.id, 'title', o.title, 'discount', o.discount, 'kind', o.kind
@@ -1598,6 +1613,7 @@ async fn shop_directory(
                 "description": row.get::<Option<String>, _>("description"),
                 "category": category,
                 "photos": row.get::<Vec<String>, _>("shop_photos"),
+                "openingHours": row.get::<Option<String>,_>("shop_opening_hours"),
                 "packages": serde_json::from_str::<Value>(
                     row.get::<String, _>("packages").as_str()
                 ).unwrap_or(json!([])),
@@ -1612,18 +1628,27 @@ async fn list_shop_offers(
     Query(q): Query<ShopCategoryQuery>,
 ) -> AppResult<Json<Vec<Value>>> {
     let rows = sqlx::query(
-        r#"SELECT o.id, o.title, o.code, o.discount, o.category, o.kind, o."endsAt", o."claimMode", b.name,
+        r#"SELECT o.id, o.title, o.code,
+                  nullif(concat_ws(' · ', o.discount, nullif(o.terms->>'exclusion_note','')),'') AS discount,
+                  o.category, o.kind, o."endsAt", o."claimMode", b.name,
                   LEAST(o."endsAt", CASE WHEN s.status='ACTIVE' THEN s.expires_at END) AS refresh_at
            FROM businesses b CROSS JOIN LATERAL shop_live_offers(b.id) o
            CROSS JOIN LATERAL shop_current_plan(b.id) s
+           JOIN shop_subscription_plans p ON p.code=s.plan_code
            WHERE b.type='SHOP' AND b."deletedAt" IS NULL
-             AND o.kind IN ('FLASH', 'NORMAL')
+             AND o.kind IN ('FLASH', 'NORMAL') AND NOT o.paused
              AND b.status::text = 'VERIFIED'
              AND ($1::text IS NULL OR o.category = $1)
+             AND ($2::uuid IS NULL OR o.id=$2)
+             AND (o."claimMode"='DISPLAY' OR (
+                p.redeem AND s.expires_at>=least(o."endsAt", shop_day_start()+interval '24 hours')
+                AND (SELECT count(*) FROM shop_offer_claims c WHERE c."offerId"=o.id AND c."cancelledAt" IS NULL)
+                   < least(o."claimLimit",p.coupons_per_batch)))
            ORDER BY o."createdAt" DESC
            LIMIT 200"#,
     )
     .bind(q.category.as_deref())
+    .bind(q.offer_id)
     .fetch_all(&state.db)
     .await?;
     let items = rows
@@ -1640,44 +1665,6 @@ async fn list_shop_offers(
                 "businessName": row.get::<String, _>("name"),
                 "endsAt": crate::common::pg::date_json(row, "endsAt"),
                 "refreshAt": crate::common::pg::date_json(row, "refresh_at"),
-            })
-        })
-        .collect();
-    Ok(Json(items))
-}
-
-async fn list_own_offers(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<String>,
-) -> AppResult<Json<Vec<Value>>> {
-    let mut tx = state.db.begin().await?;
-    let shop = owned_shop(&mut tx, Uuid::parse_str(&user.user_id)?, &id).await?;
-    let rows = sqlx::query(
-        r#"SELECT o.*, live.id IS NOT NULL AS visible,
-                  o."isActive" AND (o."endsAt" IS NULL OR o."endsAt">statement_timestamp()) AS can_end
-           FROM shop_offers o LEFT JOIN shop_live_offers($1) live ON live.id=o.id
-           WHERE o."businessId" = $1 ORDER BY o."createdAt" DESC"#,
-    )
-    .bind(shop.id)
-    .fetch_all(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    let items = rows
-        .iter()
-        .map(|row| {
-            json!({
-                "id": row.get::<Uuid, _>("id").to_string(),
-                "title": row.get::<String, _>("title"),
-                "code": row.get::<String, _>("code"),
-                "discount": row.get::<Option<String>, _>("discount"),
-                "category": row.get::<String, _>("category"),
-                "kind": row.get::<String, _>("kind"),
-                "isActive": row.get::<bool, _>("visible"),
-                "canEnd": row.get::<bool, _>("can_end"),
-                "claimMode": row.get::<String, _>("claimMode"),
-                "claimLimit": row.get::<Option<i32>, _>("claimLimit"),
-                "endsAt": crate::common::pg::date_json(row, "endsAt"),
             })
         })
         .collect();
@@ -1747,11 +1734,14 @@ async fn create_shop_offer(
     )
     .await?;
     let offer_id = Uuid::new_v4();
+    if !claim_mode {
+        shop_flow::check_window(&mut tx, shop.id, offer_id, None, None, ends_at).await?;
+    }
     sqlx::query(
-        r#"INSERT INTO shop_offers (id, "businessId", kind, title, code, discount, category, "endsAt", "claimMode", "claimLimit", repeated_from,"createdAt")
+        r#"INSERT INTO shop_offers (id, "businessId", kind, title, code, discount, category, "endsAt", "claimMode", "claimLimit", repeated_from,"createdAt",service_date)
            VALUES ($1, $2, $3, $4, $5, $6, $7,
                    CASE WHEN $9='CLAIM' THEN LEAST($8::timestamptz,shop_day_start()+interval '24 hours') ELSE $8 END,
-                   $9, $10, $11, statement_timestamp())"#,
+                   $9, $10, $11, statement_timestamp(),CASE WHEN $9='CLAIM' THEN (statement_timestamp() AT TIME ZONE 'Asia/Kolkata')::date END)"#,
     )
     .bind(offer_id)
     .bind(shop.id)

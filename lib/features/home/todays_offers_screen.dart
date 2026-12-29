@@ -212,7 +212,7 @@ class _OfferListItem extends StatelessWidget {
         showGxSheet(
           context,
           title: 'Offer details',
-          child: ClaimDealSheet(deal: deal),
+          child: SingleChildScrollView(child: ClaimDealSheet(deal: deal)),
         );
       },
       child: Container(
@@ -278,6 +278,10 @@ final _myCouponsProvider = FutureProvider.autoDispose((ref) {
   return ref.watch(businessRepositoryProvider).shopOfferClaims();
 });
 
+final _shopCoinsProvider = FutureProvider.autoDispose((ref) {
+  return ref.watch(businessRepositoryProvider).shopCoinBalance();
+});
+
 class _MyCouponsScreen extends ConsumerWidget {
   const _MyCouponsScreen();
 
@@ -285,7 +289,22 @@ class _MyCouponsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final coupons = ref.watch(_myCouponsProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('My coupons')),
+      appBar: AppBar(
+        title: const Text('My coupons'),
+        actions: [
+          if (ref.watch(_shopCoinsProvider).value case final int balance)
+            Text('$balance shop coins',
+                style: TextStyle(color: context.gxAccentInk, fontWeight: FontWeight.bold)),
+          IconButton(
+            tooltip: 'Refresh coupons and balance',
+            icon: const Icon(Icons.refresh),
+            onPressed: () {
+              ref.invalidate(_shopCoinsProvider);
+              ref.invalidate(_myCouponsProvider);
+            },
+          ),
+        ],
+      ),
       body: coupons.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, __) => Center(
@@ -297,7 +316,10 @@ class _MyCouponsScreen extends ConsumerWidget {
         data: (items) => items.isEmpty
             ? const Center(child: Text('No coupons claimed yet'))
             : RefreshIndicator(
-                onRefresh: () => ref.refresh(_myCouponsProvider.future),
+                onRefresh: () {
+                  ref.invalidate(_shopCoinsProvider);
+                  return ref.refresh(_myCouponsProvider.future);
+                },
                 child: ListView.builder(
                   physics: const AlwaysScrollableScrollPhysics(),
                   itemCount: items.length,
@@ -309,12 +331,31 @@ class _MyCouponsScreen extends ConsumerWidget {
                       'EXPIRED' => 'Expired',
                       _ => 'Active',
                     };
-                    return ListTile(
-                      title: Text('${coupon['offerTitle']}'),
-                      subtitle: Text('${coupon['businessName']} · $status'),
-                      trailing: status == 'Active'
-                          ? SelectableText('${coupon['code']}')
-                          : null,
+                    final refunded = coupon['coinsRefunded'] as int? ?? 0;
+                    return Card(
+                      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: ListTile(
+                        title: Text('${coupon['offerTitle']}'),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${coupon['businessName']} · $status'),
+                            if (coupon['serviceDate'] != null)
+                              Text('${coupon['serviceDate']} · IST'),
+                            if (coupon['offerSummary'] case final String summary)
+                              Text(summary),
+                            if (coupon['exclusionNote'] case final String terms)
+                              Text(terms),
+                            if (status == 'Active')
+                              SelectableText('${coupon['code']}',
+                                style: TextStyle(color: context.gxAccentInk,
+                                    fontWeight: FontWeight.bold)),
+                            if (refunded > 0)
+                              Text('$refunded shop coins refunded',
+                                  style: TextStyle(color: context.gxAccentInk)),
+                          ],
+                        ),
+                      ),
                     );
                   },
                 ),

@@ -47,7 +47,9 @@ async fn service_handover_waits_only_for_the_recipients_own_live_offer() {
 async fn shop_handover_prevents_redeeming_the_new_owners_coupon_only() {
     let c = Case::for_type("SHOP").await;
     super::shop_subscriptions::paid(&c.state, c.business, "STARTER").await;
-    let (_, customer) = user(&c.state).await;
+    let (buyer, customer) = user(&c.state).await;
+    super::shop_subscriptions::buy_coins(&c.state, c.recipient.id).await;
+    super::shop_subscriptions::buy_coins(&c.state, buyer).await;
     let (staff, cashier) = user(&c.state).await;
     let offer: Uuid = sqlx::query_scalar(
         r#"INSERT INTO shop_offers ("businessId",kind,title,code,category,"claimMode")
@@ -59,14 +61,29 @@ async fn shop_handover_prevents_redeeming_the_new_owners_coupon_only() {
     .unwrap();
     let token = &c.recipient.token;
     let claim = format!("/businesses/shop-offers/{offer}/claim");
-    let (status, own) = api(&c.app, token, "POST", &claim, json!({})).await;
+    let (status, own) = api(&c.app, token, "POST", &claim, json!({"acceptCoins":2})).await;
     assert_eq!(status, 200, "{own}");
     assert_eq!(own["status"], "ACTIVE");
-    let (status, other) = api(&c.app, &customer, "POST", &claim, json!({})).await;
+    let (status, other) = api(&c.app, &customer, "POST", &claim, json!({"acceptCoins":2})).await;
     assert_eq!(status, 200, "{other}");
-    complete(&c, &c.ready().await, 200).await;
+    let path = c.ready().await;
+    // Ownership must not invalidate an incoming owner's paid coupon without a
+    // refund. Resolve it through the original shop owner before retrying.
+    complete(&c, &path, 409).await;
     let shop = format!("/businesses/{}", c.business);
     let claims = format!("{shop}/offer-claims");
+    let cancel = format!("{claims}/{}/cancel", own["id"].as_str().unwrap());
+    let (status, refund) = api(
+        &c.app,
+        &c.owner.token,
+        "POST",
+        &cancel,
+        json!({"reason":"other"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{refund}");
+    assert_eq!(refund["coinsRefunded"], 2);
+    complete(&c, &path, 200).await;
     for url in ["/businesses/shop-offer-claims", &claims] {
         let (status, list) = api(&c.app, token, "GET", url, json!(null)).await;
         assert_eq!(status, 200, "{list}");
@@ -74,7 +91,9 @@ async fn shop_handover_prevents_redeeming_the_new_owners_coupon_only() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|row| { row["id"] == own["id"] && row["status"] == "EXPIRED" }));
+            .any(|row| row["id"] == own["id"]
+                && row["status"] == "CANCELLED"
+                && row["coinsRefunded"] == 2));
     }
     let redeem = format!("{claims}/{}/redeem", own["id"].as_str().unwrap());
     assert_eq!(api(&c.app, token, "POST", &redeem, json!({})).await.0, 409);

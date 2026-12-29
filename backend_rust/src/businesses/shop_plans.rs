@@ -18,6 +18,7 @@ async fn current(db: &mut PgConnection, shop: Uuid) -> AppResult<PgRow> {
     sqlx::query(
         r#"SELECT s.*, p.price_paise, p.general_offers, p.daily_batches AS batch_limit,
                   p.coupons_per_batch,p.operators,p.repeat_yesterday,b.shop_photos,
+                  s.expires_at >= shop_day_start()+interval '24 hours' AS covers_today,
                   b.status='VERIFIED' AS verified, statement_timestamp() AS as_of
            FROM shop_subscription_state($1) s JOIN shop_subscription_plans p ON p.code=s.plan_code
            JOIN businesses b ON b.id=$1 WHERE b."deletedAt" IS NULL"#,
@@ -34,9 +35,8 @@ async fn subscription(
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let mut tx = state.db.begin().await?;
-    let shop = owned_shop(&mut tx, Uuid::parse_str(&user.user_id)?, &id)
-        .await?
-        .id;
+    let shop = Uuid::parse_str(&id)?;
+    let owner = super::shop_flow::access(&mut tx, shop, Uuid::parse_str(&user.user_id)?).await?;
     let s = current(&mut tx, shop).await?;
     let plan: &str = s.get("plan_code");
     let catalogue = sqlx::query("SELECT * FROM shop_subscription_plans ORDER BY price_paise")
@@ -48,7 +48,7 @@ async fn subscription(
             let code: &str = p.get("code");
             let price: i64 = p.get("price_paise");
             let days: i32 = p.get("validity_days");
-            let quote = if s.get::<bool, _>("verified") {
+            let quote = if owner && s.get::<bool, _>("verified") {
                 crate::payments::subscription_quote(
                     code,
                     price,
@@ -74,10 +74,20 @@ async fn subscription(
             })
         })
         .collect();
+    let counts = sqlx::query(r#"
+        SELECT coalesce(sum(CASE WHEN NOT o.paused THEN greatest(0,least(o."claimLimit",p.coupons_per_batch) - c.used)
+                            ELSE 0 END),0)::bigint AS remaining, coalesce(sum(c.pending),0)::bigint AS pending
+        FROM shop_live_offers($1) o
+        JOIN shop_subscription_plans p ON p.code=$2
+        CROSS JOIN LATERAL (
+            SELECT count(*) AS used, count(*) FILTER (WHERE "redeemedAt" IS NULL) AS pending
+            FROM shop_offer_claims WHERE "offerId"=o.id AND "cancelledAt" IS NULL
+        ) c WHERE o."claimMode"='CLAIM'"#)
+        .bind(shop).bind(plan).fetch_one(&mut *tx).await?;
     let yesterday = if s.get::<bool, _>("repeat_yesterday") {
         sqlx::query_scalar::<_, Value>(
             r#"SELECT jsonb_build_object('id',id,'title',title,'kind',kind,'discount',discount,
-                    'category',category,'claimLimit',"claimLimit",'code',code,'endsAt',"endsAt")
+                    'category',category,'scenarioType',scenario_type,'terms',terms,'offerId',source_offer_id,'claimLimit',"claimLimit",'code',code,'endsAt',"endsAt")
                FROM shop_offers WHERE "businessId"=$1 AND "claimMode"='CLAIM'
                  AND "createdAt">=shop_day_start()-interval '24 hours' AND "createdAt"<shop_day_start()
                ORDER BY "createdAt" DESC"#,
@@ -91,8 +101,9 @@ async fn subscription(
         "startsAt":crate::common::pg::date_json(&s,"starts_at"),
         "expiresAt":crate::common::pg::date_json(&s,"expires_at"),
         "lastPlan":s.get::<Option<&str>,_>("last_plan"),
-        "grantId":s.get::<Option<Uuid>,_>("grant_id"),
-        "usage":{"liveOffers":s.get::<i64,_>("live_offers"),"dailyBatches":s.get::<i64,_>("daily_batches"),
+        "grantId":owner.then(||s.get::<Option<Uuid>,_>("grant_id")),
+        "usage":{"couponsLeft":counts.get::<i64,_>("remaining"),"pendingClaims":counts.get::<i64,_>("pending"),
+            "liveOffers":s.get::<i64,_>("live_offers"),"dailyBatches":s.get::<i64,_>("daily_batches"),
             "activeOperators":s.get::<i64,_>("active_operators"),"pendingOperators":s.get::<i64,_>("pending_operators")},
         "plans":plans,"yesterdayBatches":yesterday,"photos":s.get::<Vec<String>,_>("shop_photos")
     })))
@@ -135,6 +146,12 @@ pub(super) async fn check_offer(
         return Err(limit_error(
             &s,
             "No more coupon batches are available today.",
+        ));
+    }
+    if s.get::<Option<bool>, _>("covers_today") != Some(true) {
+        return Err(limit_error(
+            &s,
+            "Renew first so today's coupons remain valid until midnight.",
         ));
     }
     let max = s.get::<i32, _>("coupons_per_batch");
@@ -265,6 +282,14 @@ async fn end_offer(
     .ok_or_else(|| AppError::NotFound("Offer not found".into()))?;
     if batch {
         require(&mut tx, shop, Feature::Cancel).await?;
+        let pending: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT FROM shop_offer_claims
+            WHERE "offerId"=$1 AND "redeemedAt" IS NULL AND "cancelledAt" IS NULL AND coins_charged>0)"#)
+            .bind(offer).fetch_one(&mut *tx).await?;
+        if pending {
+            return Err(AppError::Conflict(
+                "Pause claiming instead. Customers still hold coupons.".into(),
+            ));
+        }
     }
     sqlx::query(r#"UPDATE shop_offers SET "isActive"=false WHERE id=$1 AND "businessId"=$2"#)
         .bind(offer)

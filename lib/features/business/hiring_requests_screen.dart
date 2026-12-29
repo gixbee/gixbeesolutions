@@ -20,7 +20,7 @@ import '../jobs/hiring_flow.dart';
 import '../jobs/hiring_catalog.dart';
 import '../jobs/pending_payments_screen.dart';
 import '../jobs/qualification_marks.dart';
-import '../messages/chat_thread_screen.dart';
+import '../messages/job_chat_screen.dart';
 import 'hiring_location_pay.dart';
 import 'edit_job_preferences.dart';
 
@@ -419,6 +419,7 @@ class _HiringRequestDetailScreenState
                               d['filled'] == true,
                           onDecision: _setDecision,
                           onDownloadResume: _saveResume,
+                          onChatClosed: _load,
                           onInvite: (id) async {
                             await ref
                                 .read(matchingRepositoryProvider)
@@ -426,10 +427,17 @@ class _HiringRequestDetailScreenState
                             if (mounted) _load();
                           },
                           onRequestContact: (id) async {
-                            await ref
-                                .read(matchingRepositoryProvider)
-                                .updateApplication(id, 'request-contact', {});
-                            if (mounted) _load();
+                            try {
+                              await ref
+                                  .read(matchingRepositoryProvider)
+                                  .updateApplication(id, 'request-contact', {});
+                            } catch (_) {
+                              if (mounted) {
+                                showGxSnack(this.context, 'Could not request contact details. Please review this application.',
+                                    type: GxSnackType.error);
+                              }
+                            }
+                            if (mounted) await _load();
                           },
                           onView: (id) {
                             unawaited(ref
@@ -452,6 +460,7 @@ class _CandidateCard extends StatelessWidget {
   final Future<void> Function(String interestId, String decision) onDecision;
   final Future<void> Function(String interestId) onInvite;
   final Future<void> Function(String interestId) onRequestContact;
+  final Future<void> Function() onChatClosed;
   final void Function(String interestId) onView;
 
   const _CandidateCard({
@@ -461,6 +470,7 @@ class _CandidateCard extends StatelessWidget {
     required this.onDownloadResume,
     required this.onInvite,
     required this.onRequestContact,
+    required this.onChatClosed,
     required this.onView,
   });
 
@@ -470,7 +480,7 @@ class _CandidateCard extends StatelessWidget {
     final decision = candidate['decision']?.toString() ?? 'PENDING';
     final response = candidate['response']?.toString() ?? 'PENDING';
     final interestId = candidate['interestId']?.toString() ?? '';
-    final candidateId = candidate['candidateId']?.toString() ?? '';
+    final chatId = candidate['jobChatId']?.toString();
     final phone = hiringContactUnlocked(
       response: response,
       progress: candidate,
@@ -605,6 +615,23 @@ class _CandidateCard extends StatelessWidget {
                         },
                 ),
               ],
+              if (chatId != null && chatId.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                GxButton(
+                  label: 'Open chat',
+                  filled: false,
+                  accent: context.gxSuccessInk,
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => JobChatScreen(jobChatId: chatId),
+                      ),
+                    );
+                    if (context.mounted) await onChatClosed();
+                  },
+                ),
+              ],
               if (canChat) ...[
                 if (!jobClosed) ...[
                   const SizedBox(height: 12),
@@ -633,25 +660,7 @@ class _CandidateCard extends StatelessWidget {
                     ],
                   ),
                 ],
-                const SizedBox(height: 8),
-                GxButton(
-                  label: 'Open chat',
-                  filled: false,
-                  accent: context.gxSuccessInk,
-                  onTap: candidateId.isEmpty
-                      ? null
-                      : () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => ChatThreadScreen(
-                                otherUserId: candidateId,
-                                otherUserName:
-                                    '${candidate['name'] ?? 'Candidate'}',
-                              ),
-                            ),
-                          ),
-                ),
-                if (candidate['contactShared'] != true) ...[
+                if (candidate['canChat'] == true && candidate['contactShared'] != true) ...[
                   const SizedBox(height: 8),
                   GxButton(
                     label: candidate['contactRequested'] == true

@@ -39,6 +39,9 @@ pub async fn run_scheduler(state: AppState) {
         if let Err(e) = poll_due(&state).await {
             warn!("hiring scheduler: {}", e);
         }
+        if let Err(e) = crate::messages::cleanup_job_chats(&state).await {
+            warn!("job chat cleanup: {}", e);
+        }
         if let Err(e) = crate::hiring::cleanup_applications(&state).await {
             warn!("job application cleanup: {}", e);
         }

@@ -8,8 +8,7 @@
 // (a `FutureProvider.autoDispose<List<ChatConversation>>`), which we replace
 // with a plain `ProviderScope` override to exercise each async branch
 // (loading → skeletons, data → conversation cards, empty → GxEmptyState,
-// error → inline error). No mock package (none is installed and none may be
-// added), no Dio, no network.
+// error → inline error). The block management test uses an in-memory repository.
 //
 // The screen's `initState` subscribes to `socketServiceProvider.messages`.
 // The default `SocketService()` constructor is side-effect-free — it only
@@ -25,6 +24,7 @@
 // instead — never `pumpAndSettle`.
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,15 +34,35 @@ import 'package:gixbee/shared/widgets/gx_empty.dart';
 import 'package:gixbee/shared/widgets/gx_network_error.dart';
 import 'package:gixbee/shared/widgets/gx_skeleton.dart';
 
+class _Blocks extends ChatRepository {
+  _Blocks() : super(Dio());
+
+  String? removed;
+
+  @override
+  Future<List<BlockedChatUser>> getBlockedUsers() async => [
+        if (removed == null)
+          (userId: 'peer', name: 'Acme', blockedAt: DateTime(2026, 1, 1)),
+      ];
+
+  @override
+  Future<void> unblockUser(String userId) async {
+    removed = userId;
+  }
+}
+
 /// Hosts the screen under a `ProviderScope` whose `conversationsProvider` is
 /// replaced by [create]. A plain dark [ThemeData] is used (not `GixbeeTheme`)
 /// so `Theme.of(context).colorScheme` resolves without pulling in google_fonts'
 /// runtime font fetch.
-Widget _host(FutureOr<List<ChatConversation>> Function() create) =>
+Widget _host(FutureOr<List<ChatConversation>> Function() create,
+        {ChatRepository? repository}) =>
     ProviderScope(
       retry: (_, __) => null,
       overrides: [
         conversationsProvider.overrideWith((ref) => create()),
+        if (repository != null)
+          chatRepositoryProvider.overrideWithValue(repository),
       ],
       child: MaterialApp(
         theme: ThemeData(brightness: Brightness.dark),
@@ -62,6 +82,28 @@ ChatConversation _convo(String userId, String name, String last, int unread) =>
 
 void main() {
   group('MessagesListScreen', () {
+    testWidgets('manage blocks after all conversations expire', (tester) async {
+      final repository = _Blocks();
+      await tester.pumpWidget(
+          _host(() async => <ChatConversation>[], repository: repository));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byTooltip('Blocked users'));
+      await tester.pumpAndSettle();
+      expect(find.text('Acme'), findsOneWidget);
+      await tester.tap(find.text('Unblock'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(repository.removed, isNull);
+      await tester.tap(find.text('Unblock'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Unblock'));
+      await tester.pumpAndSettle();
+      expect(repository.removed, 'peer');
+      expect(find.text('No blocked users'), findsOneWidget);
+    });
+
     testWidgets('loading → renders skeleton placeholders, not cards',
         (tester) async {
       // A future that never completes keeps the provider in AsyncLoading.

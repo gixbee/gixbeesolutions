@@ -140,6 +140,7 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
     };
     if (scope != null && !allowModuleAccess(context, ref, scope)) return;
     final summary = switch (order['purpose']) {
+      'SHOP_COUPON_COINS' => 'Buy 2 shop coins. You can claim a coupon separately once payment is confirmed.',
       'SHOP_SUBSCRIPTION' || 'SERVICE_SUBSCRIPTION' => '${meta['businessName']} · ${switch (meta['action']) {
         'UPGRADE' => 'Prorated upgrade, keeping your existing expiry',
         'RENEW' => 'Renew for ${meta['validityDays']} days',
@@ -229,6 +230,7 @@ class _PendingPaymentsScreenState extends ConsumerState<PendingPaymentsScreen> {
         for (final order in _orders!) Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('${order['meta']?['jobType'] ?? order['meta']?['planName'] ?? 'Saved purchase'}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           Text(switch (order['purpose']) {
+            'SHOP_COUPON_COINS' => '2 shop coupon coins',
             'SHOP_SUBSCRIPTION' => 'Shop subscription · ${order['meta']?['businessName']}',
             'SERVICE_SUBSCRIPTION' => 'Service subscription · ${order['meta']?['businessName']}',
             'HIRING_MATCH_FEE' => 'Hiring match fee',

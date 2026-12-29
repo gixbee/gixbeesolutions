@@ -2,6 +2,7 @@ import '../../shared/widgets/module_route.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'hiring_progress_screen.dart';
+import 'job_contact_consent.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
@@ -19,7 +20,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../business/hiring_location_pay.dart'
     show workModesLabel, workSchedulesLabel, workLocationLabel, workModeApplicable;
-import '../messages/chat_thread_screen.dart';
+import '../messages/job_chat_screen.dart';
 
 /// Smart Hiring alerts — Interested / Not Interested + employer decisions.
 /// Counterpart to List My Business → Hire Employee matching.
@@ -143,16 +144,14 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
     }
   }
 
-  Future<bool> _confirmSharing(Map<String, dynamic> offer,
-      {bool contact = false}) async {
+  Future<bool> _confirmProfile(Map<String, dynamic> offer) async {
     final company = offer['businessName'] ?? 'this employer';
     return await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: Text(contact ? 'Share your contact details?' : 'Share your profile?'),
-            content: Text(contact
-                ? '$company will be able to see your registered phone number.'
-                : 'Share your matching job profile with $company for this position. Your contact details stay private unless you choose to share them separately.'),
+            title: const Text('Share your profile?'),
+            scrollable: true,
+            content: Text('Share your matching job profile with $company for this position. Your contact details stay private unless you choose to share them separately.'),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
@@ -160,7 +159,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: Text(contact ? 'Share contact' : 'Share profile'),
+                child: const Text('Share profile'),
               ),
             ],
           ),
@@ -171,7 +170,7 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
   Future<void> _respond(Map<String, dynamic> offer, bool interested) async {
     final requestId = offer['requestId']?.toString();
     if (requestId == null) return;
-    if (interested && !await _confirmSharing(offer)) return;
+    if (interested && !await _confirmProfile(offer)) return;
     if (!mounted) return;
     try {
       await ref.read(matchingRepositoryProvider).respondToOffer(
@@ -198,15 +197,14 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
   Future<void> _progressAction(Map<String, dynamic> offer, String action) async {
     final interestId = offer['id']?.toString();
     if (interestId == null || interestId.isEmpty) return;
-    if ((action == 'share-contact' || action == 'accept-invite') &&
-        !await _confirmSharing(offer, contact: action == 'share-contact')) {
-      return;
-    }
+    if (action == 'accept-invite' && !await _confirmProfile(offer)) return;
     if (!mounted) return;
     try {
       await ref
           .read(matchingRepositoryProvider)
-          .updateApplication(interestId, action, {});
+          .updateApplication(interestId, action, {
+            if (offer['revision'] != null) 'revision': offer['revision'],
+          });
       if (!mounted) return;
       showGxSnack(context, 'Updated', type: GxSnackType.success);
       _load();
@@ -338,6 +336,15 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                   requestId != null &&
                                   o['open'] == true &&
                                   o['response'] == 'PENDING';
+                              final contact = pendingJobContact(
+                                interestId: o['id']?.toString(),
+                                chatId: o['jobChatId']?.toString(),
+                                employer: o['businessName']?.toString(),
+                                revision: (o['revision'] as num?)?.toInt(),
+                                canChat: o['canChat'] == true,
+                                requested: o['contactRequested'] == true,
+                                shared: o['contactShared'] == true,
+                              );
                               final salaryLine = formatOfferSalary(o);
                               final arrangements = workModesLabel(o);
                               final location = workLocationLabel(o['location'],
@@ -485,6 +492,25 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                             ),
                                           ),
                                         ],
+                                        if (o['jobChatId'] != null) ...[
+                                          const SizedBox(height: 12),
+                                          GxButton(
+                                            label: 'Open chat',
+                                            filled: false,
+                                            accent: context.gxSuccessInk,
+                                            onTap: () async {
+                                              await Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) => JobChatScreen(
+                                                    jobChatId: '${o['jobChatId']}',
+                                                  ),
+                                                ),
+                                              );
+                                              if (mounted) _load();
+                                            },
+                                          ),
+                                        ],
                                         if (!boardInvite && requestId != null && hiringCanChat(
                                           response:
                                               o['response']?.toString() ??
@@ -493,28 +519,6 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                               o['decision']?.toString() ??
                                                   'PENDING',
                                         )) ...[
-                                          const SizedBox(height: 12),
-                                          GxButton(
-                                            label: 'Open chat',
-                                            filled: false,
-                                            accent: GixbeeTheme.accentGreen,
-                                            onTap: (o['employerId'] ?? '')
-                                                    .toString()
-                                                    .isEmpty
-                                                ? null
-                                                : () => Navigator.push(
-                                                      context,
-                                                      MaterialPageRoute(
-                                                        builder: (_) =>
-                                                            ChatThreadScreen(
-                                                          otherUserId:
-                                                              '${o['employerId']}',
-                                                          otherUserName:
-                                                              '${o['businessName'] ?? 'Employer'}',
-                                                        ),
-                                                      ),
-                                                    ),
-                                          ),
                                           const SizedBox(height: 8),
                                           GxButton(
                                             label: 'Application progress',
@@ -532,13 +536,11 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                               if (mounted) _load();
                                             },
                                           ),
-                                          if (o['contactRequested'] == true &&
-                                              o['contactShared'] != true) ...[
+                                          if (contact != null) ...[
                                             const SizedBox(height: 8),
-                                            GxButton(
-                                              label: 'Share my contact',
-                                              onTap: () => _progressAction(
-                                                  o, 'share-contact'),
+                                            ShareJobContactButton(
+                                              request: contact,
+                                              onRefresh: _load,
                                             ),
                                             const SizedBox(height: 8),
                                             GxButton(

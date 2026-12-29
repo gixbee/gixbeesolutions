@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../auth/auth_chrome.dart';
 import '../auth/login_screen.dart';
+import '../messages/chat_policies_screen.dart';
 
 /// First guest screen after splash.
 ///
@@ -110,12 +111,21 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                         onPressed: _goLogin,
                       ),
                       const SizedBox(height: 14),
-                      Text(
-                        'By continuing you agree to Gixbee\'s Terms & Privacy Policy.',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.outfit(
-                          fontSize: 11,
-                          color: p.faint,
+                      TextButton(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                const ChatPoliciesScreen(signedIn: false),
+                          ),
+                        ),
+                        child: Text(
+                          'By continuing you agree to Gixbee\'s Terms & Privacy Policy.',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.outfit(
+                            fontSize: 12,
+                            color: p.ink,
+                            decoration: TextDecoration.underline,
+                          ),
                         ),
                       ),
                     ],
@@ -143,9 +153,10 @@ class _WelcomeScreenState extends State<WelcomeScreen>
           _TileSpec('Electrician', Icons.electrical_services_rounded, 0.56,
               0.05, 5, 0.35),
           _TileSpec('Plumbing', Icons.plumbing_rounded, 0.10, 0.42, 4, 0.60),
+          _TileSpec('Cleaning', Icons.cleaning_services_rounded, 0.62, 0.38, -5,
+              0.20),
           _TileSpec(
-              'Cleaning', Icons.cleaning_services_rounded, 0.62, 0.38, -5, 0.20),
-          _TileSpec('Painting', Icons.format_paint_rounded, 0.04, 0.72, 6, 0.80),
+              'Painting', Icons.format_paint_rounded, 0.04, 0.72, 6, 0.80),
           _TileSpec('Carpenter', Icons.carpenter_rounded, 0.58, 0.70, -4, 0.50),
         ];
 
@@ -161,8 +172,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   for (final s in tiles)
                     Positioned(
                       left: s.dx * w,
-                      top: s.dy * h +
-                          math.sin(2 * math.pi * (t + s.phase)) * 5,
+                      top: s.dy * h + math.sin(2 * math.pi * (t + s.phase)) * 5,
                       child: Transform.rotate(
                         angle: s.tiltDeg * math.pi / 180,
                         child: _serviceTile(p, s.label, s.icon),
@@ -171,8 +181,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   // Center anchor card — the product promise.
                   Positioned(
                     left: w * 0.5 - 105,
-                    top: h * 0.40 +
-                        math.sin(2 * math.pi * (t + 0.9)) * 4,
+                    top: h * 0.40 + math.sin(2 * math.pi * (t + 0.9)) * 4,
                     child: _anchorCard(p),
                   ),
                 ],
@@ -255,8 +264,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
               color: Colors.white.withValues(alpha: 0.2),
               borderRadius: BorderRadius.circular(11),
             ),
-            child: const Icon(Icons.bolt_rounded,
-                color: Colors.white, size: 22),
+            child:
+                const Icon(Icons.bolt_rounded, color: Colors.white, size: 22),
           ),
           const SizedBox(width: 10),
           Expanded(

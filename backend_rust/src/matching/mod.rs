@@ -235,7 +235,7 @@ pub(crate) fn id_list(value: Option<&Value>) -> String {
 // including when an old link is reopened after verification or ownership changes.
 fn eligible_requests() -> String {
     format!(
-        r#"(SELECT r.*, b.name AS "businessName", b.phone AS "businessPhoneRaw",
+        r#"(SELECT r.*, b.name AS "businessName",
             b.status='VERIFIED' AS "businessVerified", config.mode_applicable,
             CASE WHEN config.mode_applicable AND hiring_post_modes(r."workModes",r."workMode")=ARRAY['REMOTE']
                  THEN 'Remote' ELSE r.location END AS "displayLocation"
@@ -278,14 +278,16 @@ const OFFER_OPEN: &str = r#"hi.response='PENDING' AND hr.status='COLLECTING'
 
 async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
-    let rows = sqlx::query(&format!(r#"SELECT hi.id, hi."requestId", hi.response::text AS response, hi.decision::text AS decision, hi."notifiedAt",
+    let rows = sqlx::query(&format!(r#"SELECT hi.id, hi.revision, hi."requestId", hi.response::text AS response, hi.decision::text AS decision, hi."notifiedAt",
         hi.progress, hi."savedOfferUntil", hr."employerId", hr."jobType", hr.description, hr."displayLocation" AS location, hr."salaryOffered", hr."salaryMin", hr."salaryMax", hr."salaryNegotiable", hr."salaryPeriod",
         hr."employmentType"::text AS "employmentType", hr.skills, hr."businessName", hr."drivingPreferences",
         hr.mode_applicable, CASE WHEN hr.mode_applicable THEN hiring_post_modes(hr."workModes", hr."workMode")
                                ELSE ARRAY[]::text[] END AS modes,
         hr."hiringTerms" - 'genders' - 'minimumAge' - 'maximumAge' AS "hiringTerms",
-        ({OFFER_OPEN}) AS open
+        ({OFFER_OPEN}) AS open, chat.id AS "jobChatId",
+        COALESCE(chat.sendable,false) AND NOT job_chat_blocked(hr."employerId",hi."candidateId") AS "canChat"
         FROM hiring_interests hi JOIN {} ON hr.id = hi."requestId"
+        LEFT JOIN LATERAL job_chat_link(hi.id) chat ON true
         WHERE hi."candidateId" = $1
           AND {SAME_EMPLOYER}
           AND {PENDING_PROFILE_MATCH}
@@ -299,16 +301,19 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
         let modes = r.get::<Vec<String>, _>("modes");
         let response = r.get::<String, _>("response");
         let decision = r.get::<String, _>("decision");
+        let can_chat = r.get::<bool, _>("canChat");
         let mut offer = json!({
         "id": r.get::<Uuid, _>("id").to_string(),
+        "revision": r.get::<i32, _>("revision"),
         "requestId": r.get::<Uuid, _>("requestId").to_string(),
         "employerId": r.get::<Uuid, _>("employerId").to_string(),
         "response": response,
         "decision": decision,
         "pipelineStage": flow::pipeline_label(&response, &decision, &progress),
-        "canChat": flow::can_chat(&response, &decision),
+        "jobChatId": r.get::<Option<Uuid>, _>("jobChatId"),
+        "canChat": can_chat,
         "invited": progress.get("invited").and_then(Value::as_bool).unwrap_or(false),
-        "contactRequested": progress.get("contactRequested").and_then(Value::as_bool).unwrap_or(false),
+        "contactRequested": can_chat && flow::contact_requested(&progress),
         "contactShared": progress.get("contactShared").and_then(Value::as_bool).unwrap_or(false),
         "notifiedAt": crate::common::pg::date_json(r, "notifiedAt"),
         "jobType": r.get::<String, _>("jobType"),
@@ -341,7 +346,9 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
                   COALESCE(pos.is_work_mode_applicable, true) AS mode_applicable,
                   CASE WHEN pos.is_work_mode_applicable IS FALSE THEN ARRAY[]::text[]
                        ELSE hiring_post_modes(j."workModes", j."workMode") END AS modes,
-                  applied.id AS "applicationId", applied.status::text AS "applicationStatus"
+                  applied.id AS "applicationId", applied.status::text AS "applicationStatus",
+                  chat.id AS "jobChatId",
+                  COALESCE(chat.sendable,false) AND NOT job_chat_blocked(j."employerId",$1) AS "canChat"
            FROM matching_events e
            JOIN job_posts j ON j.id = e."jobPostId"
            LEFT JOIN LATERAL (
@@ -349,6 +356,7 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
                WHERE a."jobPostId" = j.id AND a."applicantId" = $1
                ORDER BY a."createdAt" DESC, a.id DESC LIMIT 1
            ) applied ON applied.status <> 'WITHDRAWN'
+           LEFT JOIN LATERAL job_chat_link(applied.id) chat ON true
            LEFT JOIN hiring_positions pos ON pos.id = j."positionId"
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id = j."businessId" AND b."ownerId" = j."employerId"
            WHERE e."eventType" = 'EMPLOYER_INVITE' AND e."candidateId" = $1 AND e."userId" = j."employerId"
@@ -401,7 +409,8 @@ async fn list_offers(State(state): State<AppState>, user: AuthUser) -> AppResult
             "drivingPreferences": row.get::<Vec<String>, _>("drivingPreferences"),
             "invited": true,
             "open": application_id.is_none(),
-            "canChat": false,
+            "jobChatId": row.get::<Option<Uuid>, _>("jobChatId"),
+            "canChat": row.get::<bool, _>("canChat"),
             "jobType": row.try_get::<String, _>("title").unwrap_or_else(|_| row.try_get::<Option<String>, _>("jobType").ok().flatten().unwrap_or_default()),
             "businessName": row.try_get::<Option<String>, _>("businessName").ok().flatten(),
             "location": row.try_get::<Option<String>, _>("location").ok().flatten(),
@@ -482,7 +491,7 @@ async fn respond_offer(
         "NOT_INTERESTED"
     };
     sqlx::query(
-        r#"UPDATE hiring_interests SET response = $1::hiring_interests_response_enum, "respondedAt" = NOW(), "updatedAt" = NOW(),
+        r#"UPDATE hiring_interests SET response = $1::hiring_interests_response_enum, "respondedAt" = statement_timestamp(), "updatedAt" = statement_timestamp(),
            progress = COALESCE(progress, '{}'::jsonb) || CASE WHEN $1 = 'INTERESTED'
              THEN jsonb_build_object('mutualInterest', true, 'stage', 'CHATTING', 'sharedWith', $4::uuid)
              ELSE '{}'::jsonb END
@@ -500,7 +509,10 @@ async fn respond_offer(
         engine::maybe_deliver_on_response(&state, rid).await?;
     }
 
-    Ok(Json(json!({ "response": response })))
+    Ok(Json(json!({
+        "response": response,
+        "jobChatId": body.interested.then(|| interest.get::<Uuid, _>("id")),
+    })))
 }
 
 async fn list_requests(
@@ -583,6 +595,8 @@ async fn get_request(
     };
     let candidates = sqlx::query(&format!(r#"SELECT hi.id, hi."candidateId", hi.response::text AS response, hi.decision::text AS decision,
         hi."respondedAt", hi.progress, u.name, u."phoneNumber" AS phone,
+        chat.id AS "jobChatId",
+        COALESCE(chat.sendable,false) AND NOT job_chat_blocked(hr."employerId",hi."candidateId") AS "canChat",
         p.skills, p."expectedSalary", p."experienceYears", p."noticePeriod"::text AS "noticePeriod",
         p."preferredLocation", p."employmentType"::text AS "prefEmployment",
         p."expectedSalaryPeriod", p."seekerDetails",
@@ -590,6 +604,7 @@ async fn get_request(
              THEN p."drivingPreferences" ELSE ARRAY[]::text[] END AS "drivingPreferences"
         FROM hiring_interests hi JOIN users u ON u.id = hi."candidateId"
         JOIN {} ON hr.id=hi."requestId"
+        LEFT JOIN LATERAL job_chat_link(hi.id) chat ON true
         LEFT JOIN job_preferences p ON p.id = hi."preferenceId" AND p."userId"=hi."candidateId"
         WHERE hi."requestId" = $1 AND hr."employerId"=$2 AND {SHARED_PROFILE} AND {SAME_EMPLOYER}
         ORDER BY hi."respondedAt" DESC"#, eligible_requests()))
@@ -625,7 +640,8 @@ async fn get_request(
             let progress: Value = r.try_get("progress").ok().unwrap_or(json!({}));
             let response = r.get::<String, _>("response");
             let decision = r.get::<String, _>("decision");
-            let unlocked = flow::contact_unlocked(&progress);
+            let can_chat = r.get::<bool, _>("canChat");
+            let unlocked = can_chat && flow::contact_unlocked(&progress);
             let details: Option<Value> = r.get("seekerDetails");
             let cand_skills = crate::common::pg::string_list(r, "skills");
             let overlap = flow::skill_overlap(&job_skills, &cand_skills);
@@ -652,17 +668,18 @@ async fn get_request(
                 "response": response,
                 "decision": decision,
                 "pipelineStage": flow::pipeline_label(&response, &decision, &progress),
-                "canChat": flow::can_chat(&response, &decision),
+                "jobChatId": r.get::<Option<Uuid>, _>("jobChatId"),
+                "canChat": can_chat,
                 "invited": progress.get("invited").and_then(Value::as_bool).unwrap_or(false),
-                "contactRequested": progress.get("contactRequested").and_then(Value::as_bool).unwrap_or(false),
-                "contactShared": progress.get("contactShared").and_then(Value::as_bool).unwrap_or(false),
+                "contactRequested": can_chat && flow::contact_requested(&progress),
+                "contactShared": unlocked,
                 "respondedAt": crate::common::pg::date_json(r, "respondedAt"),
                 "skills": cand_skills,
                 "drivingPreferences": r.get::<Vec<String>, _>("drivingPreferences"),
                 "expectedSalary": r.get::<Option<rust_decimal::Decimal>, _>("expectedSalary"),
                 "expectedSalaryPeriod": r.get::<Option<String>, _>("expectedSalaryPeriod"),
                 "availableOn": details.as_ref().and_then(|value| value.get("availableOn")),
-                "resumeName": if progress["sharedResumeId"].as_str().is_some_and(|id|
+                "resumeName": if can_chat && progress["sharedResumeId"].as_str().is_some_and(|id|
                         details.as_ref().and_then(|value| value["resumeId"].as_str()) == Some(id)) {
                     details.as_ref().and_then(|value| value.get("resumeName"))
                 } else { None },
@@ -703,6 +720,7 @@ async fn download_resume(
            JOIN seeker_resume_uploads resume ON resume.id::text=p."seekerDetails"->>'resumeId'
              AND resume."userId"=hi."candidateId"
            WHERE hi.id=$1 AND hr."employerId"=$2 AND {SHARED_PROFILE} AND {SAME_EMPLOYER}
+             AND job_chat_sendable(hi.id) AND NOT job_chat_blocked(hr."employerId",hi."candidateId")
              AND hi.progress->>'sharedResumeId'=resume.id::text"#,
         eligible_requests()
     ))

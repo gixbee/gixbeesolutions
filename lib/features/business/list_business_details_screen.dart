@@ -18,7 +18,7 @@ import 'business_listing_page.dart';
 import 'business_registration_tracking.dart';
 import 'hiring_listing.dart' show hiringReviewNote;
 import 'list_business_type_screen.dart';
-import 'shop_offers_screen.dart';
+import 'shop_owner_dashboard.dart';
 
 /// Collects the listing details required for the selected business type.
 class ListBusinessDetailsScreen extends ConsumerStatefulWidget {
@@ -269,7 +269,7 @@ class _ListBusinessDetailsScreenState
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(),
                 child: Text(
-                    shop == null ? 'View my businesses' : 'View shop offers',
+                    shop == null ? 'View my businesses' : 'View shop dashboard',
                     textAlign: TextAlign.center),
               ),
             ],
@@ -282,7 +282,7 @@ class _ListBusinessDetailsScreenState
       ref.invalidate(myBusinessesProvider);
       Navigator.pushReplacement(
         context,
-        ModuleRoute.business(builder: (_) => ShopOffersScreen(business: shop)),
+        ModuleRoute.business(builder: (_) => ShopOwnerDashboard(business: shop)),
       );
       return;
     }

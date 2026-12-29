@@ -33,6 +33,9 @@ class SocketService {
 
   Stream<Map<String, dynamic>> get messages => _messageController.stream;
 
+  final _chatStatus = StreamController<String>.broadcast();
+  Stream<String> get chatStatus => _chatStatus.stream;
+
   /// WebRTC voice signaling: invite / accept / reject / hangup / signal.
   Stream<Map<String, dynamic>> get voiceCalls => _voiceCallController.stream;
 
@@ -131,6 +134,11 @@ class SocketService {
     });
 
     // ── Incoming chat messages (recipient receives) ───────────
+    _socket!.on('chat_status', (data) {
+      if (data is Map && data['userId'] is String) {
+        _chatStatus.add(data['userId'] as String);
+      }
+    });
     _socket!.on('new_message', (data) {
       debugPrint('[Socket] new_message received');
       if (!_messageController.isClosed) {

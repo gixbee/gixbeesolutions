@@ -34,7 +34,8 @@ Duration _snackDuration(GxSnackType type, Duration? duration) =>
         ? const Duration(seconds: 4)
         : const Duration(seconds: 3));
 
-void _hideGxSnackOverlay() {
+/// Dismiss an overlay before opening a sheet with bottom-aligned actions.
+void dismissGxSnack() {
   final entry = _gxSnackEntry;
   _gxSnackEntry = null;
   if (entry == null) return;
@@ -80,7 +81,7 @@ void showGxSnack(
       ..showSnackBar(gxSnackBar(message, type: type, duration: duration));
     return;
   }
-  _hideGxSnackOverlay();
+  dismissGxSnack();
   final (accent, icon) = _snackChrome(type);
   late final OverlayEntry entry;
   entry = OverlayEntry(
@@ -94,7 +95,7 @@ void showGxSnack(
         bottom: bottom,
         child: _GxSnackLifetime(
           duration: _snackDuration(type, duration),
-          onTimeout: _hideGxSnackOverlay,
+          onTimeout: dismissGxSnack,
           child: Material(
             color: Colors.transparent,
             child: _GxSnackBody(message: message, accent: accent, icon: icon),

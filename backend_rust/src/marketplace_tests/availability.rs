@@ -54,7 +54,12 @@ async fn profile_draft(state: &AppState, role: &str) -> Value {
             "workModes":["ONSITE"]}})
 }
 
-async fn create_profile(state: &AppState, app: &Router, token: &str, role: &str) -> Uuid {
+pub(super) async fn create_profile(
+    state: &AppState,
+    app: &Router,
+    token: &str,
+    role: &str,
+) -> Uuid {
     let draft = profile_draft(state, role).await;
     let profile = super::admin_dispatch::ok(app, token, "POST", PROFILES, draft).await;
     Uuid::parse_str(profile["id"].as_str().unwrap()).unwrap()
@@ -76,7 +81,7 @@ async fn pause(app: &Router, token: &str, id: Uuid, paused: bool) {
 
 // Use a fresh request for each check. A previously alerted candidate is already
 // excluded from later batches even if the profile is still available.
-async fn opening(
+pub(super) async fn opening(
     state: &AppState,
     company: Uuid,
     seeker: Uuid,
@@ -119,7 +124,7 @@ async fn opening(
     request
 }
 
-async fn ready_seeker(state: &AppState, app: &Router) -> (Uuid, String) {
+pub(super) async fn ready_seeker(state: &AppState, app: &Router) -> (Uuid, String) {
     let (seeker, owner) = user(state).await;
     let language = Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO hiring_languages (id,label) VALUES ($1,'Test language')")
@@ -1329,11 +1334,53 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     let actions = format!("/hiring/match/interests/{interest}/progress");
     let request_contact = format!("{actions}/request-contact");
     let share = format!("{actions}/share-contact");
+    // Interest authorizes chat only. A contact grant needs an outstanding
+    // request, the candidate's action and the exact revision they saw.
+    let no_request = json!({"revision":first["revision"]});
+    assert_eq!(api(&app, &token, "POST", &share, no_request).await.0, 409);
+    assert_eq!(
+        api(&app, &token, "POST", &request_contact, json!({}))
+            .await
+            .0,
+        403
+    );
     ok(&app, &employer, "POST", &request_contact, json!({})).await;
     let requested = mine().await;
     assert_eq!(requested[0]["contactRequested"], true);
     assert_eq!(requested[0]["contactShared"], false);
     assert_eq!(requested[0]["candidateStatus"], "UNDER_REVIEW");
+    let retry = ok(&app, &employer, "POST", &request_contact, json!({})).await;
+    assert_eq!(retry["revision"], requested[0]["revision"]);
+    let offers = ok(&app, &token, "GET", invites, Value::Null).await;
+    let offer = offers
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == json!(interest))
+        .unwrap();
+    assert_eq!(offer["revision"], requested[0]["revision"]);
+    assert_eq!(offer["contactRequested"], true);
+    let revision = json!({"revision":offer["revision"]});
+    assert_eq!(
+        api(&app, &employer, "POST", &share, revision.clone())
+            .await
+            .0,
+        403
+    );
+    assert_eq!(api(&app, &token, "POST", &share, json!({})).await.0, 409);
+    let locked = ok(&app, &employer, "GET", &actions, Value::Null).await;
+    assert!(locked["candidatePhone"].is_null());
+    ok(
+        &app,
+        &token,
+        "POST",
+        &format!("{actions}/decline-contact"),
+        revision.clone(),
+    )
+    .await;
+    assert_eq!(mine().await[0]["contactRequested"], false);
+    let renewed = ok(&app, &employer, "POST", &request_contact, json!({})).await;
+    assert_eq!(api(&app, &token, "POST", &share, revision).await.0, 409);
     let decision = format!("/hiring/match/interests/{interest}/decision");
     for _ in 0..2 {
         ok(
@@ -1349,13 +1396,29 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     assert_eq!(shortlisted[0]["candidateStatus"], "SHORTLISTED");
     assert_eq!(shortlisted[0]["canChat"], true);
     // Status changed while the candidate was deciding whether to share contact.
-    let stale = json!({"revision":requested[0]["revision"]});
+    let stale = json!({"revision":renewed["revision"]});
     assert_eq!(api(&app, &token, "POST", &share, stale).await.0, 409);
     let consent = json!({"revision":shortlisted[0]["revision"]});
     ok(&app, &token, "POST", &share, consent).await;
     let shared = mine().await;
     assert_eq!(shared[0]["contactShared"], true);
     assert_eq!(shared[0]["contactRequested"], false);
+    let after = ok(&app, &employer, "GET", &actions, Value::Null).await;
+    assert_eq!(after["contactRequested"], false);
+    assert_eq!(after["progress"]["contactRequested"], false);
+    assert!(after["candidatePhone"].is_string());
+    assert_eq!(
+        api(
+            &app,
+            &token,
+            "POST",
+            &share,
+            json!({"revision":shared[0]["revision"]})
+        )
+        .await
+        .0,
+        409
+    );
     for _ in 0..2 {
         ok(
             &app,
@@ -1427,16 +1490,52 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     assert_eq!(both[1], updated[0]);
     assert!(both[0].get("progress").is_none());
     assert!(both[0]["jobPostId"].is_null());
-    // Even a rejected application can open an existing conversation.
-    sqlx::query(
-        r#"INSERT INTO messages ("senderId","recipientId",body) VALUES ($1,$2,'Thank you')"#,
+    // The two openings have independent threads, even after one was rejected.
+    assert_eq!(both[0]["jobChatId"], json!(invite_id));
+    assert_eq!(both[1]["jobChatId"], json!(interest));
+    let read_only = ok(
+        &app,
+        &token,
+        "GET",
+        &format!("/messages/jobs/{interest}"),
+        Value::Null,
     )
-    .bind(owner)
+    .await;
+    assert_eq!(read_only["canSend"], false);
+    let second = ok(
+        &app,
+        &employer,
+        "GET",
+        &format!("/hiring/match/interests/{invite_id}/progress"),
+        Value::Null,
+    )
+    .await;
+    assert!(second["candidatePhone"].is_null());
+    assert_eq!(second["contactShared"], false);
+
+    // An old application may still be in the tracker or in Invites. Neither
+    // side can use it to request or disclose a number past the chat cutoff.
+    let expired = opening(&state, company, candidate, profile, true).await;
+    let old: Uuid = sqlx::query_scalar(
+        r#"UPDATE hiring_interests SET response='INTERESTED',
+              "respondedAt"=NOW()-INTERVAL '2161 hours',
+              progress='{"stage":"CHATTING","contactRequested":true}'
+           WHERE "requestId"=$1 AND "candidateId"=$2 RETURNING id"#,
+    )
+    .bind(expired)
     .bind(candidate)
-    .execute(&state.db)
+    .fetch_one(&state.db)
     .await
     .unwrap();
-    assert_eq!(mine().await[1]["canChat"], true);
+    let old_path = format!("/hiring/match/interests/{old}/progress");
+    let old_view = ok(&app, &token, "GET", &old_path, Value::Null).await;
+    assert_eq!(old_view["contactRequested"], false);
+    assert!(old_view["jobChatId"].is_null());
+    for (actor, action) in [(&employer, "request-contact"), (&token, "share-contact")] {
+        let path = format!("{old_path}/{action}");
+        let payload = json!({"revision":old_view["revision"]});
+        assert_eq!(api(&app, actor, "POST", &path, payload).await.0, 403);
+    }
 }
 
 #[tokio::test]

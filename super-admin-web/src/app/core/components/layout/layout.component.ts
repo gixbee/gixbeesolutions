@@ -189,6 +189,7 @@ export class LayoutComponent {
         { page: 'payment-recovery', path: '/payment-recovery', label: 'Payments & refunds', icon: 'bi-receipt' },
         { page: 'verifications', path: '/verifications', label: 'Verifications', icon: 'bi-patch-check' },
         { page: 'disputes', path: '/disputes', label: 'Disputes', icon: 'bi-flag' },
+        { page: 'chat-reports', path: '/chat-reports', label: 'Job chat reports', icon: 'bi-chat-square-text' },
         { page: 'disputes', path: '/strikes', label: 'Strike Appeals', icon: 'bi-hammer' },
         { page: 'support', path: '/support', label: 'Support', icon: 'bi-life-preserver' },
         { page: 'businesses', path: '/businesses', label: 'Businesses', icon: 'bi-shop' },
