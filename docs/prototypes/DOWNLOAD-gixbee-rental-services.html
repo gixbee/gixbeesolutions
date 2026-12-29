@@ -5394,15 +5394,6 @@ function sel(label, id, opts, value) {
     return '<option value="' + esc(o[0]) + '"' + (o[0] === value ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
   }).join('') + '</select></div>';
 }
-function showActorPicker() {
-  return db.operators.length > 1;
-}
-
-function actorSelect() {
-  return '<select class="in" id="actorSel" aria-label="Active actor">' + db.operators.map(function (o) {
-    return '<option value="' + o.id + '"' + (o.id === db.active_actor_id ? ' selected' : '') + '>' + esc(o.name + ' · ' + o.status) + '</option>';
-  }).join('') + '</select>';
-}
 
 /* ---------- Owner dashboard ---------- */
 
@@ -5422,8 +5413,9 @@ function viewDash() {
     '<p class="mut">Service areas: ' + esc(db.service_areas.districts.join(', ') || 'None') + '</p>' +
     '<button type="button" class="link" data-act="go" data-to="areas">Manage service areas →</button></div>' +
     (db.deleted_at ? '<div class="note bad">This business is deleted and hidden from customers.</div>' : '') +
-    '<div class="card"><label class="fl" for="actorSel">Acting as</label>' + actorSelect() +
-    (a && a.status !== 'active' ? '<div class="note bad">This operator is disabled. Changes will be blocked.</div>' : '') + '</div>' +
+    (a && a.status !== 'active' ? '<div class="note bad">Your operator login is disabled. Open <b>Operators</b> or contact the owner.</div>' : '') +
+    (showActorPicker() ? '<div class="card"><label class="fl" for="actorSel">Acting as</label>' + actorSelect() +
+      '<p class="mut" style="margin:6px 0 0">Who is confirming dispatches and returns (audit log). Add staff under Operators.</p></div>' : '') +
     '<div class="strip">' +
     '<button type="button" class="stat" data-act="go" data-to="items"><b>' + db.items.filter(function (i) { return i.status === 'available'; }).length + '</b><span>' + esc(itemLabel) + '</span></button>' +
     '<button type="button" class="stat" data-act="go" data-to="requests" data-status="pending"><b>' + pending + '</b><span>Pending Requests</span></button>' +
@@ -5897,7 +5889,7 @@ function viewRequests() {
   h += itemChips('reqItem', f.item);
   h += chips('reqStatus', ['all', 'pending', 'confirmed', 'dispatched', 'returned', 'cancelled', 'expired'].map(function (s) { return [s, s[0].toUpperCase() + s.slice(1)]; }), f.status);
   h += '<input class="in" id="reqSearch" type="search" placeholder="Search RN-XX, first name, or last 4 digits" value="' + esc(f.q) + '" style="margin-bottom:8px">' +
-    '<div class="between" style="margin-bottom:10px"><span class="mut">Acting as ' + esc(currentActorName()) + '</span>' +
+    '<div class="between" style="margin-bottom:10px">' + (showActorPicker() ? '<span class="mut">Acting as ' + esc(currentActorName()) + '</span>' : '<span></span>') +
     '<button type="button" class="sm" data-act="helpBuffer">Buffer help</button></div>';
   return h + '<div id="reqList">' + reqList() + '</div>';
 }
