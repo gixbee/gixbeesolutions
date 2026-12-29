@@ -5095,7 +5095,6 @@ function equipmentCategoryPickHtml(opts) {
 }
 
 function viewItems() {
-  const f = ui.items;
   const track = businessTrack(db);
   const addLabel = track === TRACK_VEHICLE ? '+ Add Vehicle' : '+ Add Item';
 
@@ -6060,6 +6059,7 @@ function bootRental() {
     else if (t.id === 'blackPlate') ui.wiz.d.black_plate_confirmed = t.checked;
     else if (t.id === 'fleetBlack') { if (ui.app) ui.app.fleet_black_plate_confirmed = t.checked; }
     else if (t.id === 'simNight') { if (ui.sim) { ui.sim.night_halt = t.checked; refreshSimSheet(); } }
+    else if (t.dataset.itemToggle === 'active') ACT.itemActiveToggle(t);
     else if (t.dataset.area) {
       const list = ui.area[t.dataset.area];
       const i = list.indexOf(t.value);
