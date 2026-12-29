@@ -178,7 +178,7 @@ const ONBOARDING_ACT = {
     root.active_business_id = biz.id;
     scopeTo(biz);
     save();
-    ui.items = { status: 'all' };
+    ui.items = {};
     push('dash');
   },
 };

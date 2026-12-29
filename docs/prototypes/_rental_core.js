@@ -228,7 +228,9 @@ function getOverride(itemId, date) { const b = bizOfItem(itemId); return (b && b
 function slotBlock(itemId, startIso, endIso, qty, excludeId) {
   const item = findItem(itemId);
   if (!item) return 'This item no longer exists.';
-  if (item.status !== 'available') return item.name + ' is under maintenance.';
+  if (item.status === 'inactive') return item.name + ' is not active on Gixbee yet.';
+  if (item.status === 'maintenance') return item.name + ' is under maintenance.';
+  if (item.status !== 'available') return item.name + ' is not available for booking.';
   const s = Date.parse(startIso);
   const e = Date.parse(endIso);
   for (let d = istDate(s); istMs(d) < e; d = addDays(d, 1)) {

@@ -2,7 +2,7 @@
 
 const ui = {
   stacks: { owner: [{ s: 'types' }] },
-  items: { status: 'all' },
+  items: {},
   cal: { item: 'all', tab: 'calendar', month: '' },
   reqs: { item: 'all', status: 'all', q: '' },
   wiz: null,
@@ -121,6 +121,18 @@ function customerFlowBanner() {
     '</ol><p class="mut" style="margin:8px 0 0">Use <b>Simulate Request</b> to rehearse exactly what a Gixbee customer sees before go-live.</p></div>';
 }
 function st(s, label) { return '<span class="st ' + s + '">' + esc(label || s) + '</span>'; }
+function itemStatusBadge(item) {
+  if (item.status === 'available') return st('available', 'Active');
+  if (item.status === 'maintenance') return st('maintenance', 'Maintenance');
+  return st('inactive', 'Inactive');
+}
+function itemActiveToggleHtml(item) {
+  const on = item.status === 'available';
+  return '<label class="item-active"><span><b>Active on Gixbee</b><small class="mut">' +
+    (on ? 'Customers can find and request this' : 'Saved as draft — turn on when ready') + '</small></span>' +
+    '<input type="checkbox" class="sw" data-item-toggle="active" data-id="' + esc(item.id) + '"' +
+    (on ? ' checked' : '') + ' aria-label="Active on Gixbee"></label>';
+}
 function mask(r) { return r.phone_last4 ? '•••• ' + r.phone_last4 : 'No phone'; }
 function opName(id) { const o = db.operators.find(function (x) { return x.id === id; }); return o ? o.name : 'Unassigned'; }
 function countReq(status, itemId) { return db.requests.filter(function (r) { return r.status === status && (!itemId || r.item_id === itemId); }).length; }
@@ -214,7 +226,6 @@ function equipmentCategoryPickHtml(opts) {
 }
 
 function viewItems() {
-  const f = ui.items;
   const track = businessTrack(db);
   const addLabel = track === TRACK_VEHICLE ? '+ Add Vehicle' : '+ Add Item';
 
@@ -225,25 +236,16 @@ function viewItems() {
     return vehicleCategoryPickHtml({ footBackDash: true });
   }
 
-  let list = db.items.filter(function (i) {
-    return f.status === 'all' || i.status === f.status;
-  });
   let h = '<button type="button" class="btn" data-act="addItem" style="margin-bottom:10px">' + addLabel + '</button>';
-  if (list.length) {
-    h += chips('itemStatus', [['all', 'All'], ['available', 'Available'], ['maintenance', 'Maintenance']], f.status);
-  }
-  if (!list.length && db.items.length) {
-    h += '<div class="empty">No items match this status filter.</div>';
-  }
-  list.forEach(function (i) {
+  db.items.forEach(function (i) {
     const ic = category(i.category);
     const vsub = isVehicle(i) ? vehicleSubcategory(i.vehicle_subcategory) : null;
     const seatLine = num(i.passenger_seats) ? vehicleSeatLabel(i.passenger_seats) : '';
     const p = countReq('pending', i.id);
     h += '<article class="card" data-item="' + i.id + '"><div class="swatch" style="background:' + esc(i.accent_color) + '"></div>' +
-      '<div class="between"><span class="tag">' + (vsub ? vsub.icon + ' ' + esc(vsub.label) : ic ? ic.icon + ' ' + esc(ic.display_label) : '') + '</span>' + st(i.status) + '</div>' +
+      '<div class="between"><span class="tag">' + (vsub ? vsub.icon + ' ' + esc(vsub.label) : ic ? ic.icon + ' ' + esc(ic.display_label) : '') + '</span>' + itemStatusBadge(i) + '</div>' +
       '<h3>' + esc(i.name) + '</h3><p class="mut">' + (seatLine ? esc(seatLine) + ' · ' : '') + esc(i.variant_spec) + ' · Qty ' + i.total_qty + '</p>' +
-      '<p class="rate">' + esc(rateSummary(i)) + '</p>' +
+      '<p class="rate">' + esc(rateSummary(i)) + '</p>' + itemActiveToggleHtml(i) +
       '<div class="acts"><button type="button" class="sm" data-act="go" data-to="requests" data-item="' + i.id + '">Requests' + (p ? ' (' + p + ')' : '') + '</button>' +
       '<button type="button" class="sm" data-act="go" data-to="calendar" data-item="' + i.id + '">Calendar</button>' +
       '<button type="button" class="sm" data-act="simulateItem" data-id="' + i.id + '">Simulate Request</button>' +
@@ -254,7 +256,7 @@ function viewItems() {
 
 function blankItem() {
   return {
-    category: '', name: '', variant_spec: '', total_qty: 1, status: 'available',
+    category: '', name: '', variant_spec: '', total_qty: 1, status: 'inactive',
     hourly_rate: 0, half_day_rate: 0, full_day_rate: 0, full_day_hours: 8, per_unit_per_day: 0, overtime_rate: 0,
     min_billing_mode: 'min_hours', min_hours: 4, buffer_minutes: 60,
     rental_mode: 'with_driver', black_plate_confirmed: false, pkg_4h_40km_inr: 0, pkg_8h_80km_inr: 0, per_day_inr: 0,
@@ -296,7 +298,7 @@ function fillWizFromMaster(slug, name) {
   d.category = slug;
   ui.wiz.catSlug = slug;
   if (t.vehicle_subcategory) ui.wiz.vehicleSubSlug = t.vehicle_subcategory;
-  d.status = keepStatus || 'available';
+  d.status = keepId ? (keepStatus || d.status) : 'inactive';
   const on = {};
   RATE_FIELDS.forEach(function (r) { on[r[0]] = num(d[r[0]]) > 0; });
   ui.wiz.on = on;
@@ -412,7 +414,7 @@ function viewWizard() {
       h += '<div class="card" style="margin-top:10px">' + field('Item name *', 'name', d.name) +
         field('Variant spec' + (c ? ' · ' + c.spec_label : '') + ' *', 'variant_spec', d.variant_spec) +
         field('Total quantity *', 'total_qty', d.total_qty, { type: 'number', min: 1, step: 1 }) +
-        '<span class="fl">Status</span>' + chips('wizStatus', [['available', 'Available'], ['maintenance', 'Maintenance']], d.status) + '</div>';
+        '<p class="mut" style="margin-top:8px">After save, use <b>Active on Gixbee</b> on the catalogue card to go live for customers.</p></div>';
     }
   } else if (w.step === 2 && isVehicle(d)) {
     h += '<div class="card"><span class="fl">Rental mode</span>' + seg('rentalMode', [['with_driver', 'With driver'], ['self_drive', 'Self drive']], d.rental_mode);
@@ -739,7 +741,7 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     useRoot(root);
     save();
     ui.stacks = { owner: [{ s: 'types' }] };
-    ui.items = { status: 'all' };
+    ui.items = {};
     ui.app = null;
     closeSheet();
     render(true);
@@ -749,7 +751,6 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
   chip: function (b) {
     const n = b.dataset.name;
     const v = b.dataset.val;
-    if (n === 'itemStatus') ui.items.status = v;
     if (n === 'simMode') { ui.sim.mode = v; refreshSimSheet(); return; }
     if (n === 'simSource') { ui.sim.source = v; return; }
     if (n === 'simTrip') { ui.sim.trip_type = v; refreshSimSheet(); return; }
@@ -759,7 +760,6 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     if (n === 'reqItem') ui.reqs.item = v;
     if (n === 'reqStatus') ui.reqs.status = v;
     if (n === 'reqScope') ui.reqs.item = v === 'item' ? cur().item : 'all';
-    if (n === 'wizStatus') ui.wiz.d.status = v;
     if (n === 'fullDayHours') ui.wiz.d.full_day_hours = +v;
     if (n === 'rentalMode') {
       if (v === 'self_drive' && ui.wiz.d.rental_mode !== 'self_drive') ui.wiz.d.black_plate_confirmed = false;
@@ -842,10 +842,23 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
         db.items[idx] = d;
       } else {
         d.id = 'item_' + Date.now().toString(36);
+        d.status = 'inactive';
         db.items.unshift(d);
       }
-    }, 'Item saved');
+    }, 'Item saved — turn on Active when ready');
     if (ok) { ui.stacks.owner.pop(); render(true); }
+  },
+  itemActiveToggle: function (t) {
+    const on = t.checked;
+    const id = t.dataset.id;
+    if (!canOpenWrite()) { t.checked = !on; return; }
+    const ok = ownerWrite(function () {
+      const it = db.items.find(function (x) { return x.id === id; });
+      if (!it) return 'This item no longer exists.';
+      it.status = on ? 'available' : 'inactive';
+    }, on ? 'Now active for customers' : 'Hidden from customers');
+    if (!ok) t.checked = !on;
+    else render();
   },
 
   month: function (b) { ui.cal.month = shiftMonth(ui.cal.month, +b.dataset.n); render(); },
@@ -1177,6 +1190,7 @@ function bootRental() {
     else if (t.id === 'blackPlate') ui.wiz.d.black_plate_confirmed = t.checked;
     else if (t.id === 'fleetBlack') { if (ui.app) ui.app.fleet_black_plate_confirmed = t.checked; }
     else if (t.id === 'simNight') { if (ui.sim) { ui.sim.night_halt = t.checked; refreshSimSheet(); } }
+    else if (t.dataset.itemToggle === 'active') ACT.itemActiveToggle(t);
     else if (t.dataset.area) {
       const list = ui.area[t.dataset.area];
       const i = list.indexOf(t.value);

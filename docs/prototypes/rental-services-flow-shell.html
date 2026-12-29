@@ -53,7 +53,14 @@ h2{font-size:16px;margin:0 0 10px}
 .st.dispatched{background:var(--accent)}
 .st.returned{background:#0F766E}
 .st.cancelled,.st.full,.st.maintenance{background:var(--full)}
-.st.expired,.st.disabled{background:var(--off)}
+.st.expired,.st.disabled,.st.inactive{background:var(--off)}
+.item-active{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 4px;padding:10px 12px;background:#F9FAFB;border-radius:12px;border:1px solid var(--line)}
+.item-active b{display:block;font-size:13px}
+.item-active small{display:block;font-size:11px;margin-top:2px}
+.sw{flex:none;width:46px;height:28px;appearance:none;background:#D1D5DB;border-radius:999px;position:relative;cursor:pointer;transition:background .15s}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;background:#fff;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .15s}
+.sw:checked{background:var(--open)}
+.sw:checked::after{transform:translateX(18px)}
 .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:8px}
 .chips.wrapped{flex-wrap:wrap;overflow:visible}
 .chip{flex:none;border:1px solid #D1D5DB;background:#fff;border-radius:99px;padding:6px 11px;font-size:12px;font-weight:700;color:var(--muted);white-space:nowrap}
