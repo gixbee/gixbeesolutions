@@ -5507,6 +5507,30 @@ function blankItem() {
   };
 }
 const RATE_FIELDS = [['hourly_rate', 'Hourly rate ₹'], ['half_day_rate', 'Half-day rate ₹ (4 hrs)'], ['full_day_rate', 'Full-day rate ₹'], ['per_unit_per_day', 'Per unit / day ₹']];
+const PER_UNIT_CATEGORIES = ['event_furniture_pandal'];
+
+function equipmentUsesPerUnitOnly(d, w) {
+  const on = w && w.on;
+  const anyTime = num(d.hourly_rate) || num(d.half_day_rate) || num(d.full_day_rate) ||
+    (on && (on.hourly_rate || on.half_day_rate || on.full_day_rate));
+  const anyUnit = num(d.per_unit_per_day) > 0 || (on && on.per_unit_per_day);
+  return anyUnit && !anyTime;
+}
+
+function equipmentWizardRateFields(d, w) {
+  const cat = wizCategorySlug() || d.category;
+  const perUnitOnly = equipmentUsesPerUnitOnly(d, w);
+  const showUnit = num(d.per_unit_per_day) > 0 || (w.on && w.on.per_unit_per_day) ||
+    PER_UNIT_CATEGORIES.indexOf(cat) >= 0;
+  return RATE_FIELDS.filter(function (r) {
+    if (r[0] === 'per_unit_per_day') {
+      if (perUnitOnly || showUnit && !num(d.hourly_rate) && !num(d.half_day_rate) && !num(d.full_day_rate) && !(w.on.hourly_rate || w.on.half_day_rate || w.on.full_day_rate)) return true;
+      if (PER_UNIT_CATEGORIES.indexOf(cat) >= 0 && !num(d.hourly_rate) && !num(d.half_day_rate) && !num(d.full_day_rate)) return true;
+      return false;
+    }
+    return !perUnitOnly;
+  });
+}
 
 function wizCategorySlug() {
   const w = ui.wiz;
@@ -5685,14 +5709,17 @@ function viewWizard() {
       field('Buffer (minutes)', 'buffer_minutes', d.buffer_minutes, { type: 'number', step: 15 }) + '</div>' +
       field('Tolls note', 'tolls_note', d.tolls_note) + '</div>';
   } else if (w.step === 2) {
-    h += '<div class="card">' + RATE_FIELDS.map(function (r) {
-      return '<label class="check"><input type="checkbox" data-rate="' + r[0] + '"' + (w.on[r[0]] ? ' checked' : '') + '> ' + esc(r[1]) + '</label>' +
-        (w.on[r[0]] ? '<div class="fld"><input class="in" aria-label="' + esc(r[1]) + '" id="f_' + r[0] + '" data-bind="wiz" data-key="' + r[0] + '" type="number" min="0" value="' + esc(d[r[0]] || '') + '"></div>' : '');
-    }).join('') +
-      '<span class="fl">Full-day hours</span>' + chips('fullDayHours', [[8, '8 hrs'], [12, '12 hrs']], d.full_day_hours) +
-      field('Overtime rate ₹ / hr', 'overtime_rate', d.overtime_rate, { type: 'number' }) +
-      selectField('Minimum billing', 'min_billing_mode', d.min_billing_mode, [['none', 'No minimum'], ['min_hours', 'Minimum hours'], ['min_half_day', 'Minimum half-day']]) +
-      (d.min_billing_mode === 'min_hours' ? field('Minimum hours', 'min_hours', d.min_hours, { type: 'number', min: 1 }) : '') +
+    const rateFields = equipmentWizardRateFields(d, w);
+    const perUnitOnly = equipmentUsesPerUnitOnly(d, w);
+    h += '<div class="card">' + (perUnitOnly ? '<p class="mut" style="margin:0 0 10px">Bulk hire — rate is <b>per unit per day</b> × quantity (chairs, tables, hose rolls).</p>' : '') +
+      rateFields.map(function (r) {
+        return '<label class="check"><input type="checkbox" data-rate="' + r[0] + '"' + (w.on[r[0]] ? ' checked' : '') + '> ' + esc(r[1]) + '</label>' +
+          (w.on[r[0]] ? '<div class="fld"><input class="in" aria-label="' + esc(r[1]) + '" id="f_' + r[0] + '" data-bind="wiz" data-key="' + r[0] + '" type="number" min="0" value="' + esc(d[r[0]] || '') + '"></div>' : '');
+      }).join('') +
+      (!perUnitOnly ? '<span class="fl">Full-day hours</span>' + chips('fullDayHours', [[8, '8 hrs'], [12, '12 hrs']], d.full_day_hours) +
+        field('Overtime rate ₹ / hr', 'overtime_rate', d.overtime_rate, { type: 'number' }) +
+        selectField('Minimum billing', 'min_billing_mode', d.min_billing_mode, [['none', 'No minimum'], ['min_hours', 'Minimum hours'], ['min_half_day', 'Minimum half-day']]) +
+        (d.min_billing_mode === 'min_hours' ? field('Minimum hours', 'min_hours', d.min_hours, { type: 'number', min: 1 }) : '') : '') +
       field('Buffer between bookings (minutes)', 'buffer_minutes', d.buffer_minutes, { type: 'number', step: 15 }) +
       '<p class="mut" style="margin:-4px 0 0">Turnaround after rental <b>end</b> — blocks the next customer slot; same rule in the Gixbee app.</p></div>' +
       '<div class="card"><span class="fl">Live test estimate</span>' + field('Test hours', 'test', w.test, { type: 'number', min: 1, bind: 'test' }) + '<div id="testOut">' + testBox() + '</div></div>';
