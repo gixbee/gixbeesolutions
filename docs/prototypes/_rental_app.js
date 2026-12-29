@@ -143,6 +143,10 @@ function sel(label, id, opts, value) {
     return '<option value="' + esc(o[0]) + '"' + (o[0] === value ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
   }).join('') + '</select></div>';
 }
+function showActorPicker() {
+  return db.operators.length > 1;
+}
+
 function actorSelect() {
   return '<select class="in" id="actorSel" aria-label="Active actor">' + db.operators.map(function (o) {
     return '<option value="' + o.id + '"' + (o.id === db.active_actor_id ? ' selected' : '') + '>' + esc(o.name + ' · ' + o.status) + '</option>';
@@ -269,13 +273,9 @@ function equipmentUsesPerUnitOnly(d, w) {
 function equipmentWizardRateFields(d, w) {
   const cat = wizCategorySlug() || d.category;
   const perUnitOnly = equipmentUsesPerUnitOnly(d, w);
-  const showUnit = num(d.per_unit_per_day) > 0 || (w.on && w.on.per_unit_per_day) ||
-    PER_UNIT_CATEGORIES.indexOf(cat) >= 0;
   return RATE_FIELDS.filter(function (r) {
     if (r[0] === 'per_unit_per_day') {
-      if (perUnitOnly || showUnit && !num(d.hourly_rate) && !num(d.half_day_rate) && !num(d.full_day_rate) && !(w.on.hourly_rate || w.on.half_day_rate || w.on.full_day_rate)) return true;
-      if (PER_UNIT_CATEGORIES.indexOf(cat) >= 0 && !num(d.hourly_rate) && !num(d.half_day_rate) && !num(d.full_day_rate)) return true;
-      return false;
+      return perUnitOnly || PER_UNIT_CATEGORIES.indexOf(cat) >= 0;
     }
     return !perUnitOnly;
   });
