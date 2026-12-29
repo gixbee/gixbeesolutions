@@ -411,7 +411,6 @@ function demoOperators() {
 function makeBusiness(o) {
   return Object.assign({
     id: 'biz_' + Date.now().toString(36), name: '', name_locked: true, rental_track: TRACK_EQUIPMENT, brief_description: '',
-    default_fleet_mode: 'with_driver', fleet_black_plate_confirmed: false,
     phone: '', address: '', documents: [], status: 'active', hours: '6:00 AM – 10:00 PM IST',
     deleted_at: null, restore_days_left: 30,
     service_areas: { states: ['Kerala'], districts: ['Pathanamthitta', 'Alappuzha', 'Kottayam'] },
@@ -471,7 +470,7 @@ function seedData() {
   const periyar = makeBusiness({
     id: 'biz_periyar', name: 'Periyar Travels & Tempo Fleet', rental_track: TRACK_VEHICLE, status: 'active',
     brief_description: 'Innova, Dzire and AC Tempo Traveller packages with driver across Pathanamthitta and Kottayam',
-    phone: '9847055667', default_fleet_mode: 'with_driver',
+    phone: '9847055667',
     address: 'Bypass Junction, Thiruvalla, Pathanamthitta, Kerala 689101',
     documents: clone(vehDocs), operators: demoOperators(),
     items: itemsFromMasterNames('car_rentals', periyarNames),

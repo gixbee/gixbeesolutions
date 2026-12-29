@@ -76,11 +76,7 @@ function viewApply() {
       return '<div class="kv"><span>📄 ' + esc(d.filename) + ' · ' + fmtSize(d.size) + '</span><button type="button" class="link" data-act="rmDoc" data-i="' + i + '">Remove</button></div>';
     }).join('') + '</div>';
   if (track === TRACK_VEHICLE) {
-    h += '<div class="card"><span class="fl">Default fleet mode</span>' + chips('fleetMode', [['with_driver', 'With driver (default)'], ['self_drive', 'Commercial self-drive']], a.fleet_mode || 'with_driver', true);
-    if ((a.fleet_mode || 'with_driver') === 'self_drive') {
-      h += '<label class="check"><input type="checkbox" id="fleetBlack"' + (a.fleet_black_plate_confirmed ? ' checked' : '') + '> Confirmed: commercial black-plate (Rent-a-Cab Scheme, 1989) registered fleet</label>';
-    }
-    h += '</div>';
+    h += '<p class="mut" style="margin:0 0 12px">With driver vs self-drive is chosen per vehicle when you add to the catalogue.</p>';
   }
   h += '<button type="button" class="btn" data-act="submitApp">Submit Application</button>';
   return h;
@@ -102,10 +98,7 @@ function viewBusinesses() {
 }
 
 function newAppDefaults(track) {
-  return {
-    name: '', brief_description: '', phone: '', address: '', documents: [],
-    fleet_mode: 'with_driver', fleet_black_plate_confirmed: false,
-  };
+  return { name: '', brief_description: '', phone: '', address: '', documents: [] };
 }
 
 const ONBOARDING_ACT = {
@@ -149,16 +142,11 @@ const ONBOARDING_ACT = {
     if (!/^[6-9]\d{9}$/.test(phone)) return toast('Enter a valid 10-digit mobile number.', true);
     if (!addr) return toast('Enter the address.', true);
     if (!a.documents.length) return toast('Attach at least one document.', true);
-    if (track === TRACK_VEHICLE && a.fleet_mode === 'self_drive' && !a.fleet_black_plate_confirmed) {
-      return toast('Confirm commercial black-plate fleet registration for self-drive.', true);
-    }
     load();
     const biz = makeBusiness({
       name: name, name_locked: true, rental_track: track,
       brief_description: desc, phone: phone, address: addr, documents: clone(a.documents), status: 'active',
       items: [],
-      default_fleet_mode: track === TRACK_VEHICLE ? (a.fleet_mode || 'with_driver') : 'with_driver',
-      fleet_black_plate_confirmed: track === TRACK_VEHICLE ? !!a.fleet_black_plate_confirmed : false,
       operators: [{ id: 'op_1', name: name + ' Owner', phone: phone, status: 'active', is_owner: true }],
       active_actor_id: 'op_1',
     });

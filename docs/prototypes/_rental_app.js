@@ -300,9 +300,8 @@ function startWizard(item) {
   else if (track === TRACK_VEHICLE) {
     d.category = 'car_rentals';
     if (!item) {
-      d.rental_mode = db.default_fleet_mode || 'with_driver';
-      if (d.rental_mode === 'with_driver') d.black_plate_confirmed = false;
-      else d.black_plate_confirmed = !!db.fleet_black_plate_confirmed;
+      d.rental_mode = 'with_driver';
+      d.black_plate_confirmed = false;
     }
   }
   const on = {};
@@ -750,7 +749,6 @@ const ACT = Object.assign({}, ONBOARDING_ACT, SIM_ACT, {
     if (n === 'simMode') { ui.sim.mode = v; refreshSimSheet(); return; }
     if (n === 'simSource') { ui.sim.source = v; return; }
     if (n === 'simTrip') { ui.sim.trip_type = v; refreshSimSheet(); return; }
-    if (n === 'fleetMode') { ui.app.fleet_mode = v; ui.app.fleet_black_plate_confirmed = false; render(); return; }
     if (n === 'calItem') ui.cal.item = v;
     if (n === 'calTab') ui.cal.tab = v;
     if (n === 'reqItem') ui.reqs.item = v;
@@ -1177,7 +1175,6 @@ function bootRental() {
     else if (t.id === 'actorSel') { load(); db.active_actor_id = t.value; save(); render(); }
     else if (t.dataset.rate) { ui.wiz.on[t.dataset.rate] = t.checked; render(); }
     else if (t.id === 'blackPlate') ui.wiz.d.black_plate_confirmed = t.checked;
-    else if (t.id === 'fleetBlack') { if (ui.app) ui.app.fleet_black_plate_confirmed = t.checked; }
     else if (t.id === 'simNight') { if (ui.sim) { ui.sim.night_halt = t.checked; refreshSimSheet(); } }
     else if (t.dataset.itemToggle === 'active') ACT.itemActiveToggle(t);
     else if (t.dataset.area) {
