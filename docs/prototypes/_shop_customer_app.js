@@ -1,6 +1,6 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-2';
+const SC_BUILD = 'shop-customer-3';
 const SC_FLOW = ['Locate', 'Browse', 'Shop', 'Claim', 'Redeem'];
 
 const state = {
@@ -52,12 +52,15 @@ function scWalletHtml() {
 
 function scOfferTeaser(store) {
   const batch = scTodayLiveBatch(store);
-  if (!batch) return { line: 'No live coupon today', available: 0, batch: null };
-  const avail = soBatchCounts(store, batch).available;
+  if (!batch) return { line: 'No live coupon today', available: 0, total: 0, batch: null, urgency: null };
+  const av = scBatchAvailability(store, batch);
+  const urgency = scCouponUrgency(av.available, av.total);
   return {
     line: scBatchHeadline(batch, store),
-    available: avail,
+    available: av.available,
+    total: av.total,
     batch: batch,
+    urgency: urgency,
   };
 }
 
@@ -239,8 +242,8 @@ function scRenderHome() {
       '</small><p class="cat-meta">' +
       (t.batch
         ? sold
-          ? 'Sold out today'
-          : t.available + ' coupon' + (t.available === 1 ? '' : 's') + ' left'
+          ? 'Sold out · 0 of ' + t.total + ' left'
+          : t.available + ' of ' + t.total + ' left today'
         : 'View shop') +
       '</p></span><span class="chev">›</span></button>'
     );
@@ -304,7 +307,7 @@ function scRenderBrowse() {
         '</p></span><span class="side"><span class="avail' +
         (t.available ? '' : ' out') +
         '">' +
-        (t.batch ? (t.available ? t.available + ' left' : 'Full') : '—') +
+        (t.batch ? (t.available ? t.available + '/' + t.total : 'Full') : '—') +
         '</span></span></button>'
       );
     })
@@ -321,7 +324,8 @@ function scRenderShop() {
   if (title) title.textContent = store.business.name;
   const cust = scGixbeeCustomer();
   const batch = scTodayLiveBatch(store);
-  const counts = batch ? soBatchCounts(store, batch) : null;
+  const av = batch ? scBatchAvailability(store, batch) : null;
+  const urgency = av ? scCouponUrgency(av.available, av.total) : null;
   const activeClaim = scActiveClaimForShop(state.slug, cust.id);
   const liveOffers = store.offers.filter(function (o) {
     return o.status === 'live' && soOfferUsableToday(o, soIstDate(scNow()));
@@ -351,6 +355,7 @@ function scRenderShop() {
   } else if (batch.claiming_paused) {
     coupon += '<p class="mut">Claiming paused by shop. Try later today.</p>';
   } else {
+    coupon += urgency ? scUrgencyBlockHtml(urgency) : '';
     coupon +=
       '<p class="offer-title">' +
       scEsc(scBatchHeadline(batch, store)) +
@@ -358,11 +363,7 @@ function scRenderShop() {
       scEsc(soSummary(batch, false)) +
       '</p>' +
       (batch.exclusion_note ? '<p class="mut">' + scEsc(batch.exclusion_note) + '</p>' : '') +
-      '<p class="avail-line">' +
-      (counts.available
-        ? '<b>' + counts.available + '</b> of ' + batch.total_count + ' left · valid until midnight IST'
-        : '<span class="bad">All claimed for today</span>') +
-      '</p><p class="coin-note">' +
+      '<p class="coin-note">' +
       scEsc(SO_COUPON_NOTICE) +
       '</p>';
   }
@@ -371,12 +372,30 @@ function scRenderShop() {
   if (sticky) {
     if (activeClaim) {
       stickyHtml =
-        '<button type="button" class="btn" id="scOpenPassBtn">Open coupon pass</button>';
-    } else if (batch && counts && counts.available) {
+        '<p class="sticky-hint">Your coupon is ready — show the pass at billing.</p><button type="button" class="btn" id="scOpenPassBtn">Open coupon pass</button>';
+    } else if (batch && av && av.available > 0) {
+      const stickyUrg =
+        urgency && urgency.level === 'hot'
+          ? '<p class="sticky-hint urgent">Only <b>' +
+            av.available +
+            '</b> of <b>' +
+            av.total +
+            '</b> left — claim now</p>'
+          : '<p class="sticky-hint"><b>' +
+            av.available +
+            '</b> of <b>' +
+            av.total +
+            '</b> coupons still available today</p>';
       stickyHtml =
+        stickyUrg +
         '<button type="button" class="btn" id="scClaimBtn">Claim for ' +
         SO_CLAIM_COINS +
         ' coins</button>';
+    } else if (batch && av && !av.available) {
+      stickyHtml =
+        '<p class="sticky-hint bad">0 of ' +
+        av.total +
+        ' left — all claimed. Try another shop or come back tomorrow.</p>';
     }
     sticky.innerHTML = stickyHtml;
     const openPass = scEl('scOpenPassBtn');

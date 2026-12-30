@@ -100,6 +100,29 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .col-status{text-align:right;min-width:100px}
 .col-status small{display:block;margin-top:6px;font-size:10px;color:var(--mut);font-weight:700}
 .bad{color:var(--bad);font-weight:800}
+.urgency{margin:0 0 14px;padding:14px;border-radius:16px;border:1.5px solid #FDE68A;background:linear-gradient(180deg,#FFFBEB,#FFF7ED)}
+.urgency.warn{border-color:#FDBA74;background:linear-gradient(180deg,#FFF7ED,#FFEDD5)}
+.urgency.hot{border-color:#FB923C;background:linear-gradient(180deg,#FFEDD5,#FED7AA);box-shadow:0 6px 20px rgba(234,88,12,.2)}
+.urgency.out{border-color:#FECACA;background:#FEF2F2}
+.urgency.compact{margin-bottom:10px;padding:10px 12px}
+.urgency-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px}
+.urgency-num{font-size:28px;font-weight:900;color:var(--accent2);line-height:1}
+.urgency-num small{font-size:12px;font-weight:800;color:var(--mut);margin-left:4px}
+.urgency-of{font-size:12px;font-weight:800;color:var(--mut)}
+.urgency-track{height:8px;border-radius:999px;background:#E2E8F0;overflow:hidden;margin-bottom:8px}
+.urgency-track span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#F59E0B,#EA580C)}
+.urgency.hot .urgency-track span{background:linear-gradient(90deg,#EA580C,#DC2626)}
+.urgency.out .urgency-track span{width:0!important}
+.urgency-line{margin:0;font-size:14px;font-weight:900;color:var(--ink)}
+.urgency-sub{margin:6px 0 0;font-size:12px;font-weight:700;color:#9A3412;line-height:1.4}
+.urgency.meta,.urgency-meta{margin:8px 0 0;font-size:11px;font-weight:700;color:var(--mut)}
+.sticky-hint{margin:0 0 8px;font-size:12px;font-weight:700;color:var(--mut);text-align:center;line-height:1.4}
+.sticky-hint.urgent{color:#C2410C}
+.sticky-hint.bad{color:var(--bad)}
+.urgency-mini{font-size:11px;font-weight:900;margin-top:6px;color:var(--open)}
+.urgency-mini.warn{color:#C2410C}
+.urgency-mini.hot{color:#DC2626}
+.urgency-mini.out{color:var(--bad)}
 </style>
 </head>
 <body>
@@ -116,6 +139,7 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
     <p class="mut" id="scDistrictHint" style="margin-top:-6px">Coupons are valid until midnight IST.</p>
   </div>
   <div id="scHomeWallet"></div>
+  <div id="scActiveCoupon"></div>
   <p class="section-head">Browse by category</p>
   <div id="scCategoryPick"></div>
   <div class="pad" style="padding-bottom:16px"><button type="button" class="btn link" id="scBrowseAllBtn">View all shops →</button></div>
@@ -133,16 +157,25 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
   <div class="top"><button type="button" class="back" id="scShopBack" aria-label="Back">←</button><h1 id="scShopTitle">Shop</h1><button type="button" class="icon-btn" id="scMyBtn2" aria-label="My coupons">🎟️</button></div>
   <nav class="stepper" id="scFlowShop" aria-label="Progress"></nav>
   <div id="scShopBody"></div>
+  <div class="sticky-cta" id="scShopSticky"></div>
 </section>
 
 <section class="scr" id="scSuccess">
   <div class="top"><span style="width:40px"></span><h1>Coupon claimed</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="scFlowSuccess" aria-label="Progress"></nav>
   <div id="scSuccessBody"></div>
-  <div class="pad"><button type="button" class="btn" id="scSuccessHome">Done</button></div>
+  <div class="pad"><button type="button" class="btn ghost" id="scSuccessHome">Back to home</button></div>
+</section>
+
+<section class="scr" id="scCoupon">
+  <div class="top"><button type="button" class="back" id="scCouponBack" aria-label="Back">←</button><h1 id="scCouponTitle">Coupon</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="scFlowCoupon" aria-label="Progress"></nav>
+  <div id="scCouponBody"></div>
+  <div class="sticky-cta"><button type="button" class="btn ghost" id="scCouponRefresh">Refresh status</button></div>
 </section>
 
 <section class="scr" id="scMy">
-  <div class="top"><button type="button" class="back" id="scMyBack" aria-label="Back">←</button><h1>My coupons</h1><span style="width:40px"></span></div>
+  <div class="top"><button type="button" class="back" id="scMyBack" aria-label="Back">←</button><h1>My coupons</h1><button type="button" class="icon-btn" id="scMyRefresh" title="Refresh">↻</button></div>
   <div id="scMyWallet"></div>
   <div id="scMyBody"></div>
 </section>

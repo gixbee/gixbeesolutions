@@ -80,6 +80,49 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .toast.bad{background:var(--bad)}
 .grow{flex:1;min-width:0}
 .btn.link{display:inline;width:auto;margin:0;background:transparent;color:var(--accent);font-size:13px;padding:8px 16px}
+.note{margin:0 16px 12px;padding:12px 14px;border-radius:14px;background:#FFFBEB;border:1px solid #FDE68A;font-size:12px;font-weight:600;color:#92400E;line-height:1.45}
+.note.id-note{color:var(--accent2);background:#F8FAFC;border-color:var(--line)}
+.card.highlight{border-color:#FDE68A;background:linear-gradient(180deg,#FFFBEB,#fff)}
+.status-pill{display:inline-block;font-size:10px;font-weight:900;padding:5px 10px;border-radius:999px;margin-top:6px}
+.status-pill.active{background:#DCFCE7;color:#166534}
+.status-pill.done{background:#DBEAFE;color:#1E40AF}
+.status-pill.cancel{background:#FEE2E2;color:#B91C1C}
+.status-pill.muted{background:#F1F5F9;color:#64748B}
+.redeem-steps{list-style:none;margin:12px 0 0;padding:0}
+.redeem-steps li{padding:10px 0 10px 36px;position:relative;border-left:2px solid #E2E8F0;margin-left:12px}
+.redeem-steps li:last-child{border-left-color:transparent}
+.redeem-steps li::before{content:'';position:absolute;left:-7px;top:14px;width:12px;height:12px;border-radius:50%;background:#E2E8F0}
+.redeem-steps li.done::before{background:#059669}
+.redeem-steps li.on::before{background:#F59E0B;box-shadow:0 0 0 4px rgba(245,158,11,.35)}
+.redeem-steps li b{display:block;font-size:13px}
+.redeem-steps li span{display:block;font-size:12px;color:var(--mut);font-weight:600;margin-top:2px}
+.coupon-row{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:14px;border:1px solid var(--line);border-radius:16px;background:#fff;text-align:left;cursor:pointer;font:inherit;align-items:flex-start}
+.col-status{text-align:right;min-width:100px}
+.col-status small{display:block;margin-top:6px;font-size:10px;color:var(--mut);font-weight:700}
+.bad{color:var(--bad);font-weight:800}
+.urgency{margin:0 0 14px;padding:14px;border-radius:16px;border:1.5px solid #FDE68A;background:linear-gradient(180deg,#FFFBEB,#FFF7ED)}
+.urgency.warn{border-color:#FDBA74;background:linear-gradient(180deg,#FFF7ED,#FFEDD5)}
+.urgency.hot{border-color:#FB923C;background:linear-gradient(180deg,#FFEDD5,#FED7AA);box-shadow:0 6px 20px rgba(234,88,12,.2)}
+.urgency.out{border-color:#FECACA;background:#FEF2F2}
+.urgency.compact{margin-bottom:10px;padding:10px 12px}
+.urgency-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px}
+.urgency-num{font-size:28px;font-weight:900;color:var(--accent2);line-height:1}
+.urgency-num small{font-size:12px;font-weight:800;color:var(--mut);margin-left:4px}
+.urgency-of{font-size:12px;font-weight:800;color:var(--mut)}
+.urgency-track{height:8px;border-radius:999px;background:#E2E8F0;overflow:hidden;margin-bottom:8px}
+.urgency-track span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#F59E0B,#EA580C)}
+.urgency.hot .urgency-track span{background:linear-gradient(90deg,#EA580C,#DC2626)}
+.urgency.out .urgency-track span{width:0!important}
+.urgency-line{margin:0;font-size:14px;font-weight:900;color:var(--ink)}
+.urgency-sub{margin:6px 0 0;font-size:12px;font-weight:700;color:#9A3412;line-height:1.4}
+.urgency.meta,.urgency-meta{margin:8px 0 0;font-size:11px;font-weight:700;color:var(--mut)}
+.sticky-hint{margin:0 0 8px;font-size:12px;font-weight:700;color:var(--mut);text-align:center;line-height:1.4}
+.sticky-hint.urgent{color:#C2410C}
+.sticky-hint.bad{color:var(--bad)}
+.urgency-mini{font-size:11px;font-weight:900;margin-top:6px;color:var(--open)}
+.urgency-mini.warn{color:#C2410C}
+.urgency-mini.hot{color:#DC2626}
+.urgency-mini.out{color:var(--bad)}
 </style>
 </head>
 <body>
@@ -96,6 +139,7 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
     <p class="mut" id="scDistrictHint" style="margin-top:-6px">Coupons are valid until midnight IST.</p>
   </div>
   <div id="scHomeWallet"></div>
+  <div id="scActiveCoupon"></div>
   <p class="section-head">Browse by category</p>
   <div id="scCategoryPick"></div>
   <div class="pad" style="padding-bottom:16px"><button type="button" class="btn link" id="scBrowseAllBtn">View all shops →</button></div>
@@ -113,16 +157,25 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
   <div class="top"><button type="button" class="back" id="scShopBack" aria-label="Back">←</button><h1 id="scShopTitle">Shop</h1><button type="button" class="icon-btn" id="scMyBtn2" aria-label="My coupons">🎟️</button></div>
   <nav class="stepper" id="scFlowShop" aria-label="Progress"></nav>
   <div id="scShopBody"></div>
+  <div class="sticky-cta" id="scShopSticky"></div>
 </section>
 
 <section class="scr" id="scSuccess">
   <div class="top"><span style="width:40px"></span><h1>Coupon claimed</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="scFlowSuccess" aria-label="Progress"></nav>
   <div id="scSuccessBody"></div>
-  <div class="pad"><button type="button" class="btn" id="scSuccessHome">Done</button></div>
+  <div class="pad"><button type="button" class="btn ghost" id="scSuccessHome">Back to home</button></div>
+</section>
+
+<section class="scr" id="scCoupon">
+  <div class="top"><button type="button" class="back" id="scCouponBack" aria-label="Back">←</button><h1 id="scCouponTitle">Coupon</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="scFlowCoupon" aria-label="Progress"></nav>
+  <div id="scCouponBody"></div>
+  <div class="sticky-cta"><button type="button" class="btn ghost" id="scCouponRefresh">Refresh status</button></div>
 </section>
 
 <section class="scr" id="scMy">
-  <div class="top"><button type="button" class="back" id="scMyBack" aria-label="Back">←</button><h1>My coupons</h1><span style="width:40px"></span></div>
+  <div class="top"><button type="button" class="back" id="scMyBack" aria-label="Back">←</button><h1>My coupons</h1><button type="button" class="icon-btn" id="scMyRefresh" title="Refresh">↻</button></div>
   <div id="scMyWallet"></div>
   <div id="scMyBody"></div>
 </section>
@@ -924,6 +977,87 @@ function scBatchHeadline(batch, store) {
   return batch.offer_title || soSummary(batch, true) || 'Daily coupon';
 }
 
+/** Daily batch scarcity — same counts as owner (`claimed + redeemed` vs `total_count`). */
+function scBatchAvailability(store, batch) {
+  if (!batch) return { available: 0, total: 0, claimed: 0, redeemed: 0 };
+  const c = soBatchCounts(store, batch);
+  return {
+    available: c.available,
+    total: c.total,
+    claimed: c.claimed,
+    redeemed: c.redeemed,
+    taken: c.claimed + c.redeemed,
+  };
+}
+
+function scCouponUrgency(available, total) {
+  if (!total || total <= 0) {
+    return { text: 'No batch today', sub: '', level: 'none', pct: 0, available: 0, total: 0 };
+  }
+  if (available <= 0) {
+    return {
+      text: '0 of ' + total + ' left today',
+      sub: 'All ' + total + ' coupons were claimed. New batch tomorrow after midnight IST.',
+      level: 'out',
+      pct: 0,
+      available: 0,
+      total: total,
+    };
+  }
+  const pct = Math.round((available / total) * 100);
+  let level = 'ok';
+  let sub = 'Limited daily batch · resets at midnight IST';
+  if (available <= 3 || available / total <= 0.15) {
+    level = 'hot';
+    sub = 'Almost gone — claim now before today\'s batch runs out';
+  } else if (available <= 8 || available / total <= 0.35) {
+    level = 'warn';
+    sub = 'Going fast — only a few coupons left for today';
+  }
+  return {
+    text: available + ' of ' + total + ' coupons remaining',
+    sub: sub,
+    level: level,
+    pct: pct,
+    available: available,
+    total: total,
+  };
+}
+
+function scUrgencyBlockHtml(urgency, opts) {
+  if (!urgency || urgency.level === 'none') return '';
+  const compact = opts && opts.compact;
+  const taken = urgency.total - urgency.available;
+  const fill = urgency.total ? Math.max(4, Math.round((urgency.available / urgency.total) * 100)) : 0;
+  return (
+    '<div class="urgency ' +
+    urgency.level +
+    (compact ? ' compact' : '') +
+    '" role="status"><div class="urgency-top"><span class="urgency-num"><b>' +
+    urgency.available +
+    '</b><small>left</small></span><span class="urgency-of">out of <b>' +
+    urgency.total +
+    '</b> today</span></div>' +
+    (compact
+      ? ''
+      : '<div class="urgency-track" aria-hidden="true"><span style="width:' +
+        fill +
+        '%"></span></div>') +
+    '<p class="urgency-line">' +
+    scEsc(urgency.text) +
+    '</p>' +
+    (compact ? '' : '<p class="urgency-sub">' + scEsc(urgency.sub) + '</p>') +
+    (taken > 0 && !compact
+      ? '<p class="urgency-meta">' +
+        taken +
+        ' already claimed · ' +
+        urgency.available +
+        ' still available</p>'
+      : '') +
+    '</div>'
+  );
+}
+
 function scCoinBalance(customerId) {
   let bal = SC_START_COINS;
   scAllCategorySlugs().forEach(function (slug) {
@@ -1087,7 +1221,7 @@ function num(v) {
 }
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-2';
+const SC_BUILD = 'shop-customer-3';
 const SC_FLOW = ['Locate', 'Browse', 'Shop', 'Claim', 'Redeem'];
 
 const state = {
@@ -1139,12 +1273,15 @@ function scWalletHtml() {
 
 function scOfferTeaser(store) {
   const batch = scTodayLiveBatch(store);
-  if (!batch) return { line: 'No live coupon today', available: 0, batch: null };
-  const avail = soBatchCounts(store, batch).available;
+  if (!batch) return { line: 'No live coupon today', available: 0, total: 0, batch: null, urgency: null };
+  const av = scBatchAvailability(store, batch);
+  const urgency = scCouponUrgency(av.available, av.total);
   return {
     line: scBatchHeadline(batch, store),
-    available: avail,
+    available: av.available,
+    total: av.total,
     batch: batch,
+    urgency: urgency,
   };
 }
 
@@ -1326,8 +1463,8 @@ function scRenderHome() {
       '</small><p class="cat-meta">' +
       (t.batch
         ? sold
-          ? 'Sold out today'
-          : t.available + ' coupon' + (t.available === 1 ? '' : 's') + ' left'
+          ? 'Sold out · 0 of ' + t.total + ' left'
+          : t.available + ' of ' + t.total + ' left today'
         : 'View shop') +
       '</p></span><span class="chev">›</span></button>'
     );
@@ -1391,7 +1528,7 @@ function scRenderBrowse() {
         '</p></span><span class="side"><span class="avail' +
         (t.available ? '' : ' out') +
         '">' +
-        (t.batch ? (t.available ? t.available + ' left' : 'Full') : '—') +
+        (t.batch ? (t.available ? t.available + '/' + t.total : 'Full') : '—') +
         '</span></span></button>'
       );
     })
@@ -1408,7 +1545,8 @@ function scRenderShop() {
   if (title) title.textContent = store.business.name;
   const cust = scGixbeeCustomer();
   const batch = scTodayLiveBatch(store);
-  const counts = batch ? soBatchCounts(store, batch) : null;
+  const av = batch ? scBatchAvailability(store, batch) : null;
+  const urgency = av ? scCouponUrgency(av.available, av.total) : null;
   const activeClaim = scActiveClaimForShop(state.slug, cust.id);
   const liveOffers = store.offers.filter(function (o) {
     return o.status === 'live' && soOfferUsableToday(o, soIstDate(scNow()));
@@ -1438,6 +1576,7 @@ function scRenderShop() {
   } else if (batch.claiming_paused) {
     coupon += '<p class="mut">Claiming paused by shop. Try later today.</p>';
   } else {
+    coupon += urgency ? scUrgencyBlockHtml(urgency) : '';
     coupon +=
       '<p class="offer-title">' +
       scEsc(scBatchHeadline(batch, store)) +
@@ -1445,11 +1584,7 @@ function scRenderShop() {
       scEsc(soSummary(batch, false)) +
       '</p>' +
       (batch.exclusion_note ? '<p class="mut">' + scEsc(batch.exclusion_note) + '</p>' : '') +
-      '<p class="avail-line">' +
-      (counts.available
-        ? '<b>' + counts.available + '</b> of ' + batch.total_count + ' left · valid until midnight IST'
-        : '<span class="bad">All claimed for today</span>') +
-      '</p><p class="coin-note">' +
+      '<p class="coin-note">' +
       scEsc(SO_COUPON_NOTICE) +
       '</p>';
   }
@@ -1458,12 +1593,30 @@ function scRenderShop() {
   if (sticky) {
     if (activeClaim) {
       stickyHtml =
-        '<button type="button" class="btn" id="scOpenPassBtn">Open coupon pass</button>';
-    } else if (batch && counts && counts.available) {
+        '<p class="sticky-hint">Your coupon is ready — show the pass at billing.</p><button type="button" class="btn" id="scOpenPassBtn">Open coupon pass</button>';
+    } else if (batch && av && av.available > 0) {
+      const stickyUrg =
+        urgency && urgency.level === 'hot'
+          ? '<p class="sticky-hint urgent">Only <b>' +
+            av.available +
+            '</b> of <b>' +
+            av.total +
+            '</b> left — claim now</p>'
+          : '<p class="sticky-hint"><b>' +
+            av.available +
+            '</b> of <b>' +
+            av.total +
+            '</b> coupons still available today</p>';
       stickyHtml =
+        stickyUrg +
         '<button type="button" class="btn" id="scClaimBtn">Claim for ' +
         SO_CLAIM_COINS +
         ' coins</button>';
+    } else if (batch && av && !av.available) {
+      stickyHtml =
+        '<p class="sticky-hint bad">0 of ' +
+        av.total +
+        ' left — all claimed. Try another shop or come back tomorrow.</p>';
     }
     sticky.innerHTML = stickyHtml;
     const openPass = scEl('scOpenPassBtn');

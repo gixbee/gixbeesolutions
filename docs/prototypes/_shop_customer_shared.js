@@ -168,6 +168,87 @@ function scBatchHeadline(batch, store) {
   return batch.offer_title || soSummary(batch, true) || 'Daily coupon';
 }
 
+/** Daily batch scarcity — same counts as owner (`claimed + redeemed` vs `total_count`). */
+function scBatchAvailability(store, batch) {
+  if (!batch) return { available: 0, total: 0, claimed: 0, redeemed: 0 };
+  const c = soBatchCounts(store, batch);
+  return {
+    available: c.available,
+    total: c.total,
+    claimed: c.claimed,
+    redeemed: c.redeemed,
+    taken: c.claimed + c.redeemed,
+  };
+}
+
+function scCouponUrgency(available, total) {
+  if (!total || total <= 0) {
+    return { text: 'No batch today', sub: '', level: 'none', pct: 0, available: 0, total: 0 };
+  }
+  if (available <= 0) {
+    return {
+      text: '0 of ' + total + ' left today',
+      sub: 'All ' + total + ' coupons were claimed. New batch tomorrow after midnight IST.',
+      level: 'out',
+      pct: 0,
+      available: 0,
+      total: total,
+    };
+  }
+  const pct = Math.round((available / total) * 100);
+  let level = 'ok';
+  let sub = 'Limited daily batch · resets at midnight IST';
+  if (available <= 3 || available / total <= 0.15) {
+    level = 'hot';
+    sub = 'Almost gone — claim now before today\'s batch runs out';
+  } else if (available <= 8 || available / total <= 0.35) {
+    level = 'warn';
+    sub = 'Going fast — only a few coupons left for today';
+  }
+  return {
+    text: available + ' of ' + total + ' coupons remaining',
+    sub: sub,
+    level: level,
+    pct: pct,
+    available: available,
+    total: total,
+  };
+}
+
+function scUrgencyBlockHtml(urgency, opts) {
+  if (!urgency || urgency.level === 'none') return '';
+  const compact = opts && opts.compact;
+  const taken = urgency.total - urgency.available;
+  const fill = urgency.total ? Math.max(4, Math.round((urgency.available / urgency.total) * 100)) : 0;
+  return (
+    '<div class="urgency ' +
+    urgency.level +
+    (compact ? ' compact' : '') +
+    '" role="status"><div class="urgency-top"><span class="urgency-num"><b>' +
+    urgency.available +
+    '</b><small>left</small></span><span class="urgency-of">out of <b>' +
+    urgency.total +
+    '</b> today</span></div>' +
+    (compact
+      ? ''
+      : '<div class="urgency-track" aria-hidden="true"><span style="width:' +
+        fill +
+        '%"></span></div>') +
+    '<p class="urgency-line">' +
+    scEsc(urgency.text) +
+    '</p>' +
+    (compact ? '' : '<p class="urgency-sub">' + scEsc(urgency.sub) + '</p>') +
+    (taken > 0 && !compact
+      ? '<p class="urgency-meta">' +
+        taken +
+        ' already claimed · ' +
+        urgency.available +
+        ' still available</p>'
+      : '') +
+    '</div>'
+  );
+}
+
 function scCoinBalance(customerId) {
   let bal = SC_START_COINS;
   scAllCategorySlugs().forEach(function (slug) {
