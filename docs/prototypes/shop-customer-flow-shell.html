@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Gixbee — Shop Offers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{--accent:#D97706;--accent2:#B45309;--ink:#0F172A;--mut:#64748B;--line:#E2E8F0;--soft:#FFFBEB;--bad:#DC2626;--open:#059669;--shadow:0 10px 40px rgba(15,23,42,.08);--radius:16px;--safe-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 100%);font-family:Inter,system-ui,sans-serif;color:var(--ink)}
+.stage{min-height:100vh;display:flex;justify-content:center;padding:12px 8px 24px}
+.phone{width:min(100%,430px);background:#fff;height:min(920px,100dvh);max-height:100dvh;border-radius:40px;box-shadow:var(--shadow);overflow:hidden;position:relative;border:8px solid #0F172A;display:flex;flex-direction:column}
+.notch{flex:none;height:32px;display:flex;justify-content:space-between;align-items:center;padding:0 20px;font-size:12px;font-weight:700;color:var(--mut)}
+.scr{display:none;flex:1 1 0;min-height:0;overflow-y:auto;padding:0 0 calc(24px + var(--safe-bottom))}
+.scr.on{display:block}
+.scr.sc-home{padding-bottom:24px}
+.top{display:flex;align-items:center;gap:8px;padding:10px 14px 12px;background:rgba(255,255,255,.95);position:sticky;top:0;z-index:10;border-bottom:1px solid var(--line)}
+.top h1{margin:0;flex:1;text-align:center;font-size:17px;font-weight:900;color:var(--accent2)}
+.back,.icon-btn{border:0;background:#FEF3C7;width:40px;height:40px;border-radius:12px;font-size:18px;cursor:pointer;color:var(--accent2)}
+.banner{margin:12px 16px 14px;height:128px;border-radius:20px;background:linear-gradient(125deg,#B45309 0%,#D97706 48%,#F59E0B 100%);color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:18px;box-shadow:0 12px 32px rgba(217,119,6,.25)}
+.banner b{font-size:22px;font-weight:900;line-height:1.15}
+.banner span{font-size:13px;font-weight:600;opacity:.95;margin-top:4px;display:block}
+.pad{padding:0 16px}
+.fld{margin:0 0 14px}
+.fld label{display:block;font-size:12px;font-weight:800;margin:0 0 8px;color:var(--accent2);text-transform:uppercase}
+.field-box{display:flex;align-items:center;gap:10px;border:1.5px solid var(--line);background:#fff;border-radius:14px;padding:4px 14px}
+.field-box .in{flex:1;min-width:0;border:0;padding:12px 0;font:inherit;font-weight:600}
+.wallet-pill{display:inline-flex;align-items:center;gap:6px;margin:0 16px 10px;padding:8px 14px;border-radius:999px;background:var(--soft);border:1px solid #FDE68A;font-size:12px;font-weight:800;color:var(--accent2)}
+.wallet-pill small{font-weight:700;color:var(--mut)}
+.section-head{padding:0 16px 8px;font-size:11px;font-weight:900;color:var(--mut);letter-spacing:.06em;text-transform:uppercase}
+.cat-opt{display:flex;gap:12px;width:100%;text-align:left;border:1px solid var(--line);border-radius:18px;padding:14px;margin:0 16px 10px;background:#fff;cursor:pointer;font:inherit;align-items:center}
+.cat-opt.off{opacity:.5;cursor:not-allowed}
+.cat-ico{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-size:28px;background:var(--soft)}
+.cat-opt b{display:block;font-size:15px;font-weight:900}
+.cat-opt small{display:block;margin-top:4px;color:var(--mut);font-weight:600;font-size:12px}
+.cat-meta{margin-top:8px;font-size:11px;font-weight:800;color:var(--accent)}
+.chev{font-size:22px;color:#94A3B8}
+.stepper{display:flex;gap:4px;padding:8px 12px 10px;overflow-x:auto}
+.stepper .step{flex:none;font-size:10px;font-weight:800;color:var(--mut);display:flex;align-items:center;gap:4px;padding:6px 8px;border-radius:999px;background:#F8FAFC}
+.stepper .step i{font-style:normal;width:18px;height:18px;border-radius:50%;background:#E2E8F0;display:grid;place-items:center;font-size:10px}
+.stepper .step.on{background:#FEF3C7;color:var(--accent2)}
+.stepper .step.on i{background:var(--accent);color:#fff}
+.stepper .step.done i{background:#FDE68A;color:var(--accent2)}
+.shop-card{display:flex;gap:12px;width:calc(100% - 32px);margin:0 16px 12px;padding:12px;border:1px solid var(--line);border-radius:18px;background:#fff;text-align:left;cursor:pointer;font:inherit}
+.thumb{width:64px;height:64px;border-radius:16px;display:grid;place-items:center;font-size:30px;color:#fff;flex-shrink:0}
+.tag{font-size:10px;font-weight:800;padding:4px 8px;border-radius:8px;background:var(--soft);color:var(--accent2)}
+.shop-card b{display:block;margin-top:6px;font-size:15px;font-weight:900}
+.mut{color:var(--mut);font-size:13px;line-height:1.45;margin:4px 0}
+.meta{font-size:11px;font-weight:700;color:var(--mut)}
+.side{align-self:center;text-align:right}
+.avail{font-size:12px;font-weight:900;color:var(--open)}
+.avail.out{color:var(--bad)}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin:0 16px 12px}
+.gallery{display:flex;gap:10px;overflow-x:auto;padding:0 16px 12px}
+.gph{min-width:120px;height:76px;border-radius:14px;display:grid;place-items:center;font-size:11px;font-weight:800;text-align:center;padding:6px}
+.fl{font-size:11px;font-weight:800;text-transform:uppercase;color:var(--mut)}
+.offer-title{font-size:17px;font-weight:900;color:var(--accent2);margin:6px 0}
+.coupon-card{background:linear-gradient(180deg,#FFFBEB,#fff)}
+.btn{width:calc(100% - 32px);margin:12px 16px 0;border:0;border-radius:14px;background:linear-gradient(180deg,#F59E0B,#D97706);color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit}
+.coin-note{font-size:11px;font-weight:600;color:var(--mut);margin-top:10px}
+.code-card{margin:12px 16px;padding:20px;border-radius:20px;background:var(--soft);border:2px dashed #F59E0B;text-align:center}
+.code{font-size:36px;font-weight:900;letter-spacing:.08em;color:var(--accent2);margin:8px 0}
+.code-sm{font-size:18px;font-weight:900;color:var(--accent2);letter-spacing:.06em}
+.rate{font-weight:800;color:var(--accent2)}
+.section-label{padding:8px 16px;font-size:11px;font-weight:900;color:var(--mut);text-transform:uppercase}
+.empty{margin:16px;padding:24px;text-align:center;color:var(--mut);font-weight:600;border:1px dashed #CBD5E1;border-radius:16px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(120%);background:#0F172A;color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;font-size:13px;z-index:99;transition:transform .2s;max-width:90%}
+.toast.on{transform:translateX(-50%) translateY(0)}
+.toast.bad{background:var(--bad)}
+.grow{flex:1;min-width:0}
+.btn.link{display:inline;width:auto;margin:0;background:transparent;color:var(--accent);font-size:13px;padding:8px 16px}
+</style>
+</head>
+<body>
+<div class="stage"><div class="phone">
+<div class="notch"><span>9:41</span><span style="font-weight:900;color:var(--accent2)">Gixbee</span><span>LTE</span></div>
+
+<section class="scr sc-home on" id="scHome">
+  <div class="top"><span style="width:40px"></span><h1>Shop offers</h1><button type="button" class="icon-btn" id="scMyBtn" aria-label="My coupons">🎟️</button></div>
+  <div class="banner"><b>Daily coupons &amp; deals</b><span>Claim at local shops — show code at the counter</span></div>
+  <div class="pad">
+    <div class="fld"><label for="scDistrict">Your district</label>
+      <div class="field-box"><span>📍</span><select class="in" id="scDistrict" aria-label="District"></select></div>
+    </div>
+    <p class="mut" id="scDistrictHint" style="margin-top:-6px">Coupons are valid until midnight IST.</p>
+  </div>
+  <div id="scHomeWallet"></div>
+  <p class="section-head">Browse by category</p>
+  <div id="scCategoryPick"></div>
+  <div class="pad" style="padding-bottom:16px"><button type="button" class="btn link" id="scBrowseAllBtn">View all shops →</button></div>
+</section>
+
+<section class="scr" id="scBrowse">
+  <div class="top"><button type="button" class="back" id="scBrowseBack" aria-label="Back">←</button><h1 id="scBrowseTitle">Shops</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="scFlowBrowse" aria-label="Progress"></nav>
+  <p class="mut pad" id="scBrowseDistrict"></p>
+  <div id="scBrowseWallet"></div>
+  <div id="scBrowseList"></div>
+</section>
+
+<section class="scr" id="scShop">
+  <div class="top"><button type="button" class="back" id="scShopBack" aria-label="Back">←</button><h1 id="scShopTitle">Shop</h1><button type="button" class="icon-btn" id="scMyBtn2" aria-label="My coupons">🎟️</button></div>
+  <nav class="stepper" id="scFlowShop" aria-label="Progress"></nav>
+  <div id="scShopBody"></div>
+</section>
+
+<section class="scr" id="scSuccess">
+  <div class="top"><span style="width:40px"></span><h1>Coupon claimed</h1><span style="width:40px"></span></div>
+  <div id="scSuccessBody"></div>
+  <div class="pad"><button type="button" class="btn" id="scSuccessHome">Done</button></div>
+</section>
+
+<section class="scr" id="scMy">
+  <div class="top"><button type="button" class="back" id="scMyBack" aria-label="Back">←</button><h1>My coupons</h1><span style="width:40px"></span></div>
+  <div id="scMyWallet"></div>
+  <div id="scMyBody"></div>
+</section>
+
+<div class="toast" id="scToast" role="status"></div>
+</div></div>
+<!-- APP_START -->
+<div id="shellOnlyNotice" style="margin:16px;padding:20px;border:2px solid #DC2626;border-radius:12px;background:#FEE2E2;font:15px sans-serif">
+  <p style="margin:0 0 8px;font-weight:800;color:#991B1B">This is not the working demo file.</p>
+  <p style="margin:0">Open <a href="GIXBEE-SHOP-CUSTOMER-FINALFLOW5.html" style="font-weight:800">GIXBEE-SHOP-CUSTOMER-FINALFLOW5.html</a>.</p>
+</div>
+<!-- APP_END -->
+</body>
+</html>
