@@ -5,10 +5,13 @@ PRIMARY DEMO:
 
   docs/prototypes/GIXBEE-RENTAL-CUSTOMER-FINALFLOW5.html
 
-Customer flow:
+Customer flow (5 steps):
 
-  District → Equipment 🏗️ or Car & Traveller 🚗 → Browse (categories + grouped listings)
-  → Item detail → Book → Send request (pending) → My requests
+  1 Location — district + Equipment or Car & Traveller
+  2 Category — all 6 equipment or 9 vehicle types (owner-aligned picker)
+  3 Listings — search + filter chips + grouped cards
+  4 Details — terms, buffer, provider link
+  5 Request — slot, estimate, contact → pending (owner confirms) → My requests
 
 Uses the same localStorage key as the owner demo (gixbee_rental_v6): bookings from
 the customer file appear in the owner Item Requests queue.

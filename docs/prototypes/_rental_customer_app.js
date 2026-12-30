@@ -1,6 +1,17 @@
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-4';
+const RC_BUILD = 'rental-customer-5';
+
+const RC_FLOW = ['Location', 'Category', 'Listings', 'Details', 'Request'];
+
+function rcRenderFlowBar(elId, stepIndex) {
+  const box = rcEl(elId);
+  if (!box) return;
+  box.innerHTML = RC_FLOW.map(function (label, i) {
+    const on = i <= stepIndex ? ' on' : '';
+    return '<i class="' + on.trim() + '"></i><span class="' + on.trim() + '">' + label + '</span>';
+  }).join('');
+}
 
 const state = {
   track: TRACK_EQUIPMENT,
@@ -124,16 +135,114 @@ function rcListingCardHtml(entry) {
   );
 }
 
+function rcCategoryLabel(slug) {
+  if (slug === 'all') return 'All categories';
+  if (state.track === TRACK_VEHICLE) {
+    const s = vehicleSubcategory(slug);
+    return s ? s.label : slug;
+  }
+  const c = category(slug);
+  return c ? c.display_label : slug;
+}
+
+function rcRenderCategories() {
+  rcReadDistrict();
+  rcLoadMarket();
+  rcRenderFlowBar('rcFlowCat', 1);
+  const title = rcEl('rcCategoriesTitle');
+  const dist = rcEl('rcCategoriesDistrict');
+  const lead = rcEl('rcCategoriesLead');
+  const list = rcEl('rcCatNavList');
+  if (title) {
+    title.textContent = state.track === TRACK_VEHICLE ? 'Vehicle type' : 'Equipment category';
+  }
+  if (dist) dist.textContent = '📍 ' + state.district + ' · ' + trackLabel(state.track);
+  if (lead) {
+    lead.textContent =
+      state.track === TRACK_VEHICLE
+        ? '9 types — hatchback through tourist bus. Seat counts are passengers + driver (total).'
+        : '6 categories — same as the owner “add item” step.';
+  }
+  if (!list) return;
+  const allN = rcCatalogEntries(state.track, state.district, '', 'all').length;
+  let html =
+    '<button type="button" class="opt' +
+    (allN ? '' : ' off') +
+    '" data-rc-cat-nav="all"><span style="font-size:22px">📋</span><span class="grow"><b>Browse all</b><small>Every active listing in ' +
+    rcEsc(state.district) +
+    '</small><p class="cnt">' +
+    allN +
+    ' available</p></span><span class="arr">›</span></button>';
+  if (state.track === TRACK_EQUIPMENT) {
+    equipmentCategories().forEach(function (cat) {
+      const n = rcCatalogEntries(state.track, state.district, '', cat.slug).length;
+      html +=
+        '<button type="button" class="opt' +
+        (n ? '' : ' off') +
+        '" data-rc-cat-nav="' +
+        rcEsc(cat.slug) +
+        '"><span style="font-size:22px">' +
+        cat.icon +
+        '</span><span class="grow"><b>' +
+        rcEsc(cat.display_label) +
+        '</b><small>' +
+        rcEsc(cat.examples) +
+        '</small><p class="cnt">' +
+        (n ? n + ' to rent now' : 'No listings in this district') +
+        '</p></span><span class="arr">›</span></button>';
+    });
+  } else {
+    VEHICLE_SUBCATEGORIES.forEach(function (sub) {
+      const n = rcCatalogEntries(state.track, state.district, '', sub.slug).length;
+      html +=
+        '<button type="button" class="opt' +
+        (n ? '' : ' off') +
+        '" data-rc-cat-nav="' +
+        rcEsc(sub.slug) +
+        '"><span style="font-size:22px">' +
+        sub.icon +
+        '</span><span class="grow"><b>' +
+        rcEsc(sub.label) +
+        '</b><small>' +
+        rcEsc(sub.seatRange) +
+        ' · ' +
+        rcEsc(sub.examples) +
+        '</small><p class="cnt">' +
+        (n ? n + ' to rent now' : 'No listings in this district') +
+        '</p></span><span class="arr">›</span></button>';
+    });
+  }
+  list.innerHTML = html;
+}
+
+function rcOpenCategories(track) {
+  state.track = track;
+  state.catFilter = 'all';
+  state.q = '';
+  rcRenderCategories();
+  rcShow('rcCategories');
+}
+
+function rcOpenBrowseFromCategory(catSlug) {
+  state.catFilter = catSlug;
+  state.q = '';
+  rcRenderBrowse();
+  rcShow('rcBrowse');
+}
+
 function rcRenderBrowse() {
   rcLoadMarket();
+  rcRenderFlowBar('rcFlowBrowse', 2);
   const title = rcEl('rcBrowseTitle');
   const distLbl = rcEl('rcBrowseDistrict');
   const qIn = rcEl('rcBrowseQuery');
   if (qIn && document.activeElement !== qIn) qIn.value = state.q;
   if (title) {
-    title.textContent = state.track === TRACK_VEHICLE ? 'Cars & Traveller' : 'Equipment & Event';
+    title.textContent = rcCategoryLabel(state.catFilter);
   }
-  if (distLbl) distLbl.textContent = '📍 ' + state.district;
+  if (distLbl) {
+    distLbl.textContent = '📍 ' + state.district + ' · ' + trackLabel(state.track);
+  }
   const chips = rcEl('rcCatChips');
   if (chips) {
     let chipHtml = '<button type="button" class="cat-pill' + (state.catFilter === 'all' ? ' on' : '') + '" data-rc-cat="all"><b>All</b><small>Full list</small></button>';
@@ -149,7 +258,7 @@ function rcRenderBrowse() {
           '"><b>' +
           cat.icon +
           ' ' +
-          rcEsc(cat.display_label.split(' ')[0]) +
+          rcEsc(cat.display_label.replace(/ &.*/, '')) +
           '</b><small>' +
           n +
           ' item' +
@@ -168,7 +277,7 @@ function rcRenderBrowse() {
           '"><b>' +
           sub.icon +
           ' ' +
-          rcEsc(sub.label.split(' ')[0]) +
+          rcEsc(sub.label.length > 14 ? sub.label.slice(0, 12) + '…' : sub.label) +
           '</b><small>' +
           rcEsc(sub.seatRange) +
           '</small></button>';
@@ -292,10 +401,18 @@ function rcRenderItem() {
   const body = rcEl('rcItemBody');
   const title = rcEl('rcItemTitle');
   if (!i || !body) return;
+  rcRenderFlowBar('rcFlowItem', 3);
   if (title) title.textContent = i.name;
   const policies =
     [i.fuel_policy, i.operator_policy, i.delivery_policy].filter(Boolean).join(' · ') || '—';
+  const hero =
+    '<div class="item-hero" style="background:linear-gradient(135deg,' +
+    rcEsc(i.accent_color) +
+    ',#1E3A8A)">' +
+    rcEsc(i.photo_label || i.name) +
+    '</div>';
   body.innerHTML =
+    hero +
     rcItemRowHtml(i, false) +
     '<div class="card"><p class="fl">Terms on Gixbee</p><p class="mut">' +
     rcEsc(policies) +
@@ -360,14 +477,19 @@ function rcRenderBook() {
   const body = rcEl('rcBookBody');
   const title = rcEl('rcBookTitle');
   if (!item || !body) return;
-  if (title) title.textContent = 'Request · ' + item.name;
+  rcRenderFlowBar('rcFlowBook', 4);
+  if (title) title.textContent = 'Send request';
   if (!state.book) state.book = rcDefaultBook(item);
   const form = state.book;
   const st = rcBookState();
   const veh = isVehicle(item);
   const modes = availableModes(item);
   const landLabel = veh ? 'Pickup / site landmark *' : 'Site landmark *';
-  let h = '<p class="mut">Owner confirms before dispatch. You are not charged until they accept.</p>';
+  let h =
+    '<p class="mut" style="padding:0 16px 8px">Pending until <b>' +
+    rcEsc((bizOfItem(item.id) || {}).name || 'owner') +
+    '</b> confirms. Estimate only — not a payment.</p>';
+  h += '<div class="book-section"><h4>1 · When &amp; how much</h4>';
   h += '<span class="fl">' + (veh ? 'Package' : 'Pricing mode') + '</span><div class="chips" id="rcModeChips">';
   modes.forEach(function (m) {
     h +=
@@ -414,9 +536,10 @@ function rcRenderBook() {
     '<div class="fld"><label>Quantity *</label><input class="in" type="number" min="1" step="1" id="rcQty" value="' +
     rcEsc(form.qty) +
     '"></div>';
-  h += '<div class="estimate" id="rcEstimate">' + rcEstimateHtml(st) + '</div>';
+  h += '<div class="estimate" id="rcEstimate" style="margin:0">' + rcEstimateHtml(st) + '</div></div>';
+  h += '<div class="book-section"><h4>2 · Your details</h4>';
   h +=
-    '<div class="card"><div class="fld"><label>First name *</label><input class="in" id="rcBfName" value="' +
+    '<div class="fld" style="margin-bottom:8px"><label>First name *</label><input class="in" id="rcBfName" value="' +
     rcEsc(form.first_name) +
     '"></div>' +
     '<div class="fld"><label>Mobile *</label><input class="in" type="tel" id="rcBPhone" placeholder="10-digit" value="' +
@@ -427,6 +550,12 @@ function rcRenderBook() {
     '</label><input class="in" id="rcLandmark" placeholder="e.g. Kuttapuzha Junction" value="' +
     rcEsc(form.landmark) +
     '"></div></div>';
+  h +=
+    '<div class="book-section"><h4>3 · Review</h4><p class="mut" style="margin:0"><b>' +
+    rcEsc(item.name) +
+    '</b><br>' +
+    rcEsc(rateSummary(item)) +
+    '</p></div>';
   body.innerHTML = h;
   rcWireBookFields();
 }
@@ -585,13 +714,6 @@ function rcSubmitBook() {
   rcShow('rcSuccess');
 }
 
-function rcOpenBrowse(track) {
-  state.track = track;
-  state.catFilter = 'all';
-  state.q = '';
-  rcRenderBrowse();
-  rcShow('rcBrowse');
-}
 
 function rcBind(id, evt, fn) {
   const el = rcEl(id);
@@ -602,9 +724,13 @@ function bootRentalCustomer() {
   rcLoadMarket();
   rcRenderSearch();
 
-  rcBind('rcBrowseBack', 'onclick', function () {
+  rcBind('rcCategoriesBack', 'onclick', function () {
     rcRenderTrackChoices();
     rcShow('rcSearch');
+  });
+  rcBind('rcBrowseBack', 'onclick', function () {
+    rcRenderCategories();
+    rcShow('rcCategories');
   });
   rcBind('rcShopBack', 'onclick', function () {
     rcRenderBrowse();
@@ -655,7 +781,16 @@ function bootRentalCustomer() {
         rcToast('No listings here — choose Pathanamthitta, Alappuzha or Kottayam', true);
         return;
       }
-      rcOpenBrowse(track);
+      rcOpenCategories(track);
+      return;
+    }
+    const catNav = e.target.closest('[data-rc-cat-nav]');
+    if (catNav) {
+      if (catNav.classList.contains('off')) {
+        rcToast('Nothing active in this category for ' + state.district, true);
+        return;
+      }
+      rcOpenBrowseFromCategory(catNav.dataset.rcCatNav);
       return;
     }
     const cat = e.target.closest('[data-rc-cat]');

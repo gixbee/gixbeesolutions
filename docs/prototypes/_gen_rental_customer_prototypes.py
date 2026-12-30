@@ -36,7 +36,7 @@ def build_master() -> str:
         raise SystemExit("shell missing APP markers")
     end += len("<!-- APP_END -->")
     out = shell[:start] + block + shell[end:]
-    for needle in ("bootRentalCustomer", "Malabar Power", "rcSubmitBooking", "STORE_KEY", "rcPickTrack"):
+    for needle in ("bootRentalCustomer", "Malabar Power", "rcSubmitBooking", "STORE_KEY", "rcCategories"):
         if needle not in out:
             raise SystemExit(f"customer demo missing {needle}")
     return out
