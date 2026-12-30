@@ -304,7 +304,17 @@ function scRenderBrowse() {
         scEsc(e.store.business.name) +
         '</b><p class="mut">' +
         scEsc(t.line) +
-        '</p></span><span class="side"><span class="avail' +
+        '</p>' +
+        (t.batch && t.total
+          ? '<p class="urgency-mini ' +
+            (t.urgency ? t.urgency.level : '') +
+            '">' +
+            t.available +
+            ' of ' +
+            t.total +
+            ' coupons left</p>'
+          : '') +
+        '</span><span class="side"><span class="avail' +
         (t.available ? '' : ' out') +
         '">' +
         (t.batch ? (t.available ? t.available + '/' + t.total : 'Full') : '—') +
