@@ -152,12 +152,18 @@ body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 1
 .price-pill b{display:block;font-size:12px;font-weight:900;line-height:1.2}
 .price-pill small{display:block;font-size:10px;font-weight:700;margin-top:3px;color:var(--mut);line-height:1.25}
 .price-range-panel{padding:0 16px 10px}
-.price-range-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin-bottom:8px}
-.price-fld{flex:1;min-width:96px}
-.price-fld span{display:block;font-size:10px;font-weight:800;text-transform:uppercase;color:var(--mut);margin-bottom:4px}
-.price-fld .in{padding:10px 12px;font-size:14px}
-.price-dash{font-weight:900;color:var(--mut);padding-bottom:12px}
-.price-apply{flex:none;width:auto;padding:11px 14px;font-size:13px;margin-bottom:1px}
+.range-slider{margin-bottom:10px}
+.range-live{margin:0 0 12px;font-size:18px;font-weight:900;color:var(--accent2);letter-spacing:-.02em;text-align:center}
+.range-track{position:relative;height:44px;margin:0 4px}
+.range-rail{position:absolute;left:0;right:0;top:50%;height:6px;margin-top:-3px;border-radius:999px;background:#E2E8F0}
+.range-fill{position:absolute;top:50%;height:6px;margin-top:-3px;border-radius:999px;background:linear-gradient(90deg,#3B82F6,#2563EB);box-shadow:0 2px 8px rgba(37,99,235,.35)}
+.range-in{position:absolute;left:0;right:0;width:100%;top:50%;transform:translateY(-50%);margin:0;height:28px;background:none;pointer-events:none;-webkit-appearance:none;appearance:none}
+.range-in::-webkit-slider-runnable-track{background:transparent;border:0;height:6px}
+.range-in::-moz-range-track{background:transparent;border:0;height:6px}
+.range-in::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:26px;height:26px;border-radius:50%;border:3px solid #fff;background:var(--accent);box-shadow:0 4px 14px rgba(37,99,235,.45);cursor:grab;margin-top:-10px}
+.range-in::-moz-range-thumb{pointer-events:auto;width:22px;height:22px;border-radius:50%;border:3px solid #fff;background:var(--accent);box-shadow:0 4px 14px rgba(37,99,235,.45);cursor:grab}
+.range-in.lo{z-index:3}
+.range-in.hi{z-index:4}
 .price-active{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--accent2);background:var(--soft);border:1px solid #BFDBFE;border-radius:12px;padding:10px 12px;line-height:1.45}
 .price-active span{color:var(--mut);font-weight:700;display:block;font-size:10px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
 </style>
@@ -5465,7 +5471,7 @@ function rcSubmitBooking(item, form) {
 }
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-12';
+const RC_BUILD = 'rental-customer-13';
 
 const RC_FLOW = ['Locate', 'Category', 'Browse', 'Details', 'Book'];
 
@@ -5533,15 +5539,115 @@ function rcCatalogRows(catFilter, q) {
   );
 }
 
+function rcPriceSliderBounds(extents) {
+  if (!extents || extents.max <= 0) {
+    return { floor: 0, ceil: 20000, step: 500 };
+  }
+  const span = extents.max - extents.min;
+  let step = 500;
+  if (span <= 3000) step = 100;
+  else if (span <= 12000) step = 250;
+  else if (span > 60000) step = 1000;
+  let floor = Math.floor(extents.min / step) * step;
+  let ceil = Math.ceil(extents.max / step) * step;
+  if (ceil <= floor) ceil = floor + step;
+  return { floor: Math.max(0, floor), ceil: ceil, step: step };
+}
+
+function rcPriceSliderValuesForState(bounds) {
+  const filter = rcNormalizePriceFilter(rcPriceFilterArg());
+  if (filter.id === 'all') {
+    return { lo: bounds.floor, hi: bounds.ceil };
+  }
+  if (filter.id === 'custom') {
+    let lo = num(state.priceMin);
+    let hi = num(state.priceMax);
+    if (lo <= 0) lo = bounds.floor;
+    if (hi <= 0) hi = bounds.ceil;
+    lo = Math.max(bounds.floor, Math.min(lo, bounds.ceil));
+    hi = Math.max(bounds.floor, Math.min(hi, bounds.ceil));
+    if (lo > hi) lo = bounds.floor;
+    return { lo: lo, hi: hi };
+  }
+  const lo = filter.min != null ? filter.min : bounds.floor;
+  const hi = filter.max != null && isFinite(filter.max) ? filter.max : bounds.ceil;
+  return {
+    lo: Math.max(bounds.floor, Math.min(lo, bounds.ceil)),
+    hi: Math.max(bounds.floor, Math.min(hi, bounds.ceil)),
+  };
+}
+
+function rcUpdatePriceSliderVisual(sid, bounds, loV, hiV) {
+  const fill = rcEl('rcPriceFill' + sid);
+  const lbl = rcEl('rcPriceSliderVal' + sid);
+  const span = bounds.ceil - bounds.floor || 1;
+  const left = ((loV - bounds.floor) / span) * 100;
+  const right = ((bounds.ceil - hiV) / span) * 100;
+  if (fill) {
+    fill.style.left = left + '%';
+    fill.style.right = right + '%';
+  }
+  if (lbl) lbl.textContent = inr(loV) + ' – ' + inr(hiV);
+}
+
+function rcPriceFilterMatchCount() {
+  return rcCatalogEntries(
+    state.track,
+    state.district,
+    state.q || '',
+    state.catFilter,
+    rcModeFilterArg(),
+    rcPriceFilterArg(),
+  ).length;
+}
+
+function rcUpdatePriceFilterSummary(sid) {
+  const active = rcEl('rcPriceActive' + sid);
+  const n = rcPriceFilterMatchCount();
+  if (active) {
+    active.innerHTML =
+      '<span>Showing range</span> <b>' +
+      rcEsc(rcPriceFilterRangeText(rcPriceFilterArg())) +
+      '</b> · ' +
+      n +
+      ' listing' +
+      (n === 1 ? '' : 's');
+  }
+  document.querySelectorAll('[data-rc-price-range]').forEach(function (btn) {
+    btn.classList.toggle('on', state.priceRange === btn.dataset.rcPriceRange);
+  });
+}
+
+function rcCommitPriceSlider(sid, bounds) {
+  const lo = rcEl('rcPriceLo' + sid);
+  const hi = rcEl('rcPriceHi' + sid);
+  if (!lo || !hi) return;
+  const loV = num(lo.value);
+  const hiV = num(hi.value);
+  if (loV <= bounds.floor && hiV >= bounds.ceil) {
+    state.priceRange = 'all';
+    state.priceMin = '';
+    state.priceMax = '';
+  } else {
+    state.priceRange = 'custom';
+    state.priceMin = String(loV);
+    state.priceMax = String(hiV);
+  }
+  if (rcEl('rcBrowse') && rcEl('rcBrowse').classList.contains('on')) rcRenderBrowse(sid);
+  else rcRenderCategories(sid);
+}
+
 function rcPriceRangePickerHtml(suffix) {
   const track = state.track;
   const dist = state.district;
   const cur = state.priceRange || 'all';
   const mode = rcModeFilterArg();
   const extents = rcCatalogPriceExtents(track, dist, mode);
+  const bounds = rcPriceSliderBounds(extents);
+  const vals = rcPriceSliderValuesForState(bounds);
   const marketSpan =
     extents.max > 0
-      ? 'Listings from <b>' + inr(extents.min) + ' – ' + inr(extents.max) + '</b> (starting estimate)'
+      ? 'Market <b>' + inr(extents.min) + ' – ' + inr(extents.max) + '</b> · drag handles to filter'
       : 'No priced listings in this district yet';
   const active = rcPriceFilterRangeText(rcPriceFilterArg());
   const matchN = rcCatalogEntries(track, dist, '', 'all', mode, rcPriceFilterArg()).length;
@@ -5552,7 +5658,7 @@ function rcPriceRangePickerHtml(suffix) {
     const rangeSub = b.id === 'all' ? n + ' items' : rcPriceFilterRangeText(b.id);
     chipHtml +=
       '<button type="button" class="price-pill' +
-      (cur === b.id ? ' on' : '') +
+      (cur === b.id && cur !== 'custom' ? ' on' : '') +
       (off ? ' off' : '') +
       '" data-rc-price-range="' +
       rcEsc(b.id) +
@@ -5563,41 +5669,55 @@ function rcPriceRangePickerHtml(suffix) {
       (b.id !== 'all' ? ' · ' + n + ' match' : '') +
       '</small></button>';
   });
-  const minVal = state.priceMin !== '' && state.priceMin != null ? state.priceMin : extents.min || '';
-  const maxVal = state.priceMax !== '' && state.priceMax != null ? state.priceMax : extents.max || '';
   const sid = suffix || 'main';
+  const sliderDisabled = extents.max <= 0;
   return (
     '<div class="price-range-panel">' +
     '<p class="section-head" style="padding:0;margin:0 0 6px">Budget range</p>' +
     '<p class="mut price-market" style="margin:0 0 10px;font-size:12px">' +
     marketSpan +
     '</p>' +
-    '<div class="price-range-row">' +
-    '<label class="price-fld"><span>Min ₹</span><input class="in" type="number" min="0" step="100" id="rcPriceMin' +
+  (sliderDisabled
+    ? ''
+    : '<div class="range-slider"><p class="range-live" id="rcPriceSliderVal' +
+      sid +
+      '">' +
+      inr(vals.lo) +
+      ' – ' +
+      inr(vals.hi) +
+      '</p><div class="range-track"><div class="range-rail"></div><div class="range-fill" id="rcPriceFill' +
+      sid +
+      '"></div><input type="range" class="range-in lo" id="rcPriceLo' +
+      sid +
+      '" min="' +
+      bounds.floor +
+      '" max="' +
+      bounds.ceil +
+      '" step="' +
+      bounds.step +
+      '" value="' +
+      vals.lo +
+      '" aria-label="Minimum budget"><input type="range" class="range-in hi" id="rcPriceHi' +
+      sid +
+      '" min="' +
+      bounds.floor +
+      '" max="' +
+      bounds.ceil +
+      '" step="' +
+      bounds.step +
+      '" value="' +
+      vals.hi +
+      '" aria-label="Maximum budget"></div></div>') +
+    '<p class="price-active" id="rcPriceActive' +
     sid +
-    '" inputmode="numeric" value="' +
-    rcEsc(minVal) +
-    '" placeholder="' +
-    rcEsc(extents.min || 0) +
-    '"></label>' +
-    '<span class="price-dash" aria-hidden="true">–</span>' +
-    '<label class="price-fld"><span>Max ₹</span><input class="in" type="number" min="0" step="100" id="rcPriceMax' +
-    sid +
-    '" inputmode="numeric" value="' +
-    rcEsc(maxVal) +
-    '" placeholder="' +
-    rcEsc(extents.max || 0) +
-    '"></label>' +
-    '<button type="button" class="btn ghost price-apply" id="rcPriceApply' +
-    sid +
-    '">Apply</button></div>' +
-    '<p class="price-active"><span>Showing range</span> <b>' +
+    '"><span>Showing range</span> <b>' +
     rcEsc(active) +
     '</b> · ' +
     matchN +
     ' listing' +
     (matchN === 1 ? '' : 's') +
     '</p>' +
+    '<p class="section-head" style="padding:8px 0 6px;margin:0;font-size:10px">Quick presets</p>' +
     '<div class="cat-scroll price-scroll">' +
     chipHtml +
     '</div></div>'
@@ -5606,30 +5726,33 @@ function rcPriceRangePickerHtml(suffix) {
 
 function rcWirePriceFilterBar(suffix) {
   const sid = suffix || 'main';
-  const apply = rcEl('rcPriceApply' + sid);
-  const minIn = rcEl('rcPriceMin' + sid);
-  const maxIn = rcEl('rcPriceMax' + sid);
-  if (apply) {
-    apply.onclick = function () {
-      const min = minIn ? num(minIn.value) : 0;
-      const max = maxIn ? num(maxIn.value) : 0;
-      if (min > 0 && max > 0 && min > max) {
-        rcToast('Min must be less than or equal to max', true);
-        return;
-      }
-      if (min <= 0 && max <= 0) {
-        state.priceRange = 'all';
-        state.priceMin = '';
-        state.priceMax = '';
-      } else {
-        state.priceRange = 'custom';
-        state.priceMin = minIn ? minIn.value : '';
-        state.priceMax = maxIn ? maxIn.value : '';
-      }
-      if (rcEl('rcBrowse') && rcEl('rcBrowse').classList.contains('on')) rcRenderBrowse();
-      else rcRenderCategories();
-    };
+  const lo = rcEl('rcPriceLo' + sid);
+  const hi = rcEl('rcPriceHi' + sid);
+  if (!lo || !hi) return;
+  const track = state.track;
+  const dist = state.district;
+  const bounds = rcPriceSliderBounds(rcCatalogPriceExtents(track, dist, rcModeFilterArg()));
+  rcUpdatePriceSliderVisual(sid, bounds, num(lo.value), num(hi.value));
+  function onSlide() {
+    let loV = num(lo.value);
+    let hiV = num(hi.value);
+    if (document.activeElement === lo && loV > hiV) {
+      loV = hiV;
+      lo.value = String(hiV);
+    }
+    if (document.activeElement === hi && hiV < loV) {
+      hiV = loV;
+      hi.value = String(loV);
+    }
+    rcUpdatePriceSliderVisual(sid, bounds, loV, hiV);
   }
+  function onCommit() {
+    rcCommitPriceSlider(sid, bounds);
+  }
+  lo.oninput = onSlide;
+  hi.oninput = onSlide;
+  lo.onchange = onCommit;
+  hi.onchange = onCommit;
 }
 
 function rcRenderPriceFilterBar(elId) {
@@ -5820,7 +5943,7 @@ function rcCategoryLabel(slug) {
   return c ? c.display_label : slug;
 }
 
-function rcRenderCategories() {
+function rcRenderCategories(preservePriceSid) {
   rcReadDistrict();
   rcLoadMarket();
   rcRenderFlowBar('rcFlowCat', 1);
@@ -5848,7 +5971,8 @@ function rcRenderCategories() {
       modeBar.style.display = 'none';
     }
   }
-  rcRenderPriceFilterBar('rcCatPriceBar');
+  if (preservePriceSid) rcUpdatePriceFilterSummary(preservePriceSid);
+  else rcRenderPriceFilterBar('rcCatPriceBar');
   if (!list) return;
   const allN = rcCatalogRows('all', '').length;
   let html =
@@ -5920,7 +6044,7 @@ function rcOpenBrowseFromCategory(catSlug) {
   rcShow('rcBrowse');
 }
 
-function rcRenderBrowse() {
+function rcRenderBrowse(preservePriceSid) {
   rcLoadMarket();
   rcRenderFlowBar('rcFlowBrowse', 2);
   const title = rcEl('rcBrowseTitle');
@@ -5950,7 +6074,8 @@ function rcRenderBrowse() {
       modeWrap.style.display = 'none';
     }
   }
-  rcRenderPriceFilterBar('rcBrowsePriceWrap');
+  if (preservePriceSid) rcUpdatePriceFilterSummary(preservePriceSid);
+  else rcRenderPriceFilterBar('rcBrowsePriceWrap');
   const chips = rcEl('rcCatChips');
   if (chips) {
     let chipHtml = '<button type="button" class="cat-pill' + (state.catFilter === 'all' ? ' on' : '') + '" data-rc-cat="all"><b>All</b><small>Full list</small></button>';
