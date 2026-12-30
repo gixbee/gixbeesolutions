@@ -443,7 +443,7 @@ async fn respond_offer(
     let mut tx = state.db.begin().await?;
     let interest = sqlx::query(&format!(
         r#"SELECT hi.id, hi.response::text AS response, ({OFFER_OPEN}) AS open,
-                  hr."candidatePackage", hr."employerId"
+                  hr."candidatePackage", hr."employerId", hr."businessId"
            FROM hiring_requests hr
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=hr."businessId" AND b."ownerId"=hr."employerId"
            JOIN hiring_interests hi ON hi."requestId" = hr.id
@@ -494,27 +494,39 @@ async fn respond_offer(
     };
     // The transaction can start before the deadline and still wait on a
     // concurrent response. Use the same instant for admission and billing.
-    let updated = sqlx::query(
+    let responded_at = sqlx::query_scalar(
         r#"UPDATE hiring_interests SET response = $1::hiring_interests_response_enum, "respondedAt" = statement_timestamp(), "updatedAt" = statement_timestamp(),
            progress = COALESCE(progress, '{}'::jsonb) || CASE WHEN $1 = 'INTERESTED'
              THEN jsonb_build_object('mutualInterest', true, 'stage', 'CHATTING', 'sharedWith', $4::uuid)
              ELSE '{}'::jsonb END
            WHERE "requestId" = $2 AND "candidateId" = $3 AND response='PENDING'
              AND EXISTS (SELECT FROM hiring_requests WHERE id=$2 AND status='COLLECTING'
-                 AND LEAST("deadlineAt","createdAt"+INTERVAL '24 hours') > statement_timestamp())"#,
+                 AND LEAST("deadlineAt","createdAt"+INTERVAL '24 hours') > statement_timestamp())
+           RETURNING "respondedAt""#,
     )
     .bind(response)
     .bind(rid)
     .bind(uid)
     .bind(interest.get::<Uuid, _>("employerId"))
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::BadRequest("This opening is no longer accepting responses".into()))?;
+    let action = if body.interested {
+        "INTERESTED"
+    } else {
+        "REJECTED"
+    };
+    crate::hiring::record_offer_action(
+        &mut tx,
+        uid,
+        interest.get("businessId"),
+        action,
+        responded_at,
+        true,
+    )
     .await?;
-    if updated.rows_affected() == 0 {
-        return Err(AppError::BadRequest(
-            "This opening is no longer accepting responses".into(),
-        ));
-    }
     tx.commit().await?;
+    crate::hiring::refresh_applications(&state, uid);
 
     if body.interested {
         engine::maybe_deliver_on_response(&state, rid).await?;
@@ -949,6 +961,7 @@ async fn interest_decision(
     // Take the same row lock as progress actions. Replaying a shortlist must
     // not reset a later interview stage or generate a second notification.
     let interest = sqlx::query(&format!(r#"SELECT hi."candidateId", hi."requestId",
+        (SELECT "businessId" FROM hiring_requests WHERE id=hi."requestId") AS company,
         hi.decision::text AS decision,
         job_application_expiry(COALESCE(hi."respondedAt",hi."notifiedAt",hi."createdAt"))>NOW() AS retained
         FROM hiring_interests hi
@@ -975,16 +988,25 @@ async fn interest_decision(
     }
     let candidate: Uuid = interest.get("candidateId");
     let request: Uuid = interest.get("requestId");
-    sqlx::query(
+    let changed_at = sqlx::query_scalar(
         r#"UPDATE hiring_interests SET decision=$1::hiring_interests_decision_enum,
-            "updatedAt"=NOW(), revision=revision+1,
+            "updatedAt"=statement_timestamp(), revision=revision+1,
             progress=COALESCE(progress,'{}'::jsonb) || jsonb_build_object('stage',
                 CASE WHEN $1='REJECTED' THEN 'NOT_SELECTED' ELSE $1::text END)
-            WHERE id=$2"#,
+            WHERE id=$2 RETURNING "updatedAt""#,
     )
     .bind(&body.decision)
     .bind(iid)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
+    .await?;
+    crate::hiring::record_offer_action(
+        &mut tx,
+        candidate,
+        interest.get("company"),
+        &body.decision,
+        changed_at,
+        false,
+    )
     .await?;
     if interest.get::<bool, _>("retained") {
         crate::hiring::notify_status(

@@ -19,6 +19,7 @@ use super::{engine, profiles, terms, validate_marks_requirement};
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct EstimateQuery {
+    business_id: Option<Uuid>,
     job_type: Option<String>,
     sector_id: Option<String>,
     position_id: Option<String>,
@@ -60,7 +61,9 @@ pub(super) async fn estimate(
     user: AuthUser,
     Query(q): Query<EstimateQuery>,
 ) -> AppResult<impl IntoResponse> {
-    super::assert_verified_hiring_business(&state, &user.user_id).await?;
+    let business_id =
+        super::resolve_business(&state, &user.user_id, &json!({"businessId": q.business_id}))
+            .await?;
     let number = |value: Option<&str>| -> AppResult<f64> {
         let value = value
             .unwrap_or("0")
@@ -122,6 +125,7 @@ pub(super) async fn estimate(
     };
     let language_ids = split_csv(q.language_ids.as_deref());
     let query = engine::MatchQuery {
+        business_id,
         position_id: q
             .position_id
             .as_deref()

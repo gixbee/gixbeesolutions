@@ -12,9 +12,9 @@
 
 | Layer | Owned paths |
 |---|---|
-| **Flutter** | `lib/features/business/` (7 screens), `lib/features/rentals/` (4 screens) |
+| **Flutter** | `lib/features/business/`, `lib/features/rentals/` |
 | **Repositories** | `business_repository.dart`, `rentals_repository.dart`, `matching_repository.dart` (employer methods) |
-| **Backend** | `backend/src/businesses/`, `backend/src/rentals/`, `backend/src/hiring/matching/` (employer pipeline) |
+| **Backend** | `backend_rust/src/businesses/`, `backend_rust/src/rentals/`, `backend_rust/src/hiring/`, `backend_rust/src/matching/` |
 
 **Out of scope (this module):** Find a Job seeker UX (`lib/features/jobs/`) — owned by Kelly; coordinate only on Smart Hiring ↔ Hire Employee matching contract (salary range, negotiable, taxonomy).
 
@@ -43,10 +43,16 @@ See [Business verification](BUSINESS_VERIFICATION.md) for the admin queue, locat
 
 | Screen | File | Purpose |
 |---|---|---|
-| Catalog | `rentals_catalog_screen.dart` | Customer browse + reserve |
-| Item detail | `rental_item_detail_screen.dart` | `showGxCalendar` + time picker, overlap blocking |
-| My rentals | `my_rentals_screen.dart` | Customer reservations |
-| Owner mode | `owner_rentals_screen.dart` | List items, manage reservations |
+| Catalog and store | `rentals_catalog_screen.dart`, `rental_store_screen.dart` | Customer browsing and published store details |
+| Item detail | `rental_item_detail_screen.dart` | Time window, quantity, package estimate and reservation |
+| My rentals | `my_rentals_screen.dart` | Customer reservations and handover codes |
+| Owner dashboard | `owner_rentals_screen.dart` | Equipment or vehicle listings, requests, calendar and business tools |
+| Availability | `rental_calendar_screen.dart`, `rental_offline_booking.dart` | Shared inventory, day restrictions, turnaround and counter bookings |
+| Item requests | `rental_requests.dart`, `rental_fulfillment_card.dart` | Search, assign, confirm, cancel, dispatch and record returns |
+
+The deployment script and test schema load `scripts/rental_booking_terms.sql`, `scripts/rental_calendar.sql` and `scripts/rental_business_details.sql` in that order. Apply these changes before switching the API and client. Existing registrations with a free-text specialty keep their review path. New equipment and vehicle registrations require matching verification documents.
+
+The calendar uses India time. The API locks the item and checks peak concurrent quantity across online holds and offline bookings, including turnaround time. Each booking keeps the rates agreed at reservation. Metered extras update the return estimate separately from the payment record. Offline bookings never initiate an online payment.
 
 ### 2.3 Backend surfaces
 
@@ -79,7 +85,7 @@ Owners open **Operators** on a business, choose a role, and invite a registered 
 | Service | Trainer | View the calendar and bookings |
 | Shop | Cashier, Manager | Look up, redeem and cancel coupons at the assigned shop. Managers can also create and edit offers and manage batches. |
 | Hiring | Operator, Manager | Review openings and redacted applications, shortlist interested Smart Hiring candidates and undo staff shortlists before later stages |
-| Rental | Operator, Manager | View items and open requests, hide or restore eligible listings |
+| Rental | Operator, Manager | View stock, calendar and open requests, hide or restore eligible listings, add and manage assigned offline bookings |
 | Hall | Hall operator | View assigned enquiries and manage calendar blocks for that hall |
 
 Hall owners assign staff directly from **Hall operators** on an individual hall. Each assignment appears separately in **Operator access**. Removing a business role leaves separate hall assignments intact and vice versa. Remove each applicable assignment to end all access.
@@ -183,7 +189,7 @@ Use when Docker stack is up (`http://localhost:3000/health`). Dwight owns execut
 1. Profile → **List My Business** → pick **HIRING** (repeat SERVICE / RENTAL separately).
 2. Fill details + upload doc → submit → lands on **My Businesses** dashboard.
 3. **SERVICE:** add offline day on calendar → refresh → day shows blocked.
-4. **RENTAL:** open Owner rentals → add item with daily rate → appears in owner list.
+4. **RENTAL** — Choose equipment or vehicles, pin the pickup address and submit verification. After approval, add an item with a rate, confirm it starts inactive, then publish it.
 
 ### 4.2 Hire Employee (Smart Hiring)
 
@@ -200,7 +206,9 @@ Use when Docker stack is up (`http://localhost:3000/health`). Dwight owns execut
 
 1. Home → Rentals intent → catalog loads.
 2. Open item → pick dates via `showGxCalendar` → reserve → **My rentals** shows booking.
-3. Owner: confirm / handover / complete reservation states.
+3. Confirm the pending request from the owner dashboard. Check that a conflicting counter booking exceeding remaining stock fails.
+4. For a package booking, verify the customer's pickup code during the booked window. For a vehicle, record the starting odometer and confirm the inspection. Verify the return code and check the final estimate on both sides.
+5. Add an offline booking from **Calendar & Bookings**. Verify the customer sees reduced stock without customer or operator details. Cancel before dispatch and verify availability returns.
 
 ### 4.4 Negative / edge
 

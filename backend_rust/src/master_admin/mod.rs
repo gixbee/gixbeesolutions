@@ -16,6 +16,7 @@ use crate::master_audit::{self, AuditEvent};
 use crate::middleware::auth::{require_admin, require_admin_page, AuthUser};
 use crate::state::AppState;
 
+mod offer_settings;
 mod subscription_limits;
 
 pub fn routes() -> Router<AppState> {
@@ -433,6 +434,7 @@ async fn get_operational_settings(
         let row = load_config_row(&state, def.key).await?;
         items.push(setting_json(*def, row));
     }
+    items.push(offer_settings::load(&state).await?);
     Ok(Json(json!({ "items": items })))
 }
 
@@ -441,6 +443,7 @@ struct PatchSettingBody {
     value: String,
     #[serde(default)]
     isActive: Option<bool>,
+    unit: Option<String>,
 }
 
 async fn patch_pricing_setting(
@@ -470,6 +473,10 @@ async fn patch_operational_setting(
     Query(q): Query<SettingKeyQuery>,
     Json(body): Json<PatchSettingBody>,
 ) -> AppResult<Json<Value>> {
+    if q.key == offer_settings::KEY {
+        require_ops_access(&user)?;
+        return offer_settings::update(&state, &user, body).await;
+    }
     patch_setting(
         &state,
         &user,

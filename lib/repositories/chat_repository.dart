@@ -103,6 +103,7 @@ class ChatMessage {
   final String body;
   final String? bookingId;
   final bool isRead;
+  final bool isDelivered;
   final DateTime createdAt;
   final String senderId;
   final String recipientId;
@@ -113,6 +114,7 @@ class ChatMessage {
     required this.body,
     required this.bookingId,
     required this.isRead,
+    this.isDelivered = false,
     required this.createdAt,
     required this.senderId,
     required this.recipientId,
@@ -124,6 +126,7 @@ class ChatMessage {
         body: (m['body'] ?? '').toString(),
         bookingId: m['bookingId']?.toString(),
         isRead: m['isRead'] == true,
+        isDelivered: m['isDelivered'] == true || m['isRead'] == true,
         createdAt: DateTime.tryParse(m['createdAt']?.toString() ?? '') ??
             DateTime.now(),
         senderId: m['senderId']?.toString() ?? '',
@@ -138,6 +141,8 @@ class JobChat {
   final String employerId;
   final String candidateId;
   final String employerName;
+  final String candidateName;
+  final String? candidatePhotoUrl;
   final String position;
   final bool verifiedEmployer;
   final bool blocked;
@@ -152,7 +157,9 @@ class JobChat {
       : id = m['jobChatId'] as String,
         employerId = m['employerId'] as String,
         candidateId = m['candidateId'] as String,
-        employerName = m['employerName'] as String,
+        employerName = (m['employerName'] as String?)?.trim() ?? '',
+        candidateName = (m['candidateName'] as String?)?.trim() ?? '',
+        candidatePhotoUrl = m['candidatePhotoUrl'] as String?,
         position = m['position'] as String,
         verifiedEmployer = m['verifiedEmployer'] == true,
         blocked = m['blocked'] == true,
@@ -174,6 +181,11 @@ class JobChat {
             final timestamp = a.createdAt.compareTo(b.createdAt);
             return timestamp == 0 ? a.id.compareTo(b.id) : timestamp;
           });
+
+  String peerName({required bool asEmployer}) {
+    final name = asEmployer ? candidateName : employerName;
+    return name.isNotEmpty ? name : (asEmployer ? 'Candidate' : 'Employer');
+  }
 
   String? peerOf(String? userId) => userId == candidateId
       ? employerId
@@ -200,6 +212,12 @@ class ChatRepository {
   Future<JobChat> getJobChat(String id) async {
     final response = await _dio.get('/messages/jobs/$id');
     return JobChat.fromMap(Map<String, dynamic>.from(response.data));
+  }
+
+  Future<void> acknowledgeJobDelivery(
+      String jobChatId, String messageId) async {
+    await _dio.post('/messages/jobs/$jobChatId/delivered',
+        data: {'messageId': messageId});
   }
 
   Future<void> reportJobChat(String id, String reason, String details) async {

@@ -103,7 +103,7 @@ async fn active_role(
     uid: Uuid,
 ) -> AppResult<String> {
     Ok(sqlx::query_scalar::<_,String>(
-        r#"SELECT role FROM business_operators WHERE "businessId"=$1 AND "userId"=$2 AND status='ACTIVE'"#
+        r#"SELECT role FROM business_operators WHERE "businessId"=$1 AND "userId"=$2 AND status='ACTIVE' AND NOT shop_disabled"#
     ).bind(business).bind(uid).fetch_optional(conn).await?.unwrap_or_default())
 }
 
@@ -371,6 +371,7 @@ pub(super) async fn my_access(
            FROM business_operators o JOIN businesses ON businesses.id=o."businessId"
            WHERE o."userId"=$1 AND businesses."ownerId"<>$1 AND o.status IN ('ACTIVE','INVITED')
              AND businesses."deletedAt" IS NULL
+             AND (businesses.type<>'RENTAL' OR NOT o.shop_disabled)
              AND (businesses.type<>'SERVICE' OR EXISTS (SELECT FROM service_operator_seats(businesses.id) s WHERE s.user_id=$1))
              AND (businesses.type<>'SHOP' OR EXISTS (SELECT FROM shop_operator_seats(businesses.id) s WHERE s.user_id=$1))
            ORDER BY o."updatedAt" DESC, o."businessId""#,

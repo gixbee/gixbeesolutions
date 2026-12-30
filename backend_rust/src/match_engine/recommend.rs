@@ -79,6 +79,7 @@ fn board_jobs(conditions: &str) -> String {
 
 // The feed and detail action must agree, even when the candidate opens an old link.
 const UNANSWERED: &str = r#"
+    AND NOT hiring_offer_restricted($1,j."businessId")
     AND NOT EXISTS (SELECT FROM job_applications a
                     WHERE a."jobPostId"=j.id AND a."applicantId"=$1 AND a.status<>'WITHDRAWN')
     AND NOT EXISTS (SELECT FROM matching_events e
@@ -600,6 +601,7 @@ pub async fn candidates_for_job(
     let people_sql = format!(
         r#"{BOARD_PROFILES}
           AND p."userId" <> $1
+          AND NOT hiring_offer_restricted(p."userId", $5)
           AND ($2::uuid IS NULL OR p.id > $2)
           AND ($3::text IS NULL OR nullif(btrim(p."positionId"), '') IS NULL OR p."positionId" = $3)
         ORDER BY p.id LIMIT $4"#
@@ -618,6 +620,7 @@ pub async fn candidates_for_job(
                     .filter(|v| !v.is_empty()),
             )
             .bind(BATCH)
+            .bind(job.business_id)
             .fetch_all(&state.db)
             .await?;
         let done = rows.len() < BATCH as usize;
@@ -811,7 +814,8 @@ pub(crate) async fn eligible_invites(
     }
     let seekers = load_seekers(state, user_id, false).await?;
     let rows = sqlx::query(&board_jobs(
-        r#"AND j.id = ANY($1::uuid[]) AND j."employerId" <> $2"#,
+        r#"AND j.id = ANY($1::uuid[]) AND j."employerId" <> $2
+          AND NOT hiring_offer_restricted($2,j."businessId")"#,
     ))
     .bind(jobs)
     .bind(user_id)
@@ -835,6 +839,7 @@ pub(crate) async fn matching_profile(
 ) -> AppResult<Option<Uuid>> {
     let Some(row) = sqlx::query(&board_jobs(
         r#"AND j.id = $1 AND j."employerId" <> $2
+          AND NOT hiring_offer_restricted($2,j."businessId")
           AND NOT EXISTS (SELECT FROM matching_events e WHERE e."jobPostId"=j.id
                           AND e."candidateId"=$2 AND e."eventType"='JOB_NOT_INTERESTED')
           FOR SHARE OF j, b"#,

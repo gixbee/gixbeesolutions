@@ -1,6 +1,6 @@
 -- Stored equivalent of the parameters in engine::matching_query.
 CROSS JOIN LATERAL (
-    SELECT GREATEST(hr."experienceMinYears",0) AS experience_min, ARRAY[hr."employerId"] AS excluded,
+    SELECT hr."businessId" AS business_id, GREATEST(hr."experienceMinYears",0) AS experience_min, ARRAY[hr."employerId"] AS excluded,
         COALESCE(hr."salaryPeriod",'MONTHLY') AS salary_period,
         CASE WHEN hr."salaryMax">0 THEN hr."salaryMax" ELSE hr."salaryOffered" END AS salary_max,
         CASE WHEN hr."salaryNegotiable" THEN 0 ELSE hr."salaryMin" END AS salary_floor,

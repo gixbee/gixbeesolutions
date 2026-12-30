@@ -8,6 +8,7 @@ import '../../shared/utils/api_error_message.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../rentals/rental_calendar_screen.dart';
 
 // A separate endpoint keeps the full owner payload and actions out of this view.
 class _OperatorRentals {
@@ -103,6 +104,15 @@ class _OperatorRentalScreenState extends ConsumerState<OperatorRentalScreen> {
           appBar: AppBar(
             title: Text(widget.businessName),
             actions: [
+                IconButton(
+                  tooltip: 'Calendar & Bookings',
+                  icon: const Icon(Icons.calendar_month_outlined),
+                  onPressed: _saving ? null : () async {
+                    await Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => RentalCalendarScreen(businessId: widget.businessId)));
+                    if(mounted) _load();
+                  },
+                ),
               IconButton(
                 tooltip: 'Refresh rentals',
                 icon: const Icon(Icons.refresh),

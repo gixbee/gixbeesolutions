@@ -4,7 +4,7 @@ const kRentalCategories = <(String, String)>[
   ('DRILL', 'Drill'),
   ('CAMERA', 'Camera'),
   ('FURNITURE', 'Furniture'),
-  ('VEHICLE', 'Vehicle accessories'),
+  ('VEHICLE', 'Vehicles & accessories'),
   ('ELECTRONICS', 'Electronics'),
   ('PARTY', 'Party / events'),
   ('SPORTS', 'Sports'),

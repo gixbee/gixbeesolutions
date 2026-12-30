@@ -74,6 +74,16 @@ class _HiringDetailsState extends ConsumerState<_HiringDetails> {
 
   Future<void> _send(String action, Map<String, dynamic> input) async {
     if (_busy || _data == null) return;
+    if (action == 'request-contact') {
+      final application = _data!;
+      final confirmed = await confirmJobContactRequest(
+        context,
+        candidateName: application['candidateName']?.toString(),
+        stillAvailable: () => identical(application, _data) && _deniedScope == null &&
+            ref.read(userAccessProvider).allows('hire_service'),
+      );
+      if (!mounted || !confirmed || _busy) return;
+    }
     setState(() => _busy = true);
     try {
       await ref.read(matchingRepositoryProvider).updateApplication(widget.interestId, action,

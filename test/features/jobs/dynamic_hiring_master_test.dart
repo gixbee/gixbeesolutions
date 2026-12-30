@@ -402,20 +402,26 @@ void main() {
     expect(repo.saved, isNot(contains('drivingPreferences')));
   });
 
-  for (final choice in ['Immediately', 'Choose date', 'Clear']) {
+  for (final choice in ['Immediately', 'Choose date', 'Deselect']) {
     testWidgets('Hire Employee reviews and publishes joining date – $choice',
         (tester) async {
       final requests = <_Estimate>[];
       final repo = await _openDriverPay(tester, requests);
       requests.single.reply({'estimated': 1});
       await tester.pumpAndSettle();
-      final clear = find.byTooltip('Clear joining date');
+      final options = find.widgetWithText(Wrap, 'Immediately').first;
+      final clear =
+          find.descendant(of: options, matching: find.byIcon(Icons.clear));
+      bool selected(String label) =>
+          tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label))
+              .selected;
       expect(clear, findsNothing);
       expect(jsonDecode(requests.single.query['hiringTerms']),
           isNot(contains('joiningDate')));
 
       await _tap(tester, 'Immediately');
-      expect(clear, findsOneWidget);
+      expect(selected('Immediately'), isTrue);
+      expect(clear, findsNothing);
       var value = 'IMMEDIATE';
       var label = 'Immediately';
       if (choice == 'Choose date') {
@@ -427,16 +433,21 @@ void main() {
         value = DateFormat('yyyy-MM-dd').format(date);
         label = DateFormat('d MMM yyyy').format(date);
         await _tap(tester, 'OK');
-        expect(find.text(label), findsOneWidget);
-      } else if (choice == 'Clear') {
-        await tester.ensureVisible(clear);
-        await tester.tap(clear);
-        await tester.pumpAndSettle();
+        expect(selected(label), isTrue);
+        expect(selected('Immediately'), isFalse);
+        expect(clear, findsNothing);
+        await _tap(tester, label);
+        await _tap(tester, 'Cancel');
+        expect(selected(label), isTrue);
+        expect(clear, findsNothing);
+      } else if (choice == 'Deselect') {
+        await _tap(tester, 'Immediately');
+        expect(selected('Immediately'), isFalse);
         expect(clear, findsNothing);
       }
 
       await _tap(tester, 'Continue');
-      final visible = choice == 'Clear' ? findsNothing : findsOneWidget;
+      final visible = choice == 'Deselect' ? findsNothing : findsOneWidget;
       expect(find.text('Joining date'), visible);
       expect(find.text(label), visible);
       await _tap(tester, 'Choose package');
@@ -444,7 +455,7 @@ void main() {
       await tester.pumpAndSettle();
       await _tap(tester, 'Start matching (use coins)');
       final terms = repo.saved!['hiringTerms'] as Map;
-      if (choice == 'Clear') {
+      if (choice == 'Deselect') {
         expect(terms, isNot(contains('joiningDate')));
       } else {
         expect(terms['joiningDate'], value);
@@ -629,7 +640,8 @@ void main() {
     Map<String, dynamic>? query;
     final repo = _Catalogue(onEstimate: (params) => query = params)
       ..drivingEnabled = true;
-    await _open(tester, repo, const HireEmployeeScreen());
+    const company = '731cd23d-3dd2-477c-afa7-b5b7324e2856';
+    await _open(tester, repo, const HireEmployeeScreen(businessId: company));
     await _tap(tester, 'Full time');
     await _tap(tester, 'Ocean services');
     await _tap(tester, 'Continue');
@@ -656,6 +668,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
     expect(query?['drivingPreferences'], 'local,long_distance');
+    expect(query?['businessId'], company);
     await _tap(tester, 'Continue');
     await _tap(tester, 'Choose package');
     await tester.tap(find.byType(CheckboxListTile));
@@ -663,6 +676,7 @@ void main() {
     await _tap(tester, 'Start matching (use coins)');
     expect(repo.saved?['drivingPreferences'],
         unorderedEquals(['local', 'long_distance']));
+    expect(repo.saved?['businessId'], company);
     expect(repo.saved?['workModes'], ['REMOTE']);
     expect(repo.saved?['location'], 'Remote');
     expect(repo.saved, isNot(contains('locationId')));

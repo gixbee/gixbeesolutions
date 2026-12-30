@@ -32,10 +32,18 @@ async fn inbox(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<
                        'applicationId', CASE WHEN n.audience='candidate' THEN n.application_id END))
                    ELSE '{}'::jsonb END
            FROM user_notifications n
-           LEFT JOIN outbox_events e ON n.kind='hiring_offer' AND e.id=n.event_id
+           LEFT JOIN outbox_events e ON n.kind IN ('hiring_offer','board_invite') AND e.id=n.event_id
              AND e.payload->>'userId'=n.user_id::text
            WHERE user_id = $1
              AND NOT (user_notification_scope(kind,audience) = ANY($2::text[]))
+             AND CASE n.kind
+                 WHEN 'hiring_offer' THEN EXISTS (
+                     SELECT FROM hiring_requests r WHERE r.id=e."aggregateId"
+                       AND NOT hiring_offer_restricted($1,r."businessId"))
+                 WHEN 'board_invite' THEN EXISTS (
+                     SELECT FROM job_posts j WHERE j.id=e."aggregateId"
+                       AND NOT hiring_offer_restricted($1,j."businessId"))
+                 ELSE true END
            ORDER BY created_at DESC, event_id DESC LIMIT 100"#,
     )
     .bind(recipient)

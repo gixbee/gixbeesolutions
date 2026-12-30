@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/business/hiring_requests_screen.dart';
+import 'package:gixbee/features/jobs/hiring_progress_screen.dart';
 import 'package:gixbee/theme.dart';
 import 'package:gixbee/features/messages/job_chat_screen.dart';
 import 'package:gixbee/repositories/auth_repository.dart';
@@ -22,6 +23,7 @@ class _Chat extends ChatRepository {
       'jobChatId': id,
       'employerId': 'employer',
       'candidateId': 'candidate',
+      'candidateName': 'Candidate A',
       'employerName': 'GreenBuild',
       'position': 'Electrician',
       'canSend': true,
@@ -112,6 +114,18 @@ class _Hiring extends MatchingRepository {
     rows.firstWhere((r) => r['interestId'] == interestId)['decision'] =
         decision;
     return {};
+  }
+
+  @override
+  Future<_Row> applicationProgress(String interestId) async {
+    final candidate = rows.singleWhere((c) => c['interestId'] == interestId);
+    return {
+      ...candidate,
+      'isEmployer': true,
+      'jobType': 'Electrical Engineer',
+      'candidateName': candidate['name'],
+      'canRequestContact': candidate['contactRequested'] != true,
+    };
   }
 
   @override
@@ -283,6 +297,11 @@ void main() {
     await press(tester, 'Open Chat');
     expect(chat.thread, 'application-A');
     expect(find.byType(JobChatScreen), findsOneWidget);
+    expect(find.text('Candidate A'), findsOneWidget);
+    expect(find.text('Candidate'), findsOneWidget);
+    expect(find.text('Applied for: Electrician'), findsOneWidget);
+    expect(find.text('GreenBuild'), findsNothing);
+    expect(find.text('private-number'), findsNothing);
     expect(find.textContaining('90 days'), findsWidgets);
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -295,6 +314,15 @@ void main() {
     await tester.tap(find.byType(CloseButton).first);
     await tester.pumpAndSettle();
     await press(tester, 'Request Contact');
+    expect(find.text('Request contact number?'), findsOneWidget);
+    expect(find.textContaining('Ask Candidate A'), findsOneWidget);
+    expect(find.textContaining('unless they approve'), findsOneWidget);
+    expect(find.text('private-number'), findsNothing);
+    expect(api.contacts, isEmpty);
+    await press(tester, 'Cancel');
+    expect(api.contacts, isEmpty);
+    await press(tester, 'Request Contact');
+    await press(tester, 'Send Request');
     final contact = api.contacts.single;
     expect(contact.$1, 'application-A');
     expect(contact.$2, 'request-contact');
@@ -311,6 +339,44 @@ void main() {
     expect(find.text('Chat Started'), findsOneWidget);
     expect(find.text('private-number'), findsOneWidget);
     expect(find.text('Request Contact'), findsNothing);
+  });
+
+  testWidgets('a stale confirmation cannot send a new contact request',
+      (tester) async {
+    api.rows.add(_candidate('A'));
+    await open(tester, size: const Size(430, 1100));
+    await press(tester, 'Request Contact');
+    api.rows.single.addAll({'revision': 3, 'contactRequested': true});
+    await refresh(tester);
+    await press(tester, 'Send Request');
+    expect(api.contacts, isEmpty);
+    expect(find.text('Contact requested'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('employer progress also confirms before requesting a number',
+      (tester) async {
+    api.rows.add(_candidate('A'));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [matchingRepositoryProvider.overrideWithValue(api)],
+      child: MaterialApp(
+        theme: GixbeeTheme.lightTheme(null),
+        home: const HiringProgressScreen(interestId: 'application-A'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await press(tester, 'Request contact');
+    expect(find.text('Request contact number?'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(api.contacts, isEmpty);
+    await press(tester, 'Request contact');
+    await press(tester, 'Send Request');
+    expect(api.contacts.single.$1, 'application-A');
+    expect(api.contacts.single.$2, 'request-contact');
+    expect(api.contacts.single.$3, {'revision': 2});
+    expect(find.text('Contact requested'), findsOneWidget);
+    expect(find.text('Candidate phone number hidden'), findsOneWidget);
   });
 
   testWidgets('narrow layout and completed rejection only offer profile',

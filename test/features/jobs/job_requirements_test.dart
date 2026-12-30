@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/jobs/job_requirements.dart';
 import 'package:gixbee/features/jobs/matched_job_detail_screen.dart';
@@ -26,7 +27,7 @@ Future<void> _show(WidgetTester tester, JobPost job, {double scale = 1}) async {
           MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
       child: child!,
     ),
-    home: MatchedJobDetailScreen(job: job, now: () => _posted),
+    home: ProviderScope(child: MatchedJobDetailScreen(job: job, now: () => _posted)),
   ));
 }
 

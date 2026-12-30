@@ -18,6 +18,7 @@ import '../jobs/application_date_filter.dart';
 import '../jobs/hiring_catalog.dart';
 import '../jobs/hiring_flow.dart';
 import '../jobs/hiring_progress_screen.dart';
+import '../jobs/job_contact_consent.dart';
 import '../jobs/job_profile_info.dart';
 import '../jobs/pending_payments_screen.dart';
 import '../jobs/qualification_marks.dart';
@@ -158,6 +159,33 @@ class _HiringRequestDetailScreenState
 
   Future<void> _act(Map<String, dynamic> row, {String? decision}) async {
     final id = row['interestId'] as String;
+    if (decision == null) {
+      if (_busy.contains(id)) return;
+      final confirmed = await confirmJobContactRequest(
+        context,
+        candidateName: row['name']?.toString(),
+        stillAvailable: () {
+          final request = ref
+              .read(hiringRequestDetailProvider(widget.requestId))
+              .asData
+              ?.value;
+          if (request == null) return false;
+          final now = widget.now().toLocal().add(request.clockOffset);
+          if (_candidateStatus(row) == 'SELECTED' &&
+              (!request.collecting ||
+                  request.deadline?.isAfter(now) == false)) {
+            return false;
+          }
+          return _interested(request.data).any((current) =>
+              current['interestId'] == id &&
+              current['revision'] == row['revision'] &&
+              current['contactRequested'] != true &&
+              current['contactShared'] != true &&
+              (current['canRequestContact'] ?? current['canChat']) == true);
+        },
+      );
+      if (!mounted || !confirmed) return;
+    }
     if (!_busy.add(id)) return;
     setState(() {});
     final repo = ref.read(matchingRepositoryProvider);

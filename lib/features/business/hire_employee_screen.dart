@@ -330,6 +330,7 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
     try {
       final repo = ref.read(matchingRepositoryProvider);
       final est = await repo.estimate(
+        businessId: widget.businessId,
         jobType: _resolvedJobType,
         salary: pay.max,
         salaryMin: pay.min,
@@ -1627,12 +1628,6 @@ class _HireEmployeeScreenState extends ConsumerState<HireEmployeeScreen> {
           selected: dated,
           onSelected: (_) => _pickJoiningDate(),
         ),
-        if (_joiningDate != null)
-          IconButton(
-            tooltip: 'Clear joining date',
-            icon: const Icon(Icons.clear),
-            onPressed: () => setState(() => _joiningDate = null),
-          ),
       ],
     );
   }

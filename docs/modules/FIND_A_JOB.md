@@ -49,6 +49,20 @@ The app sends `matchingPaused` to `PATCH /hiring/match/preferences/{id}`. Pausin
 
 Apply `scripts/job_profile_availability.sql` with the API release. It converts previous account-wide opt-outs into paused profiles. Replaying the migration preserves later individual choices. The deployment script includes this step.
 
+### Same company offer restriction
+
+In **Master data → Operational settings**, open **Same Company Offer Restriction Period**. New installations start with the rule enabled for one calendar month. Enter a whole number from 1 to 3650 and choose Days, Months or Years. Changes are audited. Disabling the setting stops new restrictions and leaves existing deadlines in place.
+
+The API pairs the candidate account with the hiring business ID. All profiles and job positions for that pair share the same window. Different businesses remain independent even when their owners or names match.
+
+- Expressing interest or accepting an invitation starts the window. Shortlisting, selection and rejection also start windows. On the job board, Interview is the shortlist decision. Not Interested and declining an offer count as rejections.
+- Saving, viewing, withdrawing, declining contact and replaying a recorded decision do not start a window. Candidates and employers can still manage submitted applications, chat and respond to contact requests.
+- The window starts at the recorded action time. Calendar arithmetic uses Asia/Kolkata and clamps to the final day of shorter months. A later action can extend a window. A shorter setting cannot shorten an existing window. Eligibility resumes at the exact expiry if the job is still open and the profile still matches.
+- The server checks the rule when estimating a candidate pool, sending invitations, listing and opening offers, delivering alerts and accepting new responses. A second simultaneous submission for another position at that business cannot bypass the first one.
+- If a candidate misses a live update, reconnecting refreshes both the offers and the notification inbox. Trying to bookmark an unavailable offer also refreshes the list. A temporary network failure leaves the offer in place for retry.
+
+Apply `scripts/hiring_offer_restrictions.sql` after `scripts/job_board_applications.sql` and before starting the new API and workers. The deployment and contract-test scripts include this step. The migration preserves the configured value on reruns and leaves earlier applications unchanged. Only actions recorded after rollout create restrictions.
+
 ### Candidate count in Hire Employee
 
 **Location & Pay** shows how many distinct people currently have an eligible profile. The same profile must satisfy the position, pay, location and other applicable requirements together. Two qualifying profiles for one person count once. The employer's own account and paused profiles are excluded.

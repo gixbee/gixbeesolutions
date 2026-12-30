@@ -38,6 +38,7 @@ import 'hiring_listing.dart';
 import 'hiring_requests_screen.dart';
 import 'recommended_candidates_screen.dart';
 import 'list_business_type_screen.dart';
+import 'list_business_details_screen.dart';
 import 'shop_owner_dashboard.dart';
 import 'shop_subscription_screen.dart';
 import 'service_subscription_screen.dart';
@@ -453,7 +454,8 @@ class _BusinessCard extends ConsumerWidget {
     final largeText = scale > 1.3;
     final (icon, subtitle) = _identity;
     final address = business.address?.trim() ?? '';
-    final specialty = business.specialty?.trim() ?? '';
+    final specialty = RentalTrack.fromName(business.rentalTrack)?.label ??
+        business.specialty?.trim() ?? '';
     final status = _StatusChip(
       status: _isHiring && business.status == 'PENDING'
           ? 'UNDER_REVIEW'
@@ -592,6 +594,9 @@ class _BusinessCard extends ConsumerWidget {
             if (_hallLocked) ...[
               const SizedBox(height: 12),
               HallVerificationNotice(business: business),
+            ] else if (business.type == 'RENTAL' && business.status == 'PENDING') ...[
+              const SizedBox(height: 12),
+              const Text('Your rental business is under review. Your dashboard will open after verification.'),
             ] else if (_serviceLocked) ...[
               const SizedBox(height: 12),
               Container(
@@ -757,10 +762,17 @@ class _BusinessCard extends ConsumerWidget {
           menu
         );
       case 'RENTAL':
+        if (!_verified) {
+          return ([
+            if (business.status == 'REJECTED' || business.status == 'NEEDS_CHANGES')
+              _action(Icons.edit_outlined, 'Correct details', () => open(
+                ListBusinessDetailsScreen(type: BusinessType.rental, existing: business))),
+          ], const []);
+        }
         menu.add(operators);
         return (
           [
-            _action(Icons.grid_view_outlined, 'Items',
+            _action(Icons.grid_view_outlined, 'Dashboard',
                 () => open(OwnerRentalsScreen(businessId: business.id))),
             _action(
                 Icons.inbox_outlined,

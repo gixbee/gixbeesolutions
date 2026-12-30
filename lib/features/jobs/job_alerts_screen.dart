@@ -16,7 +16,6 @@ import 'find_job_module.dart';
 import 'job_module_header.dart';
 import 'live_offer_detail_screen.dart';
 import 'matched_job_actions.dart';
-import 'matched_job_detail_screen.dart';
 
 class JobAlertsScreen extends ConsumerStatefulWidget {
   final VoidCallback? onCreateProfile;
@@ -43,7 +42,6 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
   MatchedJobsPage? _page;
   String? _profileId;
   final _jobs = <String, JobPost>{};
-  final _responded = <String>{};
   final _saving = <String>{};
   final _savedChanges = <String, bool>{};
   bool _savedOnly = false;
@@ -173,20 +171,18 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
     _scheduleTick();
   }
 
-  Future<void> _respond(JobPost job, {required bool interested}) async {
-    final saved = await showJobResponseSheet(context,
-        job: job, interested: interested, now: widget.now);
-    if (mounted && saved) _complete(job);
-  }
+  Future<bool> _respond(JobPost job, {required bool interested}) =>
+      showJobResponseSheet(context,
+          job: job, interested: interested, now: widget.now);
 
   // A notification can refer to an invitation beyond the first page. Resolve
   // it by request ID against the signed-in candidate's current eligibility.
   Future<void> _openOffer(String requestId) async {
-    await openLiveOfferDetail(context, requestId, now: widget.now);
+    final shared = await openLiveOfferDetail(context, requestId, now: widget.now);
     if (!mounted) return;
     // The detail can also change the bookmark. Trust the refreshed offer.
     _savedChanges.removeWhere((id, _) => _jobs[id]?.requestId == requestId);
-    _load();
+    if (shared != true) _load();
   }
 
   Future<void> _details(JobPost job) async {
@@ -194,11 +190,11 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
     final request = job.requestId;
     if (request != null) return _openOffer(request);
     final openApplications = FindJobModule.applicationOpener(context);
-    final shared = await Navigator.push<bool>(
+    await Navigator.push<bool>(
       context,
       ModuleRoute.findJob(
-          builder: (_) => MatchedJobDetailScreen(
-              job: job,
+          builder: (_) => LiveOfferDetailScreen.board(
+              boardJob: job,
               initiallySaved: _isSaved(job),
               onSavedChanged: (saved) {
                 if (!mounted) return;
@@ -208,12 +204,6 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
               now: widget.now,
               onOpenApplications: openApplications)),
     );
-    if (mounted && shared == true) _complete(job);
-  }
-
-  void _complete(JobPost job) {
-    setState(() => _responded.add(job.id));
-    if (_needsRecount) _load();
   }
 
   void _selectProfile(String? id) {
@@ -235,15 +225,9 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
     final save = !_isSaved(job);
     setState(() => _saving.add(job.id));
     try {
-      await saveMatchedJob(context, job, save);
-      if (!mounted) return;
+      if (!await saveMatchedJob(ref, job, save) || !mounted) return;
       _savedChanges[job.id] = save;
       if (_savedOnly && (_needsRecount || _generation != generation)) _load();
-    } catch (_) {
-      if (mounted) {
-        showGxSnack(context, 'Could not update saved jobs. Please try again.',
-            type: GxSnackType.error);
-      }
     } finally {
       if (mounted) setState(() => _saving.remove(job.id));
     }
@@ -263,7 +247,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
         .toSet();
     final now = widget.now();
     // The server computes totals across pages. Discount any listings that
-    // expired locally or were answered before the next refresh completed.
+    // expired locally or were unsaved before the next refresh completed.
     final visible = <JobPost>[];
     final hiddenByProfile = <String, int>{};
     for (final job in _jobs.values) {
@@ -273,8 +257,7 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
           (_profileId != null && _profileId != id)) {
         continue;
       }
-      if (_responded.contains(job.id) ||
-          (_savedOnly && !_isSaved(job)) ||
+      if ((_savedOnly && !_isSaved(job)) ||
           job.remainingAt(now) <= Duration.zero) {
         hiddenByProfile[id] = (hiddenByProfile[id] ?? 0) + 1;
       } else {

@@ -66,11 +66,23 @@ class _ShopGalleryScreenState extends ConsumerState<ShopGalleryScreen> {
         }
       }
       if (!mounted) return;
-      await repo.saveShopGallery(widget.business.id, result);
+      if (widget.business.type == 'RENTAL') {
+        await repo.updateBusiness(widget.business.id, {
+          'rentalProfile': {'photos': result},
+        });
+      } else {
+        await repo.saveShopGallery(widget.business.id, result);
+        if (!mounted) return;
+        ref.invalidate(shopSubscriptionProvider(widget.business.id));
+      }
       if (!mounted) return;
-      ref.invalidate(shopSubscriptionProvider(widget.business.id));
       ref.invalidate(myBusinessesProvider);
-      showGxSnack(context, 'Shop gallery updated', type: GxSnackType.success);
+      showGxSnack(
+          context,
+          widget.business.type == 'RENTAL'
+              ? 'Rental gallery updated'
+              : 'Shop gallery updated',
+          type: GxSnackType.success);
     } catch (error) {
       if (mounted) {
         showGxSnack(context, apiErrorMessage(error), type: GxSnackType.error);
@@ -131,7 +143,11 @@ class _ShopGalleryScreenState extends ConsumerState<ShopGalleryScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = shopSubscriptionProvider(widget.business.id);
-    final snapshot = ref.watch(provider);
+    final rental = widget.business.type == 'RENTAL';
+    final snapshot = rental
+        ? ref.watch(myBusinessesProvider).whenData((rows) =>
+            rows.firstWhere((b) => b.id == widget.business.id).rentalPhotos)
+        : ref.watch(provider).whenData((sub) => sub.photos);
     return BusinessWorkspace(
         builder: (context) => Scaffold(
               appBar: AppBar(title: const Text('Photos & Gallery')),
@@ -139,9 +155,11 @@ class _ShopGalleryScreenState extends ConsumerState<ShopGalleryScreen> {
                 loading: () => const Center(child: CircularProgressIndicator()),
                 error: (error, _) => Center(
                     child: TextButton(
-                        onPressed: () => ref.invalidate(provider),
+                        onPressed: () => rental
+                            ? ref.invalidate(myBusinessesProvider)
+                            : ref.invalidate(provider),
                         child: Text('${apiErrorMessage(error)}\nTry again'))),
-                data: (sub) => Align(
+                data: (photos) => Align(
                     alignment: Alignment.topCenter,
                     child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 820),
@@ -155,8 +173,7 @@ class _ShopGalleryScreenState extends ConsumerState<ShopGalleryScreen> {
                               const Text(
                                   'The first photo is your cover. Customers can see this gallery. Keep private documents out of it.'),
                               const SizedBox(height: 16),
-                              if (sub.photos.isEmpty)
-                                const Text('No photos yet.'),
+                              if (photos.isEmpty) const Text('No photos yet.'),
                               LayoutBuilder(builder: (context, constraints) {
                                 final columns = (constraints.maxWidth / 230)
                                     .floor()
@@ -164,30 +181,25 @@ class _ShopGalleryScreenState extends ConsumerState<ShopGalleryScreen> {
                                 return Wrap(
                                     alignment: WrapAlignment.center,
                                     children: [
-                                      for (var i = 0;
-                                          i < sub.photos.length;
-                                          i++)
+                                      for (var i = 0; i < photos.length; i++)
                                         SizedBox(
                                             width:
                                                 constraints.maxWidth / columns,
-                                            child: _photo(
-                                                context,
-                                                sub.photos,
-                                                i,
+                                            child: _photo(context, photos, i,
                                                 _busy || snapshot.isLoading)),
                                     ]);
                               }),
                               const SizedBox(height: 16),
                               Text(
-                                  '${sub.photos.length} of 20 photos · JPEG, PNG or WebP'),
+                                  '${photos.length} of 20 photos · JPEG, PNG or WebP'),
                               const SizedBox(height: 10),
                               if (!widget.isOperator)
                                 FilledButton.icon(
                                     onPressed: _busy ||
                                             snapshot.isLoading ||
-                                            sub.photos.length >= 20
+                                            photos.length >= 20
                                         ? null
-                                        : () => _update(sub.photos),
+                                        : () => _update(photos),
                                     icon: const Icon(
                                         Icons.add_photo_alternate_outlined),
                                     label: const Text('Upload Photos')),

@@ -78,7 +78,7 @@ pub const RENTAL_ITEM_COLS: &str = r#"
     "businessId", quantity, "pickupAddress", "deliveryAvailable", "deliveryFee", "depositPerUnit",
     "pickupLat", "pickupLng", "advanceAmount", "advancePercent", "pickupInstructions", "lateFeePerHour",
     condition, category, "cancellationPolicy", "availableFrom", "availableUntil", "availableWeekdays",
-    "slotStartMinute", "slotEndMinute", specifications,
+    "slotStartMinute", "slotEndMinute", specifications, "rentalTerms", "bufferMinutes",
     "isAvailable", "createdAt", "updatedAt"
 "#;
 
@@ -87,7 +87,7 @@ pub const RENTAL_RESERVATION_COLS: &str = r#"
     quantity, fulfillment, "fulfillmentAddress", "priceBreakdown", "ownerHandedOverAt", "renterCollectedAt",
     "ownerReturnedAt", "renterReturnedAt", "ownerPaidAt", "renterPaidAt", "ownerRefundedAt", "renterRefundedAt",
     "paymentStatus", "holdExpiresAt", "ownerConfirmationDueAt", "advanceAmount", "remainingAmount", "lateFee", "damageAmount",
-    "handoverOtp", "returnOtp",
+    "handoverOtp", "returnOtp", "requestCode", "rentalAudit",
     "createdAt", "updatedAt"
 "#;
 

@@ -5,6 +5,7 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) career ON true
 WHERE p."isActive" = true
+  AND NOT hiring_offer_restricted(p."userId", opening.business_id)
   AND NOT user_access_blocked(p."userId",'find_job')
   AND jsonb_typeof(candidate."jobMatchingDetails"->'consentAt') = 'string'
   AND jsonb_typeof(candidate."jobMatchingDetails"->'integrityAcceptedAt') = 'string'

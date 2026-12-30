@@ -24,7 +24,7 @@ impl RealtimeHub {
         };
         // The offer broadcast already checks its entire recipient batch in SQL.
         // Access refresh hints must also reach a suspended user's open devices.
-        if event == "new_message" {
+        if matches!(event, "new_message" | "job_chat_receipt") {
             let uuid = |s: Option<&str>| s.and_then(|v| uuid::Uuid::parse_str(v).ok());
             let Some(uid) = uuid(Some(user_id)) else {
                 return;

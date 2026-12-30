@@ -124,6 +124,10 @@ async fn hiring_deadline_settles_each_same_position_package_once() {
     }
     let respond = |id| format!("/hiring/match/offers/{id}/respond");
     for (n, &id) in ids.iter().enumerate() {
+        // Each package reuses the same candidates in a later offer window.
+        if n > 1 {
+            super::offer_restriction::expire(&state, company).await;
+        }
         for candidate in &candidates[..n] {
             ok(
                 &app,
@@ -135,6 +139,7 @@ async fn hiring_deadline_settles_each_same_position_package_once() {
             .await;
         }
     }
+    super::offer_restriction::expire(&state, company).await;
     ok(
         &app,
         &candidates[0],
@@ -143,6 +148,7 @@ async fn hiring_deadline_settles_each_same_position_package_once() {
         json!({"interested":false}),
     )
     .await;
+    super::offer_restriction::expire(&state, company).await;
     let reject = async |id: Uuid, candidate: &str| {
         let (status, response) = api(
             &app,

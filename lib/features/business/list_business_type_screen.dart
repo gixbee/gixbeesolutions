@@ -41,7 +41,7 @@ class _ListBusinessTypeScreenState
           BusinessType.service => const _ServiceCategoryScreen(),
           BusinessType.hiring => const HiringEmployerTypeScreen(),
           BusinessType.shop => const _ShopCategoryScreen(),
-          BusinessType.rental => ListBusinessDetailsScreen(type: type),
+          BusinessType.rental => const _RentalTrackScreen(),
         },
       ),
     );
@@ -91,12 +91,14 @@ class _ListBusinessTypeScreenState
                     ModuleRoute.business(
                         builder: (_) => const BusinessTransferScreen())),
               ),
-              TextButton.icon(
-                icon: const Icon(Icons.restore_from_trash_outlined),
-                label: const Text('Deleted businesses'),
-                onPressed: () => Navigator.push(context, ModuleRoute.business(
-                    builder: (_) => const DeletedBusinessesScreen())),
-              ),
+            TextButton.icon(
+              icon: const Icon(Icons.restore_from_trash_outlined),
+              label: const Text('Deleted businesses'),
+              onPressed: () => Navigator.push(
+                  context,
+                  ModuleRoute.business(
+                      builder: (_) => const DeletedBusinessesScreen())),
+            ),
           ],
         ),
       );
@@ -108,7 +110,7 @@ enum BusinessType {
   hiring(Icons.work_outline_rounded, 'Hiring Business',
       'Hire employees for your own business or organisation'),
   rental(Icons.car_rental_rounded, 'Rental Business',
-      'Vehicles, equipment, properties and costumes'),
+      'Equipment, events, cars and traveller fleets'),
   shop(Icons.storefront_rounded, 'Shop',
       'Jewellery, clinics, gyms and local stores');
 
@@ -116,6 +118,86 @@ enum BusinessType {
   final IconData icon;
   final String title;
   final String subtitle;
+}
+
+enum RentalTrack {
+  equipment(
+    'Equipment & Event Rentals',
+    'Generators, water pumps, pressure washers, sound systems, furniture, tools and coolers',
+    Icons.construction_outlined,
+    ['GST / Trade Licence', 'Owner ID & Yard Address Proof'],
+  ),
+  vehicle(
+    'Car & Traveller Rentals',
+    'Cars, SUVs, electric vehicles, Tempo Travellers, Urbania and tourist buses',
+    Icons.directions_car_outlined,
+    [
+      'Tourist / Taxi Permit or Rent-a-Cab Licence',
+      'Commercial RC & Insurance',
+      'Owner ID & Office Address Proof'
+    ],
+  );
+
+  const RentalTrack(this.label, this.subtitle, this.icon, this.documents);
+  final String label;
+  final String subtitle;
+  final IconData icon;
+  final List<String> documents;
+
+  static RentalTrack? fromName(String? value) =>
+      values.where((track) => track.name == value).firstOrNull;
+}
+
+class _RentalTrackScreen extends StatefulWidget {
+  const _RentalTrackScreen();
+
+  @override
+  State<_RentalTrackScreen> createState() => _RentalTrackScreenState();
+}
+
+class _RentalTrackScreenState extends State<_RentalTrackScreen> {
+  RentalTrack? _track;
+
+  Future<void> _continue() async {
+    final created = await Navigator.push<bool>(
+      context,
+      ModuleRoute<bool>.business(
+        builder: (_) => ListBusinessDetailsScreen(
+          type: BusinessType.rental,
+          rentalTrack: _track,
+        ),
+      ),
+    );
+    if (mounted && created == true) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) => BusinessListingPage(
+        title: 'Rental Business',
+        step: 'Step 2 of 3',
+        actionLabel: 'Continue',
+        onContinue: _track == null ? null : _continue,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            const BusinessSectionHeading(
+              icon: Icons.category_outlined,
+              title: 'Choose rental track',
+              subtitle:
+                  'Choose the categories for individual items later in your rental dashboard.',
+            ),
+            for (final track in RentalTrack.values)
+              BusinessChoiceCard(
+                icon: track.icon,
+                title: track.label,
+                subtitle: track.subtitle,
+                isSelected: _track == track,
+                onTap: () => setState(() => _track = track),
+              ),
+          ],
+        ),
+      );
 }
 
 enum ServiceCategory {

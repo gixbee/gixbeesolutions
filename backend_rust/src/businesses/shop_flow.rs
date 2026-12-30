@@ -1,7 +1,7 @@
 //! Shop workspace. Serialize every mutation with plan changes, operator
 //! revocation, claims and ownership transfers on the same business row.
 use super::{
-    business_changed, json, operators, owned_shop, shop_plans, AppError, AppResult, AppState,
+    business_changed, json, operators, shop_plans, AppError, AppResult, AppState,
     AuthUser, Deserialize, Json, Path, Row, State, Uuid, Value,
 };
 use chrono::NaiveDate;
@@ -38,7 +38,18 @@ pub(super) async fn set_operator(
     Json(body): Json<OperatorAccess>,
 ) -> AppResult<Json<Value>> {
     let mut tx = state.db.begin().await?;
-    owned_shop(&mut tx, Uuid::parse_str(&user.user_id)?, &shop.to_string()).await?;
+    // Rentals share the existing per-assignment pause flag, but do not use
+    // shop subscription seats. Verify both ownership and category under lock.
+    let kind = sqlx::query_scalar::<_, String>(
+        r#"SELECT type::text FROM businesses WHERE id=$1 AND "ownerId"=$2
+           AND "deletedAt" IS NULL AND (type='SHOP' OR (type='RENTAL' AND status='VERIFIED'))
+           FOR UPDATE"#,
+    )
+    .bind(shop)
+    .bind(Uuid::parse_str(&user.user_id)?)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Forbidden("Owner access required".into()))?;
     let disabled = sqlx::query_scalar::<_, bool>(
         r#"SELECT shop_disabled FROM business_operators
         WHERE "businessId"=$1 AND "userId"=$2 AND status='ACTIVE'"#,
@@ -48,7 +59,7 @@ pub(super) async fn set_operator(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("Active operator not found".into()))?;
-    if disabled && body.enabled {
+    if kind == "SHOP" && disabled && body.enabled {
         shop_plans::check_invitation(&mut tx, shop).await?;
     }
     sqlx::query(

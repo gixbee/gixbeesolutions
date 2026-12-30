@@ -24,6 +24,34 @@ pub(crate) use applications::{
 };
 pub(crate) use privacy::redact_job;
 
+/// Use the timestamp returned by the action write. A stale submission in
+/// another position must roll back if a concurrent response won the race.
+/// Employer decisions on existing applications always remain possible.
+pub(crate) async fn record_offer_action(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    candidate: Uuid,
+    company: Uuid,
+    action: &str,
+    occurred: chrono::DateTime<chrono::Utc>,
+    new_offer: bool,
+) -> AppResult<()> {
+    let allowed: bool =
+        sqlx::query_scalar("SELECT record_hiring_offer_restriction($1,$2,$3,$4,$5)")
+            .bind(candidate)
+            .bind(company)
+            .bind(action)
+            .bind(occurred)
+            .bind(new_offer)
+            .fetch_one(&mut **tx)
+            .await?;
+    if !allowed {
+        return Err(AppError::Conflict(
+            "This company's offers are temporarily unavailable.".into(),
+        ));
+    }
+    Ok(())
+}
+
 // Contact requests, explicit consent and résumé sharing follow the same
 // restrictions as sending a message. Serialize with pair-wide block changes,
 // then recheck against a fresh snapshot in case the lock had to wait.
@@ -133,7 +161,7 @@ async fn hiring_businesses(
 
 async fn list_jobs(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     Query(q): Query<MatchPage>,
 ) -> AppResult<Json<Vec<Value>>> {
     let schedules = q.schedules()?;
@@ -141,11 +169,13 @@ async fn list_jobs(
         r#"SELECT * FROM {} WHERE "isActive" AND status='PUBLISHED'
         AND "createdAt" > NOW() - INTERVAL '24 hours'
         AND NOT user_access_blocked("employerId",'hire_service')
+        AND NOT hiring_offer_restricted($2,"businessId")
         AND (cardinality($1::text[]) = 0 OR "workSchedules" && $1)
         ORDER BY "createdAt" DESC LIMIT 100"#,
         employer_jobs()
     ))
     .bind(schedules)
+    .bind(Uuid::parse_str(&user.user_id)?)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(
@@ -365,6 +395,7 @@ async fn get_job(
         r#"SELECT * FROM {} WHERE id = $1 AND ("employerId"=$2 OR (
           "isActive" AND status='PUBLISHED' AND "createdAt" > NOW() - INTERVAL '24 hours'
           AND NOT user_access_blocked("employerId",'hire_service')
+          AND NOT hiring_offer_restricted($2,"businessId")
           AND NOT EXISTS(SELECT FROM matching_events e WHERE e."jobPostId"=$1
               AND e."candidateId"=$2 AND e."eventType"='JOB_NOT_INTERESTED')
         ))"#,
@@ -465,7 +496,9 @@ async fn update_application_status(
     let mut tx = state.db.begin().await?;
     // Serialize decisions so a retry cannot send the same status alert twice.
     let application = sqlx::query(&format!(
-        r#"SELECT a."applicantId",a."jobPostId",a.status::text AS status FROM job_applications a
+        r#"SELECT a."applicantId",a."jobPostId",a.status::text AS status,
+            (SELECT "businessId" FROM job_posts WHERE id=a."jobPostId") AS company
+        FROM job_applications a
         WHERE a.id=$2 AND job_application_expiry(a."createdAt") > NOW()
           AND a."sharedWith"=$3 AND EXISTS (
             SELECT 1 FROM job_posts j JOIN {ELIGIBLE_EMPLOYERS} b
@@ -491,13 +524,27 @@ async fn update_application_status(
     }
     let job: Uuid = application.get("jobPostId");
     let candidate: Uuid = application.get("applicantId");
-    sqlx::query(
-        r#"UPDATE job_applications SET status=$1::job_applications_status_enum,"updatedAt"=NOW()
-           WHERE id=$2"#,
+    let changed_at = sqlx::query_scalar(
+        r#"UPDATE job_applications SET status=$1::job_applications_status_enum,"updatedAt"=statement_timestamp()
+           WHERE id=$2 RETURNING "updatedAt""#,
     )
     .bind(&body.status)
     .bind(aid)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
+    .await?;
+    let action = if body.status == "INTERVIEW" {
+        "SHORTLISTED"
+    } else {
+        &body.status
+    };
+    record_offer_action(
+        &mut tx,
+        candidate,
+        application.get("company"),
+        action,
+        changed_at,
+        false,
+    )
     .await?;
     if applications::candidate_status(previous) != applications::candidate_status(&body.status) {
         notify_status(
@@ -745,7 +792,7 @@ async fn job_not_interested(
     }
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
-    applications::lock_open_job(&mut tx, job_id, uid).await?;
+    let (_, company) = applications::lock_open_job(&mut tx, job_id, uid).await?;
     let applied: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT FROM job_applications
            WHERE "jobPostId"=$1 AND "applicantId"=$2 AND status <> 'WITHDRAWN')"#,
@@ -760,18 +807,24 @@ async fn job_not_interested(
         ));
     }
     // Feedback is optional. The event is the durable per-candidate exclusion.
-    let inserted = sqlx::query(
-        r#"INSERT INTO matching_events (id,"userId","jobPostId","candidateId","eventType")
-           SELECT $1,$2,$3,$2,'JOB_NOT_INTERESTED'
+    let dismissed_at = sqlx::query_scalar(
+        r#"INSERT INTO matching_events (id,"userId","jobPostId","candidateId","eventType","businessId","createdAt")
+           SELECT $1,$2,$3,$2,'JOB_NOT_INTERESTED',$4,statement_timestamp()
            WHERE NOT EXISTS (SELECT FROM matching_events WHERE "candidateId"=$2
-                             AND "jobPostId"=$3 AND "eventType"='JOB_NOT_INTERESTED')"#,
+                             AND "jobPostId"=$3 AND "eventType"='JOB_NOT_INTERESTED')
+           RETURNING "createdAt""#,
     )
     .bind(Uuid::new_v4())
     .bind(uid)
     .bind(job_id)
-    .execute(&mut *tx)
+    .bind(company)
+    .fetch_optional(&mut *tx)
     .await?;
-    if let Some(reason) = reason.filter(|_| inserted.rows_affected() > 0) {
+    let Some(dismissed_at) = dismissed_at else {
+        return Ok(Json(json!({"ok":true})));
+    };
+    record_offer_action(&mut tx, uid, company, "REJECTED", dismissed_at, true).await?;
+    if let Some(reason) = reason {
         sqlx::query(
             r#"INSERT INTO matching_feedback (id,"userId","jobPostId","candidateId",side,reason)
                VALUES ($1,$2,$3,$2,'CANDIDATE',$4)"#,
@@ -784,6 +837,7 @@ async fn job_not_interested(
         .await?;
     }
     tx.commit().await?;
+    refresh_applications(&state, uid);
     Ok(Json(json!({"ok":true})))
 }
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_snackbar.dart';
@@ -9,7 +10,7 @@ import '../../theme.dart';
 import 'job_requirements.dart';
 import 'matched_job_actions.dart';
 
-class MatchedJobDetailScreen extends StatefulWidget {
+class MatchedJobDetailScreen extends ConsumerStatefulWidget {
   final JobPost job;
   final DateTime Function() now;
   final ValueChanged<String?>? onOpenApplications;
@@ -26,10 +27,11 @@ class MatchedJobDetailScreen extends StatefulWidget {
   });
 
   @override
-  State<MatchedJobDetailScreen> createState() => _MatchedJobDetailScreenState();
+  ConsumerState<MatchedJobDetailScreen> createState() =>
+      _MatchedJobDetailScreenState();
 }
 
-class _MatchedJobDetailScreenState extends State<MatchedJobDetailScreen> {
+class _MatchedJobDetailScreenState extends ConsumerState<MatchedJobDetailScreen> {
   Timer? _expiry;
   late bool _saved = widget.initiallySaved ?? widget.job.isSaved;
   bool _saving = false;
@@ -52,14 +54,9 @@ class _MatchedJobDetailScreenState extends State<MatchedJobDetailScreen> {
     final onSavedChanged = widget.onSavedChanged;
     setState(() => _saving = true);
     try {
-      await saveMatchedJob(context, widget.job, save);
+      if (!await saveMatchedJob(ref, widget.job, save)) return;
       onSavedChanged?.call(save);
       if (mounted) setState(() => _saved = save);
-    } catch (_) {
-      if (mounted) {
-        showGxSnack(context, 'Could not update saved jobs. Please try again.',
-            type: GxSnackType.error);
-      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }

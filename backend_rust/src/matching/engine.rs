@@ -104,7 +104,7 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
     let rid = Uuid::parse_str(request_id)?;
     let mut tx = state.db.begin().await?;
     let request = sqlx::query(&format!(
-        r#"SELECT status::text AS status, "employerId", "jobType", skills, "displayLocation" AS location,
+        r#"SELECT status::text AS status, "employerId", "businessId", "jobType", skills, "displayLocation" AS location,
                   "salaryOffered", "salaryMin", "salaryMax", "salaryNegotiable",
                   "employmentType"::text AS "employmentType", "experienceMinYears",
                   "targetInterested", "batchesSent", LEAST("deadlineAt","createdAt"+INTERVAL '24 hours') > NOW() AS open,
@@ -195,6 +195,7 @@ pub async fn send_batch(state: &AppState, request_id: &str, batch_index: usize) 
             .unwrap_or_default(),
     );
     let query = MatchQuery {
+        business_id: request.get("businessId"),
         position_id: position_id.as_deref(),
         driving_preferences: &driving_preferences,
         job_type: &request.get::<String, _>("jobType"),
@@ -473,6 +474,7 @@ async fn finish_request(state: &AppState, request_id: Uuid, reason: Finish) -> A
 }
 
 pub struct MatchQuery<'a> {
+    pub business_id: Uuid,
     pub position_id: Option<&'a str>,
     pub driving_preferences: &'a [String],
     pub job_type: &'a str,
@@ -512,7 +514,7 @@ const ELIGIBLE_PREFERENCES: &str = concat!(
         $7::text AS position_id, $8::text AS job_title, $9::text[] AS specializations,
         $10::boolean AS qualification_required, $11::text AS qualification_id,
         $12::text AS place_id, $13::text AS place_text, $14::text[] AS modes,
-        $15::int AS marks, $16::text AS course_status, $17::jsonb AS terms, $18::text[] AS driving,
+        $15::int AS marks, $16::text AS course_status, $17::jsonb AS terms, $18::text[] AS driving, $19::uuid AS business_id,
         NOT EXISTS (SELECT FROM hiring_positions WHERE id=$7 AND NOT is_work_mode_applicable)
             AS mode_applicable) opening
     "#,
@@ -534,10 +536,10 @@ pub(super) async fn find_matching_preferences(
           p."userId",
           (
             SELECT COUNT(*) FROM unnest(string_to_array(COALESCE(p."skillIds",''), ',')) AS skill
-            WHERE btrim(skill) <> '' AND btrim(skill) = ANY($19)
+            WHERE btrim(skill) <> '' AND btrim(skill) = ANY($20)
           ) AS skill_score,
           (
-            SELECT COUNT(*) FROM unnest($20::text[]) AS want
+            SELECT COUNT(*) FROM unnest($21::text[]) AS want
             WHERE btrim(want) <> '' AND (
               CASE WHEN candidate."jobMatchingDetails" IS NOT NULL THEN
                 (candidate."jobMatchingDetails"->'languageIds') ? btrim(want)
@@ -569,7 +571,7 @@ pub(super) async fn find_matching_preferences(
           p.id ASC
         ) best
         ORDER BY career_priority DESC, location_rank ASC, skill_score DESC, lang_score DESC, avail_rank ASC, pref_created ASC, id ASC
-        LIMIT $21"#
+        LIMIT $22"#
     );
     let rows = matching_query(&sql, query, employer_id, exclude_user_ids)
         .bind(query.skill_ids)
@@ -641,6 +643,7 @@ fn matching_query<'a>(
         .bind(query.qualification_course_status)
         .bind(query.hiring_terms.map(sqlx::types::Json))
         .bind(query.driving_preferences)
+        .bind(query.business_id)
 }
 
 fn employer_salary_from_row(row: &sqlx::postgres::PgRow) -> EmployerSalary {

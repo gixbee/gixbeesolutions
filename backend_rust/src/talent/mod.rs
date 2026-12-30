@@ -558,7 +558,7 @@ async fn update_alerts(_user: AuthUser) -> AppResult<Json<Value>> {
 
 #[derive(Deserialize)]
 struct ToggleJobBody {
-    jobId: String,
+    jobId: Uuid,
 }
 
 async fn toggle_saved_job(
@@ -575,16 +575,33 @@ async fn toggle_saved_job(
     .fetch_one(&state.db)
     .await?;
     let mut saved = parse_list(current);
-    if saved.iter().any(|id| id == &body.jobId) {
-        saved.retain(|id| id != &body.jobId);
+    let job_id = body.jobId.to_string();
+    let removing = saved.contains(&job_id);
+    if removing {
+        saved.retain(|id| id != &job_id);
     } else {
-        saved.push(body.jobId.clone());
+        saved.push(job_id);
     }
-    sqlx::query(r#"UPDATE talent_profiles SET "savedJobIds" = $1 WHERE id = $2"#)
-        .bind(list_to_db(&saved))
-        .bind(profile_id)
-        .execute(&state.db)
-        .await?;
+    // A card may predate a company restriction on another device. Recheck at
+    // write time, but allow the candidate to remove an existing bookmark.
+    let updated = sqlx::query(
+        r#"UPDATE talent_profiles t SET "savedJobIds" = $1
+           WHERE t.id = $2 AND ($3 OR EXISTS (
+               SELECT FROM job_posts j WHERE j.id = $4
+                 AND NOT hiring_offer_restricted(t."userId", j."businessId")
+           ))"#,
+    )
+    .bind(list_to_db(&saved))
+    .bind(profile_id)
+    .bind(removing)
+    .bind(body.jobId)
+    .execute(&state.db)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound(
+            "This job is no longer available.".into(),
+        ));
+    }
     Ok(Json(json!({ "savedJobIds": saved })))
 }
 

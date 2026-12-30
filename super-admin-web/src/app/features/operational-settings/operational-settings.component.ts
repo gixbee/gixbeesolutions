@@ -9,7 +9,7 @@ import { SettingsPanelComponent } from '../master-settings/settings-panel.compon
     <app-settings-panel
       mode="operational"
       title="Operational settings"
-      subtitle="Bounded numeric limits consumed by workers, go-live and matching flows. Workflow enums remain code-defined."
+      subtitle="Manage repeat job offers and limits for workers going live."
     />
   `,
 })

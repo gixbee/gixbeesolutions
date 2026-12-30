@@ -7,6 +7,56 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../messages/chat_policies_screen.dart';
 
+/// Confirming here only sends a request. The candidate must still approve
+/// sharing their number for this specific application.
+Future<bool> confirmJobContactRequest(
+  BuildContext context, {
+  required String? candidateName,
+  required bool Function() stillAvailable,
+}) async {
+  if (ModalRoute.of(context)?.isCurrent == false) return false;
+  final name = candidateName?.trim() ?? '';
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) {
+      void close(bool send) {
+        if (ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.pop(context, send);
+        }
+      }
+
+      return AlertDialog(
+        backgroundColor: context.gx.card,
+        scrollable: true,
+        icon: Icon(Icons.privacy_tip_outlined,
+            size: 36, color: context.gxSuccessInk),
+        title: const Text('Request contact number?'),
+        content: Text(
+          'Ask ${name.isEmpty ? 'this candidate' : name} to share their registered mobile number for this application? '
+          'Their number stays private unless they approve your request.',
+          style: TextStyle(color: context.gx.ink, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => close(false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => close(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: GixbeeTheme.greenAction,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Send Request'),
+          ),
+        ],
+      );
+    },
+  );
+  if (!context.mounted || confirmed != true) return false;
+  if (stillAvailable()) return true;
+  showGxSnack(context, 'This application changed. Please review it again.');
+  return false;
+}
+
 /// Capture the exact request shown to the candidate. Refreshing a row while
 /// the sheet is open must never transfer consent to a different request.
 typedef JobContactRequest = ({

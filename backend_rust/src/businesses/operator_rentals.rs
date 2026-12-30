@@ -11,6 +11,27 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+/// Hold the business lock through calendar writes so neither a transfer nor
+/// operator revocation can take effect between authorization and the write.
+pub(crate) async fn calendar_access(
+    conn: &mut sqlx::PgConnection,
+    business: Uuid,
+    uid: Uuid,
+) -> AppResult<Uuid> {
+    let owner = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT "ownerId" FROM businesses
+           WHERE id=$1 AND type='RENTAL' AND status='VERIFIED' FOR SHARE"#,
+    )
+    .bind(business)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| AppError::Forbidden("A verified rental business is required".into()))?;
+    if uid != owner {
+        require_access(conn, business, uid, Permission::Rental, false).await?;
+    }
+    Ok(owner)
+}
+
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/{id}/operator-rentals", get(list))

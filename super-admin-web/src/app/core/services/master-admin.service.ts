@@ -74,8 +74,8 @@ export class MasterAdminService {
     return this.http.get<{ items: MasterSetting[] }>(`${this.base}/settings/operational`);
   }
 
-  patchOperational(key: string, value: string, isActive = true) {
-    return this.http.patch(`${this.base}/settings/operational`, { value, isActive }, {
+  patchOperational(key: string, value: string, isActive = true, unit?: string) {
+    return this.http.patch(`${this.base}/settings/operational`, { value, isActive, ...(unit && { unit }) }, {
       params: { key },
     });
   }

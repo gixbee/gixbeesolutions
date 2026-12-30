@@ -72,11 +72,10 @@ pub(super) async fn handover(
     Ok(())
 }
 
-async fn rental(
+pub(super) async fn check_rental(
     tx: &mut Transaction<'_, Postgres>,
     business: Uuid,
     from: Uuid,
-    to: Uuid,
 ) -> AppResult<()> {
     // Reservation creation locks the item. Read obligations in a fresh snapshot
     // after waiting for any concurrent reservation to finish.
@@ -91,7 +90,9 @@ async fn rental(
                r."priceBreakdown"->>'refundStatus' IN ('REFUND_REQUIRED','REFUND_PENDING')
                OR (r.status NOT IN ('CANCELLED','REJECTED','COMPLETED')
                  AND (r.status NOT IN ('TEMP_HOLD','PAYMENT_PENDING')
-                      OR r."holdExpiresAt" IS NULL OR r."holdExpiresAt">NOW()))))"#,
+                      OR r."holdExpiresAt" IS NULL OR r."holdExpiresAt">NOW()))))
+           OR EXISTS (SELECT FROM rental_offline_bookings b JOIN rental_items i ON i.id=b.item_id
+              WHERE i."businessId"=$1 AND b.status IN ('CONFIRMED','DISPATCHED'))"#,
     )
     .bind(business)
     .bind(from)
@@ -99,14 +100,24 @@ async fn rental(
     .await?;
     if mismatch {
         return Err(AppError::Conflict(
-            "Contact support to correct rental inventory ownership before transferring.".into(),
+            "Contact support to correct rental inventory ownership.".into(),
         ));
     }
     if booked {
         return Err(AppError::Conflict(
-            "Resolve active rental bookings, holds and refunds before transferring.".into(),
+            "Resolve active rental bookings, holds and refunds before continuing.".into(),
         ));
     }
+    Ok(())
+}
+
+async fn rental(
+    tx: &mut Transaction<'_, Postgres>,
+    business: Uuid,
+    from: Uuid,
+    to: Uuid,
+) -> AppResult<()> {
+    check_rental(tx, business, from).await?;
     sqlx::query(
         r#"UPDATE rental_items SET "ownerId"=$3,"updatedAt"=NOW()
            WHERE "businessId"=$1 AND "ownerId"=$2"#,

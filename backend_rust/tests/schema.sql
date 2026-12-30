@@ -56,6 +56,7 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 \ir ../../scripts/instant_job_dispatch.sql
 \ir ../../scripts/job_profile_availability.sql
 \ir ../../scripts/job_board_applications.sql
+\ir ../../scripts/hiring_offer_restrictions.sql
 \ir ../../scripts/user_journeys.sql
 \ir ../../scripts/user_access_control.sql
 \ir ../../scripts/shop_subscriptions.sql
@@ -64,3 +65,6 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 \ir ../../scripts/job_chats.sql
 \ir ../../scripts/job_chat_moderation.sql
 \ir ../../scripts/job_chat_safety.sql
+\ir ../../scripts/rental_booking_terms.sql
+\ir ../../scripts/rental_calendar.sql
+\ir ../../scripts/rental_business_details.sql

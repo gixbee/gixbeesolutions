@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../repositories/chat_repository.dart';
+import '../../shared/widgets/gx_profile_avatar.dart';
 import '../../shared/widgets/gx_sheet.dart';
 import '../../theme.dart';
 import 'chat_policies_screen.dart';
@@ -17,65 +18,89 @@ final _messageTime = DateFormat('h:mm a', 'en_US');
 final _date = DateFormat('d MMM yyyy', 'en_US');
 
 class JobChatHeading extends StatelessWidget {
-  const JobChatHeading({super.key, required this.chat});
+  const JobChatHeading(
+      {super.key, required this.chat, required this.asEmployer});
   final JobChat chat;
+  final bool asEmployer;
 
   @override
   Widget build(BuildContext context) {
-    final name = chat.employerName.trim();
+    final name = chat.peerName(asEmployer: asEmployer);
     final green = context.gxSuccessInk;
-    final avatarSize = MediaQuery.sizeOf(context).width < 360 ? 32.0 : 46.0;
+    final badgeColor = asEmployer ? context.gxInfoInk : green;
+    final avatarSize = MediaQuery.sizeOf(context).width < 360 ? 36.0 : 48.0;
     return Row(children: [
-      Container(
-        decoration: BoxDecoration(
-          color: context.gxSuccessSurface,
-          borderRadius: BorderRadius.circular(14),
+      if (asEmployer)
+        GxProfileAvatar(
+          name: name,
+          imageUrl: chat.candidatePhotoUrl,
+          size: avatarSize,
+          colors: [GixbeeTheme.greenAction, green],
+        )
+      else
+        Container(
+          decoration: BoxDecoration(
+            color: context.gxSuccessSurface,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          width: avatarSize,
+          height: avatarSize,
+          alignment: Alignment.center,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(name.characters.first.toUpperCase(),
+                style: TextStyle(
+                    color: green, fontSize: 22, fontWeight: FontWeight.bold)),
+          ),
         ),
-        width: avatarSize,
-        height: avatarSize,
-        alignment: Alignment.center,
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(name.isEmpty ? 'E' : name.characters.first.toUpperCase(),
-              style: TextStyle(
-                  color: green, fontSize: 22, fontWeight: FontWeight.bold)),
-        ),
-      ),
-      const SizedBox(width: 8),
+      const SizedBox(width: 10),
       Expanded(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(name.isEmpty ? 'Employer' : name,
+            Text(name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style:
-                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            if (chat.verifiedEmployer)
+                style: TextStyle(
+                    color: context.gx.ink,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800)),
+            if (asEmployer || chat.verifiedEmployer)
               Container(
                 margin: const EdgeInsets.symmetric(vertical: 2),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: context.gxSuccessSurface,
+                  color: asEmployer
+                      ? badgeColor.withValues(alpha: .09)
+                      : context.gxSuccessSurface,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.verified_rounded, color: green, size: 15),
+                  Icon(
+                      asEmployer
+                          ? Icons.person_outline_rounded
+                          : Icons.verified_rounded,
+                      color: badgeColor,
+                      size: 15),
                   const SizedBox(width: 4),
                   Flexible(
-                    child: Text('Verified Employer',
+                    child: Text(asEmployer ? 'Candidate' : 'Verified Employer',
                         style: TextStyle(
-                            color: green,
+                            color: badgeColor,
                             fontSize: 12,
                             fontWeight: FontWeight.w700)),
                   ),
                 ]),
               ),
-            Text('Job: ${chat.position}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: context.gxMutedInk, fontSize: 13)),
+            if (chat.position.isNotEmpty)
+              Text(
+                  asEmployer
+                      ? 'Applied for: ${chat.position}'
+                      : 'Job: ${chat.position}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: context.gxMutedInk, fontSize: 13)),
           ],
         ),
       ),
@@ -98,9 +123,11 @@ class _Notice extends StatelessWidget {
     final green = context.gxSuccessInk;
     final link = policy;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Material(
-        color: outlined ? Colors.transparent : context.gxSuccessSurface,
+        color: outlined
+            ? context.gxSuccessSurface.withValues(alpha: .38)
+            : context.gxSuccessSurface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
           side: outlined ? BorderSide(color: green) : BorderSide.none,
@@ -116,10 +143,10 @@ class _Notice extends StatelessWidget {
                             const ChatPoliciesScreen(chatOnly: true)),
                   ),
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Icon(icon, color: green, size: 24),
-              const SizedBox(width: 10),
+              const SizedBox(width: 7),
               Expanded(
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -141,7 +168,7 @@ class _Notice extends StatelessWidget {
                                   decorationColor: green,
                                 )),
                         ]),
-                        style: const TextStyle(fontSize: 13, height: 1.35),
+                        style: const TextStyle(fontSize: 13, height: 1.28),
                       ),
                     ]),
               ),
@@ -202,7 +229,8 @@ class ChatSafetyCard extends StatelessWidget {
 }
 
 class _ChatNotices extends StatelessWidget {
-  const _ChatNotices(this.acceptedAt, this.deleteAt);
+  const _ChatNotices(this.acceptedAt, this.deleteAt, this.asEmployer);
+  final bool asEmployer;
   final DateTime acceptedAt;
   final DateTime deleteAt;
 
@@ -214,13 +242,14 @@ class _ChatNotices extends StatelessWidget {
       backgroundColor: context.gxSuccessSurface,
     );
     return Column(mainAxisSize: MainAxisSize.min, children: [
-      const _Notice(
+      _Notice(
         'Chat on Gixbee is secure.',
         Icons.verified_user_outlined,
         [
           TextSpan(
-              text:
-                  'Your phone number is not shared automatically. Share it only with your consent. Read our ')
+              text: asEmployer
+                  ? 'The candidate’s phone number is not shared automatically. You can request contact details with their consent. Read our '
+                  : 'Your phone number is not shared automatically. Share it only with your consent. Read our ')
         ],
         policy: 'Chat & Communication Policy.',
       ),
@@ -228,16 +257,19 @@ class _ChatNotices extends StatelessWidget {
         'This chat will be cleared in 90 days.',
         Icons.calendar_month_outlined,
         [
-          const TextSpan(
-              text:
-                  'The 90-day period starts when the candidate accepts the job interest request.\nAccepted '),
+          const TextSpan(text: 'The 90-day period starts from '),
           TextSpan(
               text: '${_timestamp.format(_ist(acceptedAt))} IST',
               style: highlight),
-          const TextSpan(text: '\nChat automatically deleted on '),
+          TextSpan(
+              text: asEmployer
+                  ? ' (when the candidate accepted your job interest request). '
+                  : ' (when you accepted the job interest request). '),
+          const TextSpan(text: 'The chat will be automatically deleted on '),
           TextSpan(
               text: '${_timestamp.format(_ist(deleteAt))} IST',
               style: highlight),
+          const TextSpan(text: '.'),
         ],
         outlined: true,
       ),
@@ -250,9 +282,11 @@ class JobChatHistory extends StatelessWidget {
     super.key,
     required this.chat,
     required this.scroll,
+    required this.asEmployer,
   });
   final JobChat chat;
   final ScrollController scroll;
+  final bool asEmployer;
 
   @override
   Widget build(BuildContext context) {
@@ -261,16 +295,17 @@ class JobChatHistory extends StatelessWidget {
     final today =
         _ist(latest.isAfter(chat.serverTime) ? latest : chat.serverTime);
     final yesterday = DateTime.utc(today.year, today.month, today.day - 1);
-    final cards = _ChatNotices(chat.acceptedAt, chat.deleteAt);
+    final cards = _ChatNotices(chat.acceptedAt, chat.deleteAt, asEmployer);
+    final viewer = asEmployer ? chat.employerId : chat.candidateId;
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     // Keep both notices independent of the length and position of the thread.
     // A short viewport needs space to read and type, even with a keyboard up.
     return LayoutBuilder(builder: (context, box) {
-      final full = box.maxHeight / scale >= 390 && box.maxWidth / scale >= 350;
+      final full = box.maxHeight / scale >= 326 && box.maxWidth / scale >= 350;
       return Column(children: [
         if (full)
           ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: box.maxHeight * .68),
+            constraints: BoxConstraints(maxHeight: box.maxHeight * .71),
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: cards,
@@ -320,8 +355,8 @@ class JobChatHistory extends StatelessWidget {
               final sentAt = _ist(message.createdAt);
               final firstOfDay = i == 0 ||
                   !DateUtils.isSameDay(sentAt, _ist(messages[i - 1].createdAt));
-              final candidate = message.senderId == chat.candidateId;
-              final foreground = candidate
+              final outgoing = message.senderId == viewer;
+              final foreground = outgoing
                   ? Colors.white
                   : Theme.of(context).colorScheme.onSurface;
               return Column(children: [
@@ -345,11 +380,11 @@ class JobChatHistory extends StatelessWidget {
                   ),
                 Align(
                   alignment:
-                      candidate ? Alignment.centerRight : Alignment.centerLeft,
+                      outgoing ? Alignment.centerRight : Alignment.centerLeft,
                   child: FractionallySizedBox(
                     widthFactor: .84,
                     child: Align(
-                      alignment: candidate
+                      alignment: outgoing
                           ? Alignment.centerRight
                           : Alignment.centerLeft,
                       child: Container(
@@ -357,7 +392,7 @@ class JobChatHistory extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 14, vertical: 10),
                         decoration: BoxDecoration(
-                          color: candidate
+                          color: outgoing
                               ? GixbeeTheme.greenAction
                               : Theme.of(context)
                                   .colorScheme
@@ -372,10 +407,18 @@ class JobChatHistory extends StatelessWidget {
                             Text(message.body,
                                 style:
                                     TextStyle(color: foreground, fontSize: 15)),
-                            Text(_messageTime.format(sentAt),
-                                style: TextStyle(
-                                    color: foreground.withValues(alpha: .8),
-                                    fontSize: 11)),
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                              Flexible(
+                                  child: Text(_messageTime.format(sentAt),
+                                      style: TextStyle(
+                                          color:
+                                              foreground.withValues(alpha: .9),
+                                          fontSize: 11))),
+                              if (outgoing) ...[
+                                const SizedBox(width: 4),
+                                _MessageReceipt(message),
+                              ],
+                            ]),
                           ],
                         ),
                       ),
@@ -388,5 +431,30 @@ class JobChatHistory extends StatelessWidget {
         ),
       ]);
     });
+  }
+}
+
+class _MessageReceipt extends StatelessWidget {
+  const _MessageReceipt(this.message);
+
+  final ChatMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = message.isRead
+        ? 'Read'
+        : message.isDelivered
+            ? 'Delivered'
+            : 'Sent';
+    return Tooltip(
+      message: status,
+      child: Icon(
+        message.isRead || message.isDelivered
+            ? Icons.done_all_rounded
+            : Icons.done_rounded,
+        size: 17,
+        color: message.isRead ? const Color(0xFF8CE8FF) : Colors.white,
+      ),
+    );
   }
 }

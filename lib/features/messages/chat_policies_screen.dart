@@ -40,8 +40,8 @@ class ChatPoliciesScreen extends StatelessWidget {
                   const _Section(
                     Icons.lock_outline,
                     'Privacy Policy',
-                    'Gixbee uses your account ID, name, employer verification, job position and the record of your interest or application to connect you with the right person. We process the messages you send, delivery and read information, times, reports and block choices to run chat, prevent abuse and resolve complaints.\n\n'
-                        'Your registered mobile number stays private in chat. If an employer requests it, choose Confirm & Share to let Gixbee share it with that employer for recruitment about this application. Choosing Cancel keeps your number private. You can still chat. When applying directly, sharing contact details is optional.\n\n'
+                    'Gixbee uses your account ID, name, profile photo, employer verification, job position and the record of your interest or application to connect you with the right person. We process the messages you send, delivery and read information, times, reports and block choices to run chat, prevent abuse and resolve complaints.\n\n'
+                        'Your registered mobile number stays private in chat. If an employer requests it, choose Confirm & Share to let Gixbee share it with that employer for recruitment about this application. Cancel dismisses the prompt. Decline request keeps your number private and records your decision. You can still chat. When applying directly, sharing contact details is optional.\n\n'
                         'Sharing contact details for one application does not grant permission for another. Blocking stops new messages. It cannot recall information someone has already seen or saved.\n\n'
                         'To request access, correction or erasure of personal data, withdraw consent or complain about its use, contact support below. We may need to verify your account. Some records must be kept to comply with law.',
                   ),
@@ -68,7 +68,7 @@ class ChatPoliciesScreen extends StatelessWidget {
                   const _Section(
                     Icons.forum_outlined,
                     'Who can read your messages?',
-                    'Gixbee stores text messages on its servers with the job, participant IDs, time sent and read status. Access checks limit the conversation to its candidate and verified employer. If you report a user, authorised Gixbee reviewers can inspect messages sent up to the report time while the case is open. Review access is logged.',
+                    'Gixbee stores text messages on its servers with the job, participant IDs, time sent, delivery and read status. When you attach a text file, you can review its text before sending. Only the message text is sent. Access checks limit the conversation to its candidate and verified employer. If you report a user, authorised Gixbee reviewers can inspect messages sent up to the report time while the case is open. Review access is logged.',
                   ),
                   const _Section(
                     Icons.phone_locked_outlined,

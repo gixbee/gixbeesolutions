@@ -15,9 +15,10 @@ final deletedBusinessesProvider =
 
 class DeletedBusinessesScreen extends ConsumerStatefulWidget {
   const DeletedBusinessesScreen(
-      {super.key, this.shopOnly = false, this.currentShop});
+      {super.key, this.shopOnly = false, this.currentShop, this.currentRental});
   final bool shopOnly;
   final Business? currentShop;
+  final Business? currentRental;
   @override
   ConsumerState<DeletedBusinessesScreen> createState() =>
       _DeletedBusinessesScreenState();
@@ -89,8 +90,10 @@ class _DeletedBusinessesScreenState
                       error: e,
                       onRetry: () => ref.invalidate(deletedBusinessesProvider)),
                   data: (all) {
-                    final rows = all.where(
-                        (row) => !widget.shopOnly || row['type'] == 'SHOP');
+                    final current = widget.currentRental ?? widget.currentShop;
+                    final rows = all.where((row) => widget.currentRental != null
+                        ? row['type'] == 'RENTAL'
+                        : !widget.shopOnly || row['type'] == 'SHOP');
                     return Align(
                         alignment: Alignment.topCenter,
                         child: ConstrainedBox(
@@ -104,15 +107,15 @@ class _DeletedBusinessesScreenState
                                         style: Theme.of(context)
                                             .textTheme
                                             .titleLarge),
-                                  Text(widget.shopOnly
-                                      ? 'Deleted shops are hidden from customer search. Photos, offers, coupon history and refund records are kept. You can restore a shop within 30 days.'
-                                      : 'You can restore deleted Shop and Makeup & Beauty listings within 30 days.'),
+                                  Text(widget.currentRental != null
+                                      ? 'Your rental items are hidden. Items and booking history are kept. You can restore a business within 30 days.'
+                                      : widget.shopOnly
+                                          ? 'Deleted shops are hidden from customer search. Photos, offers, coupon history and refund records are kept. You can restore a shop within 30 days.'
+                                          : 'You can restore deleted Shop, Rental and Makeup & Beauty listings within 30 days.'),
                                   const SizedBox(height: 12),
                                   for (final row in rows) _row(row),
-                                  if (!_busy &&
-                                      widget.currentShop?.status == 'VERIFIED')
-                                    DeleteShopButton(
-                                        business: widget.currentShop!),
+                                  if (!_busy && current?.status == 'VERIFIED')
+                                    DeleteShopButton(business: current!),
                                 ])));
                   }))));
 }
@@ -157,7 +160,11 @@ class _DeleteShopButtonState extends ConsumerState<DeleteShopButton> {
       if (!mounted) return;
       ref.invalidate(deletedBusinessesProvider);
       invalidateBusinessAccess(ref);
-      showGxSnack(context, 'Shop deleted. You can restore it within 30 days.');
+      showGxSnack(
+          context,
+          widget.business.type == 'RENTAL'
+              ? 'Rental business deleted. You can restore it within 30 days.'
+              : 'Shop deleted. You can restore it within 30 days.');
       Navigator.of(context).pop(true);
     } catch (error) {
       if (!mounted) return;

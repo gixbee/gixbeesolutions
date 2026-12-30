@@ -142,6 +142,28 @@ Future<void> _tapShopRow(WidgetTester tester, String id,
 }
 
 void main() {
+  for (final track in RentalTrack.values) {
+    testWidgets('rental ${track.name} registration accepts matching proof only',
+        (tester) async {
+      await _open(tester, const ListBusinessTypeScreen(), scale: 1);
+      await _tap(tester, 'Rental Business');
+      await _tap(tester, 'Continue');
+      expect(find.text('Choose rental track'), findsOneWidget);
+      await _tap(tester, track.label);
+      await _tap(tester, 'Continue');
+      expect(find.text('Brief Description *'), findsOneWidget);
+      expect(find.text('Documents (optional)'), findsNothing);
+      for (final option in RentalTrack.values) {
+        for (final proof in option.documents) {
+          expect(find.text(proof), option == track ? findsOneWidget : findsNothing);
+        }
+      }
+      await _tap(tester, track.documents.last);
+      expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, track.documents.last)).selected, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   const alamcode = PinnedLocation(
     lat: 8.77,
     lng: 76.82,

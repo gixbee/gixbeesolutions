@@ -33,7 +33,19 @@ pub(super) async fn change(
     if !is_owner && renter != uid {
         return Err(AppError::NotFound("Rental not found".into()));
     }
+    sqlx::query("SELECT set_config('gixbee.rental_actor',$1,true)")
+        .bind(if is_owner { "Owner" } else { "Customer" })
+        .execute(&mut *tx)
+        .await?;
     let status = r.get::<String, _>("status");
+    if is_owner
+        && matches!(action, "handover" | "return")
+        && r.get::<serde_json::Value, _>("priceBreakdown")["rentalTerms"]["track"].is_string()
+    {
+        return Err(AppError::Conflict(
+            "Use the customer OTP to log dispatch and return details".into(),
+        ));
+    }
     let timestamp = |key: &str| r.get::<Option<DateTime<Utc>>, _>(key).is_some();
     let returned = timestamp("ownerReturnedAt") && timestamp("renterReturnedAt");
     let (column, counterpart_column, notification) = match action {

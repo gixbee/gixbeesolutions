@@ -132,7 +132,7 @@ pub(super) async fn action(
     let iid = Uuid::parse_str(&id)?;
     let mut tx = state.db.begin().await?;
     let request = sqlx::query(&format!(
-        r#"SELECT hr.id, hr."employerId", hr.vacancies
+        r#"SELECT hr.id, hr."employerId", hr."businessId", hr.vacancies
            FROM hiring_requests hr JOIN hiring_interests hi ON hi."requestId"=hr.id
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=hr."businessId" AND b."ownerId"=hr."employerId"
            WHERE hi.id=$1 AND {SAME_EMPLOYER}
@@ -499,7 +499,7 @@ pub(super) async fn action(
     progress["history"] = json!(history);
     // For invite acceptance check the same deadline and available places as
     // a direct response, in the statement that records the acceptance time.
-    let saved = sqlx::query(&format!(
+    let saved = sqlx::query_scalar(&format!(
         r#"UPDATE hiring_interests SET
            progress=CASE WHEN $5 THEN $1::jsonb || jsonb_build_object('withdrawnAt', statement_timestamp())
                          ELSE $1::jsonb END, revision=revision+1,
@@ -512,7 +512,7 @@ pub(super) async fn action(
                AND LEAST(hr."deadlineAt",hr."createdAt"+INTERVAL '24 hours')>statement_timestamp()
                AND NOT user_access_blocked(hr."employerId",'hire_service')
                AND (hr."candidatePackage" IS NULL OR hr."candidatePackage">{})
-           ))"#,
+           )) RETURNING "updatedAt""#,
         engine::INTERESTED_COUNT
     ))
     .bind(&progress)
@@ -522,12 +522,22 @@ pub(super) async fn action(
     .bind(action == "withdraw")
     .bind(action == "accept-invite")
     .bind(request_id)
-    .execute(&mut *tx)
-    .await?;
-    if saved.rows_affected() == 0 {
-        return Err(AppError::Conflict(
-            "This opening is no longer accepting responses".into(),
-        ));
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("This opening is no longer accepting responses".into()))?;
+    let accepted = action == "accept-invite";
+    let declined = action == "decline-offer";
+    if accepted || declined {
+        let event = if accepted { "INTERESTED" } else { "REJECTED" };
+        crate::hiring::record_offer_action(
+            &mut tx,
+            candidate,
+            request.get("businessId"),
+            event,
+            saved,
+            accepted,
+        )
+        .await?;
     }
     if notify_counterpart && !blocked {
         let (title, message) = if action == "request-contact" {
@@ -564,7 +574,7 @@ pub(super) async fn action(
     ) {
         engine::refresh_employer(state.clone(), employer, request_id);
     }
-    if is_employer && action != "view" {
+    if (is_employer && action != "view") || accepted || declined {
         crate::hiring::refresh_applications(&state, candidate);
     }
     if action == "accept-invite" {

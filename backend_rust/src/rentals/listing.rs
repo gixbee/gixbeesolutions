@@ -15,6 +15,10 @@ pub(super) struct Listing {
     #[serde(default)]
     pub image_urls: Vec<String>,
     pub hourly_rate: f64,
+    #[serde(default = "empty_terms")]
+    pub rental_terms: Value,
+    #[serde(default)]
+    pub buffer_minutes: i32,
     pub daily_rate: Option<f64>,
     #[serde(default = "one")]
     pub min_hours_to_rent: i32,
@@ -95,6 +99,9 @@ pub fn parse_radius_km(raw: Option<&str>) -> f64 {
         .filter(|v| v.is_finite() && *v > 0.0)
         .map(|v| v.min(MAX_RENTAL_RADIUS_KM))
         .unwrap_or(DEFAULT_RENTAL_RADIUS_KM)
+}
+fn empty_terms() -> Value {
+    serde_json::json!({})
 }
 fn one() -> i32 {
     1
@@ -186,6 +193,7 @@ impl Listing {
             .map_err(|_| AppError::BadRequest("Invalid rental listing fields".into()))?;
         value.name = value.name.trim().to_string();
         value.normalize_photos();
+        super::policy::validate_terms(&value.rental_terms)?;
         if value.specifications.len() > 12 {
             return Err(AppError::BadRequest("Add up to 12 specifications".into()));
         }
@@ -212,6 +220,7 @@ impl Listing {
                 .is_some_and(|r| !(0.01..=99_999_999.0).contains(&r))
             || !(1..=24 * 366).contains(&value.min_hours_to_rent)
             || !(1..=100000).contains(&value.quantity)
+            || !(0..=10080).contains(&value.buffer_minutes)
             || value.pickup_address.len() > 2000
             || !(0.0..=99_999_999.0).contains(&value.delivery_fee)
             || !(0.0..=99_999_999.0).contains(&value.deposit_per_unit)

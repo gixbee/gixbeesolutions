@@ -11,6 +11,7 @@ import '../../shared/widgets/access_guard.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import 'chat_policies_screen.dart';
+import 'job_chat_composer.dart';
 import 'job_chat_content.dart';
 
 enum _Action {
@@ -47,6 +48,16 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
   bool _sending = false;
   bool _updating = false;
   int _revision = 0;
+  bool _pendingRefresh = true;
+  bool _visible = false;
+
+  // Fetching the thread marks incoming messages read. Defer socket updates
+  // while a different route, dialog or the lock screen covers this one.
+  bool get _canRead {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return _visible &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+  }
 
   @override
   void initState() {
@@ -54,23 +65,25 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
     final socket = ref.read(socketServiceProvider);
     _subscriptions.addAll([
       socket.messages.listen((data) {
-        if (data['jobChatId'] == widget.jobChatId) _refresh();
+        if (data['jobChatId'] == widget.jobChatId) unawaited(_refresh());
+      }),
+      socket.jobChatReceipts.listen((chatId) {
+        if (chatId == widget.jobChatId) unawaited(_refresh());
       }),
       socket.chatStatus.listen((userId) {
-        if (_peer == null || userId == _peer) _refresh();
+        if (_peer == null || userId == _peer) unawaited(_refresh());
       }),
       socket.connectionChanges.listen((connected) {
-        if (connected) _refresh();
+        if (connected) unawaited(_refresh());
       }),
     ]);
     _lifecycle = AppLifecycleListener(onResume: () {
       if (_expiry.hasExpired) {
         _closeChat();
       } else {
-        _refresh();
+        unawaited(_refresh());
       }
     });
-    _refresh();
   }
 
   @override
@@ -101,10 +114,19 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
 
   Future<void> _refresh() async {
     if (!mounted || _unavailable) return;
+    if (!_canRead) {
+      _pendingRefresh = true;
+      return;
+    }
+    _pendingRefresh = false;
     final revision = ++_revision;
     try {
       final me = await ref.read(currentUserProvider.future);
       if (!mounted || revision != _revision) return;
+      if (!_canRead) {
+        _pendingRefresh = true;
+        return;
+      }
       final requestedAt = DateTime.now();
       final chat =
           await ref.read(chatRepositoryProvider).getJobChat(widget.jobChatId);
@@ -171,7 +193,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
         _chat?.canSend != true) {
       return;
     }
-    if (text.runes.length > 4000) {
+    if (text.runes.length > jobMessageLimit) {
       showGxSnack(context, 'Keep your message to 4,000 characters or fewer.');
       return;
     }
@@ -206,7 +228,9 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
       final current = _chat;
       if (revision != _revision ||
           current == null ||
-          sent.jobChatId != current.id) {
+          sent.jobChatId != current.id ||
+          sent.recipientId != _peer ||
+          current.peerOf(sent.senderId) != _peer) {
         await _refresh();
       } else if (!current.messages.any((m) => m.id == sent.id)) {
         setState(() => current.messages.add(sent));
@@ -276,7 +300,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
           ? 'Unblock User'
           : action.label;
 
-  Widget _actions(bool compact) => Row(
+  Widget _actions(double width) => Row(
         children: [
           for (final action in _Action.values)
             Expanded(
@@ -288,15 +312,24 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                       const EdgeInsets.symmetric(vertical: 10, horizontal: 3),
                 ),
                 child: Wrap(
+                  direction: width >= 300 && width < 350
+                      ? Axis.vertical
+                      : Axis.horizontal,
                   alignment: WrapAlignment.center,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 5,
                   children: [
-                    Icon(action.icon, size: 19),
+                    Icon(action.icon,
+                        size: 19,
+                        color: switch (action) {
+                          _Action.block => Theme.of(context).colorScheme.error,
+                          _Action.privacy => context.gxSuccessInk,
+                          _Action.report => context.gx.ink,
+                        }),
                     Text(_label(action),
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                            fontSize: compact ? 11 : 13,
+                            fontSize: width < 400 ? 11 : 13,
                             fontWeight: FontWeight.w600)),
                   ],
                 ),
@@ -318,59 +351,32 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
             textAlign: TextAlign.center),
       );
     }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      child: Row(children: [
-        Expanded(
-          child: TextField(
-            controller: _input,
-            minLines: 1,
-            maxLines: compact ? 1 : 4,
-            textCapitalization: TextCapitalization.sentences,
-            textInputAction: TextInputAction.send,
-            onSubmitted: (_) => _send(),
-            onEditingComplete: () {},
-            decoration: InputDecoration(
-              hintText: 'Message…',
-              filled: true,
-              isDense: true,
-              fillColor: Theme.of(context).colorScheme.surfaceContainerLow,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              border: const OutlineInputBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(26))),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        IconButton.filled(
-          tooltip: 'Send message',
-          onPressed: _sending || _updating ? null : _send,
-          style: IconButton.styleFrom(
-            backgroundColor: GixbeeTheme.greenAction,
-            foregroundColor: Colors.white,
-            minimumSize: const Size.square(48),
-          ),
-          icon: _sending
-              ? const SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.send_rounded),
-        ),
-      ]),
+    return JobChatComposer(
+      input: _input,
+      compact: compact,
+      sending: _sending,
+      onSend: _sending || _updating ? null : _send,
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    _visible = ModalRoute.isCurrentOf(context) ?? true;
+    if (_visible && _pendingRefresh) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_pendingRefresh) unawaited(_refresh());
+      });
+    }
     final chat = _chat;
+    final asEmployer = chat != null && _peer == chat.candidateId;
     if (chat != null) {
-      final scope = _peer == chat.employerId ? 'find_job' : 'hire_service';
+      final scope = asEmployer ? 'hire_service' : 'find_job';
       final allowed = ref
           .watch(userAccessProvider.select((access) => access.allows(scope)));
       if (!allowed) return RestrictedAccessScreen(scope: scope);
     }
     return Scaffold(
+      backgroundColor: context.gx.card,
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -379,7 +385,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
               final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
               final height = box.maxHeight / scale;
               final compact = height < 460;
-              final compactSafety = height < 680 || box.maxWidth / scale < 350;
+              final compactSafety = height < 654 || box.maxWidth / scale < 350;
               return Column(children: [
                 if (height >= 180) ...[
                   Padding(
@@ -388,8 +394,10 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                       const BackButton(),
                       Expanded(
                         child: chat != null && height >= 320
-                            ? JobChatHeading(chat: chat)
-                            : Text(chat?.employerName ?? 'Job chat',
+                            ? JobChatHeading(chat: chat, asEmployer: asEmployer)
+                            : Text(
+                                chat?.peerName(asEmployer: asEmployer) ??
+                                    'Job chat',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -423,7 +431,8 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                       child: Center(child: CircularProgressIndicator())),
                 if (chat != null) ...[
                   Expanded(
-                    child: JobChatHistory(chat: chat, scroll: _scroll),
+                    child: JobChatHistory(
+                        chat: chat, scroll: _scroll, asEmployer: asEmployer),
                   ),
                   if (height >= 320)
                     Padding(
@@ -434,7 +443,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                   if (height >= 350 &&
                       MediaQuery.viewInsetsOf(context).bottom == 0) ...[
                     const Divider(height: 1),
-                    _actions(box.maxWidth < 400),
+                    _actions(box.maxWidth / scale),
                   ],
                 ],
               ]);

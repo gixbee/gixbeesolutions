@@ -21,6 +21,7 @@ import 'features/jobs/booking_detail_screen.dart';
 import 'features/activity/activity_screen.dart';
 import 'features/jobs/find_job_module.dart';
 import 'features/jobs/job_module_header.dart' show openJobInvites;
+import 'features/jobs/matched_job_actions.dart' show refreshCandidateOffers;
 import 'features/business/hiring_requests_screen.dart';
 import 'features/business/hiring_pipeline_screen.dart';
 import 'features/events/event_plan_detail_screen.dart';
@@ -42,6 +43,7 @@ import 'repositories/worker_repository.dart';
 import 'repositories/auth_repository.dart';
 import 'repositories/booking_repository.dart';
 import 'repositories/booking_status_provider.dart';
+import 'repositories/chat_repository.dart' show chatRepositoryProvider;
 import 'services/auth_token_service.dart';
 import 'services/hiring_offer_refresh.dart';
 import 'services/notification_service.dart';
@@ -79,6 +81,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     with WidgetsBindingObserver {
   StreamSubscription? _notifSub; // AUDIT FIX: was leaked (never cancelled)
   StreamSubscription<bool>? _accessConnectionSub;
+  StreamSubscription<Map<String, dynamic>>? _jobDeliverySub;
   StreamSubscription? _voiceSub;
   StreamSubscription<String>? _tokenSub;
   StreamSubscription<RemoteMessage>? _foregroundSub;
@@ -193,6 +196,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     WidgetsBinding.instance.removeObserver(this);
     _notifSub?.cancel();
     _accessConnectionSub?.cancel();
+    _jobDeliverySub?.cancel();
     _voiceSub?.cancel();
     _tokenSub?.cancel();
     _foregroundSub?.cancel();
@@ -301,6 +305,14 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
     if (token == null || !_hasSession) return;
 
     final socketService = ref.read(socketServiceProvider);
+    _jobDeliverySub?.cancel();
+    _jobDeliverySub = socketService.listenForJobDeliveries(
+      currentUserId: () =>
+          _hasSession ? ref.read(currentUserProvider).value?.id : null,
+      acknowledge: (chatId, messageId) => ref
+          .read(chatRepositoryProvider)
+          .acknowledgeJobDelivery(chatId, messageId),
+    );
     socketService.connect(token);
 
     // Join personal chat room so the server can push `new_message` events.
@@ -317,7 +329,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         .listen((connected) {
       if (!connected || !mounted || !_hasSession) return;
       invalidateBusinessAccess(ref);
-      refreshHiringOffers(ref);
+      refreshCandidateOffers(ref);
       ref.invalidate(hiringRequestsProvider);
       ref.invalidate(hiringRequestDetailProvider);
       // Recover restrictions missed while offline without fetching a worker
@@ -359,8 +371,7 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
         }
       } else if (event == 'hiring_application') {
         if (ref.read(userAccessProvider).allows('find_job')) {
-          refreshHiringOffers(ref);
-          ref.invalidate(notificationsProvider);
+          refreshCandidateOffers(ref);
         }
       } else if (event == 'worker_job_access') {
         if (!ref.read(userAccessProvider).allows('earn_hourly')) return;

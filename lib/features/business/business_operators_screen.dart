@@ -399,7 +399,7 @@ class _BusinessOperatorsScreenState
                 ),
               ],
             ),
-            if (widget.business.type == 'SHOP' && !invited)
+            if ((widget.business.type == 'SHOP' || widget.business.type == 'RENTAL') && !invited)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Operator access'),

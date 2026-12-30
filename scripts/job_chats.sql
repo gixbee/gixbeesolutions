@@ -173,6 +173,10 @@ BEGIN
 END
 $migration$;
 
+-- A committed send is not proof of delivery. The recipient device acknowledges
+-- a job message separately. A read receipt also implies delivery on legacy rows.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS "jobChatDelivered" boolean NOT NULL DEFAULT false;
+
 CREATE INDEX IF NOT EXISTS messages_job_chat ON messages("jobChatId","createdAt",id)
     WHERE "jobChatId" IS NOT NULL;
 COMMIT;

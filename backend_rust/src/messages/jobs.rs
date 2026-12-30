@@ -14,6 +14,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/blocks", get(list_blocks))
         .route("/blocks/{peer}", delete(unblock))
         .route("/jobs/{chat}", get(thread))
+        .route("/jobs/{chat}/delivered", post(delivered))
         .route("/jobs/{chat}/report", post(report))
         .route("/jobs/{chat}/block", post(set_block))
 }
@@ -22,44 +23,105 @@ fn unavailable() -> AppError {
     AppError::NotFound("This job chat is unavailable or has expired.".into())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Delivery {
+    message_id: Uuid,
+}
+
+// The recipient can acknowledge a single socket delivery. Only opening the
+// thread reads all visible incoming messages. Never downgrade a read receipt
+// when an acknowledgement from another device arrives late.
+async fn record_receipt(
+    tx: &mut Transaction<'_, Postgres>,
+    chat: Uuid,
+    uid: Uuid,
+    delivered: Option<Uuid>,
+) -> AppResult<Option<Uuid>> {
+    let (visible, changed) = sqlx::query_as::<_, (bool, Option<Uuid>)>(
+        r#"WITH incoming AS (
+            SELECT m.id FROM messages m JOIN job_chats c ON c.id=m."jobChatId"
+            WHERE c.id=$1 AND m."recipientId"=$2 AND NOT m."jobChatQuarantined"
+              AND CASE WHEN $3::uuid IS NULL THEN NOT m."isRead" ELSE m.id=$3 END
+              AND m."createdAt" BETWEEN c.accepted_at AND statement_timestamp()
+              AND m."senderId"=CASE WHEN c.candidate_id=$2 THEN c.employer_id ELSE c.candidate_id END
+              AND $2 IN (c.candidate_id,c.employer_id) AND job_chat_accessible(c.id)
+              AND NOT job_chat_blocked(c.employer_id,c.candidate_id)
+        ), changed AS (
+            UPDATE messages m SET "jobChatDelivered"=true, "isRead"=($3 IS NULL)
+            FROM incoming i WHERE m.id=i.id AND NOT m."isRead"
+              AND ($3 IS NULL OR NOT m."jobChatDelivered")
+            RETURNING m."senderId"
+        )
+        SELECT EXISTS(SELECT FROM incoming), (SELECT "senderId" FROM changed LIMIT 1)"#,
+    )
+    .bind(chat)
+    .bind(uid)
+    .bind(delivered)
+    .fetch_one(&mut **tx)
+    .await?;
+    if delivered.is_some() && !visible {
+        return Err(unavailable());
+    }
+    Ok(changed)
+}
+
+async fn notify_receipt(state: &AppState, chat: Uuid, uid: Uuid, changed: Option<Uuid>) {
+    // No event for duplicate acknowledgements or a refresh of an already-read
+    // thread. The sender fetches the authoritative state after commit.
+    if let Some(peer) = changed {
+        state
+            .realtime
+            .emit_to_user(
+                &peer.to_string(),
+                "job_chat_receipt",
+                &json!({"jobChatId":chat,"senderId":uid}),
+            )
+            .await;
+    }
+}
+
+async fn delivered(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(chat): Path<Uuid>,
+    Json(body): Json<Delivery>,
+) -> AppResult<Json<Value>> {
+    let uid = participant_id(&user)?;
+    let mut tx = state.db.begin().await?;
+    let changed = record_receipt(&mut tx, chat, uid, Some(body.message_id)).await?;
+    tx.commit().await?;
+    notify_receipt(&state, chat, uid, changed).await;
+    Ok(Json(json!({"updated":changed.is_some()})))
+}
+
 async fn thread(
     State(state): State<AppState>,
     user: AuthUser,
     Path(chat): Path<Uuid>,
 ) -> AppResult<Json<Value>> {
     let uid = participant_id(&user)?;
-    // Read receipts apply only to the opened job, including when the same
-    // employer has several applications from this person.
     let mut tx = state.db.begin().await?;
-    sqlx::query(
-        r#"UPDATE messages m SET "isRead"=true
-        FROM job_chats c WHERE c.id=$1 AND m."jobChatId"=c.id
-        AND NOT m."isRead" AND NOT m."jobChatQuarantined" AND m."recipientId"=$2
-        AND m."createdAt" BETWEEN c.accepted_at AND statement_timestamp()
-        AND m."senderId"=CASE WHEN c.candidate_id=$2 THEN c.employer_id ELSE c.candidate_id END
-        AND $2 IN (c.candidate_id,c.employer_id) AND job_chat_accessible(c.id)"#,
-    )
-    .bind(chat)
-    .bind(uid)
-    .execute(&mut *tx)
-    .await?;
+    let changed = record_receipt(&mut tx, chat, uid, None).await?;
 
     // job_chat_link joins the current verified direct employer. An
     // unverified account cannot produce a thread or a verification badge.
     let mut result = sqlx::query_scalar::<_,Value>(r#"
         WITH snapshot AS MATERIALIZED (
         SELECT c.delete_at, jsonb_build_object(
-            'jobChatId',c.id,'candidateId',candidate_id,'employerId',employer_id,
-            'employerName',employer_name,'position',position,'verifiedEmployer',true,
-            'acceptedAt',accepted_at,'deleteAt',delete_at,'serverTime',clock_timestamp(),
-            'blocked',job_chat_blocked(candidate_id,employer_id),
+            'jobChatId',c.id,'candidateId',c.candidate_id,'employerId',c.employer_id,
+            'candidateName',u.name,'candidatePhotoUrl',COALESCE(NULLIF(u."profileImageUrl",''),t."photoUrl"),
+            'employerName',c.employer_name,'position',c.position,'verifiedEmployer',true,
+            'acceptedAt',c.accepted_at,'deleteAt',c.delete_at,'serverTime',clock_timestamp(),
+            'blocked',job_chat_blocked(c.candidate_id,c.employer_id),
             'blockedByMe',EXISTS(SELECT FROM job_chat_blocks WHERE blocker_id=$2 AND
-                blocked_id=CASE WHEN $2=candidate_id THEN employer_id ELSE candidate_id END),
-            'canSend',link.sendable AND NOT job_chat_blocked(candidate_id,employer_id),
+                blocked_id=CASE WHEN $2=c.candidate_id THEN c.employer_id ELSE c.candidate_id END),
+            'canSend',link.sendable AND NOT job_chat_blocked(c.candidate_id,c.employer_id),
             'messages',COALESCE((
                 SELECT jsonb_agg(jsonb_build_object(
                     'id',m.id,'jobChatId',c.id,'senderId',m."senderId",'recipientId',m."recipientId",
-                    'body',m.body,'isRead',m."isRead",'createdAt',m."createdAt")
+                    'body',m.body,'isRead',m."isRead",'isDelivered',m."jobChatDelivered" OR m."isRead",
+                    'createdAt',m."createdAt")
                     ORDER BY m."createdAt",m.id)
                 FROM messages m WHERE m."jobChatId"=c.id AND NOT m."jobChatQuarantined"
                   AND m."createdAt" BETWEEN c.accepted_at AND statement_timestamp()
@@ -67,11 +129,15 @@ async fn thread(
                       ((c.employer_id,c.candidate_id),(c.candidate_id,c.employer_id))
             ),'[]'::jsonb)) AS payload
         FROM job_chats c JOIN LATERAL job_chat_link(c.id) link ON true
-        WHERE c.id=$1 AND $2 IN (candidate_id,employer_id) AND delete_at>clock_timestamp()
+        LEFT JOIN users u ON u.id=c.candidate_id AND c.employer_id=$2
+        LEFT JOIN talent_profiles t ON t."userId"=u.id
+        WHERE c.id=$1 AND $2 IN (c.candidate_id,c.employer_id) AND c.delete_at>clock_timestamp()
         )
         SELECT payload FROM snapshot WHERE delete_at>clock_timestamp()
         "#).bind(chat).bind(uid).fetch_optional(&mut *tx).await?.ok_or_else(unavailable)?;
     tx.commit().await?;
+    notify_receipt(&state, chat, uid, changed).await;
+    crate::hiring::redact_job(&mut result["candidateName"]);
     crate::hiring::redact_job(&mut result["employerName"]);
     crate::hiring::redact_job(&mut result["position"]);
     Ok(Json(result))
@@ -149,7 +215,9 @@ pub(super) async fn send(
         .realtime
         .emit_to_user(&peer.to_string(), "new_message", &hint)
         .await;
-    Ok(Json(message_dto(&row)))
+    let mut message = message_dto(&row);
+    message["isDelivered"] = json!(false);
+    Ok(Json(message))
 }
 
 #[derive(Deserialize)]

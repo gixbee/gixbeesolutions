@@ -2,6 +2,196 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 
 use crate::error::{AppError, AppResult};
+use serde_json::Value;
+
+fn bad_package() -> AppError {
+    AppError::BadRequest("Invalid rental package, rate or duration".into())
+}
+
+fn vehicle_hours(mode: &str) -> Option<i64> {
+    match mode {
+        "4h_40km" => Some(4),
+        "8h_80km" => Some(8),
+        "per_day" => Some(12),
+        _ => None,
+    }
+}
+
+fn amount(raw: &Value) -> AppResult<Decimal> {
+    raw.as_number()
+        .and_then(|n| n.to_string().parse::<Decimal>().ok())
+        .filter(|n| n.scale() <= 2 && (Decimal::ZERO..=Decimal::from(99_999_999)).contains(n))
+        .ok_or_else(bad_package)
+}
+
+pub(super) fn validate_terms(terms: &Value) -> AppResult<()> {
+    let fields = terms.as_object().ok_or_else(bad_package)?;
+    // Existing hourly / daily listings keep the original price engine.
+    if fields.is_empty() {
+        return Ok(());
+    }
+    if terms.to_string().len() > 8192 {
+        return Err(bad_package());
+    }
+    let vehicle = match terms["track"].as_str() {
+        Some("vehicle") => true,
+        Some("equipment") => false,
+        _ => return Err(bad_package()),
+    };
+    let rates = terms["rates"]
+        .as_object()
+        .filter(|r| !r.is_empty())
+        .ok_or_else(bad_package)?;
+    for (key, rate) in rates {
+        let valid = if vehicle {
+            vehicle_hours(key).is_some()
+        } else if terms["perUnitOnly"] == true {
+            key == "per_unit_per_day"
+        } else {
+            matches!(
+                key.as_str(),
+                "hourly" | "full_day" | "half_day" | "per_unit_per_day"
+            )
+        };
+        if !valid || amount(rate)? <= Decimal::ZERO {
+            return Err(bad_package());
+        }
+    }
+    for key in [
+        "extraKmRate",
+        "extraHourRate",
+        "driverBatta",
+        "nightHaltRate",
+        "overtimeRate",
+    ] {
+        if let Some(rate) = fields.get(key) {
+            amount(rate)?;
+        }
+    }
+    if vehicle {
+        match terms["rentalMode"].as_str() {
+            Some("self_drive") if terms["blackPlateConfirmed"] != true => {
+                return Err(AppError::BadRequest(
+                    "Confirm commercial black-plate registration for self-drive rentals".into(),
+                ));
+            }
+            Some("self_drive" | "with_driver") => (),
+            _ => return Err(bad_package()),
+        }
+    } else {
+        if rates.contains_key("full_day") && !matches!(terms["fullDayHours"].as_i64(), Some(1..=24))
+        {
+            return Err(bad_package());
+        }
+        match terms["minBillingMode"].as_str() {
+            Some("min_hours") if matches!(terms["minHours"].as_i64(), Some(1..=8784)) => (),
+            Some("min_half_day") if rates.contains_key("half_day") => (),
+            Some("none") | None => (),
+            _ => return Err(bad_package()),
+        }
+    }
+    Ok(())
+}
+
+/// Price per item. Deposit, quantity and delivery are applied once by reserve.
+pub(super) fn package_price(
+    terms: &Value,
+    mode: &str,
+    duration_ms: i64,
+    night_halt: bool,
+) -> AppResult<Decimal> {
+    validate_terms(terms)?;
+    if duration_ms <= 0 {
+        return Err(bad_package());
+    }
+    let rates = &terms["rates"];
+    let price = amount(&rates[mode])?;
+    const HOUR: i64 = 3_600_000;
+    if let Some(hours) = vehicle_hours(mode) {
+        if duration_ms != hours * HOUR {
+            return Err(bad_package());
+        }
+        let mut total = price;
+        if terms["rentalMode"] == "with_driver" && terms.get("driverBatta").is_some() {
+            total += amount(&terms["driverBatta"])?;
+        }
+        if night_halt {
+            total += amount(&terms["nightHaltRate"])?;
+        }
+        return Ok(total);
+    }
+    if night_halt {
+        return Err(bad_package());
+    }
+    let blocks = |hrs: i64| Decimal::from(1 + (duration_ms - 1) / (hrs * HOUR));
+    let total = match mode {
+        "half_day" => blocks(4) * price,
+        "per_unit_per_day" => blocks(24) * price,
+        "full_day" => blocks(terms["fullDayHours"].as_i64().ok_or_else(bad_package)?) * price,
+        "hourly" if terms["minBillingMode"] == "min_half_day" && duration_ms < 4 * HOUR => {
+            amount(&rates["half_day"])?
+        }
+        "hourly" => {
+            let min = if terms["minBillingMode"] == "min_hours" {
+                terms["minHours"].as_i64().ok_or_else(bad_package)?
+            } else {
+                0
+            };
+            price * Decimal::from(duration_ms.max(min * HOUR)) / Decimal::from(HOUR)
+        }
+        _ => return Err(bad_package()),
+    };
+    Ok(total.round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero))
+}
+
+#[cfg(test)]
+mod package_tests {
+    use super::*;
+    use serde_json::json;
+    const HOUR: i64 = 3_600_000;
+
+    #[test]
+    fn equipment_blocks_and_minimums() {
+        let mut t = json!({"track":"equipment","rates":{"hourly":100,"half_day":340,"full_day":600,"per_unit_per_day":35},"minBillingMode":"min_hours","minHours":3,"fullDayHours":8});
+        for (mode, hours, expected) in [
+            ("hourly", 2, 300),
+            ("half_day", 5, 680),
+            ("full_day", 9, 1200),
+            ("per_unit_per_day", 25, 70),
+        ] {
+            assert_eq!(
+                package_price(&t, mode, HOUR * hours, false).unwrap(),
+                Decimal::from(expected)
+            );
+        }
+        t["minBillingMode"] = json!("min_half_day");
+        assert_eq!(
+            package_price(&t, "hourly", HOUR, false).unwrap(),
+            Decimal::from(340)
+        );
+        assert!(package_price(&t, "hourly", HOUR, true).is_err());
+        t["rates"]["half_day"] = json!(0);
+        assert!(validate_terms(&t).is_err());
+    }
+
+    #[test]
+    fn vehicle_slab_and_mode() {
+        let mut t = json!({"track":"vehicle","rates":{"4h_40km":1200}, "driverBatta":200,"nightHaltRate":300,"rentalMode":"with_driver"});
+        assert_eq!(
+            package_price(&t, "4h_40km", HOUR * 4, true).unwrap(),
+            Decimal::from(1700)
+        );
+        assert!(package_price(&t, "4h_40km", HOUR * 5, false).is_err());
+        assert!(package_price(&t, "8h_80km", HOUR * 8, false).is_err());
+        t["rentalMode"] = json!("self_drive");
+        assert!(validate_terms(&t).is_err());
+        t["blackPlateConfirmed"] = json!(true);
+        assert_eq!(
+            package_price(&t, "4h_40km", HOUR * 4, false).unwrap(),
+            Decimal::from(1200)
+        );
+    }
+}
 
 pub fn deposit_terms(policy: &str) -> &'static str {
     match policy {
@@ -134,7 +324,7 @@ pub fn price(
 
 pub fn transition(current: &str, next: &str, is_owner: bool, is_renter: bool) -> AppResult<()> {
     let authorized = if next == "CANCELLED" {
-        is_renter
+        is_renter || (is_owner && current == "CONFIRMED")
     } else {
         is_owner
     };

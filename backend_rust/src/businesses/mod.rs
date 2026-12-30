@@ -17,9 +17,10 @@ use crate::state::AppState;
 mod archive;
 mod hiring_admin;
 mod operator_hiring;
-mod operator_rentals;
+pub(crate) mod operator_rentals;
 mod operators;
 mod ownership_transfer;
+mod rental_details;
 mod transfer_otp;
 mod transfer_records;
 pub(crate) mod verification;
@@ -34,7 +35,8 @@ mod subscription_admin;
 pub(crate) use service_schedule::require_schedule_access;
 
 // Dashboard thumbnails are listing photos only. Verification documents are private.
-const LISTING_COVER: &str = r#"CASE WHEN businesses.type='SHOP' THEN businesses.shop_photos[1] ELSE (SELECT h."coverImageUrl" FROM business_halls h
+const LISTING_COVER: &str = r#"CASE WHEN businesses.type='SHOP' THEN businesses.shop_photos[1]
+    WHEN businesses.type='RENTAL' THEN businesses.rental_profile->'photos'->>0 ELSE (SELECT h."coverImageUrl" FROM business_halls h
     WHERE h."businessId"=businesses.id AND h."archivedAt" IS NULL
       AND h."listingActive" AND NULLIF(btrim(h."coverImageUrl"), '') IS NOT NULL
     ORDER BY h."hallNumber", h.id LIMIT 1) END"#;
@@ -206,7 +208,7 @@ async fn list(
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let rows = sqlx::query(&format!(
-        r#"SELECT {BUSINESS_COLS}, {LISTING_COVER} AS "coverImageUrl",
+        r#"SELECT {BUSINESS_COLS}, rental_profile, {LISTING_COVER} AS "coverImageUrl",
            CASE
              WHEN NOT $2::bool THEN 0
              WHEN type::text = 'HIRING' THEN (
@@ -378,11 +380,16 @@ async fn create(
         crate::plans::lock_account(&mut tx, uid).await?;
         check_service_capacity(&mut tx, uid).await?;
     }
+    let rental_profile = if biz_type == "RENTAL" {
+        rental_details::registration(&body, name, phone.as_deref(), document_url)?
+    } else {
+        json!({})
+    };
     sqlx::query(
         r#"INSERT INTO businesses (id, "ownerId", name, type, location, status,
-           "serviceType", "cityId", description, "documentUrl",phone,"eventServices","hiringProfile","locationId","pinLat","pinLng",specialty)
+           "serviceType", "cityId", description, "documentUrl",phone,"eventServices","hiringProfile","locationId","pinLat","pinLng",specialty,rental_profile)
            VALUES ($1, $2, $3, $4::businesses_type_enum, $5, 'PENDING',
-           $6::businesses_servicetype_enum, $7, $8, $9,$10,$11,$12,$13,$14,$15,$16)"#,
+           $6::businesses_servicetype_enum, $7, $8, $9,$10,$11,$12,$13,$14,$15,$16,$17)"#,
     )
     .bind(id)
     .bind(uid)
@@ -402,6 +409,7 @@ async fn create(
     .bind(hiring_profile)
     .bind(place).bind(lat).bind(lng)
     .bind(body.get("specialty").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+    .bind(rental_profile)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -416,7 +424,7 @@ async fn get_one(
 ) -> AppResult<Json<Value>> {
     let bid = Uuid::parse_str(&id)?;
     let row = sqlx::query(&format!(
-        r#"SELECT {BUSINESS_COLS} FROM businesses WHERE id = $1 AND "deletedAt" IS NULL"#
+        r#"SELECT {BUSINESS_COLS}, rental_profile FROM businesses WHERE id = $1 AND "deletedAt" IS NULL"#
     ))
     .bind(bid)
     .fetch_optional(&state.db)
@@ -442,6 +450,12 @@ async fn get_one(
         result.as_object_mut().unwrap().remove("pinLat");
         result.as_object_mut().unwrap().remove("pinLng");
         result.as_object_mut().unwrap().remove("documentUrl");
+        if let Some(profile) = result
+            .get_mut("rentalProfile")
+            .and_then(Value::as_object_mut)
+        {
+            profile.remove("documentType");
+        }
         result.as_object_mut().unwrap().remove("operatorIds");
         result.as_object_mut().unwrap().remove("hiringProfile");
     }
@@ -463,7 +477,7 @@ async fn update(
         crate::plans::lock_account(&mut tx, uid).await?;
     }
     let owned = sqlx::query(&format!(
-        r#"SELECT name, type::text AS type, status::text AS status, "hiringProfile",
+        r#"SELECT name, specialty, rental_profile, "documentUrl", type::text AS type, status::text AS status, "hiringProfile",
         location, "pinLat" IS NOT NULL AS pinned,
         "serviceType"::text AS primary_service, {OFFERS_CATERING} AS catering, {OFFERS_HALL} AS hall,
         {OFFERS_DECORATION_OR_MAKEUP} AS decor_or_makeup,
@@ -477,6 +491,19 @@ async fn update(
     .ok_or_else(|| AppError::NotFound("Business not found on your account".into()))?;
     let current_status = owned.get::<String, _>("status");
     let biz_type = owned.get::<String, _>("type");
+    if biz_type == "RENTAL" {
+        rental_details::update(
+            &mut tx,
+            bid,
+            &owned,
+            &body,
+            &current_status,
+            service_resubmission,
+        )
+        .await?;
+    } else if body.get("rentalProfile").is_some() {
+        return Err(AppError::BadRequest("Choose a rental business".into()));
+    }
     let profile_update = edited_hiring_profile(
         &biz_type,
         &current_status,
@@ -485,7 +512,9 @@ async fn update(
     )?;
     let hall = owned.get::<bool, _>("hall");
     if service_resubmission {
-        if !(hall || (biz_type == "SERVICE" && owned.get::<bool, _>("makeup")))
+        if !(hall
+            || biz_type == "RENTAL"
+            || (biz_type == "SERVICE" && owned.get::<bool, _>("makeup")))
             || !matches!(current_status.as_str(), "REJECTED" | "NEEDS_CHANGES")
         {
             return Err(AppError::Forbidden(
@@ -499,6 +528,7 @@ async fn update(
                 && fields.iter().all(|(key, value)| match key.as_str() {
                     "resubmitVerification" => true,
                     "name" | "address" | "description" | "specialty" | "phone" => value.is_string(),
+                    "rentalProfile" => biz_type == "RENTAL" && value.is_object(),
                     "locationId" | "cityId" | "documentUrl" | "pinLocality" | "pinState" => {
                         value.is_null() || value.is_string()
                     }
@@ -510,7 +540,7 @@ async fn update(
                 "Submit only corrected registration details".into(),
             ));
         }
-        if current_status == "REJECTED" {
+        if current_status == "REJECTED" && biz_type == "SERVICE" {
             check_service_capacity(&mut tx, uid).await?;
         }
     } else if hall || owned.get::<bool, _>("makeup") || body.get("eventServices").is_some() {
@@ -670,7 +700,14 @@ async fn update(
         .bind(bid)
         .execute(&mut *tx)
         .await?;
+    if biz_type == "RENTAL" {
+        crate::cache::versions::bump_in_tx(&mut tx, crate::cache::versions::Domain::PublicListings)
+            .await?;
+    }
     tx.commit().await?;
+    if biz_type == "RENTAL" {
+        business_changed(&state, bid, [uid]);
+    }
     get_one(State(state), user, Path(id)).await
 }
 
@@ -1052,6 +1089,7 @@ fn business_json(row: &sqlx::postgres::PgRow) -> Value {
         "cityId": row.try_get::<Option<Uuid>, _>("cityId").ok().flatten().map(|u| u.to_string()),
         "description": row.get::<Option<String>, _>("description"),
         "specialty": row.get::<Option<String>, _>("specialty"),
+        "rentalProfile": row.try_get::<Value, _>("rental_profile").ok(),
         "phone": row.get::<Option<String>,_>("phone"),
         "eventServices": row.get::<Value,_>("eventServices"),
         "documentUrl": row.get::<Option<String>, _>("documentUrl"),

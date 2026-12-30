@@ -135,6 +135,9 @@ pub(super) async fn enqueue_advance_refund(
 pub(super) struct OtpBody {
     kind: String,
     code: String,
+    #[serde(default)]
+    usage: super::calendar::Usage,
+    note: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -261,6 +264,57 @@ pub async fn verify_otp(
     if expected.as_deref() != Some(code) {
         return Err(AppError::Forbidden("That OTP does not match".into()));
     }
+    sqlx::query("SELECT set_config('gixbee.rental_actor','Owner',true)")
+        .execute(&mut *tx)
+        .await?;
+    let mut breakdown = row.get::<Value, _>("priceBreakdown");
+    if breakdown["rentalTerms"]["track"].is_string() {
+        let start = row.get::<chrono::NaiveDateTime, _>("startTime");
+        let end = row.get::<chrono::NaiveDateTime, _>("endTime");
+        let note = body.note.as_deref().unwrap_or_default().trim();
+        if note.chars().count() > 300 {
+            return Err(AppError::BadRequest(
+                "Use up to 300 characters for the condition note".into(),
+            ));
+        }
+        // Keep the agreed package and captured amounts immutable. Both sides
+        // can review the metered estimate before settling any extras directly.
+        let mut usage = breakdown["rentalTerms"].clone();
+        if kind == "handover" {
+            if Utc::now().naive_utc() < start || Utc::now().naive_utc() >= end {
+                return Err(AppError::Conflict(
+                    "Dispatch during the reserved time".into(),
+                ));
+            }
+            super::calendar::dispatch(&body.usage, &mut usage)?;
+            breakdown["dispatchMeter"] = usage["dispatchMeter"].clone();
+            breakdown["walkaroundOk"] = usage["walkaroundOk"].clone();
+            breakdown["conditionNote"] = json!(note);
+        } else {
+            if status != "ACTIVE" {
+                return Err(AppError::Conflict(
+                    "Dispatch this rental before recording a return".into(),
+                ));
+            }
+            usage["dispatchMeter"] = breakdown["dispatchMeter"].clone();
+            let extra = super::calendar::extra_price(
+                &body.usage,
+                &mut usage,
+                (end - start).num_milliseconds(),
+            )?;
+            for field in ["returnMeter", "extraHours", "extraKm"] {
+                breakdown[field] = usage[field].clone();
+            }
+            breakdown["returnNote"] = json!(note);
+            breakdown["extras"] = json!(extra);
+            breakdown["finalEstimate"] = json!(row.get::<Decimal, _>("totalPrice") + extra);
+        }
+        sqlx::query(r#"UPDATE rental_reservations SET "priceBreakdown"=$2 WHERE id=$1"#)
+            .bind(rid)
+            .bind(breakdown)
+            .execute(&mut *tx)
+            .await?;
+    }
     if kind == "handover" {
         if status != "CONFIRMED" {
             return Err(AppError::Conflict(
@@ -288,7 +342,10 @@ pub async fn verify_otp(
             r#"UPDATE rental_reservations
                SET "ownerReturnedAt" = COALESCE("ownerReturnedAt", NOW()),
                    "renterReturnedAt" = COALESCE("renterReturnedAt", NOW()),
-                   status = 'RETURN_PENDING'::rental_reservations_status_enum,
+                   status = (CASE WHEN "ownerPaidAt" IS NOT NULL AND "renterPaidAt" IS NOT NULL
+                       AND (coalesce(("priceBreakdown"->>'deposit')::numeric,0)=0
+                            OR ("ownerRefundedAt" IS NOT NULL AND "renterRefundedAt" IS NOT NULL))
+                       THEN 'COMPLETED' ELSE 'RETURN_PENDING' END)::rental_reservations_status_enum,
                    "updatedAt" = NOW()
                WHERE id = $1"#,
         )

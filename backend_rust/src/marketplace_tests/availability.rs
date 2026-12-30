@@ -1259,6 +1259,9 @@ async fn car_driver_step_four_count_tracks_availability_and_matches_published_re
     )
     .await;
     assert_eq!(result["response"], "INTERESTED");
+    let mut next = draft.clone();
+    next["businessId"] = json!(company);
+    check_driver_estimate(&app, &employer, &next, 0).await;
     assert_eq!(
         ok(&app, &candidate, "GET", path, Value::Null).await["total"],
         0
@@ -1355,6 +1358,7 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     .await;
     // Neither an unanswered invitation nor a declined one is an application.
     assert_eq!(mine().await, json!([]));
+    super::offer_restriction::expire(&state, company).await;
     let reply = format!("{invites}/{request}/respond");
     let interested = json!({"interested":true});
     let submitted = ok(&app, &token, "POST", &reply, interested.clone()).await;
@@ -1536,6 +1540,7 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     assert_eq!(updated.as_array().unwrap().len(), 1);
     assert_eq!(updated[0]["id"], first["id"]);
     assert_eq!(updated[0]["status"], "REJECTED");
+    super::offer_restriction::window(&state, candidate, company, "REJECTED").await;
     assert_eq!(updated[0]["candidateStatus"], "REJECTED");
     assert_eq!(updated[0]["canChat"], false);
     assert_eq!(updated[0]["contactRequested"], false);
@@ -1545,6 +1550,7 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
 
     // Accepting an explicit employer invitation uses the same history without
     // creating a board application. The two openings can have identical titles.
+    super::offer_restriction::expire(&state, company).await;
     let invited = opening(&state, company, candidate, profile, true).await;
     let invite_id: Uuid = sqlx::query_scalar(
         r#"UPDATE hiring_interests SET progress='{"invited":true,"stage":"INVITED"}'
@@ -1565,6 +1571,7 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     )
     .await;
     let both = mine().await;
+    super::offer_restriction::window(&state, candidate, company, "INTERESTED").await;
     assert_eq!(both.as_array().unwrap().len(), 2);
     assert_eq!(both[0]["id"], json!(invite_id));
     assert_eq!(both[0]["pipelineStage"], "CHATTING");
@@ -1596,6 +1603,7 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
 
     // An old application may still be in the tracker or in Invites. Neither
     // side can use it to request or disclose a number past the chat cutoff.
+    super::offer_restriction::expire(&state, company).await;
     let expired = opening(&state, company, candidate, profile, true).await;
     let old: Uuid = sqlx::query_scalar(
         r#"UPDATE hiring_interests SET response='INTERESTED',

@@ -128,6 +128,33 @@ class _JobsApi {
   }
 }
 
+/// Two positions at company A and a third at a different company that
+/// shares the same display name. Only the server knows the active policy.
+class _CompanyApi extends _JobsApi {
+  _CompanyApi() {
+    profiles['driver'] = 'Driver';
+    available.add('driver');
+    saved.addAll(available.map((id) => 'job-$id'));
+  }
+
+  @override
+  Map<String, dynamic> job(String id) => {
+        ...super.job(id),
+        'businessId': id == 'driver' ? 'company-b' : 'company-a',
+        'businessName': 'GreenBuild',
+      };
+
+  @override
+  Object _response(RequestOptions request) {
+    final data = super._response(request);
+    if (request.path == '/hiring/jobs/job-electric/interest' ||
+        request.path == '/hiring/jobs/job-electric/not-interested') {
+      available.remove('paint');
+    }
+    return data;
+  }
+}
+
 class _DriverApi extends _JobsApi {
   static const offer = '/hiring/match/offers/request-1';
   static const accept =
@@ -578,6 +605,121 @@ void main() {
     expect(find.text('This job is no longer available.'), findsOneWidget);
     expect(find.text('Interested'), findsNothing);
     expect(api.actions, isEmpty);
+  });
+
+  for (final interested in [true, false]) {
+    testWidgets(
+        'a response rechecks all company offers and profile counts (interested $interested)',
+        (tester) async {
+      final api = _CompanyApi();
+      await _open(tester, api, width: 740);
+      if (!interested) {
+        await tester.tap(find.byTooltip('Saved jobs'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('All Profiles (3)'), findsOneWidget);
+      await _tap(tester, interested ? 'Interested' : 'Not Interested');
+      await _tap(tester, interested ? 'Share Profile' : 'Submit');
+      expect(api.feed.last.queryParameters['savedOnly'] == true, !interested);
+      expect(find.text('All Profiles (1)'), findsOneWidget);
+      expect(find.text('Electrician (0)'), findsOneWidget);
+      expect(find.text('Exterior Painter (0)'), findsOneWidget);
+      expect(find.text('Exterior Painter'), findsNothing);
+      expect(find.text('Driver'), findsOneWidget);
+      expect(find.text('GreenBuild'), findsOneWidget);
+      expect(api.applications, hasLength(interested ? 1 : 0));
+      expect(api.actions, hasLength(1));
+    }, variant: mobile);
+  }
+
+  testWidgets(
+      'an application decision invalidates an open board job at that company',
+      (tester) async {
+    final api = _CompanyApi();
+    await _open(tester, api, width: 740);
+    await _tap(tester, 'Electrician');
+    expect(find.text('Interested'), findsOneWidget);
+    api.available.removeAll(['electric', 'paint']);
+    api.dio.interceptors.insert(0,
+        InterceptorsWrapper(onRequest: (request, handler) {
+      if (request.path != '/hiring/jobs/job-electric') {
+        return handler.next(request);
+      }
+      handler.reject(DioException(
+        requestOptions: request,
+        response: Response(requestOptions: request, statusCode: 404),
+      ));
+    }));
+    final page =
+        tester.element(find.byType(JobAlertsScreen, skipOffstage: false));
+    ProviderScope.containerOf(page, listen: false)
+        .read(hiringOfferRefreshProvider.notifier)
+        .state = HiringOfferRefresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Interested'), findsNothing);
+    expect(find.text('This job is no longer available.'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('All Profiles (1)'), findsOneWidget);
+    expect(find.text('Driver'), findsOneWidget);
+    expect(api.actions, isEmpty);
+  });
+
+  for (final live in [false, true]) {
+    testWidgets(
+        'a stale bookmark refreshes the feed and detail without closing other offers (live $live)',
+        (tester) async {
+      final api = _DriverApi();
+      api.profiles['electric'] = 'Electrician';
+      api.available.add('electric');
+      await _open(tester, api, width: 740);
+      await _tap(tester, live ? 'Car Driver' : 'Electrician');
+      expect(find.text('Interested'), findsOneWidget);
+      final path =
+          live ? '${_DriverApi.offer}/saved' : '/talent/saved-jobs/toggle';
+      api.dio.interceptors.insert(0,
+          InterceptorsWrapper(onRequest: (request, handler) {
+        if (request.path == path) {
+          api.available.remove(live ? 'driver' : 'electric');
+        } else if (request.path != '/hiring/jobs/job-electric') {
+          return handler.next(request);
+        }
+        handler.reject(DioException(
+          requestOptions: request,
+          response:
+              Response(requestOptions: request, statusCode: live ? 409 : 404),
+        ));
+      }));
+      await tester.tap(find.byTooltip('Save job'));
+      await tester.pumpAndSettle();
+      expect(find.text('Interested'), findsNothing);
+      expect(find.text('This job is no longer available.'), findsWidgets);
+      final page =
+          tester.element(find.byType(JobAlertsScreen, skipOffstage: false));
+      final hint = ProviderScope.containerOf(page, listen: false)
+          .read(hiringOfferRefreshProvider);
+      expect(hint?.closed, live);
+      expect(hint?.requestId, live ? 'request-1' : null);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('All Profiles (1)'), findsOneWidget);
+      expect(find.text(live ? 'Electrician' : 'Car Driver'), findsOneWidget);
+      expect(find.text(live ? 'Car Driver' : 'Electrician'), findsNothing);
+    });
+  }
+
+  testWidgets('a temporary bookmark failure leaves the job available',
+      (tester) async {
+    final api = _DriverApi();
+    await _open(tester, api);
+    api.offline = true;
+    await tester.tap(find.byTooltip('Save job'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not update saved jobs. Please try again.'),
+        findsOneWidget);
+    expect(find.text('City Cabs'), findsOneWidget);
+    expect(find.byTooltip('Save job'), findsOneWidget);
+    expect(api.feed, hasLength(1));
   });
 
   testWidgets('active profiles drive server filters, counts and job names',

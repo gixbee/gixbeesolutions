@@ -17,6 +17,14 @@ async fn job_messages_are_scoped_to_acceptance_and_blocks_are_mutual() {
     let (outsider_id, outsider) = user(&state).await;
     let company = direct_employer(&state, owner).await;
     let profile = create_profile(&state, &app, &token, "Electrical Engineer").await;
+    sqlx::query(
+        r#"UPDATE users SET name='Test Candidate 0000000000',
+           "profileImageUrl"='/uploads/profile/avatar.png' WHERE id=$1"#,
+    )
+    .bind(candidate)
+    .execute(&state.db)
+    .await
+    .unwrap();
     let mut chats = Vec::new();
     for _ in 0..2 {
         let job = opening(&state, company, candidate, profile, true).await;
@@ -40,6 +48,9 @@ async fn job_messages_are_scoped_to_acceptance_and_blocks_are_mutual() {
         )
         .await;
         chats.push(chat);
+        if chats.len() == 1 {
+            super::offer_restriction::expire(&state, company).await;
+        }
     }
     let chat = chats[0];
     let path = format!("/messages/jobs/{chat}");
@@ -52,6 +63,7 @@ async fn job_messages_are_scoped_to_acceptance_and_blocks_are_mutual() {
             .unwrap();
     let view = ok(&app, &token, "GET", &path, Value::Null).await;
     assert_eq!(view["employerName"], "Contract Company");
+    assert!(view["candidatePhotoUrl"].is_null());
     assert_eq!(view["verifiedEmployer"], true);
     assert_eq!(view["position"], "Electrical Engineer");
     assert_eq!(
@@ -71,6 +83,7 @@ async fn job_messages_are_scoped_to_acceptance_and_blocks_are_mutual() {
         start + Duration::hours(2160)
     );
     assert_eq!(api(&app, &outsider, "GET", &path, Value::Null).await.0, 404);
+    let delivery = format!("{path}/delivered");
     // A message associated with the wrong acceptance window cannot appear
     // in the thread or inbox and must not acquire a read receipt.
     let stale: Uuid = sqlx::query_scalar(
@@ -82,6 +95,8 @@ async fn job_messages_are_scoped_to_acceptance_and_blocks_are_mutual() {
     .fetch_one(&state.db)
     .await
     .unwrap();
+    let too_early = json!({"messageId":stale});
+    assert_eq!(api(&app, &token, "POST", &delivery, too_early).await.0, 404);
     assert_eq!(
         ok(&app, &token, "GET", &path, Value::Null).await["messages"],
         json!([])
@@ -126,9 +141,41 @@ async fn job_messages_are_scoped_to_acceptance_and_blocks_are_mutual() {
     );
     contact["sharePhoneConfirmed"] = json!(true);
     ok(&app, &token, "POST", "/messages", contact).await;
-    ok(&app, &employer, "POST", "/messages", send(candidate, chat)).await;
+    let sent = ok(&app, &employer, "POST", "/messages", send(candidate, chat)).await;
+    assert_eq!(sent["isDelivered"], false);
+    assert_eq!(sent["isRead"], false);
+    let ack = json!({"messageId":sent["id"]});
+    for denied in [&employer, &outsider] {
+        assert_eq!(
+            api(&app, denied, "POST", &delivery, ack.clone()).await.0,
+            404
+        );
+    }
+    let wrong_job = format!("{other_path}/delivered");
+    assert_eq!(
+        api(&app, &token, "POST", &wrong_job, ack.clone()).await.0,
+        404
+    );
+    for changed in [true, false] {
+        let receipt = ok(&app, &token, "POST", &delivery, ack.clone()).await;
+        assert_eq!(receipt["updated"], changed);
+    }
     let peer_view = ok(&app, &employer, "GET", &path, Value::Null).await;
+    assert_eq!(
+        peer_view["candidateName"],
+        "Test Candidate [contact hidden]"
+    );
+    assert_eq!(
+        peer_view["candidatePhotoUrl"],
+        "/uploads/profile/avatar.png"
+    );
+    assert!(peer_view.get("candidatePhone").is_none());
+    assert_eq!(view["acceptedAt"], peer_view["acceptedAt"]);
     assert_eq!(peer_view["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(peer_view["messages"][0]["isRead"], true);
+    assert_eq!(peer_view["messages"][0]["isDelivered"], true);
+    assert_eq!(peer_view["messages"][1]["isDelivered"], true);
+    assert_eq!(peer_view["messages"][1]["isRead"], false);
     assert_eq!(view["deleteAt"], peer_view["deleteAt"]);
     assert_eq!(
         ok(&app, &token, "GET", &other_path, Value::Null).await["messages"],
@@ -149,6 +196,13 @@ async fn job_messages_are_scoped_to_acceptance_and_blocks_are_mutual() {
     assert_eq!(inbox[0]["jobChatId"], json!(chat));
     assert_eq!(inbox[0]["unread"], 1);
     assert!(inbox[0]["phoneNumber"].is_null());
+    let opened = ok(&app, &token, "GET", &path, Value::Null).await;
+    assert_eq!(opened["messages"][1]["isRead"], true);
+    let late = ok(&app, &token, "POST", &delivery, ack.clone()).await;
+    assert_eq!(late["updated"], false);
+    let reopened = ok(&app, &employer, "GET", &path, Value::Null).await;
+    assert_eq!(opened["messages"], reopened["messages"]);
+    assert_eq!(reopened["deleteAt"], view["deleteAt"]);
 
     let block = format!("{path}/block");
     assert_eq!(
@@ -158,6 +212,7 @@ async fn job_messages_are_scoped_to_acceptance_and_blocks_are_mutual() {
         404
     );
     ok(&app, &token, "POST", &block, json!({"blocked":true})).await;
+    assert_eq!(api(&app, &token, "POST", &delivery, ack).await.0, 404);
     let unchanged = ok(&app, &employer, "POST", &block, json!({"blocked":false})).await;
     assert_eq!(unchanged["blocked"], true);
     for (sender, recipient) in [(&token, owner), (&employer, candidate)] {

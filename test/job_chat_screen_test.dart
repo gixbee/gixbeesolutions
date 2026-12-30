@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +15,10 @@ import 'package:gixbee/shared/models/user.dart';
 
 class _Socket extends SocketService {
   final incoming = StreamController<Map<String, dynamic>>.broadcast();
+  final receipts = StreamController<String>.broadcast();
+  @override
+  Stream<String> get jobChatReceipts => receipts.stream;
+
   final status = StreamController<String>.broadcast();
 
   @override
@@ -20,6 +26,31 @@ class _Socket extends SocketService {
 
   @override
   Stream<String> get chatStatus => status.stream;
+}
+
+class _Files extends FilePicker {
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = true,
+    int compressionQuality = 30,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async {
+    expect(allowedExtensions, ['txt']);
+    final text = utf8.encode('Call 12345 67890');
+    return FilePickerResult([
+      PlatformFile(
+          name: 'notes.txt', size: text.length, readStream: Stream.value(text))
+    ]);
+  }
 }
 
 class _ChatApi {
@@ -56,6 +87,7 @@ class _ChatApi {
             'jobChatId': 'app',
             'employerId': 'employer',
             'candidateId': 'candidate',
+            'candidateName': 'Paul Abraham',
             'employerName': 'Example Co',
             'position': 'Electrical Engineer',
             'verifiedEmployer': verified,
@@ -68,7 +100,12 @@ class _ChatApi {
             'messages': messages,
           };
         case '/messages':
-          final msg = message('third', options.data['body'], 'candidate');
+          final msg = message(
+              'third',
+              options.data['body'],
+              options.data['recipientId'] == 'candidate'
+                  ? 'employer'
+                  : 'candidate');
           messages.add(msg);
           data = msg;
         case '/messages/jobs/app/block':
@@ -107,6 +144,7 @@ void main() {
   tearDown(() async {
     await api.socket.incoming.close();
     await api.socket.status.close();
+    await api.socket.receipts.close();
     api.dio.close();
   });
 
@@ -116,14 +154,28 @@ void main() {
   }
 
   for (final role in ['candidate', 'employer']) {
-    testWidgets('$role sees the same dates and candidate-aligned text',
+    testWidgets(
+        '$role sees the same dates and their outgoing messages on the right',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(960, 1100));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await api.open(tester, asUser: role);
-      expect(find.text('Example Co'), findsOneWidget);
-      expect(find.text('Verified Employer'), findsOneWidget);
-      expect(find.text('Job: Electrical Engineer'), findsOneWidget);
+      final employer = role == 'employer';
+      expect(
+          find.text(employer ? 'Paul Abraham' : 'Example Co'), findsOneWidget);
+      expect(find.text('Verified Employer'),
+          employer ? findsNothing : findsOneWidget);
+      expect(find.text('Candidate'), employer ? findsOneWidget : findsNothing);
+      expect(
+          find.text(employer
+              ? 'Applied for: Electrical Engineer'
+              : 'Job: Electrical Engineer'),
+          findsOneWidget);
+      expect(
+          find.textContaining(
+              employer ? 'The candidate’s phone number' : 'Your phone number',
+              findRichText: true),
+          findsOneWidget);
       expect(
           find.textContaining('28 Dec 2026, 3:21 PM IST', findRichText: true),
           findsOneWidget);
@@ -132,8 +184,12 @@ void main() {
           findsOneWidget);
       expect(find.text('Today'), findsOneWidget);
       expect(find.text('Yesterday'), findsOneWidget);
-      expect(tester.getCenter(find.text('Candidate text')).dx,
-          greaterThan(tester.getCenter(find.text('Employer text')).dx));
+      expect(
+          tester.getCenter(find.text('Candidate text')).dx,
+          employer
+              ? lessThan(tester.getCenter(find.text('Employer text')).dx)
+              : greaterThan(tester.getCenter(find.text('Employer text')).dx));
+      expect(find.byTooltip('Sent'), findsOneWidget);
       expect(find.textContaining('hidden-phone'), findsNothing);
       expect(find.byIcon(Icons.phone), findsNothing);
       expect(find.byIcon(Icons.videocam), findsNothing);
@@ -144,9 +200,122 @@ void main() {
         'jobChatId': 'app',
         'recipientId': role == 'candidate' ? 'employer' : 'candidate',
       });
+      expect(find.text('Hello'), findsOneWidget);
+      expect(tester.getCenter(find.text('Hello')).dx, greaterThan(480));
       await tester.pumpWidget(const SizedBox.shrink());
-    });
+    },
+        variant: TargetPlatformVariant(
+            {TargetPlatform.android, TargetPlatform.iOS}));
   }
+
+  testWidgets(
+      'employer sees both notices on a phone and the same deadline on return',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await api.open(tester, asUser: 'employer');
+    expect(find.text('P'), findsOneWidget);
+    expect(
+        find.text('Chat on Gixbee is secure.').hitTestable(), findsOneWidget);
+    expect(find.text('This chat will be cleared in 90 days.').hitTestable(),
+        findsOneWidget);
+    expect(find.byTooltip('Send message').hitTestable(), findsOneWidget);
+    expect(find.text('Employer text').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    // Ahem's wide glyphs leave less space here. The compact card opens
+    // both notices without taking room away from the message composer.
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    api.now = '2027-01-10T15:35:00Z';
+    await api.open(tester, asUser: 'employer');
+    expect(find.byTooltip('Send message').hitTestable(), findsOneWidget);
+    await tap(tester, find.text('Chat privacy & retention'));
+    final sheet = find.byType(BottomSheet);
+    expect(
+        find.descendant(
+            of: sheet, matching: find.text('Chat on Gixbee is secure.')),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: sheet,
+            matching: find.text('This chat will be cleared in 90 days.')),
+        findsOneWidget);
+    expect(find.textContaining('28 Dec 2026, 3:21 PM IST', findRichText: true),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: sheet,
+            matching: find.textContaining('28 Mar 2027, 3:21 PM IST',
+                findRichText: true)),
+        findsOneWidget);
+    expect(api.writes, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('only the matching outgoing message shows its actual receipt',
+      (tester) async {
+    api.messages.first['isRead'] = true;
+    await api.open(tester, asUser: 'employer');
+    expect(find.byTooltip('Sent'), findsOneWidget);
+    expect(find.byTooltip('Read'), findsNothing);
+    api.socket.receipts.add('other');
+    await tester.pumpAndSettle();
+    expect(api.reads, 1);
+    api.messages.last['isDelivered'] = true;
+    api.socket.receipts.add('app');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Delivered'), findsOneWidget);
+    api.messages.last['isRead'] = true;
+    api.socket.receipts.add('app');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Read'), findsOneWidget);
+    expect(find.byTooltip('Delivered'), findsNothing);
+    expect(api.writes, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'incoming messages wait for the employer to return from the policy',
+      (tester) async {
+    await api.open(tester, asUser: 'employer');
+    await tap(tester, find.text('Privacy & Terms'));
+    api.messages.add(
+        api.message('next', 'New reply', 'candidate')..['createdAt'] = api.now);
+    api.socket.incoming.add({'jobChatId': 'app'});
+    api.socket.receipts.add('app');
+    await tester.pumpAndSettle();
+    expect(api.reads, 1);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(api.reads, 2);
+    expect(find.text('New reply'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('employer can insert emoji and review plain text before sharing',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    FilePicker.platform = _Files();
+    await api.open(tester, asUser: 'employer');
+    await tap(tester, find.byTooltip('Insert emoji'));
+    await tap(tester, find.text('👍'));
+    await tap(tester, find.byTooltip('Attach text from a .txt file'));
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '👍Call 12345 67890');
+    expect(api.writes, isEmpty);
+    await tap(tester, find.byTooltip('Send message'));
+    await tap(tester, find.text('Cancel'));
+    expect(api.writes, isEmpty);
+    await tap(tester, find.byTooltip('Send message'));
+    await tap(tester, find.text('Share and send'));
+    expect(api.writes.single.data, {
+      'body': '👍Call 12345 67890',
+      'recipientId': 'candidate',
+      'jobChatId': 'app',
+      'sharePhoneConfirmed': true
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   test('chat history rejects unrelated rows and keeps the server tie-breaker',
       () async {

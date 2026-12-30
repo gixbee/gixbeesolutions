@@ -305,7 +305,7 @@ struct Gallery {
     photos: Vec<String>,
 }
 
-fn public_photo(url: &str) -> bool {
+pub(super) fn public_photo(url: &str) -> bool {
     url.strip_prefix("/uploads/")
         .and_then(|s| s.rsplit_once('.'))
         .is_some_and(|(id, ext)| {

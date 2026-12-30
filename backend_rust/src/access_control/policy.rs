@@ -52,6 +52,7 @@ fn rule<'a>(method: &Method, segments: &[&'a str]) -> Rule<'a> {
             yes: BUSINESS,
             no: None,
         },
+        ["rentals", "calendar", ..] => Module(BUSINESS),
         ["rentals", "my-items"] | ["rentals", "reservations", "owner"] => Module(BUSINESS),
         ["rentals"] | ["rentals", _] if !read => Module(BUSINESS),
         ["rentals", "reservations", id, "cancel" | "ack", ..] => Participant {

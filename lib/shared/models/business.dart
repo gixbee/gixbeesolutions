@@ -21,6 +21,16 @@ class Business {
   final String type;
   final String? description;
   final String? specialty;
+  final Map<String, dynamic> rentalProfile;
+
+  /// Older rental listings can have free-text specialties and mixed inventory.
+  String? get rentalTrack => type == 'RENTAL' &&
+          (specialty == 'equipment' || specialty == 'vehicle')
+      ? specialty
+      : null;
+
+  List<String> get rentalPhotos => _parseStringList(rentalProfile['photos']);
+  Set<String> get rentalAreaIds => _parseStringList(rentalProfile['serviceAreaIds']).toSet();
   final String? phone;
   final String? address;
   final String? coverImageUrl;
@@ -71,6 +81,7 @@ class Business {
     required this.type,
     this.description,
     this.specialty,
+    this.rentalProfile = const {},
     this.phone,
     this.address,
     this.coverImageUrl,
@@ -99,6 +110,9 @@ class Business {
       type: json['type'],
       description: json['description'],
       specialty: json['specialty'],
+      rentalProfile: json['rentalProfile'] is Map
+          ? Map<String, dynamic>.from(json['rentalProfile'] as Map)
+          : const {},
       phone: json['phone'],
       // Backend persists free-text as `location`; create payload still uses
       // `address`. Prefer address when present, else map location for reads.
@@ -129,6 +143,7 @@ class Business {
       'type': type,
       'description': description,
       'specialty': specialty,
+      if (type == 'RENTAL' && rentalProfile.isNotEmpty) 'rentalProfile': rentalProfile,
       'phone': phone,
       'address': address,
       'documentUrl': documentUrl,

@@ -36,6 +36,42 @@ class SocketService {
   final _chatStatus = StreamController<String>.broadcast();
   Stream<String> get chatStatus => _chatStatus.stream;
 
+  // Receipts tell the sender to reload a thread. They are not new messages
+  // and must never trigger a delivery acknowledgement in return.
+  final _jobChatReceipts = StreamController<String>.broadcast();
+  Stream<String> get jobChatReceipts => _jobChatReceipts.stream;
+  static final _jobId = RegExp(r'^[a-zA-Z0-9_-]+$');
+
+  StreamSubscription<Map<String, dynamic>> listenForJobDeliveries({
+    required String? Function() currentUserId,
+    required Future<void> Function(String jobChatId, String messageId) acknowledge,
+  }) {
+    return messages.listen((event) async {
+      final chatId = event['jobChatId'];
+      final messageId = event['id'];
+      final sender = event['senderId'];
+      final recipient = event['recipientId'];
+      if (chatId is! String ||
+          !_jobId.hasMatch(chatId) ||
+          messageId is! String ||
+          !_jobId.hasMatch(messageId) ||
+          sender is! String ||
+          sender.isEmpty ||
+          recipient is! String ||
+          recipient.isEmpty ||
+          sender == recipient ||
+          recipient != currentUserId()) {
+        return;
+      }
+      try {
+        await acknowledge(chatId, messageId);
+      } catch (_) {
+        // A later thread read also confirms delivery. Never retry an old
+        // account's receipt after logout or a change of session.
+      }
+    });
+  }
+
   /// WebRTC voice signaling: invite / accept / reject / hangup / signal.
   Stream<Map<String, dynamic>> get voiceCalls => _voiceCallController.stream;
 
@@ -139,10 +175,16 @@ class SocketService {
         _chatStatus.add(data['userId'] as String);
       }
     });
+    _socket!.on('job_chat_receipt', (data) {
+      final chatId = data is Map ? data['jobChatId'] : null;
+      if (chatId is String && _jobId.hasMatch(chatId)) {
+        _jobChatReceipts.add(chatId);
+      }
+    });
     _socket!.on('new_message', (data) {
       debugPrint('[Socket] new_message received');
-      if (!_messageController.isClosed) {
-        _messageController.add(Map<String, dynamic>.from(data as Map));
+      if (data is Map && !_messageController.isClosed) {
+        _messageController.add(Map<String, dynamic>.from(data));
       }
     });
 

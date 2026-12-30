@@ -1,4 +1,6 @@
-use super::{employer_jobs, privacy::redact_job, PageQuery, ELIGIBLE_EMPLOYERS};
+use super::{
+    employer_jobs, privacy::redact_job, record_offer_action, PageQuery, ELIGIBLE_EMPLOYERS,
+};
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::AuthUser;
 use crate::state::AppState;
@@ -27,9 +29,9 @@ pub(super) async fn lock_open_job(
     db: &mut sqlx::PgConnection,
     job: Uuid,
     candidate: Uuid,
-) -> AppResult<Uuid> {
-    let employer = sqlx::query_scalar::<_, Uuid>(&format!(
-        r#"SELECT j."employerId" FROM job_posts j
+) -> AppResult<(Uuid, Uuid)> {
+    let (employer, company) = sqlx::query_as::<_, (Uuid, Uuid)>(&format!(
+        r#"SELECT j."employerId", j."businessId" FROM job_posts j
            JOIN {ELIGIBLE_EMPLOYERS} b ON b.id=j."businessId" AND b."ownerId"=j."employerId"
            WHERE j.id=$1 AND j."isActive" AND j.status='PUBLISHED'
              AND NOT user_access_blocked(j."employerId",'hire_service')
@@ -45,7 +47,7 @@ pub(super) async fn lock_open_job(
             "You cannot respond to your own job".into(),
         ));
     }
-    Ok(employer)
+    Ok((employer, company))
 }
 
 // Freeze only role-specific fields. The seeker details document also contains
@@ -92,7 +94,7 @@ pub(super) async fn apply(
         ));
     }
     let mut tx = state.db.begin().await?;
-    let employer = lock_open_job(&mut tx, pid, uid).await?;
+    let (employer, company) = lock_open_job(&mut tx, pid, uid).await?;
     let existing = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>(
         r#"SELECT id,status::text,CASE WHEN job_chat_accessible(id) THEN id END
            FROM job_applications WHERE "jobPostId"=$1 AND "applicantId"=$2
@@ -117,7 +119,7 @@ pub(super) async fn apply(
     let profile = shared_profile(&mut tx, profile_id, uid).await?;
     // Reuse the withdrawn row, but assign fresh consent its own identity.
     // A reapplication must never reopen a withdrawn chat or reset its deadline.
-    let app_id = sqlx::query_scalar::<_, Uuid>(
+    let (app_id, applied_at) = sqlx::query_as::<_, (Uuid, chrono::DateTime<chrono::Utc>)>(
         r#"INSERT INTO job_applications
              (id,"jobPostId","applicantId",status,"coverLetter","resumeUrl","sharedProfile","sharedWith","contactShared","createdAt")
            VALUES ($1,$2,$3,'APPLIED',$4,$5,$6,$7,$8,statement_timestamp())
@@ -129,12 +131,13 @@ pub(super) async fn apply(
            WHERE job_applications.status='WITHDRAWN'
              AND job_applications."applicantId"=excluded."applicantId"
              AND job_applications."jobPostId"=excluded."jobPostId"
-           RETURNING id"#,
+           RETURNING id,"createdAt""#,
     )
     .bind(existing.map(|(id, ..)| id).unwrap_or_else(Uuid::new_v4)).bind(pid).bind(uid)
     .bind(body.cover_letter).bind(body.resume_url)
     .bind(profile).bind(employer).bind(body.share_contact)
     .fetch_one(&mut *tx).await?;
+    record_offer_action(&mut tx, uid, company, "INTERESTED", applied_at, true).await?;
     if body.share_contact {
         super::require_open_chat(&mut tx, app_id, employer, uid).await?;
     }
@@ -148,6 +151,7 @@ pub(super) async fn apply(
     )
     .await?;
     tx.commit().await?;
+    super::refresh_applications(&state, uid);
     let _ = crate::match_engine::events::record(
         &state,
         Some(uid),

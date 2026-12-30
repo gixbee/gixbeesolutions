@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/rentals_repository.dart';
 import '../../shared/widgets/dribbble_background.dart';
 import '../../shared/widgets/gx_skeleton.dart';
+import '../../shared/widgets/shop_gallery.dart';
 import '../../theme.dart';
 import 'rental_images.dart';
 import 'rental_item_card.dart';
@@ -84,7 +85,8 @@ class RentalStoreScreen extends ConsumerWidget {
                         style: TextStyle(
                             color: context.gx.ink.withValues(alpha: 0.54))),
                   ),
-                  data: (catalog) => _StoreCatalog(storeId: storeId, catalog: catalog),
+                  data: (catalog) => _StoreCatalog(
+                      storeId: storeId, store: store, catalog: catalog),
                 ),
               ),
             ],
@@ -96,8 +98,10 @@ class RentalStoreScreen extends ConsumerWidget {
 }
 
 class _StoreCatalog extends ConsumerStatefulWidget {
-  const _StoreCatalog({required this.storeId, required this.catalog});
+  const _StoreCatalog(
+      {required this.storeId, required this.store, required this.catalog});
   final String storeId;
+  final Map<String, dynamic> store;
   final RentalCatalog catalog;
 
   @override
@@ -112,88 +116,114 @@ class _StoreCatalogState extends ConsumerState<_StoreCatalog> {
     final present = <String>{
       for (final item in widget.catalog.rows) '${item['category'] ?? 'OTHER'}',
     };
-    final chips = kRentalCategories.where((c) => present.contains(c.$1)).toList();
-    final items = _category == null
+    final chips =
+        kRentalCategories.where((c) => present.contains(c.$1)).toList();
+    final items = _category == null || !present.contains(_category)
         ? widget.catalog.rows
-        : widget.catalog.rows.where((i) => '${i['category']}' == _category).toList();
-    if (widget.catalog.rows.isEmpty) {
-      return Center(
-        child: Text('No items listed yet',
-            style: TextStyle(
-                fontSize: 14, color: context.gx.ink.withValues(alpha: 0.5))),
-      );
-    }
-    return Column(
-      children: [
-        if (chips.length > 1)
-          SizedBox(
-            height: 44,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: const Text('All'),
-                    selected: _category == null,
-                    onSelected: (_) => setState(() => _category = null),
-                  ),
+        : widget.catalog.rows
+            .where((i) => '${i['category']}' == _category)
+            .toList();
+    final hours = widget.store['openingHours']?.toString().trim() ?? '';
+    final photos = (widget.store['photos'] as List? ?? const [])
+        .whereType<String>()
+        .where((url) => url.isNotEmpty)
+        .toList();
+    return RefreshIndicator(
+      onRefresh: () async =>
+          ref.refresh(rentalCatalogProvider(widget.storeId).future),
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          if (hours.isNotEmpty || photos.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Column(
+                  spacing: 12,
+                  children: [
+                    if (hours.isNotEmpty)
+                      Row(children: [
+                        Icon(Icons.schedule_outlined,
+                            size: 18,
+                            color: Theme.of(context).colorScheme.primary),
+                        const SizedBox(width: 8),
+                        Expanded(
+                            child: Text(hours,
+                                style: TextStyle(color: context.gx.ink))),
+                      ]),
+                    if (photos.isNotEmpty) ShopGallery(photos: photos),
+                  ],
                 ),
-                for (final c in chips)
+              ),
+            ),
+          if (chips.length > 1)
+            SliverToBoxAdapter(
+                child: SizedBox(
+              height: 44,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                children: [
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text(c.$2),
-                      selected: _category == c.$1,
-                      onSelected: (_) => setState(() => _category = c.$1),
+                      label: const Text('All'),
+                      selected: _category == null,
+                      onSelected: (_) => setState(() => _category = null),
                     ),
                   ),
-              ],
+                  for (final c in chips)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(c.$2),
+                        selected: _category == c.$1,
+                        onSelected: (_) => setState(() => _category = c.$1),
+                      ),
+                    ),
+                ],
+              ),
+            )),
+          if (items.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Text('No items listed yet',
+                    style: TextStyle(
+                        fontSize: 14,
+                        color: context.gx.ink.withValues(alpha: 0.5))),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              sliver: SliverGrid.builder(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 0.68,
+                ),
+                itemCount: items.length,
+                itemBuilder: (context, i) => RentalItemCard(item: items[i]),
+              ),
             ),
-          ),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: () async =>
-                ref.refresh(rentalCatalogProvider(widget.storeId).future),
-            child: items.isEmpty
-                ? ListView(children: [
-                    const SizedBox(height: 80),
-                    Center(
-                      child: Text('No ${rentalCategoryLabel(_category).toLowerCase()} items',
-                          style: TextStyle(
-                              fontSize: 14,
-                              color: context.gx.ink.withValues(alpha: 0.5))),
-                    ),
-                  ])
-                : GridView.builder(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 2,
-                            mainAxisSpacing: 12,
-                            crossAxisSpacing: 12,
-                            childAspectRatio: 0.68),
-                    itemCount: items.length,
-                    itemBuilder: (context, i) =>
-                        RentalItemCard(item: items[i]),
-                  ),
-          ),
-        ),
-        if (widget.catalog.hasMore)
-          TextButton(
-            onPressed: widget.catalog.loading
-                ? null
-                : ref.read(rentalCatalogProvider(widget.storeId).notifier).loadMore,
-            child: Text(widget.catalog.loading
-                ? 'Loading…'
-                : widget.catalog.failed
-                    ? 'Could not load items. Try again'
-                    : 'Load more items'),
-          ),
-      ],
+          if (widget.catalog.hasMore)
+            SliverToBoxAdapter(
+                child: TextButton(
+              onPressed: widget.catalog.loading
+                  ? null
+                  : ref
+                      .read(rentalCatalogProvider(widget.storeId).notifier)
+                      .loadMore,
+              child: Text(widget.catalog.loading
+                  ? 'Loading…'
+                  : widget.catalog.failed
+                      ? 'Could not load items. Try again'
+                      : 'Load more items'),
+            )),
+        ],
+      ),
     );
   }
 }
-

@@ -1,6 +1,7 @@
 import '../../shared/widgets/module_route.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -26,6 +27,7 @@ class ListBusinessDetailsScreen extends ConsumerStatefulWidget {
   final ServiceCategory? serviceCategory;
   final String? shopCategory;
   final Business? existing;
+  final RentalTrack? rentalTrack;
 
   const ListBusinessDetailsScreen({
     super.key,
@@ -33,6 +35,7 @@ class ListBusinessDetailsScreen extends ConsumerStatefulWidget {
     this.serviceCategory,
     this.shopCategory,
     this.existing,
+    this.rentalTrack,
   }) : assert((type == BusinessType.service && existing == null) ==
             (serviceCategory != null));
 
@@ -60,16 +63,36 @@ class _ListBusinessDetailsScreenState
 
   bool _uploadingDoc = false;
   String? _docUrl;
+  String? _proofType;
+  RentalTrack? get _track =>
+      widget.rentalTrack ?? RentalTrack.fromName(widget.existing?.rentalTrack);
+
+  Future<XFile?> _pickRentalProof() async {
+    final selection = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['jpeg', 'jpg', 'png', 'webp', 'pdf'],
+      withData: true,
+    );
+    final file = selection?.files.single;
+    if (file == null) return null;
+    if (file.size > 5 * 1024 * 1024 || file.bytes == null) {
+      if (mounted) showGxSnack(context, 'Choose a readable file up to 5 MB.');
+      return null;
+    }
+    return XFile.fromData(file.bytes!, name: file.name);
+  }
 
   Future<void> _pickDocument() async {
     final messenger = ScaffoldMessenger.of(context);
     final repository = ref.read(businessRepositoryProvider);
     try {
-      final x = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1600,
-        imageQuality: 85,
-      );
+      final x = _track != null
+          ? await _pickRentalProof()
+          : await ImagePicker().pickImage(
+              source: ImageSource.gallery,
+              maxWidth: 1600,
+              imageQuality: 85,
+            );
       if (!mounted || x == null) return;
       _journey.startDetails();
       setState(() => _uploadingDoc = true);
@@ -106,6 +129,7 @@ class _ListBusinessDetailsScreenState
     _addressCtrl.text = existing.address ?? '';
     _phoneCtrl.text = existing.phone ?? '';
     _docUrl = existing.documentUrl;
+    _proofType = existing.rentalProfile['documentType'] as String?;
   }
 
   @override
@@ -145,6 +169,20 @@ class _ListBusinessDetailsScreenState
       showGxSnack(context, 'Enter a valid 10-digit business phone number');
       return;
     }
+    if (_track != null) {
+      if (_nameCtrl.text.trim().length < 2 || _descCtrl.text.trim().isEmpty) {
+        showGxSnack(context, 'Enter a company name and a brief description.');
+        return;
+      }
+      if (!RegExp(r'^(?:91)?[6-9]\d{9}$').hasMatch(phoneDigits)) {
+        showGxSnack(context, 'Enter a valid 10-digit mobile number.');
+        return;
+      }
+      if (_docUrl == null || _proofType == null) {
+        showGxSnack(context, 'Choose a document type and attach your proof.');
+        return;
+      }
+    }
     if (existing == null &&
         widget.type == BusinessType.service &&
         category == null) {
@@ -173,7 +211,10 @@ class _ListBusinessDetailsScreenState
               'resubmitVerification': true,
               'name': _nameCtrl.text.trim(),
               'description': _descCtrl.text,
-              'specialty': _specialtyCtrl.text,
+              if (widget.type != BusinessType.rental ||
+                  existing.specialty != null)
+                'specialty': _specialtyCtrl.text,
+              if (_track != null) 'rentalProfile': {'documentType': _proofType},
               'phone': phone,
               if (pin != null || address != existing.address)
                 'address': address,
@@ -203,7 +244,8 @@ class _ListBusinessDetailsScreenState
         description: _descCtrl.text,
         specialty: widget.type == BusinessType.shop
             ? (widget.shopCategory ?? '')
-            : _specialtyCtrl.text,
+            : _track?.name ?? _specialtyCtrl.text,
+        rentalProfile: _track != null ? {'documentType': _proofType} : const {},
         phone: phone,
         address: address,
         documentUrl: _docUrl,
@@ -282,7 +324,8 @@ class _ListBusinessDetailsScreenState
       ref.invalidate(myBusinessesProvider);
       Navigator.pushReplacement(
         context,
-        ModuleRoute.business(builder: (_) => ShopOwnerDashboard(business: shop)),
+        ModuleRoute.business(
+            builder: (_) => ShopOwnerDashboard(business: shop)),
       );
       return;
     }
@@ -299,13 +342,14 @@ class _ListBusinessDetailsScreenState
     final shop = type == BusinessType.shop;
     final category = widget.serviceCategory;
     final existing = widget.existing;
+    final track = _track;
     final note = hiringReviewNote(existing?.hiringProfile);
     return BusinessListingPage(
       title: existing == null ? 'Business Details' : 'Correct business details',
       useSurfaceBackground: category != null,
       step: existing != null
-          ? 'Hall service'
-          : shop
+          ? (type == BusinessType.rental ? type.title : 'Hall service')
+          : shop || track != null
               ? 'Step 3 of 3'
               : 'Step 2 of 2',
       actionLabel:
@@ -330,11 +374,23 @@ class _ListBusinessDetailsScreenState
             BusinessSectionHeading(
               icon: type.icon,
               titlePrefix: category == null ? null : '${type.title} – ',
-              title: category?.label ??
+              title: track?.label ??
+                  category?.label ??
                   (shop && widget.shopCategory != null
                       ? 'Shop · ${widget.shopCategory}'
                       : type.title),
               subtitle: 'Fields marked * are required.',
+            ),
+          if (track != null && existing == null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.swap_horiz),
+                onPressed: _isSubmitting || _uploadingDoc
+                    ? null
+                    : () => Navigator.pop(context),
+                label: const Text('Change track'),
+              ),
             ),
           _FormSection(
             title: category == null
@@ -353,14 +409,15 @@ class _ListBusinessDetailsScreenState
               ),
               _field(
                 controller: _descCtrl,
-                label: 'Brief Description',
+                label:
+                    track == null ? 'Brief Description' : 'Brief Description *',
                 icon: Icons.info_outline,
                 maxLines: 3,
                 hint: category == null
                     ? null
                     : 'Tell us about your business, services and facilities.',
               ),
-              if (!shop)
+              if (!shop && type != BusinessType.rental)
                 _field(
                   controller: _specialtyCtrl,
                   label: switch (type) {
@@ -436,11 +493,31 @@ class _ListBusinessDetailsScreenState
             ],
           ),
           _FormSection(
-            title: 'Documents (optional)',
+            title: track == null
+                ? 'Documents (optional)'
+                : 'Verification document *',
             children: [
+              if (track != null) ...[
+                const Text(
+                    'Choose one type of proof to upload. This document stays private.'),
+                for (final proof in track.documents)
+                  ChoiceChip(
+                    label: Text(proof, softWrap: true),
+                    selected: _proofType == proof,
+                    onSelected: _uploadingDoc || _isSubmitting
+                        ? null
+                        : (_) => setState(() {
+                              if (_proofType != proof) _docUrl = null;
+                              _proofType = proof;
+                            }),
+                  ),
+              ],
               OutlinedButton(
-                onPressed:
-                    _uploadingDoc || _isSubmitting ? null : _pickDocument,
+                onPressed: _uploadingDoc ||
+                        _isSubmitting ||
+                        (track != null && _proofType == null)
+                    ? null
+                    : _pickDocument,
                 style:
                     OutlinedButton.styleFrom(padding: const EdgeInsets.all(16)),
                 child: Column(
@@ -463,15 +540,28 @@ class _ListBusinessDetailsScreenState
                           ? 'Uploading…'
                           : _docUrl != null
                               ? 'Document uploaded — tap to replace'
-                              : 'Upload registration or tax ID',
+                              : track == null
+                                  ? 'Upload registration or tax ID'
+                                  : 'Attach proof',
                       textAlign: TextAlign.center,
                     ),
-                    Text('JPG or PNG up to 5 MB',
+                    Text(
+                        track == null
+                            ? 'JPG or PNG up to 5 MB'
+                            : 'PDF, JPG, PNG or WebP up to 5 MB',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodySmall),
                   ],
                 ),
               ),
+              if (track != null && _docUrl != null)
+                TextButton.icon(
+                  onPressed: _uploadingDoc || _isSubmitting
+                      ? null
+                      : () => setState(() => _docUrl = null),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Remove document'),
+                ),
             ],
           ),
         ],

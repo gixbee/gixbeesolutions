@@ -11,7 +11,7 @@ import '../../repositories/matching_repository.dart';
 import '../../services/hiring_offer_refresh.dart';
 import '../../shared/models/job_post.dart' show CandidateApplicationStatus;
 import 'live_offer_detail_screen.dart';
-import 'matched_job_detail_screen.dart';
+import 'matched_job_actions.dart' show isUnavailableOffer, refreshCandidateOffers;
 import 'hiring_catalog.dart';
 import 'hiring_flow.dart';
 import '../../shared/widgets/gx_button.dart';
@@ -85,7 +85,12 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
       });
     } catch (e) {
       if (!mounted || generation != _generation) return;
-      setState(() => _loading = false);
+      // Never restore actionable cached offers after an eligibility change.
+      setState(() {
+        _offers = _offers.where((offer) => offer['open'] != true ||
+            offer['response'] == 'INTERESTED' || offer['applicationId'] != null).toList();
+        _loading = false;
+      });
       showGxSnack(context, 'Could not load offers: $e',
           type: GxSnackType.error);
     }
@@ -137,6 +142,9 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
       await _load();
     } on DioException catch (error) {
       if (!mounted) return;
+      if (isUnavailableOffer(error)) {
+        refreshCandidateOffers(ref, closedRequestId: requestId);
+      }
       final body = error.response?.data;
       showGxSnack(
         context,
@@ -187,17 +195,18 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
             interested: interested,
           );
       if (!mounted) return;
+      refreshCandidateOffers(ref);
       showGxSnack(
         context,
         interested ? 'Marked Interested' : 'Alert skipped',
         type: GxSnackType.success,
       );
-      _load();
     } on DioException catch (e) {
       final msg = e.response?.data is Map
           ? (e.response!.data['message']?.toString() ?? e.message)
           : e.message;
       if (!mounted) return;
+      if (isUnavailableOffer(e)) _load();
       showGxSnack(context, msg ?? 'Could not respond',
           type: GxSnackType.error);
     }
@@ -216,12 +225,17 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
           });
       if (!mounted) return;
       showGxSnack(context, 'Updated', type: GxSnackType.success);
-      _load();
+      if (action == 'accept-invite') {
+        refreshCandidateOffers(ref);
+      } else {
+        _load();
+      }
     } on DioException catch (e) {
       final msg = e.response?.data is Map
           ? (e.response!.data['message']?.toString() ?? e.message)
           : e.message;
       if (!mounted) return;
+      if (isUnavailableOffer(e)) _load();
       showGxSnack(context, msg ?? 'Could not update', type: GxSnackType.error);
     }
   }
@@ -487,9 +501,9 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                             accent: GixbeeTheme.accentGreen,
                                             onTap: () async {
                                               if (requestId != null) {
-                                                await openLiveOfferDetail(context, requestId,
+                                                final shared = await openLiveOfferDetail(context, requestId,
                                                     onOpenApplications: _openApplication);
-                                                if (mounted) _load();
+                                                if (mounted && shared != true) _load();
                                                 return;
                                               }
                                               final jobId = o['jobId']?.toString();
@@ -497,13 +511,14 @@ class _HiringOffersScreenState extends ConsumerState<HiringOffersScreen>
                                               try {
                                                 final job = await ref.read(hiringRepositoryProvider).getJob(jobId);
                                                 if (!context.mounted) return;
-                                                await Navigator.push(
+                                                final shared = await Navigator.push<bool>(
                                                   context,
-                                                  ModuleRoute.findJob(builder: (_) => MatchedJobDetailScreen(
-                                                    job: job,
+                                                  ModuleRoute.findJob(builder: (_) => LiveOfferDetailScreen.board(
+                                                    boardJob: job,
                                                     onOpenApplications: _openApplication,
                                                   )),
                                                 );
+                                                if (shared == true) return;
                                               } on DioException {
                                                 if (!context.mounted) return;
                                                 showGxSnack(context, 'This job is unavailable. Please refresh your invites.');

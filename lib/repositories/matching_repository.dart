@@ -126,6 +126,7 @@ class MatchingRepository {
   // ── Employer: estimate / pricing / requests ────────────────────────────
 
   Future<Map<String, dynamic>> estimate({
+    String? businessId,
     required String jobType,
     required num salary,
     num? salaryMin,
@@ -153,6 +154,7 @@ class MatchingRepository {
   }) async {
     final max = salaryMax ?? salary;
     final res = await _dio.get('/hiring/match/estimate', queryParameters: {
+      if (businessId != null && businessId.isNotEmpty) 'businessId': businessId,
       'jobType': jobType,
       'salary': max,
       if (salaryMin != null && salaryMin > 0) 'salaryMin': salaryMin,

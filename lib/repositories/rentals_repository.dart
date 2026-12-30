@@ -37,7 +37,8 @@ class RentalCatalogController extends AsyncNotifier<RentalCatalog> {
     final location = ref.watch(selectedLocationProvider);
     final city = ref.watch(currentCityProvider);
     final repo = ref.watch(rentalsRepositoryProvider);
-    if (storeId == '' || (storeId == null && location == null && city == null)) {
+    if (storeId == '' ||
+        (storeId == null && location == null && city == null)) {
       return const RentalCatalog([], 1, hasMore: false);
     }
     _load = (page) => storeId == null
@@ -63,8 +64,8 @@ class RentalCatalogController extends AsyncNotifier<RentalCatalog> {
   Future<void> loadMore() async {
     final old = state.value;
     if (state.isLoading || old == null || old.loading || !old.hasMore) return;
-    final pending = RentalCatalog(old.rows, old.page,
-        hasMore: true, loading: true);
+    final pending =
+        RentalCatalog(old.rows, old.page, hasMore: true, loading: true);
     state = AsyncData(pending);
     try {
       final rows = await _load(old.page + 1);
@@ -79,14 +80,15 @@ class RentalCatalogController extends AsyncNotifier<RentalCatalog> {
       ));
     } catch (_) {
       if (!ref.mounted || state.isLoading || state.value != pending) return;
-      state = AsyncData(RentalCatalog(old.rows, old.page,
-          hasMore: true, failed: true));
+      state = AsyncData(
+          RentalCatalog(old.rows, old.page, hasMore: true, failed: true));
     }
   }
 }
 
 /// Public rentals catalog — scoped to the customer's GPS / city.
-final rentalItemsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final rentalItemsProvider =
+    FutureProvider<List<Map<String, dynamic>>>((ref) async {
   final location = ref.watch(selectedLocationProvider);
   final city = ref.watch(currentCityProvider);
   if (location == null && city == null) return <Map<String, dynamic>>[];
@@ -104,9 +106,8 @@ class RentalsRepository {
 
   RentalsRepository(this._dio);
 
-  List<Map<String, dynamic>> _asList(dynamic data) => (data as List)
-      .map((e) => Map<String, dynamic>.from(e as Map))
-      .toList();
+  List<Map<String, dynamic>> _asList(dynamic data) =>
+      (data as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
 
   // ── Catalog / items ─────────────────────────────────────────────────────
 
@@ -153,7 +154,8 @@ class RentalsRepository {
   }
 
   Future<List<Map<String, dynamic>>> getMyItems({String? businessId}) async {
-    final res = await _dio.get('/rentals/my-items', queryParameters: {if (businessId != null) 'businessId': businessId});
+    final res = await _dio.get('/rentals/my-items',
+        queryParameters: {if (businessId != null) 'businessId': businessId});
     return _asList(res.data);
   }
 
@@ -164,6 +166,9 @@ class RentalsRepository {
     int minHoursToRent = 1,
     String? description,
     List<Map<String, String>>? specifications,
+    Map<String, dynamic>? rentalTerms,
+    int? bufferMinutes,
+    bool isAvailable = true,
     String? imageUrl,
     List<String>? imageUrls,
     required String businessId,
@@ -189,10 +194,14 @@ class RentalsRepository {
   }) async {
     await _dio.post('/rentals', data: {
       'name': name,
-      'businessId': businessId, 'quantity': quantity, 'pickupAddress': pickupAddress,
+      'businessId': businessId,
+      'quantity': quantity,
+      'pickupAddress': pickupAddress,
       if (pickupLat != null) 'pickupLat': pickupLat,
       if (pickupLng != null) 'pickupLng': pickupLng,
-      'deliveryAvailable': deliveryAvailable, 'deliveryFee': deliveryFee, 'depositPerUnit': depositPerUnit,
+      'deliveryAvailable': deliveryAvailable,
+      'deliveryFee': deliveryFee,
+      'depositPerUnit': depositPerUnit,
       'advanceAmount': advanceAmount,
       'advancePercent': advancePercent,
       'pickupInstructions': pickupInstructions,
@@ -211,6 +220,9 @@ class RentalsRepository {
       if (description != null && description.isNotEmpty)
         'description': description,
       if (specifications != null) 'specifications': specifications,
+      if (rentalTerms != null) 'rentalTerms': rentalTerms,
+      if (bufferMinutes != null) 'bufferMinutes': bufferMinutes,
+      'isAvailable': isAvailable,
       if (imageUrl != null) 'imageUrl': imageUrl,
       if (imageUrls != null) 'imageUrls': imageUrls,
     });
@@ -238,11 +250,19 @@ class RentalsRepository {
     int quantity = 1,
     String fulfillment = 'PICKUP',
     String deliveryAddress = '',
+    String? pricingMode,
+    String? tripType,
+    bool nightHalt = false,
   }) async {
     final res = await _dio.post('/rentals/$itemId/reserve', data: {
+      if (pricingMode != null) 'pricingMode': pricingMode,
+      if (tripType != null) 'tripType': tripType,
+      if (nightHalt) 'nightHalt': true,
       'startTime': start.toUtc().toIso8601String(),
       'endTime': end.toUtc().toIso8601String(),
-      'quantity': quantity, 'fulfillment': fulfillment, 'deliveryAddress': deliveryAddress,
+      'quantity': quantity,
+      'fulfillment': fulfillment,
+      'deliveryAddress': deliveryAddress,
     });
     return Map<String, dynamic>.from(res.data as Map);
   }
@@ -252,34 +272,77 @@ class RentalsRepository {
     return _asList(res.data);
   }
 
-  Future<List<Map<String, dynamic>>> ownerReservations({String? businessId}) async {
-    final res = await _dio.get('/rentals/reservations/owner', queryParameters: {if (businessId != null) 'businessId': businessId});
-    return _asList(res.data);
+  Future<List<Map<String, dynamic>>> ownerReservations(
+      {String? businessId}) async {
+    final records = <String, Map<String, dynamic>>{};
+    for (var offset = 0;; offset += 100) {
+      final res =
+          await _dio.get('/rentals/reservations/owner', queryParameters: {
+        if (businessId != null) 'businessId': businessId,
+        'offset': offset,
+      });
+      final rows = _asList(res.data);
+      final previous = records.length;
+      for (final row in rows) {
+        records[row['id'].toString()] = row;
+      }
+      if (rows.length < 100 || previous == records.length) break;
+    }
+    return records.values.toList();
+  }
+
+  Future<Map<String, dynamic>> calendar(String businessId, String month) async {
+    final result = await _dio.get<Map<String, dynamic>>('/rentals/calendar',
+        queryParameters: {'businessId': businessId, 'month': month});
+    return result.data!;
+  }
+
+  Future<List<Map<String, dynamic>>> offlineBookings(String businessId) async {
+    final result = await _dio.get('/rentals/calendar/offline',
+        queryParameters: {'businessId': businessId});
+    return _asList(result.data);
+  }
+
+  Future<void> addOfflineBooking(Map<String, dynamic> data) async {
+    await _dio.post('/rentals/calendar/offline', data: data);
+  }
+
+  Future<void> changeCalendar(
+      String businessId, String path, Map<String, dynamic> data) async {
+    await _dio.patch('/rentals/calendar/$path',
+        data: {...data, 'businessId': businessId});
   }
 
   Future<Map<String, dynamic>> createAdvanceOrder(String reservationId) async {
-    final res = await _dio.post('/rentals/reservations/$reservationId/advance-order');
+    final res =
+        await _dio.post('/rentals/reservations/$reservationId/advance-order');
     return Map<String, dynamic>.from(res.data as Map);
   }
 
-  Future<void> verifyOtp(String reservationId, String kind, String code) async {
+  Future<void> verifyOtp(String reservationId, String kind, String code,
+      {Map<String, dynamic>? usage}) async {
     await _dio.post('/rentals/reservations/$reservationId/otp', data: {
       'kind': kind,
       'code': code,
+      if (usage != null) 'usage': usage,
+      if (usage?['note'] != null) 'note': usage!['note'],
     });
   }
 
-  Future<void> settle(String reservationId, {double lateFee = 0, double damageAmount = 0}) async {
+  Future<void> settle(String reservationId,
+      {double lateFee = 0, double damageAmount = 0}) async {
     await _dio.post('/rentals/reservations/$reservationId/settle', data: {
       'lateFee': lateFee,
       'damageAmount': damageAmount,
     });
   }
 
-  Future<void> decide(String reservationId, String action) async {
+  Future<void> decide(String reservationId, String action,
+      {String? note}) async {
     // action: confirm | reject | start | complete | cancel
     try {
-      await _dio.patch('/rentals/reservations/$reservationId/$action');
+      await _dio.patch('/rentals/reservations/$reservationId/$action',
+          data: note == null ? null : {'note': note});
     } catch (e) {
       debugPrint('Reservation $action failed: $e');
       rethrow;

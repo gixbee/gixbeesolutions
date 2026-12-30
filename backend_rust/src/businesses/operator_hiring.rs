@@ -203,14 +203,25 @@ async fn shortlist(
             "Application changed. Refresh before continuing.".into(),
         ));
     }
-    let revision: i32 = sqlx::query_scalar(
+    let (revision, changed_at): (i32, _) = sqlx::query_as(
         r#"UPDATE hiring_interests SET
            decision=CASE WHEN $2 THEN 'SHORTLISTED' ELSE 'PENDING' END::hiring_interests_decision_enum,
            progress=CASE WHEN $2 THEN progress || '{"stage":"SHORTLISTED","operatorShortlisted":true}'::jsonb
                          ELSE (progress - 'operatorShortlisted') || '{"stage":"CHATTING"}'::jsonb END,
-           revision=revision+1, "updatedAt"=NOW() WHERE id=$1 RETURNING revision"#,
+           revision=revision+1, "updatedAt"=statement_timestamp() WHERE id=$1 RETURNING revision, "updatedAt""#,
     ).bind(interest).bind(body.shortlisted).fetch_one(&mut *tx).await?;
     let candidate: Uuid = row.get("candidateId");
+    if body.shortlisted {
+        crate::hiring::record_offer_action(
+            &mut tx,
+            candidate,
+            business,
+            "SHORTLISTED",
+            changed_at,
+            false,
+        )
+        .await?;
+    }
     if row.get::<bool, _>("retained") {
         let request: Uuid = row.get("requestId");
         let decision = if body.shortlisted {

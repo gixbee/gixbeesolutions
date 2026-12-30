@@ -222,7 +222,7 @@ void main() {
       'matchedProfileId': 'one',
     });
     await tester.pumpWidget(MaterialApp(
-      home: MatchedJobDetailScreen(job: job, now: () => now),
+      home: ProviderScope(child: MatchedJobDetailScreen(job: job, now: () => now)),
     ));
     for (final label in [
       'Example Co',

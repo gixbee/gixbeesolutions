@@ -1,4 +1,4 @@
-//! Recoverable removal of verified shops and makeup listings. The same listing id keeps
+//! Recoverable removal of verified shop, rental and makeup listings. The same listing id keeps
 //! catalogue, calendar, reviews and operator assignments intact on restore.
 use super::*;
 
@@ -17,7 +17,7 @@ pub(super) async fn list(
            ) END AS kept,
            ceil(extract(epoch FROM ("deletedAt" + interval '30 days' - now())) / 86400)::int AS remaining
            FROM businesses WHERE "ownerId"=$1
-             AND (type='SHOP' OR (type='SERVICE' AND "eventServices" ? 'MAKEUP'))
+             AND (type IN ('SHOP','RENTAL') OR (type='SERVICE' AND "eventServices" ? 'MAKEUP'))
              AND status='ARCHIVED' AND "deletedAt" > now() - interval '30 days'
            ORDER BY "deletedAt" DESC"#
     ))
@@ -63,9 +63,9 @@ async fn change_status(
 ) -> AppResult<Json<Value>> {
     let mut tx = state.db.begin().await?;
     crate::plans::lock_account(&mut tx, owner).await?;
-    let (status, shop): (String, bool) = sqlx::query_as(
-        r#"SELECT status::text, type='SHOP' FROM businesses WHERE id=$1 AND "ownerId"=$2
-             AND (type='SHOP' OR (type='SERVICE' AND "eventServices" ? 'MAKEUP'))
+    let (status, kind): (String, String) = sqlx::query_as(
+        r#"SELECT status::text, type::text FROM businesses WHERE id=$1 AND "ownerId"=$2
+             AND (type IN ('SHOP','RENTAL') OR (type='SERVICE' AND "eventServices" ? 'MAKEUP'))
              AND (("deletedAt" IS NULL AND NOT $3)
                   OR ($3 AND "deletedAt" > now() - interval '30 days'))
            FOR UPDATE"#,
@@ -80,12 +80,29 @@ async fn change_status(
     })?;
     let next = match (status.as_str(), restore) {
         ("ARCHIVED", true) => {
-            if !shop {
+            if kind == "SERVICE" {
                 check_service_capacity(&mut tx, owner).await?;
             }
             "VERIFIED"
         }
-        ("VERIFIED", false) if shop => {
+        ("VERIFIED", false) if kind == "RENTAL" => {
+            transfer_records::check_rental(&mut tx, id, owner).await?;
+            let transferring: bool = sqlx::query_scalar(
+                r#"SELECT EXISTS(SELECT FROM business_ownership_transfers
+                     WHERE "businessId"=$1 AND status IN ('PENDING_OTP','PENDING_ACCEPTANCE','HOLD')
+                       AND "expiresAt">now())"#,
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if transferring {
+                return Err(AppError::Conflict(
+                    "Resolve pending ownership transfers before deleting this business.".into(),
+                ));
+            }
+            "ARCHIVED"
+        }
+        ("VERIFIED", false) if kind == "SHOP" => {
             // The shop lock also serializes customer claims. Never strand a
             // customer who has paid for a coupon that can still be used.
             let busy: bool = sqlx::query_scalar(

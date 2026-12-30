@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../core/config/app_config.dart';
 import '../../repositories/payments_repository.dart';
@@ -12,6 +11,8 @@ import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../theme.dart';
 import 'rental_fulfillment_card.dart';
+import 'rental_packages.dart';
+import 'rental_schedule.dart';
 
 /// Customer's rental reservations: status timeline + cancel while
 /// PENDING/CONFIRMED.
@@ -65,24 +66,28 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
   }
 
   Future<void> _showReservationDetailSheet(Map<String, dynamic> r) {
-    final fmt = DateFormat('d MMM, h:mm a');
     final item = r['item'] as Map? ?? {};
     return showGxSheet<void>(
       context,
       title: '${item['name'] ?? 'Reservation'}',
       child: SingleChildScrollView(
-        child: _renterReservationBody(r, fmt),
+        child: _renterReservationBody(r),
       ),
     );
   }
 
-  Widget _renterReservationBody(Map<String, dynamic> r, DateFormat fmt) {
+  Widget _renterReservationBody(Map<String, dynamic> r) {
     final status = '${r['status'] ?? ''}';
-    final (color, label) = _statusStyle(status);
+    final (color, label) =
+        _statusStyle(rentalStage(r) == 'Expired' ? 'EXPIRED' : status);
+    final breakdown = r['priceBreakdown'] as Map? ?? {};
+    final package =
+        RentalPackages.fromItem({'rentalTerms': breakdown['rentalTerms']});
     final item = r['item'] as Map? ?? {};
     final due = DateTime.tryParse('${r['ownerConfirmationDueAt'] ?? ''}');
-    final awaitingOwner = (status == 'PENDING' || status == 'PENDING_OWNER_CONFIRMATION') &&
-        (due == null || due.isAfter(DateTime.now()));
+    final awaitingOwner =
+        (status == 'PENDING' || status == 'PENDING_OWNER_CONFIRMATION') &&
+            (due == null || due.isAfter(DateTime.now()));
     final canCancel = (awaitingOwner ||
             status == 'TEMP_HOLD' ||
             status == 'PAYMENT_PENDING' ||
@@ -95,15 +100,14 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
         Row(
           children: [
             Expanded(
-              child: Text('${item['name'] ?? ''}',
+              child: Text('${breakdown['itemName'] ?? item['name'] ?? ''}',
                   style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w800,
                       color: context.gx.ink)),
             ),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
               decoration: BoxDecoration(
                 color: color.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(20),
@@ -117,8 +121,16 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
           ],
         ),
         const SizedBox(height: 6),
+        if (r['code'] != null) Text('${r['code']}'),
+        if (breakdown['pricingMode'] != null)
+          Text(package.label(breakdown['pricingMode'])),
+        if (breakdown['tripType'] != null)
+          Text('Trip · ${breakdown['tripType']}'),
+        if (breakdown['nightHalt'] == true) const Text('Night halt included'),
+        if (breakdown['cancellationNote'] != null)
+          Text('Reason · ${breakdown['cancellationNote']}'),
         Text(
-          '${fmt.format(DateTime.parse('${r['startTime']}').toLocal())}  →  ${fmt.format(DateTime.parse('${r['endTime']}').toLocal())}',
+          rentalSlot(r),
           style: TextStyle(
               fontSize: 12.5, color: context.gx.ink.withValues(alpha: 0.6)),
         ),
@@ -139,8 +151,7 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
                   await _cancel(r);
                 },
                 child: const Text('Cancel',
-                    style: TextStyle(
-                        fontSize: 12.5, color: Color(0xFFEF4444))),
+                    style: TextStyle(fontSize: 12.5, color: Color(0xFFEF4444))),
               ),
           ],
         ),
@@ -156,7 +167,8 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
             onTap: _paying ? null : () => _payAdvance(r),
           ),
         ],
-        if ('${r['handoverOtp'] ?? ''}'.isNotEmpty && status == 'CONFIRMED') ...[
+        if ('${r['handoverOtp'] ?? ''}'.isNotEmpty &&
+            status == 'CONFIRMED') ...[
           const SizedBox(height: 8),
           Text(
             'Pickup OTP ${r['handoverOtp']} — show this at the store',
@@ -203,12 +215,21 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
   }
 
   Future<void> _cancel(Map<String, dynamic> r) async {
-    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-      title: const Text('Cancel reservation?'),
-      content: const Text('This releases your reserved units. If you paid an advance through Gixbee, the booking’s cancellation policy determines the refund. Any payment made directly to the shop is handled with the shop.'),
-      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep rental')),
-        TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Cancel rental'))],
-    ));
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+              title: const Text('Cancel reservation?'),
+              content: const Text(
+                  'This releases your reserved units. If you paid an advance through Gixbee, the booking’s cancellation policy determines the refund. Any payment made directly to the shop is handled with the shop.'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Keep rental')),
+                TextButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Cancel rental'))
+              ],
+            ));
     if (confirmed != true || !mounted) return;
     try {
       await ref
@@ -234,9 +255,11 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
           .read(rentalsRepositoryProvider)
           .createAdvanceOrder(r['id'].toString());
       _razorpay ??= Razorpay()
-        ..on(Razorpay.EVENT_PAYMENT_SUCCESS, (PaymentSuccessResponse response) async {
+        ..on(Razorpay.EVENT_PAYMENT_SUCCESS,
+            (PaymentSuccessResponse response) async {
           if (!mounted) return;
-          final confirmed = await ref.read(paymentsRepositoryProvider)
+          final confirmed = await ref
+              .read(paymentsRepositoryProvider)
               .confirmCapturedPayment(response.orderId, response.paymentId);
           if (!mounted) return;
           if (confirmed) {
@@ -288,6 +311,8 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
         return (GixbeeTheme.accentGreen, 'Completed');
       case 'REJECTED':
         return (const Color(0xFFEF4444), 'Declined');
+      case 'EXPIRED':
+        return (Colors.blueGrey, 'Expired');
       default:
         return (Colors.white38, 'Cancelled');
     }
@@ -295,7 +320,6 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = DateFormat('d MMM, h:mm a');
     return Scaffold(
       backgroundColor: context.gx.bg,
       body: DribbbleBackground(
@@ -336,10 +360,8 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
                             onRefresh: _load,
                             child: ListView.separated(
                               controller: _scrollController,
-                              physics:
-                                  const AlwaysScrollableScrollPhysics(),
-                              padding:
-                                  const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                               itemCount: _reservations.length,
                               separatorBuilder: (_, __) =>
                                   const SizedBox(height: 10),
@@ -353,10 +375,9 @@ class _MyRentalsScreenState extends ConsumerState<MyRentalsScreen> {
                                       color: context.gx.card,
                                       borderRadius: BorderRadius.circular(16),
                                       border: Border.all(
-                                          color: context.gx.border,
-                                          width: 1.5),
+                                          color: context.gx.border, width: 1.5),
                                     ),
-                                    child: _renterReservationBody(r, fmt),
+                                    child: _renterReservationBody(r),
                                   ),
                                 );
                               },

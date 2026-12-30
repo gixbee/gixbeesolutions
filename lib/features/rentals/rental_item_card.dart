@@ -3,6 +3,7 @@ import '../../shared/media/profile_photo.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../theme.dart';
 import 'rental_images.dart';
+import 'rental_packages.dart';
 import 'rental_item_detail_screen.dart';
 import 'rental_listing_options.dart';
 
@@ -12,6 +13,11 @@ class RentalItemCard extends StatelessWidget {
   final Map<String, dynamic> item;
 
   String get _rateLabel {
+    final package = RentalPackages.fromItem(item);
+    if (package.rates.isNotEmpty) {
+      final first = package.rates.entries.first;
+      return '${RentalPackages.money(first.value)} · ${package.label(first.key)}';
+    }
     final daily = item['dailyRate'];
     if (daily != null) {
       return '₹${num.tryParse('$daily')?.round() ?? daily}/day';
@@ -23,7 +29,8 @@ class RentalItemCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final photos = rentalImageUrls(item);
-    final imageUrl = photos.isEmpty ? null : resolveProfileImageUrl(photos.first);
+    final imageUrl =
+        photos.isEmpty ? null : resolveProfileImageUrl(photos.first);
     return GxPressable(
       onTap: () => Navigator.push(
         context,
@@ -56,7 +63,8 @@ class RentalItemCard extends StatelessWidget {
                             size: 36),
                       )
                     : Icon(Icons.inventory_2_outlined,
-                        color: context.gx.ink.withValues(alpha: 0.24), size: 36),
+                        color: context.gx.ink.withValues(alpha: 0.24),
+                        size: 36),
               ),
             ),
             Padding(
@@ -81,6 +89,8 @@ class RentalItemCard extends StatelessWidget {
                           color: context.gx.ink.withValues(alpha: 0.45))),
                   const SizedBox(height: 3),
                   Text(_rateLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,

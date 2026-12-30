@@ -18,7 +18,7 @@ async fn business(state: &AppState) -> (Uuid, String) {
     (id, token)
 }
 
-async fn profile(state: &AppState, seeker: Uuid, role: &str, skill: &str) -> Uuid {
+pub(super) async fn profile(state: &AppState, seeker: Uuid, role: &str, skill: &str) -> Uuid {
     sqlx::query_scalar(
         r#"WITH new_role AS (
                INSERT INTO hiring_positions (id, label) VALUES ($1,$2) RETURNING id, label
@@ -35,7 +35,7 @@ async fn profile(state: &AppState, seeker: Uuid, role: &str, skill: &str) -> Uui
     .unwrap()
 }
 
-async fn same_role(state: &AppState, seeker: Uuid, existing: Uuid) -> Uuid {
+pub(super) async fn same_role(state: &AppState, seeker: Uuid, existing: Uuid) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO job_preferences ("userId","jobType","positionId",skills,"expectedSalary","preferredLocation","seekerDetails")
            SELECT $1,"jobType","positionId",skills,"expectedSalary","preferredLocation","seekerDetails"
@@ -48,7 +48,7 @@ async fn same_role(state: &AppState, seeker: Uuid, existing: Uuid) -> Uuid {
     .unwrap()
 }
 
-async fn post(state: &AppState, business: Uuid, profile: Uuid, age_hours: i32) -> Uuid {
+pub(super) async fn post(state: &AppState, business: Uuid, profile: Uuid, age_hours: i32) -> Uuid {
     // Include the unique business ID in the title to scope searches to this fixture.
     sqlx::query_scalar(
         r#"INSERT INTO job_posts ("businessId","employerId",title,description,"positionId","jobType",
@@ -663,6 +663,9 @@ async fn optional_feedback_dismisses_only_for_the_signed_in_candidate() {
         let payload = reason.map_or_else(|| json!({}), |r| json!({"reason":r}));
         let (status, body) = api(&app, &token, "POST", &path, payload).await;
         assert_eq!(status, 200, "{body}");
+        // Keep each dismissal test independent, including the final feed check.
+        super::offer_restriction::window(&state, seeker, company, "REJECTED").await;
+        super::offer_restriction::expire(&state, company).await;
         if let Some(reason) = reason {
             let recorded: String = sqlx::query_scalar(
                 r#"SELECT reason FROM matching_feedback WHERE "userId"=$1 AND "jobPostId"=$2"#,
@@ -772,6 +775,7 @@ async fn board_invitation_tracks_one_application_alongside_older_live_interest()
     assert_eq!(invites.as_array().unwrap().len(), 1);
     assert_eq!(mine[0]["id"], id);
     assert_eq!(mine[0]["status"], "INTERVIEW");
+    super::offer_restriction::window(&state, seeker, company, "SHORTLISTED").await;
     assert_eq!(mine[0]["candidateStatus"], "SHORTLISTED");
     assert_eq!(mine[0]["canChat"], true);
     assert_eq!(invites[0]["applicationId"], id);
@@ -821,6 +825,7 @@ async fn board_invitation_tracks_one_application_alongside_older_live_interest()
     )
     .await;
     let selected = get(&app, &token, applications).await;
+    super::offer_restriction::window(&state, seeker, company, "SELECTED").await;
     assert_eq!(selected[0]["candidateStatus"], "SHORTLISTED");
     assert_eq!(get(&app, &token, "/notifications/inbox").await, alerts);
 }
@@ -844,6 +849,9 @@ async fn interest_shares_only_the_matching_profile_and_requires_job_specific_con
         (private, json!({"profileId":id})),
         (shared, json!({"profileId":id,"shareContact":true})),
     ] {
+        if job == shared {
+            super::offer_restriction::expire(&state, company).await;
+        }
         let path = format!("/hiring/jobs/{job}/interest");
         let (status, body) = api(&app, &token, "POST", &path, payload).await;
         assert!((200..300).contains(&status), "{status} {body}");
@@ -976,6 +984,7 @@ async fn consent_and_profile_belong_to_one_submission_and_one_employer() {
         assert!(rows[0]["jobChatId"].is_null());
         assert_eq!(api(&app, &employer, "GET", &chat, Value::Null).await.0, 404);
         previous_chat = Some(chat);
+        super::offer_restriction::expire(&state, company).await;
         assert_eq!(rows[0]["contactShared"], false);
         assert!(rows[0]["sharedProfile"].is_null());
         assert!(!rows.to_string().contains(&phone));

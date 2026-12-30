@@ -9,7 +9,23 @@ import '../../services/hiring_offer_refresh.dart';
 import '../../shared/models/job_post.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
+import '../notifications/notifications_screen.dart' show notificationsProvider;
 import 'find_job_module.dart';
+
+bool isUnavailableOffer(Object error) =>
+    error is DioException &&
+    const {404, 409}.contains(error.response?.statusCode);
+
+// One response can change eligibility for other positions at the same
+// company. Recheck mounted feeds, saved jobs, invites and the notification
+// bell even if the sender's socket is disconnected.
+void refreshCandidateOffers(WidgetRef ref, {String? closedRequestId}) {
+  // Board jobs have no request ID. A global refresh must recheck their
+  // eligibility without marking unrelated jobs as closed.
+  refreshHiringOffers(ref,
+      requestId: closedRequestId, closed: closedRequestId != null);
+  ref.invalidate(notificationsProvider);
+}
 
 extension MatchedJobInfo on JobPost {
   static String _value(String? text, String fallback) =>
@@ -29,14 +45,27 @@ extension MatchedJobInfo on JobPost {
   }
 }
 
-Future<void> saveMatchedJob(BuildContext context, JobPost job, bool saved) {
-  final container = ProviderScope.containerOf(context, listen: false);
+Future<bool> saveMatchedJob(WidgetRef ref, JobPost job, bool saved) async {
+  final context = ref.context;
   final request = job.requestId;
-  return request == null
-      ? container.read(talentRepositoryProvider).toggleSavedJob(job.id)
-      : container
-          .read(matchingRepositoryProvider)
-          .setOfferSaved(request, saved: saved);
+  try {
+    if (request == null) {
+      await ref.read(talentRepositoryProvider).toggleSavedJob(job.id);
+    } else {
+      await ref.read(matchingRepositoryProvider).setOfferSaved(request, saved: saved);
+    }
+    return true;
+  } catch (error) {
+    if (!context.mounted) return false;
+    if (isUnavailableOffer(error)) {
+      refreshCandidateOffers(ref, closedRequestId: request);
+      showGxSnack(context, 'This job is no longer available.');
+    } else {
+      showGxSnack(context, 'Could not update saved jobs. Please try again.',
+          type: GxSnackType.error);
+    }
+    return false;
+  }
 }
 
 ButtonStyle jobButtonStyle(BuildContext context, {bool outlined = false}) =>
@@ -148,13 +177,16 @@ class _JobResponseSheetState extends ConsumerState<_JobResponseSheet> {
       } else {
         await ref.read(hiringRepositoryProvider).notInterested(job.id, _reason);
       }
-      if (mounted) Navigator.pop(context, (applicationId: applicationId,));
+      if (!mounted) return;
+      refreshCandidateOffers(ref);
+      Navigator.pop(context, (applicationId: applicationId,));
     } catch (error) {
       if (!mounted) return;
-      if (request != null &&
-          error is DioException &&
-          const {400, 404, 409}.contains(error.response?.statusCode)) {
-        refreshHiringOffers(ref, requestId: request, closed: true);
+      if (isUnavailableOffer(error) ||
+          (request != null &&
+              error is DioException &&
+              error.response?.statusCode == 400)) {
+        refreshCandidateOffers(ref, closedRequestId: request);
         showGxSnack(context, 'This job is no longer available.');
         Navigator.pop(context);
         return;
