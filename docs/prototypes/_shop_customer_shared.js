@@ -1,5 +1,74 @@
 /** Shop customer prototype — load owner stores, session, marketplace helpers. */
 
+/** Plain-language hints per shop category — customer-facing only. */
+const SC_SHOP_CUSTOMER_TIPS = {
+  dental_clinics: {
+    line: 'Dental check-ups, scaling & consultation offers.',
+    counter: 'Book or walk in · show coupon at billing before payment.',
+  },
+  fitness_gym: {
+    line: 'Gym memberships & quarterly plan discounts.',
+    counter: 'Show at front desk when signing up or renewing.',
+  },
+  labs_diagnostics: {
+    line: 'Lab tests & full-body health packages.',
+    counter: 'Show at sample collection or billing counter.',
+  },
+  opticals: {
+    line: 'Frames, lenses & eye-test bundles.',
+    counter: 'Choose frames first · show coupon when you pay.',
+  },
+  jewellery: {
+    line: 'Making-charge discounts & festive jewellery deals.',
+    counter: 'Show before bill is printed at the jewellery counter.',
+  },
+  textiles_boutiques: {
+    line: 'Boutique & textile purchase offers.',
+    counter: 'Show at billing when you settle your cart.',
+  },
+  study_abroad: {
+    line: 'Counselling & application-fee concessions.',
+    counter: 'Show at the consultancy front desk.',
+  },
+  tailoring: {
+    line: 'Stitching & alteration offers.',
+    counter: 'Show when collecting finished work or paying advance.',
+  },
+  medical_surgical: {
+    line: 'Wellness devices & surgical supply discounts.',
+    counter: 'Show at pharmacy / billing before invoice.',
+  },
+  hardware_sanitary: {
+    line: 'Fittings, faucets & hardware purchase deals.',
+    counter: 'Show at shop billing counter before payment.',
+  },
+  furniture: {
+    line: 'Showroom furniture & home setup offers.',
+    counter: 'Show when you confirm order & pay deposit.',
+  },
+  paint_shops: {
+    line: 'Paint & coating purchase discounts.',
+    counter: 'Show at counter when buying tins / shades.',
+  },
+  car_bike_accessories: {
+    line: 'Seat covers, lights & accessory deals.',
+    counter: 'Show before fitting charges are added to bill.',
+  },
+};
+
+function scShopCustomerTips(slug) {
+  return (
+    SC_SHOP_CUSTOMER_TIPS[slug] || {
+      line: 'Local shop offer for today only.',
+      counter: 'Show your Gixbee code at the billing counter.',
+    }
+  );
+}
+
+function scExclusionPlain(cat) {
+  return String((cat && cat.exclusion_hint) || '').replace(/^e\.g\.,\s*/i, '');
+}
+
 const SC_SESSION_KEY = 'gixbee_shop_customer_v1';
 const SC_SHOP_KEY_PREFIX = 'gixbee_shop_owner_v2_';
 const SC_START_COINS = 24;
@@ -213,6 +282,55 @@ function scCouponUrgency(available, total) {
     available: available,
     total: total,
   };
+}
+
+function scHowItWorksHtml(compact) {
+  const steps = [
+    { n: '1', t: 'Pick a shop', d: 'Choose a category near you' },
+    { n: '2', t: 'Claim coupon', d: SO_CLAIM_COINS + ' coins · today only' },
+    { n: '3', t: 'Visit shop', d: 'Go before midnight IST' },
+    { n: '4', t: 'Show code', d: 'Staff redeems on your bill' },
+  ];
+  if (compact) {
+    return (
+      '<p class="flow-help compact"><b>4 steps:</b> Pick shop → Claim → Visit → Show <b>GX-</b> code at counter.</p>'
+    );
+  }
+  return (
+    '<div class="flow-help"><p class="fl" style="margin:0 0 10px">How it works</p><div class="flow-steps">' +
+    steps
+      .map(function (s) {
+        return (
+          '<div class="flow-step"><span class="flow-n">' +
+          s.n +
+          '</span><b>' +
+          scEsc(s.t) +
+          '</b><small>' +
+          scEsc(s.d) +
+          '</small></div>'
+        );
+      })
+      .join('') +
+    '</div></div>'
+  );
+}
+
+function scShopContextHtml(slug) {
+  const cat = soCategory(slug);
+  const tips = scShopCustomerTips(slug);
+  return (
+    '<div class="shop-context"><span class="ctx-ico">' +
+    cat.icon +
+    '</span><div class="grow"><b>' +
+    scEsc(cat.label) +
+    '</b><p class="mut" style="margin:4px 0">' +
+    scEsc(tips.line) +
+    '</p><p class="ctx-tip"><b>At the shop:</b> ' +
+    scEsc(tips.counter) +
+    '</p><p class="mut" style="font-size:11px;margin:6px 0 0">' +
+    scEsc(scExclusionPlain(cat)) +
+    '</p></div></div>'
+  );
 }
 
 function scUrgencyBlockHtml(urgency, opts) {

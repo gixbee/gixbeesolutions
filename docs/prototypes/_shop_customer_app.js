@@ -1,7 +1,7 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-3';
-const SC_FLOW = ['Locate', 'Browse', 'Shop', 'Claim', 'Redeem'];
+const SC_BUILD = 'shop-customer-4';
+const SC_FLOW = ['District', 'Choose shop', 'See offer', 'Claim', 'Redeem'];
 
 const state = {
   district: 'Pathanamthitta',
@@ -27,14 +27,21 @@ function scReadDistrict() {
   if (d) state.district = d.value;
 }
 
-function scIdentityNote() {
+function scIdentityNote(short) {
   const who = scGixbeeCustomer();
+  if (short) {
+    return (
+      '<p class="mut" style="margin:0 16px 10px;font-size:12px">Hi <b>' +
+      scEsc(who.first_name) +
+      '</b> — your coupons stay on your Gixbee account.</p>'
+    );
+  }
   return (
-    '<div class="note id-note">Signed in as <b>' +
+    '<div class="note id-note">You are <b>' +
     scEsc(who.first_name) +
     '</b> · •••• ' +
     scEsc(who.phone_last4) +
-    ' · production uses your Gixbee profile automatically.</div>'
+    '</div>'
   );
 }
 
@@ -72,10 +79,10 @@ function scStatusBadge(claim) {
 function scRedeemStepsHtml(claim) {
   const ui = scClaimStatusUi(claim);
   const steps = [
-    { t: 'Claimed', d: 'Coupon secured with ' + SO_CLAIM_COINS + ' coins' },
-    { t: 'Visit shop', d: 'Go to billing counter today (IST)' },
-    { t: 'Show code', d: 'Staff enters ' + claim.claim_code + ' in Gixbee owner app' },
-    { t: 'Redeemed', d: 'Discount or voucher applied on your bill' },
+    { t: 'Claimed on phone', d: SO_CLAIM_COINS + ' coins paid · code is saved for you' },
+    { t: 'Go to the shop', d: 'Today only · before midnight IST' },
+    { t: 'Show GX- code', d: 'Staff checks ' + claim.claim_code + ' at billing' },
+    { t: 'Discount applied', d: 'They mark redeemed · you pay the reduced bill' },
   ];
   return (
     '<ol class="redeem-steps">' +
@@ -200,7 +207,11 @@ function scRenderHome() {
         : 'Try Pathanamthitta for the full 13-category demo.';
   }
   const wallet = scEl('scHomeWallet');
-  if (wallet) wallet.innerHTML = scWalletHtml() + scIdentityNote();
+  if (wallet) wallet.innerHTML = scWalletHtml();
+  const how = scEl('scHowItWorks');
+  if (how) how.innerHTML = scHowItWorksHtml(false);
+  const idLine = scEl('scIdentityLine');
+  if (idLine) idLine.innerHTML = scIdentityNote(true);
   const activeBox = scEl('scActiveCoupon');
   const cust = scGixbeeCustomer();
   const active = scCustomerClaims(cust.id).filter(function (r) {
@@ -238,8 +249,10 @@ function scRenderHome() {
       '</span><span class="grow"><b>' +
       scEsc(cat.label) +
       '</b><small>' +
+      scEsc(scShopCustomerTips(cat.slug).line) +
+      '</small><p class="shop-name">' +
       scEsc(store.business.name) +
-      '</small><p class="cat-meta">' +
+      '</p><p class="cat-meta">' +
       (t.batch
         ? sold
           ? 'Sold out · 0 of ' + t.total + ' left'
@@ -277,6 +290,13 @@ function scRenderBrowse() {
   if (dist) dist.textContent = '📍 ' + state.district;
   const wallet = scEl('scBrowseWallet');
   if (wallet) wallet.innerHTML = scWalletHtml();
+  const intro = scEl('scBrowseIntro');
+  if (intro) {
+    intro.innerHTML =
+      state.category === 'all'
+        ? scHowItWorksHtml(true)
+        : scShopContextHtml(state.category);
+  }
   const list = scEl('scBrowseList');
   if (!list) return;
   const slugs = state.category === 'all' ? scAllCategorySlugs() : [state.category];
@@ -332,6 +352,10 @@ function scRenderShop() {
   if (!body) return;
   scRenderFlowBar('scFlowShop', 2);
   if (title) title.textContent = store.business.name;
+  const stepHint = scEl('scShopStepHint');
+  if (stepHint) {
+    stepHint.textContent = 'Step 3 · Review today’s offer and claim your coupon';
+  }
   const cust = scGixbeeCustomer();
   const batch = scTodayLiveBatch(store);
   const av = batch ? scBatchAvailability(store, batch) : null;
@@ -354,7 +378,9 @@ function scRenderShop() {
       })
       .join('') +
     '</div>';
-  let coupon = '<div class="card coupon-card"><p class="fl">Today&apos;s coupon</p>';
+  let coupon =
+    scShopContextHtml(state.slug) +
+    '<div class="card coupon-card"><p class="fl">Today&apos;s coupon · one per person per shop</p>';
   if (activeClaim) {
     coupon +=
       '<p class="offer-title">You already claimed today</p><p class="code-sm">' +
