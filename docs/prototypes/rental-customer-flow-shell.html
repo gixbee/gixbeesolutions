@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gixbee — Rental Services (Customer)</title>
+<style>
+:root{--accent:#2563EB;--accent2:#1E3A8A;--ink:#111827;--mut:#64748B;--line:#E5E7EB;--soft:#EFF6FF;--open:#16A34A;--warn:#D97706;--bad:#DC2626}
+*{box-sizing:border-box}
+body{margin:0;background:#DBEAFE;font-family:Inter,system-ui,sans-serif;color:var(--ink)}
+.stage{min-height:100vh;display:flex;justify-content:center;padding:12px 8px 24px}
+.phone{width:min(100%,430px);background:#fff;min-height:920px;border-radius:36px;box-shadow:0 10px 28px rgba(15,23,42,.12);overflow:hidden;position:relative;border:8px solid #111;display:flex;flex-direction:column}
+.notch{height:28px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:12px;font-weight:700;color:var(--mut)}
+.scr{display:none;flex:1;overflow:auto;padding:0 0 24px;background:#F8FAFC}
+.scr.on{display:block}
+.top{display:flex;align-items:center;gap:8px;padding:8px 12px 10px;background:#fff;position:sticky;top:0;z-index:5;border-bottom:1px solid var(--line)}
+.top h1{margin:0;flex:1;text-align:center;font-size:17px;font-weight:900;color:var(--accent2)}
+.back,.icon-btn{border:0;background:#fff;width:36px;height:36px;border-radius:50%;font-size:20px;cursor:pointer;color:var(--accent2)}
+.banner{margin:12px 16px 14px;height:128px;border-radius:18px;background:linear-gradient(120deg,#1E3A8A,#2563EB 55%,#0F766E);color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:16px}
+.banner b{font-size:21px;font-weight:900}
+.banner span{font-size:12px;font-weight:600;opacity:.95}
+.pad{padding:0 16px}
+.fld{margin:0 0 12px}
+.fld label{display:block;font-size:13px;font-weight:800;margin:0 0 6px;color:var(--accent2)}
+.in{width:100%;border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;font:inherit;font-weight:600}
+.seg{display:flex;background:#fff;border:1.5px solid var(--line);border-radius:12px;overflow:hidden;margin:0 16px 12px}
+.seg button{flex:1;border:0;background:none;padding:11px 6px;font-size:12px;font-weight:800;color:var(--mut);cursor:pointer;font:inherit}
+.seg button.on{background:var(--accent);color:#fff}
+.btn{width:100%;border:0;border-radius:999px;background:var(--accent);color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit;box-shadow:0 8px 18px rgba(37,99,235,.28)}
+.btn.ghost{background:#fff;color:var(--accent);border:1.5px solid #93C5FD;box-shadow:none}
+.btn.sm{width:auto;font-size:13px;padding:9px 14px;border-radius:10px;margin-top:8px}
+.btn-row{padding:8px 16px 16px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{border:1.5px solid #BFDBFE;background:#fff;color:var(--accent2);border-radius:999px;padding:7px 12px;font-weight:800;font-size:12px;cursor:pointer;font:inherit}
+.chip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.ctx{padding:0 16px 10px;font-size:13px;font-weight:700;color:var(--mut)}
+.provider{display:flex;gap:12px;width:calc(100% - 32px);margin:0 16px 12px;padding:10px;border:1px solid var(--line);border-radius:18px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit;box-shadow:0 4px 14px rgba(15,23,42,.04)}
+.thumb{width:72px;height:72px;border-radius:14px;flex-shrink:0;display:grid;place-items:center;font-size:30px;color:#fff}
+.grow{flex:1;min-width:0}
+.provider b{display:block;font-size:15px}
+.meta{font-size:12px;font-weight:700;color:var(--mut);margin-top:3px;line-height:1.4}
+.price{margin-top:6px;font-size:13px;font-weight:900;color:var(--accent)}
+.badge{display:inline-block;margin-top:6px;font-size:10px;font-weight:800;padding:3px 8px;border-radius:999px}
+.badge.ok{background:#DCFCE7;color:#166534}
+.empty{margin:16px;padding:20px;text-align:center;color:var(--mut);font-weight:700;font-size:13px;line-height:1.45}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 16px 10px}
+.hero-card{background:linear-gradient(135deg,#EFF6FF,#fff)}
+.tag{display:inline-block;font-size:10px;font-weight:800;padding:3px 7px;border-radius:7px;background:#DBEAFE;color:#1D4ED8;margin-bottom:6px}
+.mut{color:var(--mut);font-size:12px;line-height:1.45;margin:4px 0}
+.rate{color:var(--accent);font-weight:800;font-size:13px}
+.fl{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);display:block;margin:8px 0 6px}
+.section-label{padding:4px 16px;font-size:12px;font-weight:900;color:var(--accent2)}
+.item-card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 16px 10px;cursor:pointer}
+.item-card h3{margin:4px 0;font-size:15px}
+.swatch{height:4px;border-radius:4px;margin-bottom:8px}
+.gallery{display:flex;gap:8px;overflow-x:auto;padding:0 16px 12px}
+.gph{min-width:120px;height:72px;border-radius:12px;display:grid;place-items:center;font-size:11px;font-weight:800;color:#fff;padding:8px;text-align:center}
+.estimate{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 16px 12px}
+.price-lg{font-size:22px;font-weight:900;color:var(--accent);margin:6px 0}
+.note{border-radius:10px;padding:10px;font-size:12px;font-weight:700;margin:8px 0}
+.note.warn{background:#FEF3C7;color:#92400E}
+.note.bad{background:#FEE2E2;color:#991B1B}
+.check{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;margin:8px 16px}
+.check input{width:18px;height:18px}
+.kv{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+.kv:last-child{border:0}
+.kv span{color:var(--mut);font-weight:700}
+.kv b{text-align:right;font-weight:800}
+.sent{margin:16px;padding:16px;border-radius:14px;background:#DCFCE7;color:#14532D;font-weight:700;font-size:13px;line-height:1.45}
+.sent b{display:block;font-size:16px;margin-bottom:6px}
+.code{font-family:ui-monospace,monospace;background:#fff;padding:2px 6px;border-radius:6px}
+.st{font-size:10px;font-weight:800;padding:3px 8px;border-radius:99px;color:#fff;text-transform:capitalize}
+.st.pending{background:var(--warn)}
+.st.confirmed,.st.dispatched{background:var(--accent)}
+.st.returned{background:#0F766E}
+.st.cancelled,.st.expired{background:var(--bad)}
+.between{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(120px);background:#111827;color:#fff;padding:12px 18px;border-radius:12px;font-size:13px;font-weight:700;opacity:0;transition:.25s;z-index:99;max-width:90vw;text-align:center}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast.bad{background:var(--bad)}
+.build{font-size:10px;color:var(--mut);text-align:center;padding:4px}
+</style>
+</head>
+<body>
+<div class="stage"><div class="phone">
+<div class="notch"><span>9:41</span><span>Gixbee</span><span>5G</span></div>
+
+<section class="scr on" id="rcSearch">
+  <div class="top"><span style="width:36px"></span><h1>Rent on Gixbee</h1><button type="button" class="icon-btn" id="rcMyBtn" title="My requests">📋</button></div>
+  <div class="banner"><b>Equipment & cars near you</b><span id="rcSearchSub">Generators, sound, furniture, tools, coolers & AC</span></div>
+  <div class="pad">
+    <div class="seg">
+      <button type="button" class="on" data-rc-track="equipment">🏗️ Equipment</button>
+      <button type="button" data-rc-track="vehicle">🚗 Cars & Traveller</button>
+    </div>
+    <div class="fld"><label for="rcDistrict">Your district</label><select class="in" id="rcDistrict"></select></div>
+    <div class="fld"><label for="rcQuery">Search (optional)</label><input class="in" type="search" id="rcQuery" placeholder="e.g. generator, mike, Innova, chair"></div>
+    <p class="mut">Uses the same availability, buffer, and pricing rules as the owner app. Data is shared via browser storage when you open both demos.</p>
+    <button type="button" class="btn" id="rcSearchBtn">Find rentals</button>
+    <p class="build">Customer prototype · shares store with owner demo</p>
+    <input type="hidden" id="rcFirstName"><input type="hidden" id="rcPhone">
+  </div>
+</section>
+
+<section class="scr" id="rcResults">
+  <div class="top"><button type="button" class="back" id="rcResultsBack">←</button><h1>Results</h1><span style="width:36px"></span></div>
+  <p class="ctx" id="rcResultsCtx"></p>
+  <div id="rcResultsList"></div>
+</section>
+
+<section class="scr" id="rcShop">
+  <div class="top"><button type="button" class="back" id="rcShopBack">←</button><h1 id="rcShopTitle">Provider</h1><span style="width:36px"></span></div>
+  <div id="rcShopBody"></div>
+</section>
+
+<section class="scr" id="rcItem">
+  <div class="top"><button type="button" class="back" id="rcItemBack">←</button><h1 id="rcItemTitle">Item</h1><span style="width:36px"></span></div>
+  <div class="pad" id="rcItemBody"></div>
+  <div class="btn-row"><button type="button" class="btn" id="rcBookBtn">Continue to book</button></div>
+</section>
+
+<section class="scr" id="rcBook">
+  <div class="top"><button type="button" class="back" id="rcBookBack">←</button><h1 id="rcBookTitle">Book</h1><span style="width:36px"></span></div>
+  <div class="pad" id="rcBookBody"></div>
+  <div class="btn-row"><button type="button" class="btn" id="rcSubmitBook">Send request</button></div>
+</section>
+
+<section class="scr" id="rcSuccess">
+  <div class="top"><span style="width:36px"></span><h1>Done</h1><span style="width:36px"></span></div>
+  <div class="pad" id="rcSuccessBody"></div>
+  <div class="btn-row">
+    <button type="button" class="btn" id="rcSuccessHome">Back to search</button>
+    <button type="button" class="btn ghost" id="rcMyBtn2">My requests</button>
+  </div>
+</section>
+
+<section class="scr" id="rcMy">
+  <div class="top"><button type="button" class="back" id="rcMyBack">←</button><h1>My requests</h1><span style="width:36px"></span></div>
+  <div class="pad">
+    <div class="fld"><label for="rcMyPhone">Mobile used when booking</label><input class="in" type="tel" id="rcMyPhone" placeholder="10-digit"></div>
+    <button type="button" class="btn ghost" id="rcMyRefresh" style="margin-bottom:12px">Refresh list</button>
+    <div id="rcMyBody"></div>
+  </div>
+</section>
+
+<div class="toast" id="rcToast" role="status"></div>
+</div></div>
+<!-- APP_START -->
+<div id="shellOnlyNotice" style="margin:16px;padding:20px;border:2px solid #DC2626;border-radius:12px;background:#FEE2E2;font:15px sans-serif">
+  <p style="margin:0 0 8px;font-weight:800;color:#991B1B">This is not the working demo file.</p>
+  <p style="margin:0">Open <a href="GIXBEE-RENTAL-CUSTOMER-FINALFLOW.html" style="font-weight:800">GIXBEE-RENTAL-CUSTOMER-FINALFLOW.html</a>.</p>
+</div>
+<!-- APP_END -->
+</body>
+</html>

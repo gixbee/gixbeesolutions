@@ -1,0 +1,197 @@
+/** Rental customer prototype — market load, session, UI helpers (shared with owner store). */
+
+const RC_SESSION_KEY = 'gixbee_rental_customer_v1';
+
+function rcEl(id) {
+  return document.getElementById(id);
+}
+
+function rcEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function rcToast(msg, bad) {
+  const t = rcEl('rcToast');
+  if (!t) return;
+  t.textContent = msg;
+  t.className = 'toast on' + (bad ? ' bad' : '');
+  clearTimeout(rcToast._tm);
+  rcToast._tm = setTimeout(function () {
+    t.className = 'toast';
+  }, 3200);
+}
+
+function rcShow(screenId) {
+  document.querySelectorAll('.scr').forEach(function (s) {
+    s.classList.toggle('on', s.id === screenId);
+  });
+  window.scrollTo(0, 0);
+}
+
+function rcSession() {
+  try {
+    return JSON.parse(localStorage.getItem(RC_SESSION_KEY) || 'null') || { phone: '', first_name: '' };
+  } catch (e) {
+    return { phone: '', first_name: '' };
+  }
+}
+
+function rcSaveSession(sess) {
+  localStorage.setItem(RC_SESSION_KEY, JSON.stringify(sess));
+}
+
+function rcLoadMarket() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (validRoot(d)) return useRoot(d);
+    }
+  } catch (e) { /* fall through */ }
+  const seeded = seedData();
+  useRoot(seeded);
+  localStorage.setItem(STORE_KEY, JSON.stringify(seeded));
+  return root;
+}
+
+function rcSaveMarket() {
+  if (root) localStorage.setItem(STORE_KEY, JSON.stringify(root));
+}
+
+function rcKeralaDistricts() {
+  return REGION.Kerala || [];
+}
+
+function rcBusinessServesDistrict(biz, district) {
+  if (!biz || !district) return true;
+  const dists = (biz.service_areas && biz.service_areas.districts) || [];
+  if (!dists.length) return true;
+  return dists.indexOf(district) >= 0;
+}
+
+function rcActiveItems(biz) {
+  return (biz.items || []).filter(function (i) {
+    return i.status === 'available';
+  });
+}
+
+function rcVisibleBusinesses(track, district) {
+  rcLoadMarket();
+  return root.businesses.filter(function (b) {
+    if (b.deleted_at || b.status !== 'active') return false;
+    if (businessTrack(b) !== track) return false;
+    if (!rcBusinessServesDistrict(b, district)) return false;
+    return rcActiveItems(b).length > 0;
+  });
+}
+
+function rcItemMatchesSearch(item, q) {
+  return itemMatchesCatalogSearch(item, q);
+}
+
+function rcBusinessesForSearch(track, district, q) {
+  return rcVisibleBusinesses(track, district)
+    .map(function (b) {
+      const items = rcActiveItems(b).filter(function (i) {
+        return rcItemMatchesSearch(i, q);
+      });
+      return { biz: b, items: items };
+    })
+    .filter(function (row) {
+      return row.items.length > 0;
+    });
+}
+
+function rcCheapestItem(items) {
+  let best = null;
+  let price = Infinity;
+  items.forEach(function (item) {
+    const modes = availableModes(item);
+    if (!modes.length) return;
+    const est = estimateFor(item, modes[0].id, modes[0].hours || 4, 1, {});
+    if (est.base > 0 && est.base < price) {
+      price = est.base;
+      best = item;
+    }
+  });
+  return { item: best, from: price === Infinity ? 0 : price };
+}
+
+function rcShortPlace(addr) {
+  const parts = String(addr || '')
+    .split(',')
+    .map(function (x) {
+      return x.trim();
+    })
+    .filter(Boolean);
+  const i = parts.findIndex(function (x) {
+    return /^Kerala/i.test(x);
+  });
+  if (i >= 2) return parts[i - 2] + ', ' + parts[i - 1];
+  return parts.slice(-2).join(', ') || 'Kerala';
+}
+
+function rcMyRequests(phone) {
+  const last4 = String(phone || '').replace(/\D/g, '').slice(-4);
+  if (last4.length < 4) return [];
+  const out = [];
+  rcLoadMarket();
+  root.businesses.forEach(function (b) {
+    (b.requests || []).forEach(function (r) {
+      if (r.phone_last4 === last4 && r.source === 'gixbee') {
+        out.push({ biz: b, req: r });
+      }
+    });
+  });
+  return out.sort(function (a, b) {
+    return Date.parse(b.req.created_at || b.req.start_at) - Date.parse(a.req.created_at || a.req.start_at);
+  });
+}
+
+function rcSubmitBooking(item, form) {
+  const biz = bizOfItem(item.id);
+  if (!biz) return { err: 'This listing is no longer available.' };
+  const veh = isVehicle(item);
+  const slab = veh ? VEHICLE_SLABS.find(function (x) { return x.id === form.mode; }) : null;
+  const hours = veh ? (slab ? slab.hours : 4) : num(form.hours);
+  const start = fromLocalInput(form.start);
+  const end = start + hours * HOUR;
+  const startIso = istIso(start);
+  const endIso = istIso(end);
+  const block = slotBlock(item.id, startIso, endIso, num(form.qty));
+  if (block) return { err: block };
+  const phone = String(form.phone || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+  if (!form.first_name || form.first_name.trim().length < 2) return { err: 'Enter your first name.' };
+  if (!/^[6-9]\d{9}$/.test(phone)) return { err: 'Enter a valid 10-digit mobile number.' };
+  if (!String(form.landmark || '').trim()) {
+    return { err: veh ? 'Enter pickup or site landmark.' : 'Enter the site landmark.' };
+  }
+  const op = (biz.operators || []).find(function (o) {
+    return o.status === 'active' && o.is_owner;
+  }) || (biz.operators || []).find(function (o) { return o.status === 'active'; });
+  const req = buildRequest(item, {
+    first_name: form.first_name.trim(),
+    phone: phone,
+    landmark: form.landmark.trim(),
+    qty: num(form.qty),
+    start: start,
+    end: end,
+    hours: hours,
+    mode: form.mode,
+    source: 'gixbee',
+    status: 'pending',
+    trip_type: form.trip_type || 'local',
+    night_halt: !!form.night_halt,
+    operator_id: op ? op.id : null,
+  });
+  appendAudit(req, 'Request submitted via Gixbee', form.first_name.trim());
+  biz.requests.push(req);
+  if (!root.next_code) root.next_code = 13;
+  rcSaveMarket();
+  rcSaveSession({ phone: phone, first_name: form.first_name.trim() });
+  return { req: req, biz: biz };
+}
