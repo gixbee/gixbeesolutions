@@ -122,9 +122,35 @@ function rcEnsureCustomerCatalog() {
     useRoot(seed);
     dirty = true;
   }
+  dirty = rcEnsureFullCustomerMasterCatalog() || dirty;
   dirty = rcEnsureSelfDriveDemoListings() || dirty;
   if (dirty) rcStorageSet(STORE_KEY, JSON.stringify(root));
   return root;
+}
+
+/** Customer demo: full frozen master catalogue (all vehicle + equipment templates), merged by name. */
+function rcEnsureFullCustomerMasterCatalog() {
+  let dirty = false;
+  const periyar = findBiz('biz_periyar');
+  if (periyar) {
+    dirty = mergeMasterItemsIntoBusiness(periyar, ['car_rentals'], 'item_pv') || dirty;
+  }
+  const malabar = findBiz('biz_malabar');
+  if (malabar) {
+    dirty =
+      mergeMasterItemsIntoBusiness(malabar, [
+        'power_generators',
+        'pumps_washers',
+        'event_furniture_pandal',
+        'construction_tools',
+        'cooling_utilities',
+      ], 'item_mb') || dirty;
+  }
+  const devika = findBiz('biz_devika');
+  if (devika) {
+    dirty = mergeMasterItemsIntoBusiness(devika, ['sound_mike_lighting'], 'item_dv') || dirty;
+  }
+  return dirty;
 }
 
 /** Demo self-drive listings alongside with-driver fleet (owner sets mode per item). */

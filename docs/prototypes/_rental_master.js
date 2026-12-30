@@ -29,3 +29,27 @@ function itemsFromMasterNames(slug, names) {
     return t ? itemFromMaster(t, i) : null;
   }).filter(Boolean);
 }
+
+function masterItemStableId(prefix, name) {
+  const slug = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 48);
+  return prefix + (slug || 'item');
+}
+
+function mergeMasterItemsIntoBusiness(biz, slugs, idPrefix) {
+  if (!biz || !Array.isArray(biz.items)) return false;
+  let dirty = false;
+  slugs.forEach(function (slug) {
+    masterList(slug).forEach(function (t, i) {
+      if (biz.items.some(function (it) { return it.name === t.name; })) return;
+      const item = itemFromMaster(t, i);
+      item.id = masterItemStableId(idPrefix, t.name);
+      biz.items.push(item);
+      dirty = true;
+    });
+  });
+  return dirty;
+}

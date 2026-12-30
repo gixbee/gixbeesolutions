@@ -1,6 +1,6 @@
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-9';
+const RC_BUILD = 'rental-customer-10';
 
 const RC_FLOW = ['Locate', 'Category', 'Browse', 'Details', 'Book'];
 
@@ -376,6 +376,11 @@ function rcRenderBrowse() {
     list.innerHTML =
       '<div class="empty"><span class="empty-icon" aria-hidden="true">🔍</span>No listings here yet. Try <b>All types</b>, another category, or switch rental type.</div>';
     return;
+  }
+  const browseCount = rcEl('rcBrowseCount');
+  if (browseCount) {
+    browseCount.textContent =
+      entries.length + ' listing' + (entries.length === 1 ? '' : 's') + ' · scroll for full list';
   }
   if (state.catFilter !== 'all') {
     list.innerHTML = entries.map(rcListingCardHtml).join('');
