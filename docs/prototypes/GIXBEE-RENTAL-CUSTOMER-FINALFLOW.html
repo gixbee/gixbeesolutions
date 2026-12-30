@@ -50,6 +50,30 @@ body{margin:0;background:#DBEAFE;font-family:Inter,system-ui,sans-serif;color:va
 .rate{color:var(--accent);font-weight:800;font-size:13px}
 .fl{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);display:block;margin:8px 0 6px}
 .section-label{padding:4px 16px;font-size:12px;font-weight:900;color:var(--accent2)}
+.district-pill{display:inline-block;margin:8px 16px 0;padding:6px 12px;border-radius:999px;background:#DBEAFE;color:#1E40AF;font-size:12px;font-weight:800}
+.track-pick{padding:0 16px}
+.track-opt{display:flex;gap:14px;width:100%;text-align:left;border:1.5px solid var(--line);border-radius:18px;padding:14px;margin:0 0 12px;background:#fff;cursor:pointer;font:inherit;align-items:flex-start;box-shadow:0 4px 14px rgba(15,23,42,.05)}
+.track-opt.on{border-color:var(--accent);background:var(--soft);box-shadow:0 6px 18px rgba(37,99,235,.15)}
+.track-ico{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-size:28px;background:#EFF6FF;flex-shrink:0}
+.track-opt.on .track-ico{background:#fff}
+.track-opt b{display:block;font-size:16px;color:var(--accent2)}
+.track-opt small{display:block;margin-top:4px;color:var(--mut);font-weight:700;font-size:12px;line-height:1.35}
+.track-count{margin-top:8px;font-size:13px;font-weight:900;color:var(--accent)}
+.cat-scroll{display:flex;gap:8px;overflow-x:auto;padding:0 16px 12px;-webkit-overflow-scrolling:touch}
+.cat-scroll::-webkit-scrollbar{display:none}
+.cat-pill{flex:none;border:1.5px solid #BFDBFE;background:#fff;border-radius:12px;padding:8px 12px;font:inherit;cursor:pointer;min-width:88px;text-align:left}
+.cat-pill.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.cat-pill b{display:block;font-size:12px;font-weight:900}
+.cat-pill small{display:block;font-size:10px;font-weight:700;margin-top:2px;opacity:.85;line-height:1.25}
+.cat-pill.on small{color:#DBEAFE}
+.browse-group{margin-bottom:6px}
+.browse-group-h{display:flex;align-items:center;gap:8px;padding:10px 16px 6px}
+.browse-group-h span{font-size:20px}
+.browse-group-h b{font-size:14px;color:var(--accent2)}
+.listing{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:12px;border:1px solid var(--line);border-radius:16px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit}
+.listing .accent-bar{width:5px;border-radius:4px;flex-shrink:0;align-self:stretch}
+.listing .prov{font-size:11px;font-weight:800;color:var(--mut);margin-top:4px}
+.link-prov{border:0;background:none;color:var(--accent);font-weight:800;font-size:12px;padding:8px 16px;cursor:pointer;font:inherit}
 .item-card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 16px 10px;cursor:pointer}
 .item-card h3{margin:4px 0;font-size:15px}
 .swatch{height:4px;border-radius:4px;margin-bottom:8px}
@@ -87,25 +111,29 @@ body{margin:0;background:#DBEAFE;font-family:Inter,system-ui,sans-serif;color:va
 
 <section class="scr on" id="rcSearch">
   <div class="top"><span style="width:36px"></span><h1>Rent on Gixbee</h1><button type="button" class="icon-btn" id="rcMyBtn" title="My requests">📋</button></div>
-  <div class="banner"><b>Equipment & cars near you</b><span id="rcSearchSub">Generators, sound, furniture, tools, coolers & AC</span></div>
+  <div class="banner"><b>Rent near you</b><span>Choose district, then equipment or cars</span></div>
   <div class="pad">
-    <div class="seg">
-      <button type="button" class="on" data-rc-track="equipment">🏗️ Equipment</button>
-      <button type="button" data-rc-track="vehicle">🚗 Cars & Traveller</button>
-    </div>
     <div class="fld"><label for="rcDistrict">Your district</label><select class="in" id="rcDistrict"></select></div>
-    <div class="fld"><label for="rcQuery">Search (optional)</label><input class="in" type="search" id="rcQuery" placeholder="e.g. generator, mike, Innova, chair"></div>
-    <p class="mut">Uses the same availability, buffer, and pricing rules as the owner app. Data is shared via browser storage when you open both demos.</p>
-    <button type="button" class="btn" id="rcSearchBtn">Find rentals</button>
+    <p class="mut">Next you pick <b>Equipment & Event</b> or <b>Car & Traveller</b>, then browse what is available in your district.</p>
+    <button type="button" class="btn" id="rcDistrictBtn">Continue</button>
     <p class="build">Customer prototype · shares store with owner demo</p>
     <input type="hidden" id="rcFirstName"><input type="hidden" id="rcPhone">
   </div>
 </section>
 
-<section class="scr" id="rcResults">
-  <div class="top"><button type="button" class="back" id="rcResultsBack">←</button><h1>Results</h1><span style="width:36px"></span></div>
-  <p class="ctx" id="rcResultsCtx"></p>
-  <div id="rcResultsList"></div>
+<section class="scr" id="rcPickTrack">
+  <div class="top"><button type="button" class="back" id="rcPickTrackBack">←</button><h1>What to rent?</h1><span style="width:36px"></span></div>
+  <p class="district-pill" id="rcPickDistrictLabel"></p>
+  <p class="ctx">Pick one — listings below match your district.</p>
+  <div class="track-pick" id="rcTrackPick"></div>
+</section>
+
+<section class="scr" id="rcBrowse">
+  <div class="top"><button type="button" class="back" id="rcBrowseBack">←</button><h1 id="rcBrowseTitle">Browse</h1><span style="width:36px"></span></div>
+  <p class="district-pill" id="rcBrowseDistrict"></p>
+  <div class="pad" style="padding-top:4px"><input class="in" type="search" id="rcBrowseQuery" placeholder="Search in this list…"></div>
+  <div class="cat-scroll" id="rcCatChips"></div>
+  <div id="rcBrowseList"></div>
 </section>
 
 <section class="scr" id="rcShop">
@@ -5006,6 +5034,29 @@ function rcBusinessesForSearch(track, district, q) {
     });
 }
 
+function rcItemPassesCategoryFilter(item, track, catFilter) {
+  if (!catFilter || catFilter === 'all') return true;
+  if (track === TRACK_VEHICLE) return isVehicle(item) && item.vehicle_subcategory === catFilter;
+  return !isVehicle(item) && item.category === catFilter;
+}
+
+/** Flat catalogue rows for customer browse (district + track + optional category + search). */
+function rcCatalogEntries(track, district, q, catFilter) {
+  const out = [];
+  rcVisibleBusinesses(track, district).forEach(function (b) {
+    rcActiveItems(b).forEach(function (item) {
+      if (!rcItemMatchesSearch(item, q)) return;
+      if (!rcItemPassesCategoryFilter(item, track, catFilter)) return;
+      out.push({ item: item, biz: b });
+    });
+  });
+  return out;
+}
+
+function rcTrackListingCount(track, district) {
+  return rcCatalogEntries(track, district, '', 'all').length;
+}
+
 function rcCheapestItem(items) {
   let best = null;
   let price = Infinity;
@@ -5097,25 +5148,23 @@ function rcSubmitBooking(item, form) {
 }
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-1';
+const RC_BUILD = 'rental-customer-2';
 
 const state = {
   track: TRACK_EQUIPMENT,
   district: 'Pathanamthitta',
   q: '',
+  catFilter: 'all',
   bizId: '',
   itemId: '',
   book: null,
   lastReq: null,
+  itemBack: 'rcBrowse',
 };
 
-function rcReadSearch() {
+function rcReadDistrict() {
   const dist = rcEl('rcDistrict');
-  const q = rcEl('rcQuery');
   if (dist) state.district = dist.value;
-  if (q) state.q = q.value.trim();
-  const seg = document.querySelector('[data-rc-track].on');
-  if (seg) state.track = seg.dataset.rcTrack;
 }
 
 function rcRenderSearch() {
@@ -5134,63 +5183,172 @@ function rcRenderSearch() {
   const ph = rcEl('rcPhone');
   if (fn && sess.first_name) fn.value = sess.first_name;
   if (ph && sess.phone) ph.value = sess.phone;
-  document.querySelectorAll('[data-rc-track]').forEach(function (btn) {
-    btn.classList.toggle('on', btn.dataset.rcTrack === state.track);
-  });
-  const sub = rcEl('rcSearchSub');
-  if (sub) {
-    sub.textContent =
-      state.track === TRACK_VEHICLE
-        ? 'Cars, Innova, Tempo Traveller & buses with driver packages'
-        : 'Generators, pumps, sound, furniture, tools, coolers & AC';
-  }
 }
 
-function rcRenderResults() {
-  rcReadSearch();
+function rcRenderPickTrack() {
+  rcReadDistrict();
   rcLoadMarket();
-  const rows = rcBusinessesForSearch(state.track, state.district, state.q);
-  const ctx = rcEl('rcResultsCtx');
-  if (ctx) {
-    ctx.textContent =
-      state.district +
-      ' · ' +
-      (state.track === TRACK_VEHICLE ? 'Car & Traveller' : 'Equipment & Event') +
-      (state.q ? ' · “' + state.q + '”' : '');
+  const lbl = rcEl('rcPickDistrictLabel');
+  if (lbl) lbl.textContent = '📍 ' + state.district + ', Kerala';
+  const equipN = rcTrackListingCount(TRACK_EQUIPMENT, state.district);
+  const vehN = rcTrackListingCount(TRACK_VEHICLE, state.district);
+  const box = rcEl('rcTrackPick');
+  if (!box) return;
+  const row = function (track, icon, title, sub, count) {
+    const on = state.track === track ? ' on' : '';
+    return (
+      '<button type="button" class="track-opt' +
+      on +
+      '" data-rc-pick-track="' +
+      track +
+      '"><span class="track-ico">' +
+      icon +
+      '</span><span class="grow"><b>' +
+      rcEsc(title) +
+      '</b><small>' +
+      rcEsc(sub) +
+      '</small><p class="track-count">' +
+      (count ? count + ' available now' : 'None in this district yet') +
+      '</p></span></button>'
+    );
+  };
+  box.innerHTML =
+    row(
+      TRACK_EQUIPMENT,
+      '🏗️',
+      'Equipment & Event',
+      'Generators, pumps, sound & lighting, furniture, tools, coolers & AC',
+      equipN,
+    ) +
+    row(
+      TRACK_VEHICLE,
+      '🚗',
+      'Car & Traveller',
+      'Hatchback to bus — Innova, Tempo Traveller, Urbania & coaches with driver packages',
+      vehN,
+    );
+}
+
+function rcListingCardHtml(entry) {
+  const i = entry.item;
+  const b = entry.biz;
+  const ic = category(i.category);
+  const vsub = isVehicle(i) ? vehicleSubcategory(i.vehicle_subcategory) : null;
+  const seatLine = num(i.passenger_seats) ? vehicleSeatLabel(i.passenger_seats) + ' · ' : '';
+  const tag = vsub ? vsub.icon + ' ' + vsub.label : ic ? ic.icon + ' ' + ic.display_label : '';
+  return (
+    '<button type="button" class="listing" data-rc-item="' +
+    rcEsc(i.id) +
+    '"><span class="accent-bar" style="background:' +
+    rcEsc(i.accent_color) +
+    '"></span><span class="grow"><span class="tag">' +
+    rcEsc(tag) +
+    '</span><b style="display:block;margin-top:4px;font-size:15px">' +
+    rcEsc(i.name) +
+    '</b><p class="mut">' +
+    rcEsc(seatLine + i.variant_spec) +
+    '</p><p class="rate">' +
+    rcEsc(rateSummary(i)) +
+    '</p><p class="prov">' +
+    rcEsc(b.name) +
+    ' · ' +
+    rcEsc(rcShortPlace(b.address)) +
+    '</p></span></button>'
+  );
+}
+
+function rcRenderBrowse() {
+  rcLoadMarket();
+  const title = rcEl('rcBrowseTitle');
+  const distLbl = rcEl('rcBrowseDistrict');
+  const qIn = rcEl('rcBrowseQuery');
+  if (qIn && document.activeElement !== qIn) qIn.value = state.q;
+  if (title) {
+    title.textContent = state.track === TRACK_VEHICLE ? 'Cars & Traveller' : 'Equipment & Event';
   }
-  const list = rcEl('rcResultsList');
+  if (distLbl) distLbl.textContent = '📍 ' + state.district;
+  const chips = rcEl('rcCatChips');
+  if (chips) {
+    let chipHtml = '<button type="button" class="cat-pill' + (state.catFilter === 'all' ? ' on' : '') + '" data-rc-cat="all"><b>All</b><small>Full list</small></button>';
+    if (state.track === TRACK_EQUIPMENT) {
+      equipmentCategories().forEach(function (cat) {
+        const n = rcCatalogEntries(state.track, state.district, '', cat.slug).length;
+        if (!n) return;
+        chipHtml +=
+          '<button type="button" class="cat-pill' +
+          (state.catFilter === cat.slug ? ' on' : '') +
+          '" data-rc-cat="' +
+          rcEsc(cat.slug) +
+          '"><b>' +
+          cat.icon +
+          ' ' +
+          rcEsc(cat.display_label.split(' ')[0]) +
+          '</b><small>' +
+          n +
+          ' item' +
+          (n === 1 ? '' : 's') +
+          '</small></button>';
+      });
+    } else {
+      VEHICLE_SUBCATEGORIES.forEach(function (sub) {
+        const n = rcCatalogEntries(state.track, state.district, '', sub.slug).length;
+        if (!n) return;
+        chipHtml +=
+          '<button type="button" class="cat-pill' +
+          (state.catFilter === sub.slug ? ' on' : '') +
+          '" data-rc-cat="' +
+          rcEsc(sub.slug) +
+          '"><b>' +
+          sub.icon +
+          ' ' +
+          rcEsc(sub.label.split(' ')[0]) +
+          '</b><small>' +
+          rcEsc(sub.seatRange) +
+          '</small></button>';
+      });
+    }
+    chips.innerHTML = chipHtml;
+  }
+  const list = rcEl('rcBrowseList');
   if (!list) return;
-  if (!rows.length) {
+  const entries = rcCatalogEntries(state.track, state.district, state.q, state.catFilter);
+  if (!entries.length) {
     list.innerHTML =
-      '<div class="empty">No rentals match. Try another district, switch track, or search “generator”, “mike”, or “Innova”.</div>';
+      '<div class="empty">Nothing active in ' +
+      rcEsc(state.district) +
+      ' for this category. Try <b>All</b>, another filter, or go back and change district.</div>';
     return;
   }
-  list.innerHTML = rows
-    .map(function (row) {
-      const b = row.biz;
-      const cheap = rcCheapestItem(row.items);
-      const icon = businessTrack(b) === TRACK_VEHICLE ? '🚗' : '🏗️';
-      const pending = (b.requests || []).filter(function (r) {
-        return r.status === 'pending';
-      }).length;
+  if (state.catFilter !== 'all') {
+    list.innerHTML = entries.map(rcListingCardHtml).join('');
+    return;
+  }
+  const groups = [];
+  if (state.track === TRACK_EQUIPMENT) {
+    equipmentCategories().forEach(function (cat) {
+      const rows = entries.filter(function (e) {
+        return e.item.category === cat.slug;
+      });
+      if (rows.length) groups.push({ icon: cat.icon, label: cat.display_label, rows: rows });
+    });
+  } else {
+    VEHICLE_SUBCATEGORIES.forEach(function (sub) {
+      const rows = entries.filter(function (e) {
+        return e.item.vehicle_subcategory === sub.slug;
+      });
+      if (rows.length) groups.push({ icon: sub.icon, label: sub.label, rows: rows });
+    });
+  }
+  list.innerHTML = groups
+    .map(function (g) {
       return (
-        '<button type="button" class="provider" data-rc-biz="' +
-        rcEsc(b.id) +
-        '"><div class="thumb" style="background:linear-gradient(145deg,#1E3A8A,#2563EB)">' +
-        icon +
-        '</div><div class="grow"><b>' +
-        rcEsc(b.name) +
-        '</b><p class="meta">' +
-        rcEsc(rcShortPlace(b.address)) +
-        ' · ' +
-        row.items.length +
-        ' listing' +
-        (row.items.length === 1 ? '' : 's') +
-        '</p><p class="price">' +
-        (cheap.from ? 'From ' + inr(cheap.from) : rcEsc(rateSummary(cheap.item || row.items[0]))) +
-        '</p><span class="badge ok">Serves ' +
-        rcEsc(state.district) +
-        '</span></div></button>'
+        '<div class="browse-group"><div class="browse-group-h"><span>' +
+        g.icon +
+        '</span><b>' +
+        rcEsc(g.label) +
+        '</b></div>' +
+        g.rows.map(rcListingCardHtml).join('') +
+        '</div>'
       );
     })
     .join('');
@@ -5280,7 +5438,13 @@ function rcRenderItem() {
     '<p class="mut">Turnaround buffer: <b>' +
     i.buffer_minutes +
     ' min</b> after rental end before the next booking (not billed).</p></div>' +
-    (b ? '<p class="mut">Listed by <b>' + rcEsc(b.name) + '</b></p>' : '');
+    (b
+      ? '<button type="button" class="link-prov" data-rc-biz="' +
+        rcEsc(b.id) +
+        '">View all from ' +
+        rcEsc(b.name) +
+        ' →</button>'
+      : '');
 }
 
 function rcDefaultBook(item) {
@@ -5554,30 +5718,47 @@ function rcSubmitBook() {
   rcShow('rcSuccess');
 }
 
+function rcOpenBrowse(track) {
+  state.track = track;
+  state.catFilter = 'all';
+  state.q = '';
+  rcRenderBrowse();
+  rcShow('rcBrowse');
+}
+
 function bootRentalCustomer() {
   rcLoadMarket();
   rcRenderSearch();
 
-  rcEl('rcSearchBtn').onclick = function () {
-    rcReadSearch();
+  rcEl('rcDistrictBtn').onclick = function () {
+    rcReadDistrict();
     if (!state.district) {
       rcToast('Choose your district');
       return;
     }
-    rcRenderResults();
-    rcShow('rcResults');
+    rcRenderPickTrack();
+    rcShow('rcPickTrack');
   };
 
-  rcEl('rcResultsBack').onclick = function () {
+  rcEl('rcPickTrackBack').onclick = function () {
     rcShow('rcSearch');
   };
+  rcEl('rcBrowseBack').onclick = function () {
+    rcRenderPickTrack();
+    rcShow('rcPickTrack');
+  };
   rcEl('rcShopBack').onclick = function () {
-    rcRenderResults();
-    rcShow('rcResults');
+    rcRenderBrowse();
+    rcShow('rcBrowse');
   };
   rcEl('rcItemBack').onclick = function () {
-    rcRenderShop();
-    rcShow('rcShop');
+    if (state.itemBack === 'rcShop') {
+      rcRenderShop();
+      rcShow('rcShop');
+    } else {
+      rcRenderBrowse();
+      rcShow('rcBrowse');
+    }
   };
   rcEl('rcBookBack').onclick = function () {
     rcRenderItem();
@@ -5606,20 +5787,28 @@ function bootRentalCustomer() {
   rcEl('rcBookBtn').onclick = rcOpenBook;
   rcEl('rcSubmitBook').onclick = rcSubmitBook;
 
-  document.querySelectorAll('[data-rc-track]').forEach(function (btn) {
-    btn.onclick = function () {
-      state.track = btn.dataset.rcTrack;
-      document.querySelectorAll('[data-rc-track]').forEach(function (b) {
-        b.classList.toggle('on', b === btn);
-      });
-      rcRenderSearch();
-    };
-  });
-
   document.body.addEventListener('click', function (e) {
+    const pickTrack = e.target.closest('[data-rc-pick-track]');
+    if (pickTrack) {
+      const track = pickTrack.dataset.rcPickTrack;
+      const n = rcTrackListingCount(track, state.district);
+      if (!n) {
+        rcToast('No active listings in this district for that category', true);
+        return;
+      }
+      rcOpenBrowse(track);
+      return;
+    }
+    const cat = e.target.closest('[data-rc-cat]');
+    if (cat) {
+      state.catFilter = cat.dataset.rcCat;
+      rcRenderBrowse();
+      return;
+    }
     const biz = e.target.closest('[data-rc-biz]');
     if (biz) {
       state.bizId = biz.dataset.rcBiz;
+      state.itemBack = 'rcShop';
       rcRenderShop();
       rcShow('rcShop');
       return;
@@ -5627,17 +5816,27 @@ function bootRentalCustomer() {
     const openItem = e.target.closest('[data-rc-open-item]');
     if (openItem) {
       state.itemId = openItem.dataset.rcOpenItem;
+      state.itemBack = 'rcShop';
       rcRenderItem();
       rcShow('rcItem');
       return;
     }
     const card = e.target.closest('[data-rc-item]');
-    if (card && !e.target.closest('button')) {
+    if (card) {
       state.itemId = card.dataset.rcItem;
+      state.itemBack = 'rcBrowse';
       rcRenderItem();
       rcShow('rcItem');
     }
   });
+
+  const bq = rcEl('rcBrowseQuery');
+  if (bq) {
+    bq.oninput = function () {
+      state.q = bq.value.trim();
+      rcRenderBrowse();
+    };
+  }
 
   rcShow('rcSearch');
 }

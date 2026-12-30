@@ -50,6 +50,30 @@ body{margin:0;background:#DBEAFE;font-family:Inter,system-ui,sans-serif;color:va
 .rate{color:var(--accent);font-weight:800;font-size:13px}
 .fl{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);display:block;margin:8px 0 6px}
 .section-label{padding:4px 16px;font-size:12px;font-weight:900;color:var(--accent2)}
+.district-pill{display:inline-block;margin:8px 16px 0;padding:6px 12px;border-radius:999px;background:#DBEAFE;color:#1E40AF;font-size:12px;font-weight:800}
+.track-pick{padding:0 16px}
+.track-opt{display:flex;gap:14px;width:100%;text-align:left;border:1.5px solid var(--line);border-radius:18px;padding:14px;margin:0 0 12px;background:#fff;cursor:pointer;font:inherit;align-items:flex-start;box-shadow:0 4px 14px rgba(15,23,42,.05)}
+.track-opt.on{border-color:var(--accent);background:var(--soft);box-shadow:0 6px 18px rgba(37,99,235,.15)}
+.track-ico{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-size:28px;background:#EFF6FF;flex-shrink:0}
+.track-opt.on .track-ico{background:#fff}
+.track-opt b{display:block;font-size:16px;color:var(--accent2)}
+.track-opt small{display:block;margin-top:4px;color:var(--mut);font-weight:700;font-size:12px;line-height:1.35}
+.track-count{margin-top:8px;font-size:13px;font-weight:900;color:var(--accent)}
+.cat-scroll{display:flex;gap:8px;overflow-x:auto;padding:0 16px 12px;-webkit-overflow-scrolling:touch}
+.cat-scroll::-webkit-scrollbar{display:none}
+.cat-pill{flex:none;border:1.5px solid #BFDBFE;background:#fff;border-radius:12px;padding:8px 12px;font:inherit;cursor:pointer;min-width:88px;text-align:left}
+.cat-pill.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.cat-pill b{display:block;font-size:12px;font-weight:900}
+.cat-pill small{display:block;font-size:10px;font-weight:700;margin-top:2px;opacity:.85;line-height:1.25}
+.cat-pill.on small{color:#DBEAFE}
+.browse-group{margin-bottom:6px}
+.browse-group-h{display:flex;align-items:center;gap:8px;padding:10px 16px 6px}
+.browse-group-h span{font-size:20px}
+.browse-group-h b{font-size:14px;color:var(--accent2)}
+.listing{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:12px;border:1px solid var(--line);border-radius:16px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit}
+.listing .accent-bar{width:5px;border-radius:4px;flex-shrink:0;align-self:stretch}
+.listing .prov{font-size:11px;font-weight:800;color:var(--mut);margin-top:4px}
+.link-prov{border:0;background:none;color:var(--accent);font-weight:800;font-size:12px;padding:8px 16px;cursor:pointer;font:inherit}
 .item-card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 16px 10px;cursor:pointer}
 .item-card h3{margin:4px 0;font-size:15px}
 .swatch{height:4px;border-radius:4px;margin-bottom:8px}
@@ -87,25 +111,29 @@ body{margin:0;background:#DBEAFE;font-family:Inter,system-ui,sans-serif;color:va
 
 <section class="scr on" id="rcSearch">
   <div class="top"><span style="width:36px"></span><h1>Rent on Gixbee</h1><button type="button" class="icon-btn" id="rcMyBtn" title="My requests">📋</button></div>
-  <div class="banner"><b>Equipment & cars near you</b><span id="rcSearchSub">Generators, sound, furniture, tools, coolers & AC</span></div>
+  <div class="banner"><b>Rent near you</b><span>Choose district, then equipment or cars</span></div>
   <div class="pad">
-    <div class="seg">
-      <button type="button" class="on" data-rc-track="equipment">🏗️ Equipment</button>
-      <button type="button" data-rc-track="vehicle">🚗 Cars & Traveller</button>
-    </div>
     <div class="fld"><label for="rcDistrict">Your district</label><select class="in" id="rcDistrict"></select></div>
-    <div class="fld"><label for="rcQuery">Search (optional)</label><input class="in" type="search" id="rcQuery" placeholder="e.g. generator, mike, Innova, chair"></div>
-    <p class="mut">Uses the same availability, buffer, and pricing rules as the owner app. Data is shared via browser storage when you open both demos.</p>
-    <button type="button" class="btn" id="rcSearchBtn">Find rentals</button>
+    <p class="mut">Next you pick <b>Equipment & Event</b> or <b>Car & Traveller</b>, then browse what is available in your district.</p>
+    <button type="button" class="btn" id="rcDistrictBtn">Continue</button>
     <p class="build">Customer prototype · shares store with owner demo</p>
     <input type="hidden" id="rcFirstName"><input type="hidden" id="rcPhone">
   </div>
 </section>
 
-<section class="scr" id="rcResults">
-  <div class="top"><button type="button" class="back" id="rcResultsBack">←</button><h1>Results</h1><span style="width:36px"></span></div>
-  <p class="ctx" id="rcResultsCtx"></p>
-  <div id="rcResultsList"></div>
+<section class="scr" id="rcPickTrack">
+  <div class="top"><button type="button" class="back" id="rcPickTrackBack">←</button><h1>What to rent?</h1><span style="width:36px"></span></div>
+  <p class="district-pill" id="rcPickDistrictLabel"></p>
+  <p class="ctx">Pick one — listings below match your district.</p>
+  <div class="track-pick" id="rcTrackPick"></div>
+</section>
+
+<section class="scr" id="rcBrowse">
+  <div class="top"><button type="button" class="back" id="rcBrowseBack">←</button><h1 id="rcBrowseTitle">Browse</h1><span style="width:36px"></span></div>
+  <p class="district-pill" id="rcBrowseDistrict"></p>
+  <div class="pad" style="padding-top:4px"><input class="in" type="search" id="rcBrowseQuery" placeholder="Search in this list…"></div>
+  <div class="cat-scroll" id="rcCatChips"></div>
+  <div id="rcBrowseList"></div>
 </section>
 
 <section class="scr" id="rcShop">

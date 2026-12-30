@@ -106,6 +106,29 @@ function rcBusinessesForSearch(track, district, q) {
     });
 }
 
+function rcItemPassesCategoryFilter(item, track, catFilter) {
+  if (!catFilter || catFilter === 'all') return true;
+  if (track === TRACK_VEHICLE) return isVehicle(item) && item.vehicle_subcategory === catFilter;
+  return !isVehicle(item) && item.category === catFilter;
+}
+
+/** Flat catalogue rows for customer browse (district + track + optional category + search). */
+function rcCatalogEntries(track, district, q, catFilter) {
+  const out = [];
+  rcVisibleBusinesses(track, district).forEach(function (b) {
+    rcActiveItems(b).forEach(function (item) {
+      if (!rcItemMatchesSearch(item, q)) return;
+      if (!rcItemPassesCategoryFilter(item, track, catFilter)) return;
+      out.push({ item: item, biz: b });
+    });
+  });
+  return out;
+}
+
+function rcTrackListingCount(track, district) {
+  return rcCatalogEntries(track, district, '', 'all').length;
+}
+
 function rcCheapestItem(items) {
   let best = null;
   let price = Infinity;

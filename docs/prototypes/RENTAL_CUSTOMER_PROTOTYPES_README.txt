@@ -7,9 +7,8 @@ PRIMARY DEMO:
 
 Customer flow:
 
-  Search (track, district, query) → Rental providers → Shop profile → Item detail
-  → Book (slot, pricing mode / vehicle package, live estimate & availability)
-  → Send request (pending) → My requests
+  District → Equipment 🏗️ or Car & Traveller 🚗 → Browse (categories + grouped listings)
+  → Item detail → Book → Send request (pending) → My requests
 
 Uses the same localStorage key as the owner demo (gixbee_rental_v6): bookings from
 the customer file appear in the owner Item Requests queue.
