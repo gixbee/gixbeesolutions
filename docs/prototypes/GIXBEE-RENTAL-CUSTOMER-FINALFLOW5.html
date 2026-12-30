@@ -134,6 +134,16 @@ body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 1
 .grow{flex:1;min-width:0}
 .gallery{display:flex;gap:10px;overflow-x:auto;padding:0 16px 14px}
 .gph{min-width:128px;height:80px;border-radius:14px;display:grid;place-items:center;font-size:12px;font-weight:800;color:#fff;padding:8px;text-align:center}
+.mode-badge{display:inline-block;font-size:10px;font-weight:800;padding:4px 8px;border-radius:8px;vertical-align:middle}
+.mode-badge.driver{background:#DCFCE7;color:#166534}
+.mode-badge.self{background:#FEF3C7;color:#92400E}
+.mode-seg{display:flex;gap:8px;padding:0 16px 14px}
+.mode-opt{flex:1;border:1.5px solid var(--line);background:#fff;border-radius:14px;padding:10px 8px;cursor:pointer;font:inherit;text-align:left;box-shadow:var(--shadow-sm)}
+.mode-opt.on{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 6px 16px rgba(37,99,235,.28)}
+.mode-opt.on small{color:rgba(255,255,255,.88)}
+.mode-opt.off{opacity:.45;cursor:not-allowed}
+.mode-opt b{display:block;font-size:12px;font-weight:900;line-height:1.2}
+.mode-opt small{display:block;margin-top:4px;font-size:10px;font-weight:700;color:var(--mut);line-height:1.25}
 </style>
 </head>
 <body>
@@ -158,6 +168,7 @@ body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 1
   <nav class="stepper" id="rcFlowCat" aria-label="Progress"></nav>
   <p class="district-pill" id="rcCategoriesDistrict"></p>
   <p class="lead" id="rcCategoriesLead"></p>
+  <div id="rcCatModeBar"></div>
   <div id="rcCatNavList" style="padding-bottom:16px"></div>
 </section>
 
@@ -165,6 +176,7 @@ body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 1
   <div class="top"><button type="button" class="back" id="rcBrowseBack" aria-label="Back">←</button><h1 id="rcBrowseTitle">Listings</h1><span style="width:40px"></span></div>
   <nav class="stepper" id="rcFlowBrowse" aria-label="Progress"></nav>
   <p class="district-pill" id="rcBrowseDistrict"></p>
+  <div id="rcBrowseModeWrap"></div>
   <div class="pad"><div class="search-wrap"><input class="in" type="search" id="rcBrowseQuery" placeholder="Search name or type…" autocomplete="off"></div></div>
   <div class="cat-scroll" id="rcCatChips"></div>
   <div id="rcBrowseList" style="flex:1"></div>
@@ -5087,8 +5099,40 @@ function rcEnsureCustomerCatalog() {
     useRoot(seed);
     dirty = true;
   }
+  dirty = rcEnsureSelfDriveDemoListings() || dirty;
   if (dirty) rcStorageSet(STORE_KEY, JSON.stringify(root));
   return root;
+}
+
+/** Demo self-drive listings alongside with-driver fleet (owner sets mode per item). */
+function rcEnsureSelfDriveDemoListings() {
+  const b = findBiz('biz_periyar');
+  if (!b || !Array.isArray(b.items)) return false;
+  if (b.items.some(function (i) { return i.id === 'item_dzire_self'; })) return false;
+  const templates = [
+    { id: 'item_dzire_self', match: 'Dzire', suffix: ' (Self drive)' },
+    { id: 'item_innova_self', match: 'Innova Crysta', suffix: ' (Self drive)' },
+  ];
+  let dirty = false;
+  templates.forEach(function (t) {
+    const base = b.items.find(function (i) {
+      return i.status === 'available' && i.name.indexOf(t.match) >= 0 && i.rental_mode !== 'self_drive';
+    });
+    if (!base) return;
+    const sd = clone(base);
+    sd.id = t.id;
+    sd.name = base.name.replace(/\s*\(Self drive\)\s*$/, '') + t.suffix;
+    sd.rental_mode = 'self_drive';
+    sd.black_plate_confirmed = true;
+    sd.driver_batta_inr = 0;
+    sd.operator_policy = 'Self drive — valid Indian DL required';
+    sd.dl_check_note = sd.dl_check_note || 'Valid Indian DL · min 2 years';
+    sd.fuel_policy = sd.fuel_policy || 'Return with same fuel level as pickup';
+    sd.photo_label = sd.name;
+    b.items.push(sd);
+    dirty = true;
+  });
+  return dirty;
 }
 
 function rcSaveMarket() {
@@ -5145,17 +5189,36 @@ function rcItemPassesCategoryFilter(item, track, catFilter) {
   return !isVehicle(item) && item.category === catFilter;
 }
 
+function rcVehicleRentalMode(item) {
+  if (!isVehicle(item)) return null;
+  return item.rental_mode === 'self_drive' ? 'self_drive' : 'with_driver';
+}
+
+function rcRentalModeLabel(mode) {
+  return mode === 'self_drive' ? 'Self drive' : 'With driver';
+}
+
+function rcItemPassesRentalModeFilter(item, track, rentalModeFilter) {
+  if (track !== TRACK_VEHICLE || !rentalModeFilter || rentalModeFilter === 'all') return true;
+  return rcVehicleRentalMode(item) === rentalModeFilter;
+}
+
 /** Flat catalogue rows for customer browse (district + track + optional category + search). */
-function rcCatalogEntries(track, district, q, catFilter) {
+function rcCatalogEntries(track, district, q, catFilter, rentalModeFilter) {
   const out = [];
   rcVisibleBusinesses(track, district).forEach(function (b) {
     rcActiveItems(b).forEach(function (item) {
       if (!rcItemMatchesSearch(item, q)) return;
       if (!rcItemPassesCategoryFilter(item, track, catFilter)) return;
+      if (!rcItemPassesRentalModeFilter(item, track, rentalModeFilter)) return;
       out.push({ item: item, biz: b });
     });
   });
   return out;
+}
+
+function rcVehicleModeCount(track, district, mode) {
+  return rcCatalogEntries(track, district, '', 'all', mode).length;
 }
 
 function rcTrackListingCount(track, district) {
@@ -5220,6 +5283,9 @@ function rcSubmitBooking(item, form) {
   const endIso = istIso(end);
   const block = slotBlock(item.id, startIso, endIso, num(form.qty));
   if (block) return { err: block };
+  if (veh && rcVehicleRentalMode(item) === 'self_drive' && !form.dl_ack) {
+    return { err: 'Confirm you meet the self-drive DL requirements to continue.' };
+  }
   const who = rcGixbeeIdentity();
   const op = (biz.operators || []).find(function (o) {
     return o.status === 'active' && o.is_owner;
@@ -5248,7 +5314,7 @@ function rcSubmitBooking(item, form) {
 }
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-8';
+const RC_BUILD = 'rental-customer-9';
 
 const RC_FLOW = ['Locate', 'Category', 'Browse', 'Details', 'Book'];
 
@@ -5276,12 +5342,63 @@ const state = {
   district: 'Pathanamthitta',
   q: '',
   catFilter: 'all',
+  rentalModeFilter: 'all',
   bizId: '',
   itemId: '',
   book: null,
   lastReq: null,
   itemBack: 'rcBrowse',
 };
+
+function rcModeFilterArg() {
+  return state.track === TRACK_VEHICLE ? state.rentalModeFilter : 'all';
+}
+
+function rcModeBadgeHtml(item) {
+  if (!isVehicle(item)) return '';
+  const mode = rcVehicleRentalMode(item);
+  const cls = mode === 'self_drive' ? 'self' : 'driver';
+  return (
+    '<span class="mode-badge ' +
+    cls +
+    '">' +
+    rcEsc(rcRentalModeLabel(mode)) +
+    '</span>'
+  );
+}
+
+function rcVehicleModePickerHtml() {
+  const track = state.track;
+  const dist = state.district;
+  const cur = state.rentalModeFilter || 'all';
+  const opts = [
+    { id: 'all', label: 'All types', count: rcVehicleModeCount(track, dist, 'all'), sub: ' total' },
+    { id: 'with_driver', label: 'With driver', count: rcVehicleModeCount(track, dist, 'with_driver'), sub: ' with driver' },
+    { id: 'self_drive', label: 'Self drive', count: rcVehicleModeCount(track, dist, 'self_drive'), sub: ' self drive' },
+  ];
+  return (
+    '<p class="section-head" style="padding:0 16px 8px;margin:0">Rental type</p><div class="mode-seg">' +
+    opts
+      .map(function (o) {
+        const off = o.id !== 'all' && !o.count;
+        const sub = o.count + o.sub;
+        return (
+          '<button type="button" class="mode-opt' +
+          (cur === o.id ? ' on' : '') +
+          (off ? ' off' : '') +
+          '" data-rc-rental-mode="' +
+          rcEsc(o.id) +
+          '"><b>' +
+          rcEsc(o.label) +
+          '</b><small>' +
+          rcEsc(sub) +
+          '</small></button>'
+        );
+      })
+      .join('') +
+    '</div>'
+  );
+}
 
 function rcReadDistrict() {
   const dist = rcEl('rcDistrict');
@@ -5376,6 +5493,7 @@ function rcListingCardHtml(entry) {
     icon +
     '</span><span class="grow"><span class="tag">' +
     rcEsc(vsub ? vsub.label : ic ? ic.display_label : 'Rental') +
+    rcModeBadgeHtml(i) +
     '</span><b style="display:block;margin-top:6px;font-size:15px;font-weight:900">' +
     rcEsc(i.name) +
     '</b><p class="mut" style="margin-top:4px">' +
@@ -5415,11 +5533,21 @@ function rcRenderCategories() {
   if (lead) {
     lead.textContent =
       state.track === TRACK_VEHICLE
-        ? 'Choose a vehicle type. Seats show passengers + driver (total).'
+        ? 'Pick with driver or self drive, then choose a vehicle type. Seat counts are passengers + driver (total).'
         : 'Choose what you need — generators, sound, furniture, tools, and more.';
   }
+  const modeBar = rcEl('rcCatModeBar');
+  if (modeBar) {
+    if (state.track === TRACK_VEHICLE) {
+      modeBar.innerHTML = rcVehicleModePickerHtml();
+      modeBar.style.display = 'block';
+    } else {
+      modeBar.innerHTML = '';
+      modeBar.style.display = 'none';
+    }
+  }
   if (!list) return;
-  const allN = rcCatalogEntries(state.track, state.district, '', 'all').length;
+  const allN = rcCatalogEntries(state.track, state.district, '', 'all', rcModeFilterArg()).length;
   let html =
     '<button type="button" class="opt' +
     (allN ? '' : ' off') +
@@ -5430,7 +5558,7 @@ function rcRenderCategories() {
     ' available</p></span><span class="arr">›</span></button>';
   if (state.track === TRACK_EQUIPMENT) {
     equipmentCategories().forEach(function (cat) {
-      const n = rcCatalogEntries(state.track, state.district, '', cat.slug).length;
+      const n = rcCatalogEntries(state.track, state.district, '', cat.slug, rcModeFilterArg()).length;
       html +=
         '<button type="button" class="opt' +
         (n ? '' : ' off') +
@@ -5448,7 +5576,7 @@ function rcRenderCategories() {
     });
   } else {
     VEHICLE_SUBCATEGORIES.forEach(function (sub) {
-      const n = rcCatalogEntries(state.track, state.district, '', sub.slug).length;
+      const n = rcCatalogEntries(state.track, state.district, '', sub.slug, rcModeFilterArg()).length;
       html +=
         '<button type="button" class="opt' +
         (n ? '' : ' off') +
@@ -5473,6 +5601,7 @@ function rcRenderCategories() {
 function rcOpenCategories(track) {
   state.track = track;
   state.catFilter = 'all';
+  state.rentalModeFilter = 'all';
   state.q = '';
   rcRenderCategories();
   rcShow('rcCategories');
@@ -5496,14 +5625,28 @@ function rcRenderBrowse() {
     title.textContent = rcCategoryLabel(state.catFilter);
   }
   if (distLbl) {
-    distLbl.textContent = '📍 ' + state.district + ' · ' + trackLabel(state.track);
+    let distText = '📍 ' + state.district + ' · ' + trackLabel(state.track);
+    if (state.track === TRACK_VEHICLE && state.rentalModeFilter !== 'all') {
+      distText += ' · ' + rcRentalModeLabel(state.rentalModeFilter);
+    }
+    distLbl.textContent = distText;
+  }
+  const modeWrap = rcEl('rcBrowseModeWrap');
+  if (modeWrap) {
+    if (state.track === TRACK_VEHICLE) {
+      modeWrap.innerHTML = rcVehicleModePickerHtml();
+      modeWrap.style.display = 'block';
+    } else {
+      modeWrap.innerHTML = '';
+      modeWrap.style.display = 'none';
+    }
   }
   const chips = rcEl('rcCatChips');
   if (chips) {
     let chipHtml = '<button type="button" class="cat-pill' + (state.catFilter === 'all' ? ' on' : '') + '" data-rc-cat="all"><b>All</b><small>Full list</small></button>';
     if (state.track === TRACK_EQUIPMENT) {
       equipmentCategories().forEach(function (cat) {
-        const n = rcCatalogEntries(state.track, state.district, '', cat.slug).length;
+        const n = rcCatalogEntries(state.track, state.district, '', cat.slug, rcModeFilterArg()).length;
         if (!n) return;
         chipHtml +=
           '<button type="button" class="cat-pill' +
@@ -5522,7 +5665,7 @@ function rcRenderBrowse() {
       });
     } else {
       VEHICLE_SUBCATEGORIES.forEach(function (sub) {
-        const n = rcCatalogEntries(state.track, state.district, '', sub.slug).length;
+        const n = rcCatalogEntries(state.track, state.district, '', sub.slug, rcModeFilterArg()).length;
         if (!n) return;
         chipHtml +=
           '<button type="button" class="cat-pill' +
@@ -5542,10 +5685,10 @@ function rcRenderBrowse() {
   }
   const list = rcEl('rcBrowseList');
   if (!list) return;
-  const entries = rcCatalogEntries(state.track, state.district, state.q, state.catFilter);
+  const entries = rcCatalogEntries(state.track, state.district, state.q, state.catFilter, rcModeFilterArg());
   if (!entries.length) {
     list.innerHTML =
-      '<div class="empty"><span class="empty-icon" aria-hidden="true">🔍</span>No listings here yet. Try <b>All</b>, another category, or a different district.</div>';
+      '<div class="empty"><span class="empty-icon" aria-hidden="true">🔍</span>No listings here yet. Try <b>All types</b>, another category, or switch rental type.</div>';
     return;
   }
   if (state.catFilter !== 'all') {
@@ -5667,7 +5810,9 @@ function rcRenderItem() {
     '</div>';
   body.innerHTML =
     hero +
-    '<div class="card" style="margin-top:0"><p class="rate" style="font-size:18px;margin:0 0 6px">' +
+    '<div class="card" style="margin-top:0">' +
+    (isVehicle(i) ? '<p style="margin:0 0 8px">' + rcModeBadgeHtml(i) + '</p>' : '') +
+    '<p class="rate" style="font-size:18px;margin:0 0 6px">' +
     rcEsc(rateSummary(i)) +
     '</p><p class="mut">' +
     rcEsc((vsub ? vehicleSeatLabel(i.passenger_seats) + ' · ' : '') + i.variant_spec) +
@@ -5676,6 +5821,12 @@ function rcRenderItem() {
     rcEsc(policies) +
     '</p>' +
     (i.tolls_note && isVehicle(i) ? '<p class="mut">' + rcEsc(i.tolls_note) + '</p>' : '') +
+    (isVehicle(i) && rcVehicleRentalMode(i) === 'self_drive' && i.dl_check_note
+      ? '<p class="mut"><b>DL required:</b> ' + rcEsc(i.dl_check_note) + '</p>'
+      : '') +
+    (isVehicle(i) && rcVehicleRentalMode(i) === 'with_driver'
+      ? '<p class="mut">Driver and driver batta are included in the package estimate.</p>'
+      : '') +
     (num(i.deposit_inr) ? '<p class="mut">Refundable deposit estimate: ' + inr(i.deposit_inr) + ' per unit (collected per owner policy).</p>' : '') +
     '<p class="mut">Turnaround buffer: <b>' +
     i.buffer_minutes +
@@ -5699,6 +5850,7 @@ function rcDefaultBook(item) {
     qty: 1,
     trip_type: 'local',
     night_halt: false,
+    dl_ack: false,
   };
 }
 
@@ -5751,6 +5903,17 @@ function rcRenderBook() {
     rcEsc(who.phone.slice(-4)) +
     '. Name, mobile and site address use your <b>Gixbee account</b> — not entered here.</div>';
   h += '<div class="book-section"><h4>When &amp; estimate</h4>';
+  if (veh) {
+  const vMode = rcVehicleRentalMode(item);
+  h +=
+    '<p style="margin:0 0 10px">' +
+    rcModeBadgeHtml(item) +
+    '<span class="mut" style="display:inline;margin-left:6px;font-size:12px">' +
+    (vMode === 'self_drive'
+      ? 'You drive — no driver batta on this listing.'
+      : 'Chauffeur included — driver batta in estimate when applicable.') +
+    '</span></p>';
+  }
   h += '<span class="fl">' + (veh ? 'Package' : 'Pricing mode') + '</span><div class="chips" id="rcModeChips">';
   modes.forEach(function (m) {
     h +=
@@ -5776,12 +5939,23 @@ function rcRenderBook() {
         '</button>';
     });
     h += '</div>';
-    h +=
-      '<label class="check"><input type="checkbox" id="rcNight"' +
-      (form.night_halt ? ' checked' : '') +
-      '> Night halt (+' +
-      inr(item.night_halt_inr) +
-      ')</label>';
+    if (rcVehicleRentalMode(item) === 'with_driver') {
+      h +=
+        '<label class="check"><input type="checkbox" id="rcNight"' +
+        (form.night_halt ? ' checked' : '') +
+        '> Night halt (+' +
+        inr(item.night_halt_inr) +
+        ')</label>';
+    }
+    if (rcVehicleRentalMode(item) === 'self_drive') {
+      const dlNote = item.dl_check_note || 'Valid Indian DL · min 2 years';
+      h +=
+        '<div class="note" style="margin:10px 0;background:#FFFBEB;border-color:#FDE68A;color:#92400E">Self drive: commercial black-plate vehicle. ' +
+        rcEsc(dlNote) +
+        '.</div><label class="check"><input type="checkbox" id="rcDlAck"' +
+        (form.dl_ack ? ' checked' : '') +
+        '> I confirm I meet the owner&apos;s DL requirements for self drive</label>';
+    }
   }
   h +=
     '<div class="fld"><label>Start (IST) *</label><input class="in" type="datetime-local" id="rcStart" value="' +
@@ -5822,7 +5996,9 @@ function rcRefreshEstimate() {
   const st = rcBookState();
   if (box) box.innerHTML = rcEstimateHtml(st);
   const btn = rcEl('rcSubmitBook');
-  if (btn) btn.disabled = !!(st.err && String(st.err).trim());
+  const item = findItem(state.itemId);
+  const needDl = item && isVehicle(item) && rcVehicleRentalMode(item) === 'self_drive' && !(state.book && state.book.dl_ack);
+  if (btn) btn.disabled = !!(st.err && String(st.err).trim()) || needDl;
 }
 
 function rcWireBookFields() {
@@ -5841,6 +6017,13 @@ function rcWireBookFields() {
   if (night) {
     night.onchange = function () {
       state.book.night_halt = night.checked;
+      rcRefreshEstimate();
+    };
+  }
+  const dlAck = rcEl('rcDlAck');
+  if (dlAck) {
+    dlAck.onchange = function () {
+      state.book.dl_ack = dlAck.checked;
       rcRefreshEstimate();
     };
   }
@@ -5872,6 +6055,7 @@ function rcRenderSuccess() {
     ' will confirm your slot. You will not be charged until they accept.</p></div>' +
     '<div class="card">' +
     kvRow('Item', item ? item.name : '—') +
+    (item && isVehicle(item) ? kvRow('Rental type', rcRentalModeLabel(rcVehicleRentalMode(item))) : '') +
     kvRow('When', fmtSlot(r.start_at, r.end_at)) +
     kvRow('Estimate', inr(r.base_inr)) +
     kvRow('Status', 'Pending owner confirmation') +
@@ -6039,6 +6223,17 @@ function bootRentalCustomer() {
         return;
       }
       rcOpenBrowseFromCategory(catNav.dataset.rcCatNav);
+      return;
+    }
+    const modePick = e.target.closest('[data-rc-rental-mode]');
+    if (modePick) {
+      if (modePick.classList.contains('off')) {
+        rcToast('No self-drive or chauffeur listings for this filter in ' + state.district, true);
+        return;
+      }
+      state.rentalModeFilter = modePick.dataset.rcRentalMode;
+      if (rcEl('rcBrowse') && rcEl('rcBrowse').classList.contains('on')) rcRenderBrowse();
+      else rcRenderCategories();
       return;
     }
     const cat = e.target.closest('[data-rc-cat]');

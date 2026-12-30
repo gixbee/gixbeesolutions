@@ -122,8 +122,40 @@ function rcEnsureCustomerCatalog() {
     useRoot(seed);
     dirty = true;
   }
+  dirty = rcEnsureSelfDriveDemoListings() || dirty;
   if (dirty) rcStorageSet(STORE_KEY, JSON.stringify(root));
   return root;
+}
+
+/** Demo self-drive listings alongside with-driver fleet (owner sets mode per item). */
+function rcEnsureSelfDriveDemoListings() {
+  const b = findBiz('biz_periyar');
+  if (!b || !Array.isArray(b.items)) return false;
+  if (b.items.some(function (i) { return i.id === 'item_dzire_self'; })) return false;
+  const templates = [
+    { id: 'item_dzire_self', match: 'Dzire', suffix: ' (Self drive)' },
+    { id: 'item_innova_self', match: 'Innova Crysta', suffix: ' (Self drive)' },
+  ];
+  let dirty = false;
+  templates.forEach(function (t) {
+    const base = b.items.find(function (i) {
+      return i.status === 'available' && i.name.indexOf(t.match) >= 0 && i.rental_mode !== 'self_drive';
+    });
+    if (!base) return;
+    const sd = clone(base);
+    sd.id = t.id;
+    sd.name = base.name.replace(/\s*\(Self drive\)\s*$/, '') + t.suffix;
+    sd.rental_mode = 'self_drive';
+    sd.black_plate_confirmed = true;
+    sd.driver_batta_inr = 0;
+    sd.operator_policy = 'Self drive — valid Indian DL required';
+    sd.dl_check_note = sd.dl_check_note || 'Valid Indian DL · min 2 years';
+    sd.fuel_policy = sd.fuel_policy || 'Return with same fuel level as pickup';
+    sd.photo_label = sd.name;
+    b.items.push(sd);
+    dirty = true;
+  });
+  return dirty;
 }
 
 function rcSaveMarket() {
@@ -180,17 +212,36 @@ function rcItemPassesCategoryFilter(item, track, catFilter) {
   return !isVehicle(item) && item.category === catFilter;
 }
 
+function rcVehicleRentalMode(item) {
+  if (!isVehicle(item)) return null;
+  return item.rental_mode === 'self_drive' ? 'self_drive' : 'with_driver';
+}
+
+function rcRentalModeLabel(mode) {
+  return mode === 'self_drive' ? 'Self drive' : 'With driver';
+}
+
+function rcItemPassesRentalModeFilter(item, track, rentalModeFilter) {
+  if (track !== TRACK_VEHICLE || !rentalModeFilter || rentalModeFilter === 'all') return true;
+  return rcVehicleRentalMode(item) === rentalModeFilter;
+}
+
 /** Flat catalogue rows for customer browse (district + track + optional category + search). */
-function rcCatalogEntries(track, district, q, catFilter) {
+function rcCatalogEntries(track, district, q, catFilter, rentalModeFilter) {
   const out = [];
   rcVisibleBusinesses(track, district).forEach(function (b) {
     rcActiveItems(b).forEach(function (item) {
       if (!rcItemMatchesSearch(item, q)) return;
       if (!rcItemPassesCategoryFilter(item, track, catFilter)) return;
+      if (!rcItemPassesRentalModeFilter(item, track, rentalModeFilter)) return;
       out.push({ item: item, biz: b });
     });
   });
   return out;
+}
+
+function rcVehicleModeCount(track, district, mode) {
+  return rcCatalogEntries(track, district, '', 'all', mode).length;
 }
 
 function rcTrackListingCount(track, district) {
@@ -255,6 +306,9 @@ function rcSubmitBooking(item, form) {
   const endIso = istIso(end);
   const block = slotBlock(item.id, startIso, endIso, num(form.qty));
   if (block) return { err: block };
+  if (veh && rcVehicleRentalMode(item) === 'self_drive' && !form.dl_ack) {
+    return { err: 'Confirm you meet the self-drive DL requirements to continue.' };
+  }
   const who = rcGixbeeIdentity();
   const op = (biz.operators || []).find(function (o) {
     return o.status === 'active' && o.is_owner;
