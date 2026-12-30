@@ -144,6 +144,13 @@ body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 1
 .mode-opt.off{opacity:.45;cursor:not-allowed}
 .mode-opt b{display:block;font-size:12px;font-weight:900;line-height:1.2}
 .mode-opt small{display:block;margin-top:4px;font-size:10px;font-weight:700;color:var(--mut);line-height:1.25}
+.price-scroll{margin-bottom:6px}
+.price-pill{flex:none;border:1px solid var(--line);background:#fff;border-radius:14px;padding:10px 14px;font:inherit;cursor:pointer;min-width:108px;text-align:left;box-shadow:var(--shadow-sm)}
+.price-pill.on{background:var(--accent2);border-color:var(--accent2);color:#fff;box-shadow:0 6px 16px rgba(30,58,138,.25)}
+.price-pill.on small{color:rgba(255,255,255,.88)}
+.price-pill.off{opacity:.45;cursor:not-allowed}
+.price-pill b{display:block;font-size:12px;font-weight:900;line-height:1.2}
+.price-pill small{display:block;font-size:10px;font-weight:700;margin-top:3px;color:var(--mut);line-height:1.25}
 </style>
 </head>
 <body>
@@ -169,6 +176,7 @@ body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 1
   <p class="district-pill" id="rcCategoriesDistrict"></p>
   <p class="lead" id="rcCategoriesLead"></p>
   <div id="rcCatModeBar"></div>
+  <div id="rcCatPriceBar"></div>
   <div id="rcCatNavList" style="padding-bottom:16px"></div>
 </section>
 
@@ -178,6 +186,7 @@ body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 1
   <p class="district-pill" id="rcBrowseDistrict"></p>
   <div id="rcBrowseModeWrap"></div>
   <div class="pad"><div class="search-wrap"><input class="in" type="search" id="rcBrowseQuery" placeholder="Search name or type…" autocomplete="off"></div></div>
+  <div id="rcBrowsePriceWrap"></div>
   <div class="cat-scroll" id="rcCatChips"></div>
   <p class="ctx" id="rcBrowseCount" style="margin-top:-4px"></p>
   <div id="rcBrowseList" style="flex:1"></div>

@@ -1,6 +1,6 @@
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-10';
+const RC_BUILD = 'rental-customer-11';
 
 const RC_FLOW = ['Locate', 'Category', 'Browse', 'Details', 'Book'];
 
@@ -16,11 +16,9 @@ function rcRenderFlowBar(elId, stepIndex) {
 }
 
 function rcListingPrice(item) {
-  const modes = availableModes(item);
-  if (!modes.length) return { text: '—', sub: '' };
-  const h = modes[0].hours || (isVehicle(item) ? 4 : 3);
-  const est = estimateFor(item, modes[0].id, h, 1, {});
-  return { text: inr(est.base), sub: 'From' };
+  const from = rcItemFromPriceInr(item);
+  if (from == null) return { text: '—', sub: '' };
+  return { text: inr(from), sub: 'From' };
 }
 
 const state = {
@@ -29,6 +27,7 @@ const state = {
   q: '',
   catFilter: 'all',
   rentalModeFilter: 'all',
+  priceRange: 'all',
   bizId: '',
   itemId: '',
   book: null,
@@ -38,6 +37,53 @@ const state = {
 
 function rcModeFilterArg() {
   return state.track === TRACK_VEHICLE ? state.rentalModeFilter : 'all';
+}
+
+function rcCatalogRows(catFilter, q) {
+  return rcCatalogEntries(
+    state.track,
+    state.district,
+    q == null ? state.q : q,
+    catFilter,
+    rcModeFilterArg(),
+    state.priceRange || 'all',
+  );
+}
+
+function rcPriceRangePickerHtml() {
+  const track = state.track;
+  const dist = state.district;
+  const cur = state.priceRange || 'all';
+  const mode = rcModeFilterArg();
+  let chipHtml = '';
+  RC_PRICE_BRACKETS.forEach(function (b) {
+    const n = rcPriceBracketCount(track, dist, b.id, mode);
+    const off = b.id !== 'all' && !n;
+    chipHtml +=
+      '<button type="button" class="price-pill' +
+      (cur === b.id ? ' on' : '') +
+      (off ? ' off' : '') +
+      '" data-rc-price-range="' +
+      rcEsc(b.id) +
+      '"><b>' +
+      rcEsc(b.label) +
+      '</b><small>' +
+      (b.id === 'all' ? n + ' items' : n + ' match') +
+      '</small></button>';
+  });
+  return (
+    '<p class="section-head" style="padding:0 16px 6px;margin:0">Budget (from price)</p>' +
+    '<div class="cat-scroll price-scroll">' +
+    chipHtml +
+    '</div>'
+  );
+}
+
+function rcRenderPriceFilterBar(elId) {
+  const box = rcEl(elId);
+  if (!box) return;
+  box.innerHTML = rcPriceRangePickerHtml();
+  box.style.display = 'block';
 }
 
 function rcModeBadgeHtml(item) {
@@ -58,9 +104,24 @@ function rcVehicleModePickerHtml() {
   const dist = state.district;
   const cur = state.rentalModeFilter || 'all';
   const opts = [
-    { id: 'all', label: 'All types', count: rcVehicleModeCount(track, dist, 'all'), sub: ' total' },
-    { id: 'with_driver', label: 'With driver', count: rcVehicleModeCount(track, dist, 'with_driver'), sub: ' with driver' },
-    { id: 'self_drive', label: 'Self drive', count: rcVehicleModeCount(track, dist, 'self_drive'), sub: ' self drive' },
+    {
+      id: 'all',
+      label: 'All types',
+      count: rcVehicleModeCount(track, dist, 'all', state.priceRange || 'all'),
+      sub: ' total',
+    },
+    {
+      id: 'with_driver',
+      label: 'With driver',
+      count: rcVehicleModeCount(track, dist, 'with_driver', state.priceRange || 'all'),
+      sub: ' with driver',
+    },
+    {
+      id: 'self_drive',
+      label: 'Self drive',
+      count: rcVehicleModeCount(track, dist, 'self_drive', state.priceRange || 'all'),
+      sub: ' self drive',
+    },
   ];
   return (
     '<p class="section-head" style="padding:0 16px 8px;margin:0">Rental type</p><div class="mode-seg">' +
@@ -232,8 +293,9 @@ function rcRenderCategories() {
       modeBar.style.display = 'none';
     }
   }
+  rcRenderPriceFilterBar('rcCatPriceBar');
   if (!list) return;
-  const allN = rcCatalogEntries(state.track, state.district, '', 'all', rcModeFilterArg()).length;
+  const allN = rcCatalogRows('all', '').length;
   let html =
     '<button type="button" class="opt' +
     (allN ? '' : ' off') +
@@ -244,7 +306,7 @@ function rcRenderCategories() {
     ' available</p></span><span class="arr">›</span></button>';
   if (state.track === TRACK_EQUIPMENT) {
     equipmentCategories().forEach(function (cat) {
-      const n = rcCatalogEntries(state.track, state.district, '', cat.slug, rcModeFilterArg()).length;
+      const n = rcCatalogRows(cat.slug, '').length;
       html +=
         '<button type="button" class="opt' +
         (n ? '' : ' off') +
@@ -262,7 +324,7 @@ function rcRenderCategories() {
     });
   } else {
     VEHICLE_SUBCATEGORIES.forEach(function (sub) {
-      const n = rcCatalogEntries(state.track, state.district, '', sub.slug, rcModeFilterArg()).length;
+      const n = rcCatalogRows(sub.slug, '').length;
       html +=
         '<button type="button" class="opt' +
         (n ? '' : ' off') +
@@ -288,6 +350,7 @@ function rcOpenCategories(track) {
   state.track = track;
   state.catFilter = 'all';
   state.rentalModeFilter = 'all';
+  state.priceRange = 'all';
   state.q = '';
   rcRenderCategories();
   rcShow('rcCategories');
@@ -315,6 +378,9 @@ function rcRenderBrowse() {
     if (state.track === TRACK_VEHICLE && state.rentalModeFilter !== 'all') {
       distText += ' · ' + rcRentalModeLabel(state.rentalModeFilter);
     }
+    if (state.priceRange && state.priceRange !== 'all') {
+      distText += ' · ' + rcPriceBracketLabel(state.priceRange);
+    }
     distLbl.textContent = distText;
   }
   const modeWrap = rcEl('rcBrowseModeWrap');
@@ -327,12 +393,13 @@ function rcRenderBrowse() {
       modeWrap.style.display = 'none';
     }
   }
+  rcRenderPriceFilterBar('rcBrowsePriceWrap');
   const chips = rcEl('rcCatChips');
   if (chips) {
     let chipHtml = '<button type="button" class="cat-pill' + (state.catFilter === 'all' ? ' on' : '') + '" data-rc-cat="all"><b>All</b><small>Full list</small></button>';
     if (state.track === TRACK_EQUIPMENT) {
       equipmentCategories().forEach(function (cat) {
-        const n = rcCatalogEntries(state.track, state.district, '', cat.slug, rcModeFilterArg()).length;
+        const n = rcCatalogRows(cat.slug, '').length;
         if (!n) return;
         chipHtml +=
           '<button type="button" class="cat-pill' +
@@ -351,7 +418,7 @@ function rcRenderBrowse() {
       });
     } else {
       VEHICLE_SUBCATEGORIES.forEach(function (sub) {
-        const n = rcCatalogEntries(state.track, state.district, '', sub.slug, rcModeFilterArg()).length;
+        const n = rcCatalogRows(sub.slug, '').length;
         if (!n) return;
         chipHtml +=
           '<button type="button" class="cat-pill' +
@@ -371,10 +438,10 @@ function rcRenderBrowse() {
   }
   const list = rcEl('rcBrowseList');
   if (!list) return;
-  const entries = rcCatalogEntries(state.track, state.district, state.q, state.catFilter, rcModeFilterArg());
+  const entries = rcCatalogRows(state.catFilter);
   if (!entries.length) {
     list.innerHTML =
-      '<div class="empty"><span class="empty-icon" aria-hidden="true">🔍</span>No listings here yet. Try <b>All types</b>, another category, or switch rental type.</div>';
+      '<div class="empty"><span class="empty-icon" aria-hidden="true">🔍</span>No listings in this budget. Try <b>Any budget</b>, another category, or clear search.</div>';
     return;
   }
   const browseCount = rcEl('rcBrowseCount');
@@ -923,6 +990,17 @@ function bootRentalCustomer() {
         return;
       }
       state.rentalModeFilter = modePick.dataset.rcRentalMode;
+      if (rcEl('rcBrowse') && rcEl('rcBrowse').classList.contains('on')) rcRenderBrowse();
+      else rcRenderCategories();
+      return;
+    }
+    const pricePick = e.target.closest('[data-rc-price-range]');
+    if (pricePick) {
+      if (pricePick.classList.contains('off')) {
+        rcToast('No listings in this budget — try another range', true);
+        return;
+      }
+      state.priceRange = pricePick.dataset.rcPriceRange;
       if (rcEl('rcBrowse') && rcEl('rcBrowse').classList.contains('on')) rcRenderBrowse();
       else rcRenderCategories();
       return;

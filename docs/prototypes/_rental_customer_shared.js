@@ -252,22 +252,67 @@ function rcItemPassesRentalModeFilter(item, track, rentalModeFilter) {
   return rcVehicleRentalMode(item) === rentalModeFilter;
 }
 
+/** Starting estimate (same basis as listing cards — lowest package / mode, qty 1). */
+function rcItemFromPriceInr(item) {
+  const modes = availableModes(item);
+  if (!modes.length) return null;
+  const h = modes[0].hours || (isVehicle(item) ? 4 : 3);
+  const est = estimateFor(item, modes[0].id, h, 1, {});
+  return est.base > 0 ? Math.round(est.base) : null;
+}
+
+const RC_PRICE_BRACKETS = [
+  { id: 'all', label: 'Any budget' },
+  { id: 'u2000', label: 'Under ₹2k', max: 1999 },
+  { id: '2k_5k', label: '₹2k–5k', min: 2000, max: 5000 },
+  { id: '5k_10k', label: '₹5k–10k', min: 5001, max: 10000 },
+  { id: '10k_plus', label: '₹10k+', min: 10001 },
+];
+
+function rcPriceBracket(id) {
+  const found = RC_PRICE_BRACKETS.find(function (b) {
+    return b.id === id;
+  });
+  return found || RC_PRICE_BRACKETS[0];
+}
+
+function rcItemPassesPriceFilter(item, priceRangeId) {
+  if (!priceRangeId || priceRangeId === 'all') return true;
+  const price = rcItemFromPriceInr(item);
+  if (price == null) return false;
+  const bracket = rcPriceBracket(priceRangeId);
+  if (bracket.min != null && price < bracket.min) return false;
+  if (bracket.max != null && price > bracket.max) return false;
+  return true;
+}
+
+function rcPriceBracketLabel(id) {
+  return rcPriceBracket(id).label;
+}
+
 /** Flat catalogue rows for customer browse (district + track + optional category + search). */
-function rcCatalogEntries(track, district, q, catFilter, rentalModeFilter) {
+function rcCatalogEntries(track, district, q, catFilter, rentalModeFilter, priceRangeFilter) {
+  if (rentalModeFilter === undefined) rentalModeFilter = 'all';
+  if (priceRangeFilter === undefined) priceRangeFilter = 'all';
   const out = [];
   rcVisibleBusinesses(track, district).forEach(function (b) {
     rcActiveItems(b).forEach(function (item) {
       if (!rcItemMatchesSearch(item, q)) return;
       if (!rcItemPassesCategoryFilter(item, track, catFilter)) return;
       if (!rcItemPassesRentalModeFilter(item, track, rentalModeFilter)) return;
+      if (!rcItemPassesPriceFilter(item, priceRangeFilter)) return;
       out.push({ item: item, biz: b });
     });
   });
   return out;
 }
 
-function rcVehicleModeCount(track, district, mode) {
-  return rcCatalogEntries(track, district, '', 'all', mode).length;
+function rcVehicleModeCount(track, district, mode, priceRangeFilter) {
+  return rcCatalogEntries(track, district, '', 'all', mode, priceRangeFilter).length;
+}
+
+function rcPriceBracketCount(track, district, bracketId, rentalModeFilter) {
+  return rcCatalogEntries(track, district, '', 'all', rentalModeFilter || 'all', bracketId).length;
 }
 
 function rcTrackListingCount(track, district) {
