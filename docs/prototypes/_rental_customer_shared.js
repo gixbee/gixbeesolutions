@@ -28,6 +28,7 @@ function rcToast(msg, bad) {
 function rcShow(screenId) {
   document.querySelectorAll('.scr').forEach(function (s) {
     s.classList.toggle('on', s.id === screenId);
+    s.classList.toggle('rc-home', s.id === 'rcSearch');
   });
   window.scrollTo(0, 0);
 }

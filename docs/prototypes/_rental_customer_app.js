@@ -1,16 +1,26 @@
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-5';
+const RC_BUILD = 'rental-customer-6';
 
-const RC_FLOW = ['Location', 'Category', 'Listings', 'Details', 'Request'];
+const RC_FLOW = ['Locate', 'Category', 'Browse', 'Details', 'Book'];
 
 function rcRenderFlowBar(elId, stepIndex) {
   const box = rcEl(elId);
   if (!box) return;
   box.innerHTML = RC_FLOW.map(function (label, i) {
-    const on = i <= stepIndex ? ' on' : '';
-    return '<i class="' + on.trim() + '"></i><span class="' + on.trim() + '">' + label + '</span>';
+    let cls = '';
+    if (i < stepIndex) cls = 'done';
+    else if (i === stepIndex) cls = 'on';
+    return '<span class="step ' + cls + '"><i>' + (i + 1) + '</i>' + label + '</span>';
   }).join('');
+}
+
+function rcListingPrice(item) {
+  const modes = availableModes(item);
+  if (!modes.length) return { text: '—', sub: '' };
+  const h = modes[0].hours || (isVehicle(item) ? 4 : 3);
+  const est = estimateFor(item, modes[0].id, h, 1, {});
+  return { text: inr(est.base), sub: 'From' };
 }
 
 const state = {
@@ -62,12 +72,12 @@ function rcRenderTrackChoices() {
   if (hint) {
     const served = ['Pathanamthitta', 'Alappuzha', 'Kottayam'];
     if (served.indexOf(state.district) >= 0) {
-      hint.innerHTML = 'Listings in <b>' + rcEsc(state.district) + '</b> update as you change district.';
+      hint.textContent = 'Showing rentals available in ' + state.district + '.';
     } else {
       hint.innerHTML =
-        'No demo shops in <b>' +
+        'No shops listed in <b>' +
         rcEsc(state.district) +
-        '</b> yet — try <b>Pathanamthitta</b> for sample generators, sound & cars.';
+        '</b> yet. Try <b>Pathanamthitta</b> to explore the demo catalogue.';
     }
   }
   const box = rcEl('rcTrackPick');
@@ -86,8 +96,8 @@ function rcRenderTrackChoices() {
       '</b><small>' +
       rcEsc(sub) +
       '</small><p class="track-count">' +
-      (count ? count + ' to browse in ' + rcEsc(state.district) : 'Try Pathanamthitta, Alappuzha or Kottayam') +
-      '</p></span></button>'
+      (count ? count + ' available' : 'Not in this district') +
+      '</p></span><span class="track-chev" aria-hidden="true">›</span></button>'
     );
   };
   box.innerHTML =
@@ -113,25 +123,28 @@ function rcListingCardHtml(entry) {
   const ic = category(i.category);
   const vsub = isVehicle(i) ? vehicleSubcategory(i.vehicle_subcategory) : null;
   const seatLine = num(i.passenger_seats) ? vehicleSeatLabel(i.passenger_seats) + ' · ' : '';
-  const tag = vsub ? vsub.icon + ' ' + vsub.label : ic ? ic.icon + ' ' + ic.display_label : '';
+  const icon = vsub ? vsub.icon : ic ? ic.icon : '📦';
+  const price = rcListingPrice(i);
   return (
     '<button type="button" class="listing" data-rc-item="' +
     rcEsc(i.id) +
-    '"><span class="accent-bar" style="background:' +
+    '"><span class="thumb-sm" style="background:linear-gradient(145deg,' +
     rcEsc(i.accent_color) +
-    '"></span><span class="grow"><span class="tag">' +
-    rcEsc(tag) +
-    '</span><b style="display:block;margin-top:4px;font-size:15px">' +
+    ',#1E3A8A)">' +
+    icon +
+    '</span><span class="grow"><span class="tag">' +
+    rcEsc(vsub ? vsub.label : ic ? ic.display_label : 'Rental') +
+    '</span><b style="display:block;margin-top:6px;font-size:15px;font-weight:900">' +
     rcEsc(i.name) +
-    '</b><p class="mut">' +
+    '</b><p class="mut" style="margin-top:4px">' +
     rcEsc(seatLine + i.variant_spec) +
-    '</p><p class="rate">' +
-    rcEsc(rateSummary(i)) +
     '</p><p class="prov">' +
     rcEsc(b.name) +
-    ' · ' +
-    rcEsc(rcShortPlace(b.address)) +
-    '</p></span></button>'
+    '</p></span><span class="price-tag"><small>' +
+    rcEsc(price.sub) +
+    '</small>' +
+    rcEsc(price.text) +
+    '</span></button>'
   );
 }
 
@@ -160,8 +173,8 @@ function rcRenderCategories() {
   if (lead) {
     lead.textContent =
       state.track === TRACK_VEHICLE
-        ? '9 types — hatchback through tourist bus. Seat counts are passengers + driver (total).'
-        : '6 categories — same as the owner “add item” step.';
+        ? 'Choose a vehicle type. Seats show passengers + driver (total).'
+        : 'Choose what you need — generators, sound, furniture, tools, and more.';
   }
   if (!list) return;
   const allN = rcCatalogEntries(state.track, state.district, '', 'all').length;
@@ -290,9 +303,7 @@ function rcRenderBrowse() {
   const entries = rcCatalogEntries(state.track, state.district, state.q, state.catFilter);
   if (!entries.length) {
     list.innerHTML =
-      '<div class="empty">Nothing active in ' +
-      rcEsc(state.district) +
-      ' for this category. Try <b>All</b>, another filter, or go back and change district.</div>';
+      '<div class="empty"><span class="empty-icon" aria-hidden="true">🔍</span>No listings here yet. Try <b>All</b>, another category, or a different district.</div>';
     return;
   }
   if (state.catFilter !== 'all') {
@@ -401,6 +412,7 @@ function rcRenderItem() {
   const body = rcEl('rcItemBody');
   const title = rcEl('rcItemTitle');
   if (!i || !body) return;
+  const vsub = isVehicle(i) ? vehicleSubcategory(i.vehicle_subcategory) : null;
   rcRenderFlowBar('rcFlowItem', 3);
   if (title) title.textContent = i.name;
   const policies =
@@ -413,8 +425,12 @@ function rcRenderItem() {
     '</div>';
   body.innerHTML =
     hero +
-    rcItemRowHtml(i, false) +
-    '<div class="card"><p class="fl">Terms on Gixbee</p><p class="mut">' +
+    '<div class="card" style="margin-top:0"><p class="rate" style="font-size:18px;margin:0 0 6px">' +
+    rcEsc(rateSummary(i)) +
+    '</p><p class="mut">' +
+    rcEsc((vsub ? vehicleSeatLabel(i.passenger_seats) + ' · ' : '') + i.variant_spec) +
+    '</p></div>' +
+    '<div class="card"><p class="fl">What you should know</p><p class="mut">' +
     rcEsc(policies) +
     '</p>' +
     (i.tolls_note && isVehicle(i) ? '<p class="mut">' + rcEsc(i.tolls_note) + '</p>' : '') +
@@ -558,6 +574,7 @@ function rcRenderBook() {
     '</p></div>';
   body.innerHTML = h;
   rcWireBookFields();
+  rcRefreshEstimate();
 }
 
 function rcEstimateHtml(st) {
@@ -576,7 +593,10 @@ function rcEstimateHtml(st) {
 
 function rcRefreshEstimate() {
   const box = rcEl('rcEstimate');
-  if (box) box.innerHTML = rcEstimateHtml(rcBookState());
+  const st = rcBookState();
+  if (box) box.innerHTML = rcEstimateHtml(st);
+  const btn = rcEl('rcSubmitBook');
+  if (btn) btn.disabled = !!(st.err && st.item);
 }
 
 function rcWireBookFields() {
@@ -622,17 +642,17 @@ function rcRenderSuccess() {
   if (!body || !r) return;
   const item = findItem(r.item_id);
   body.innerHTML =
-    '<div class="sent"><b>Request sent</b><p>Code <span class="code">' +
+    '<div class="card" style="margin-top:0"><p class="mut" style="margin:0 0 8px">Request <span class="code">' +
     rcEsc(r.code) +
-    '</span> — ' +
-    rcEsc(b ? b.name : 'Owner') +
-    ' will confirm before dispatch.</p></div>' +
+    '</span></p><p class="mut" style="margin:0">' +
+    rcEsc(b ? b.name : 'The owner') +
+    ' will confirm your slot. You will not be charged until they accept.</p></div>' +
     '<div class="card">' +
     kvRow('Item', item ? item.name : '—') +
     kvRow('When', fmtSlot(r.start_at, r.end_at)) +
     kvRow('Estimate', inr(r.base_inr)) +
     kvRow('Status', 'Pending owner confirmation') +
-    '</div><p class="mut">Track this under <b>My requests</b>. Same data appears in the owner’s Item Requests queue.</p>';
+    '</div><p class="mut" style="padding:0 16px">Track status anytime under <b>My requests</b>.</p>';
 }
 
 function kvRow(k, v) {
@@ -664,7 +684,8 @@ function rcRenderMy() {
     return;
   }
   if (!rows.length) {
-    body.innerHTML = '<div class="empty">No Gixbee requests found for this number.</div>';
+    body.innerHTML =
+      '<div class="empty"><span class="empty-icon" aria-hidden="true">📋</span>No bookings yet for this number.</div>';
     return;
   }
   body.innerHTML = rows

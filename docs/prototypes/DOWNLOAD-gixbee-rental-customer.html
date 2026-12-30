@@ -2,196 +2,212 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Gixbee — Rental Services (Customer)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Gixbee — Rentals</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
-:root{--accent:#2563EB;--accent2:#1E3A8A;--ink:#111827;--mut:#64748B;--line:#E5E7EB;--soft:#EFF6FF;--open:#16A34A;--warn:#D97706;--bad:#DC2626}
-*{box-sizing:border-box}
-body{margin:0;background:#DBEAFE;font-family:Inter,system-ui,sans-serif;color:var(--ink)}
+:root{
+  --accent:#2563EB;--accent-dark:#1E40AF;--accent2:#1E3A8A;--ink:#0F172A;--mut:#64748B;--line:#E2E8F0;
+  --soft:#EFF6FF;--surface:#F8FAFC;--open:#059669;--warn:#D97706;--bad:#DC2626;
+  --shadow:0 10px 40px rgba(15,23,42,.08);--shadow-sm:0 4px 14px rgba(15,23,42,.06);
+  --radius:16px;--safe-bottom:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 100%);font-family:Inter,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
 .stage{min-height:100vh;display:flex;justify-content:center;padding:12px 8px 24px}
-.phone{width:min(100%,430px);background:#fff;min-height:920px;border-radius:36px;box-shadow:0 10px 28px rgba(15,23,42,.12);overflow:hidden;position:relative;border:8px solid #111;display:flex;flex-direction:column}
-.notch{height:28px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:12px;font-weight:700;color:var(--mut)}
-.scr{display:none;flex:1;overflow:auto;padding:0 0 24px;background:#F8FAFC}
-.scr.on{display:block}
-.top{display:flex;align-items:center;gap:8px;padding:8px 12px 10px;background:#fff;position:sticky;top:0;z-index:5;border-bottom:1px solid var(--line)}
-.top h1{margin:0;flex:1;text-align:center;font-size:17px;font-weight:900;color:var(--accent2)}
-.back,.icon-btn{border:0;background:#fff;width:36px;height:36px;border-radius:50%;font-size:20px;cursor:pointer;color:var(--accent2)}
-.banner{margin:12px 16px 14px;height:128px;border-radius:18px;background:linear-gradient(120deg,#1E3A8A,#2563EB 55%,#0F766E);color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:16px}
-.banner b{font-size:21px;font-weight:900}
-.banner span{font-size:12px;font-weight:600;opacity:.95}
+.phone{width:min(100%,430px);background:var(--surface);min-height:min(920px,100vh);border-radius:40px;box-shadow:var(--shadow);overflow:hidden;position:relative;border:8px solid #0F172A;display:flex;flex-direction:column}
+.notch{height:32px;display:flex;justify-content:space-between;align-items:center;padding:0 20px;font-size:12px;font-weight:700;color:var(--mut);background:#fff}
+.scr{display:none;flex:1;overflow:auto;padding:0 0 calc(88px + var(--safe-bottom));background:var(--surface)}
+.scr.on{display:flex;flex-direction:column}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
+.scr.rc-home{padding-bottom:24px}
+.top{display:flex;align-items:center;gap:8px;padding:10px 14px 12px;background:rgba(255,255,255,.92);backdrop-filter:blur(12px);position:sticky;top:0;z-index:10;border-bottom:1px solid var(--line)}
+.top h1{margin:0;flex:1;text-align:center;font-size:17px;font-weight:900;color:var(--accent2);letter-spacing:-.02em}
+.back,.icon-btn{border:0;background:#F1F5F9;width:40px;height:40px;border-radius:12px;font-size:18px;cursor:pointer;color:var(--accent2);display:grid;place-items:center}
+.back:active,.icon-btn:active{transform:scale(.96)}
+.banner{margin:12px 16px 16px;height:136px;border-radius:20px;background:linear-gradient(125deg,#1E3A8A 0%,#2563EB 48%,#0891B2 100%);color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:18px;position:relative;overflow:hidden;box-shadow:0 12px 32px rgba(37,99,235,.25)}
+.banner::before{content:'';position:absolute;inset:0;background:radial-gradient(circle at 80% 20%,rgba(255,255,255,.15),transparent 55%)}
+.banner b{font-size:22px;font-weight:900;letter-spacing:-.03em;position:relative;line-height:1.15}
+.banner span{font-size:13px;font-weight:600;opacity:.92;position:relative;margin-top:4px;display:block}
 .pad{padding:0 16px}
-.fld{margin:0 0 12px}
-.fld label{display:block;font-size:13px;font-weight:800;margin:0 0 6px;color:var(--accent2)}
-.in{width:100%;border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;font:inherit;font-weight:600}
-.seg{display:flex;background:#fff;border:1.5px solid var(--line);border-radius:12px;overflow:hidden;margin:0 16px 12px}
-.seg button{flex:1;border:0;background:none;padding:11px 6px;font-size:12px;font-weight:800;color:var(--mut);cursor:pointer;font:inherit}
-.seg button.on{background:var(--accent);color:#fff}
-.btn{width:100%;border:0;border-radius:999px;background:var(--accent);color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit;box-shadow:0 8px 18px rgba(37,99,235,.28)}
-.btn.ghost{background:#fff;color:var(--accent);border:1.5px solid #93C5FD;box-shadow:none}
-.btn.sm{width:auto;font-size:13px;padding:9px 14px;border-radius:10px;margin-top:8px}
+.fld{margin:0 0 14px}
+.fld label{display:block;font-size:12px;font-weight:800;margin:0 0 8px;color:var(--accent2);letter-spacing:.02em;text-transform:uppercase}
+.field-box{display:flex;align-items:center;gap:10px;border:1.5px solid var(--line);background:#fff;border-radius:14px;padding:4px 14px;box-shadow:var(--shadow-sm)}
+.field-box .pin{font-size:18px}
+.field-box .in{border:0;box-shadow:none;padding:12px 0}
+.in{width:100%;border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;font:inherit;font-weight:600;font-size:15px;background:#fff;transition:border-color .15s,box-shadow .15s}
+.in:focus{outline:none;border-color:#93C5FD;box-shadow:0 0 0 4px rgba(37,99,235,.12)}
+.search-wrap{position:relative;margin-bottom:12px}
+.search-wrap .in{padding-left:40px}
+.search-wrap::before{content:'⌕';position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:18px;color:var(--mut);font-weight:700;pointer-events:none}
+.btn{width:100%;border:0;border-radius:14px;background:linear-gradient(180deg,#3B82F6,#2563EB);color:#fff;font-weight:800;font-size:16px;padding:15px 18px;cursor:pointer;font:inherit;box-shadow:0 10px 24px rgba(37,99,235,.35);letter-spacing:-.01em}
+.btn:active{transform:scale(.985)}
+.btn.ghost{background:#fff;color:var(--accent);border:1.5px solid #BFDBFE;box-shadow:none}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.sticky-cta{position:sticky;bottom:0;left:0;right:0;padding:12px 16px calc(14px + var(--safe-bottom));background:linear-gradient(180deg,rgba(248,250,252,0),#F8FAFC 35%,#fff 70%);border-top:1px solid var(--line);z-index:8;margin-top:auto}
 .btn-row{padding:8px 16px 16px}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
-.chip{border:1.5px solid #BFDBFE;background:#fff;color:var(--accent2);border-radius:999px;padding:7px 12px;font-weight:800;font-size:12px;cursor:pointer;font:inherit}
-.chip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
-.ctx{padding:0 16px 10px;font-size:13px;font-weight:700;color:var(--mut)}
-.provider{display:flex;gap:12px;width:calc(100% - 32px);margin:0 16px 12px;padding:10px;border:1px solid var(--line);border-radius:18px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit;box-shadow:0 4px 14px rgba(15,23,42,.04)}
-.thumb{width:72px;height:72px;border-radius:14px;flex-shrink:0;display:grid;place-items:center;font-size:30px;color:#fff}
-.grow{flex:1;min-width:0}
-.provider b{display:block;font-size:15px}
-.meta{font-size:12px;font-weight:700;color:var(--mut);margin-top:3px;line-height:1.4}
-.price{margin-top:6px;font-size:13px;font-weight:900;color:var(--accent)}
-.badge{display:inline-block;margin-top:6px;font-size:10px;font-weight:800;padding:3px 8px;border-radius:999px}
-.badge.ok{background:#DCFCE7;color:#166534}
-.empty{margin:16px;padding:20px;text-align:center;color:var(--mut);font-weight:700;font-size:13px;line-height:1.45}
-.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 16px 10px}
-.hero-card{background:linear-gradient(135deg,#EFF6FF,#fff)}
-.tag{display:inline-block;font-size:10px;font-weight:800;padding:3px 7px;border-radius:7px;background:#DBEAFE;color:#1D4ED8;margin-bottom:6px}
-.mut{color:var(--mut);font-size:12px;line-height:1.45;margin:4px 0}
-.rate{color:var(--accent);font-weight:800;font-size:13px}
-.fl{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);display:block;margin:8px 0 6px}
-.section-label{padding:4px 16px;font-size:12px;font-weight:900;color:var(--accent2)}
-.district-pill{display:inline-block;margin:8px 16px 0;padding:6px 12px;border-radius:999px;background:#DBEAFE;color:#1E40AF;font-size:12px;font-weight:800}
-.track-pick{padding:0 16px}
-.track-opt{display:flex;gap:14px;width:100%;text-align:left;border:1.5px solid var(--line);border-radius:18px;padding:14px;margin:0 0 12px;background:#fff;cursor:pointer;font:inherit;align-items:flex-start;box-shadow:0 4px 14px rgba(15,23,42,.05)}
-.track-opt.on{border-color:var(--accent);background:var(--soft);box-shadow:0 6px 18px rgba(37,99,235,.15)}
-.track-ico{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-size:28px;background:#EFF6FF;flex-shrink:0}
-.track-opt.on .track-ico{background:#fff}
-.track-opt b{display:block;font-size:16px;color:var(--accent2)}
-.track-opt small{display:block;margin-top:4px;color:var(--mut);font-weight:700;font-size:12px;line-height:1.35}
-.track-count{margin-top:8px;font-size:13px;font-weight:900;color:var(--accent)}
-.cat-scroll{display:flex;gap:8px;overflow-x:auto;padding:0 16px 12px;-webkit-overflow-scrolling:touch}
-.cat-scroll::-webkit-scrollbar{display:none}
-.cat-pill{flex:none;border:1.5px solid #BFDBFE;background:#fff;border-radius:12px;padding:8px 12px;font:inherit;cursor:pointer;min-width:88px;text-align:left}
-.cat-pill.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.chip{border:1.5px solid #BFDBFE;background:#fff;color:var(--accent2);border-radius:999px;padding:8px 14px;font-weight:800;font-size:12px;cursor:pointer;font:inherit;transition:all .12s}
+.chip.on{background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 4px 12px rgba(37,99,235,.25)}
+.ctx{padding:0 16px 12px;font-size:13px;font-weight:600;color:var(--mut);line-height:1.45}
+.lead{padding:0 16px 10px;font-size:13px;font-weight:600;color:var(--mut);line-height:1.5}
+.section-head{padding:4px 16px 10px;font-size:11px;font-weight:900;color:var(--mut);letter-spacing:.06em;text-transform:uppercase}
+.empty{margin:20px 16px;padding:28px 20px;text-align:center;color:var(--mut);font-weight:600;font-size:14px;line-height:1.5;background:#fff;border:1px dashed #CBD5E1;border-radius:var(--radius)}
+.empty-icon{font-size:36px;display:block;margin-bottom:8px}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin:0 16px 12px;box-shadow:var(--shadow-sm)}
+.tag{display:inline-block;font-size:10px;font-weight:800;padding:4px 8px;border-radius:8px;background:var(--soft);color:var(--accent-dark)}
+.mut{color:var(--mut);font-size:13px;line-height:1.5;margin:4px 0;font-weight:500}
+.rate{color:var(--accent);font-weight:800;font-size:15px;letter-spacing:-.02em}
+.fl{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);display:block;margin:12px 0 8px}
+.district-pill{display:inline-flex;align-items:center;gap:6px;margin:0 16px 10px;padding:8px 14px;border-radius:999px;background:#fff;border:1px solid var(--line);color:var(--accent-dark);font-size:12px;font-weight:800;box-shadow:var(--shadow-sm)}
+.track-pick{padding:0}
+.track-opt{display:flex;gap:14px;width:100%;text-align:left;border:1px solid var(--line);border-radius:18px;padding:16px;margin:0 0 12px;background:#fff;cursor:pointer;font:inherit;align-items:center;box-shadow:var(--shadow-sm);transition:transform .12s,border-color .12s,box-shadow .12s}
+.track-opt:active:not([style*="opacity"]){transform:scale(.985)}
+.track-opt:hover{border-color:#93C5FD}
+.track-ico{width:56px;height:56px;border-radius:16px;display:grid;place-items:center;font-size:30px;background:var(--soft);flex-shrink:0}
+.track-opt b{display:block;font-size:16px;color:var(--ink);font-weight:900;letter-spacing:-.02em}
+.track-opt small{display:block;margin-top:4px;color:var(--mut);font-weight:600;font-size:12px;line-height:1.4}
+.track-count{margin-top:8px;font-size:12px;font-weight:800;color:var(--accent)}
+.track-chev{margin-left:auto;font-size:22px;color:#94A3B8;font-weight:700}
+.cat-scroll{display:flex;gap:8px;overflow-x:auto;padding:0 16px 14px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.cat-pill{flex:none;border:1px solid var(--line);background:#fff;border-radius:14px;padding:10px 14px;font:inherit;cursor:pointer;min-width:96px;text-align:left;box-shadow:var(--shadow-sm)}
+.cat-pill.on{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 6px 16px rgba(37,99,235,.3)}
 .cat-pill b{display:block;font-size:12px;font-weight:900}
-.cat-pill small{display:block;font-size:10px;font-weight:700;margin-top:2px;opacity:.85;line-height:1.25}
+.cat-pill small{display:block;font-size:10px;font-weight:700;margin-top:3px;opacity:.9;line-height:1.25}
 .cat-pill.on small{color:#DBEAFE}
-.browse-group{margin-bottom:6px}
-.browse-group-h{display:flex;align-items:center;gap:8px;padding:10px 16px 6px}
-.browse-group-h span{font-size:20px}
-.browse-group-h b{font-size:14px;color:var(--accent2)}
-.listing{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:12px;border:1px solid var(--line);border-radius:16px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit}
-.listing .accent-bar{width:5px;border-radius:4px;flex-shrink:0;align-self:stretch}
-.listing .prov{font-size:11px;font-weight:800;color:var(--mut);margin-top:4px}
-.link-prov{border:0;background:none;color:var(--accent);font-weight:800;font-size:12px;padding:8px 16px;cursor:pointer;font:inherit}
-.item-card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 16px 10px;cursor:pointer}
-.item-card h3{margin:4px 0;font-size:15px}
-.swatch{height:4px;border-radius:4px;margin-bottom:8px}
-.gallery{display:flex;gap:8px;overflow-x:auto;padding:0 16px 12px}
-.gph{min-width:120px;height:72px;border-radius:12px;display:grid;place-items:center;font-size:11px;font-weight:800;color:#fff;padding:8px;text-align:center}
-.estimate{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 16px 12px}
-.price-lg{font-size:22px;font-weight:900;color:var(--accent);margin:6px 0}
-.note{border-radius:10px;padding:10px;font-size:12px;font-weight:700;margin:8px 0}
-.note.warn{background:#FEF3C7;color:#92400E}
-.note.bad{background:#FEE2E2;color:#991B1B}
-.check{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;margin:8px 16px}
-.check input{width:18px;height:18px}
-.kv{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+.browse-group{margin-bottom:8px}
+.browse-group-h{display:flex;align-items:center;gap:10px;padding:12px 16px 8px}
+.browse-group-h span{font-size:22px}
+.browse-group-h b{font-size:15px;color:var(--ink);font-weight:900}
+.listing{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;width:calc(100% - 32px);margin:0 16px 10px;padding:14px;border:1px solid var(--line);border-radius:18px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit;box-shadow:var(--shadow-sm);transition:transform .1s,box-shadow .1s}
+.listing:active{transform:scale(.99)}
+.listing .thumb-sm{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;font-size:22px;background:var(--soft)}
+.listing .price-tag{font-size:13px;font-weight:900;color:var(--accent);text-align:right;white-space:nowrap}
+.listing .price-tag small{display:block;font-size:10px;color:var(--mut);font-weight:700}
+.listing .prov{font-size:11px;font-weight:700;color:var(--mut);margin-top:6px}
+.link-prov{border:0;background:none;color:var(--accent);font-weight:800;font-size:13px;padding:12px 16px;cursor:pointer;font:inherit;width:100%;text-align:left}
+.item-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin:0 16px 12px}
+.item-card h3{margin:6px 0;font-size:17px;font-weight:900;letter-spacing:-.02em}
+.item-hero{height:160px;border-radius:20px;margin:0 16px 14px;display:flex;align-items:flex-end;padding:18px;color:#fff;font-weight:900;font-size:20px;line-height:1.2;letter-spacing:-.02em;box-shadow:var(--shadow-sm)}
+.book-section{margin:0 16px 12px;padding:16px;background:#fff;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-sm)}
+.book-section h4{margin:0 0 12px;font-size:12px;color:var(--accent2);font-weight:900;text-transform:uppercase;letter-spacing:.04em}
+.estimate{background:linear-gradient(135deg,#EFF6FF,#fff);border:1px solid #BFDBFE;border-radius:14px;padding:14px;margin-top:8px}
+.price-lg{font-size:28px;font-weight:900;color:var(--accent);margin:4px 0;letter-spacing:-.03em}
+.note{border-radius:12px;padding:12px;font-size:12px;font-weight:600;margin:8px 0;line-height:1.45}
+.note.warn{background:#FFFBEB;color:#92400E;border:1px solid #FDE68A}
+.note.bad{background:#FEF2F2;color:#991B1B;border:1px solid #FECACA}
+.check{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;margin:12px 0;padding:0 4px}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
 .kv:last-child{border:0}
-.kv span{color:var(--mut);font-weight:700}
-.kv b{text-align:right;font-weight:800}
-.sent{margin:16px;padding:16px;border-radius:14px;background:#DCFCE7;color:#14532D;font-weight:700;font-size:13px;line-height:1.45}
-.sent b{display:block;font-size:16px;margin-bottom:6px}
-.code{font-family:ui-monospace,monospace;background:#fff;padding:2px 6px;border-radius:6px}
-.st{font-size:10px;font-weight:800;padding:3px 8px;border-radius:99px;color:#fff;text-transform:capitalize}
+.kv span{color:var(--mut);font-weight:600}
+.kv b{text-align:right;font-weight:800;color:var(--ink)}
+.success-hero{text-align:center;padding:24px 16px 8px}
+.success-hero .ring{width:72px;height:72px;border-radius:50%;background:linear-gradient(135deg,#34D399,#059669);color:#fff;font-size:36px;display:grid;place-items:center;margin:0 auto 16px;box-shadow:0 12px 28px rgba(5,150,105,.35)}
+.sent{margin:0 16px 16px;padding:0;background:transparent;color:var(--ink);font-weight:600;font-size:15px;line-height:1.5}
+.sent b{display:block;font-size:20px;font-weight:900;margin-bottom:8px;color:var(--open)}
+.code{font-family:ui-monospace,monospace;background:var(--soft);padding:4px 10px;border-radius:8px;font-weight:800;color:var(--accent-dark)}
+.st{font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;color:#fff}
 .st.pending{background:var(--warn)}
 .st.confirmed,.st.dispatched{background:var(--accent)}
-.st.returned{background:#0F766E}
+.st.returned{background:var(--open)}
 .st.cancelled,.st.expired{background:var(--bad)}
 .between{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(120px);background:#111827;color:#fff;padding:12px 18px;border-radius:12px;font-size:13px;font-weight:700;opacity:0;transition:.25s;z-index:99;max-width:90vw;text-align:center}
+.toast{position:fixed;left:50%;bottom:calc(24px + var(--safe-bottom));transform:translateX(-50%) translateY(120px);background:#0F172A;color:#fff;padding:14px 20px;border-radius:14px;font-size:14px;font-weight:600;opacity:0;transition:.25s;z-index:99;max-width:min(90vw,360px);text-align:center;box-shadow:var(--shadow)}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 .toast.bad{background:var(--bad)}
-.build{font-size:10px;color:var(--mut);text-align:center;padding:4px}
-.flow{padding:8px 16px 4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
-.flow i{width:8px;height:8px;border-radius:50%;background:#CBD5E1;flex:none}
-.flow i.on{background:var(--accent);box-shadow:0 0 0 3px #DBEAFE}
-.flow span{font-size:10px;font-weight:800;color:var(--mut)}
-.flow span.on{color:var(--accent2)}
-.opt{display:flex;gap:10px;align-items:flex-start;width:calc(100% - 32px);margin:0 16px 8px;padding:12px;border:1.5px solid var(--line);border-radius:14px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit}
-.opt.off{opacity:.45;cursor:not-allowed}
-.opt .grow{flex:1;min-width:0}
-.opt b{display:block;font-size:14px;color:var(--accent2)}
-.opt small{display:block;margin-top:3px;color:var(--mut);font-weight:600;font-size:11px;line-height:1.35}
-.opt .arr{color:var(--mut);font-size:18px;padding-top:2px}
-.opt .cnt{font-size:11px;font-weight:900;color:var(--accent);margin-top:6px}
-.item-hero{height:120px;border-radius:14px;margin:0 16px 12px;display:flex;align-items:flex-end;padding:14px;color:#fff;font-weight:900;font-size:18px;line-height:1.25}
-.book-section{margin:0 16px 12px;padding:12px;background:#fff;border:1px solid var(--line);border-radius:14px}
-.book-section h4{margin:0 0 8px;font-size:13px;color:var(--accent2)}
+.stepper{display:flex;justify-content:space-between;align-items:flex-start;padding:12px 12px 8px;background:#fff;border-bottom:1px solid var(--line);gap:2px}
+.stepper .step{flex:1;text-align:center;font-size:9px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:.03em;line-height:1.2}
+.stepper .step i{display:flex;align-items:center;justify-content:center;width:26px;height:26px;margin:0 auto 5px;border-radius:50%;background:#E2E8F0;font-style:normal;font-size:11px;font-weight:900;color:#64748B}
+.stepper .step.on{color:var(--accent)}
+.stepper .step.on i{background:var(--accent);color:#fff;box-shadow:0 4px 12px rgba(37,99,235,.35)}
+.stepper .step.done i{background:#DBEAFE;color:var(--accent-dark)}
+.opt{display:flex;gap:12px;align-items:center;width:calc(100% - 32px);margin:0 16px 10px;padding:14px;border:1px solid var(--line);border-radius:16px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit;box-shadow:var(--shadow-sm)}
+.opt.off{opacity:.5;cursor:not-allowed}
+.opt b{display:block;font-size:15px;font-weight:900;color:var(--ink)}
+.opt small{display:block;margin-top:4px;color:var(--mut);font-size:12px;line-height:1.4;font-weight:500}
+.opt .cnt{font-size:11px;font-weight:800;color:var(--accent);margin-top:8px}
+.opt .arr{font-size:20px;color:#94A3B8;margin-left:auto}
+.grow{flex:1;min-width:0}
+.gallery{display:flex;gap:10px;overflow-x:auto;padding:0 16px 14px}
+.gph{min-width:128px;height:80px;border-radius:14px;display:grid;place-items:center;font-size:12px;font-weight:800;color:#fff;padding:8px;text-align:center}
 </style>
 </head>
 <body>
 <div class="stage"><div class="phone">
-<div class="notch"><span>9:41</span><span>Gixbee</span><span>5G</span></div>
+<div class="notch"><span>9:41</span><span style="font-weight:900;color:var(--accent2)">Gixbee</span><span>LTE</span></div>
 
-<section class="scr on" id="rcSearch">
-  <div class="top"><span style="width:36px"></span><h1>Rent on Gixbee</h1><button type="button" class="icon-btn" id="rcMyBtn" title="My requests">📋</button></div>
-  <div class="banner"><b>Rent near you</b><span>Pick district, then what you need</span></div>
+<section class="scr rc-home on" id="rcSearch">
+  <div class="top"><span style="width:40px"></span><h1>Rentals</h1><button type="button" class="icon-btn" id="rcMyBtn" title="My requests" aria-label="My requests">📋</button></div>
+  <div class="banner"><b>Book equipment &amp; vehicles</b><span>Verified local rentals across Kerala</span></div>
   <div class="pad">
-    <div class="fld"><label for="rcDistrict">Your district</label><select class="in" id="rcDistrict"></select></div>
-    <p class="mut" id="rcDistrictHint">Demo shops serve <b>Pathanamthitta</b>, <b>Alappuzha</b> & <b>Kottayam</b>.</p>
-    <p class="section-label" style="padding-left:0;margin-top:14px">What to rent?</p>
-    <div class="track-pick" id="rcTrackPick" style="padding:0"></div>
-    <p class="build">Customer prototype · shares store with owner demo</p>
+    <div class="fld"><label for="rcDistrict">Deliver to district</label>
+      <div class="field-box"><span class="pin" aria-hidden="true">📍</span><select class="in" id="rcDistrict" aria-label="District"></select></div>
+    </div>
+    <p class="mut" id="rcDistrictHint" style="margin-top:-6px">Listings update when you change district.</p>
+    <p class="section-head">I need</p>
+    <div class="track-pick" id="rcTrackPick"></div>
     <input type="hidden" id="rcFirstName"><input type="hidden" id="rcPhone">
   </div>
 </section>
 
 <section class="scr" id="rcCategories">
-  <div class="top"><button type="button" class="back" id="rcCategoriesBack">←</button><h1 id="rcCategoriesTitle">Category</h1><span style="width:36px"></span></div>
-  <div class="flow" id="rcFlowCat"></div>
+  <div class="top"><button type="button" class="back" id="rcCategoriesBack" aria-label="Back">←</button><h1 id="rcCategoriesTitle">Category</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="rcFlowCat" aria-label="Progress"></nav>
   <p class="district-pill" id="rcCategoriesDistrict"></p>
-  <p class="ctx" id="rcCategoriesLead">Same groups owners use when adding items.</p>
-  <div id="rcCatNavList"></div>
+  <p class="lead" id="rcCategoriesLead"></p>
+  <div id="rcCatNavList" style="padding-bottom:16px"></div>
 </section>
 
 <section class="scr" id="rcBrowse">
-  <div class="top"><button type="button" class="back" id="rcBrowseBack">←</button><h1 id="rcBrowseTitle">Browse</h1><span style="width:36px"></span></div>
-  <div class="flow" id="rcFlowBrowse"></div>
+  <div class="top"><button type="button" class="back" id="rcBrowseBack" aria-label="Back">←</button><h1 id="rcBrowseTitle">Listings</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="rcFlowBrowse" aria-label="Progress"></nav>
   <p class="district-pill" id="rcBrowseDistrict"></p>
-  <div class="pad" style="padding-top:4px"><input class="in" type="search" id="rcBrowseQuery" placeholder="Search in this list…"></div>
+  <div class="pad"><div class="search-wrap"><input class="in" type="search" id="rcBrowseQuery" placeholder="Search name or type…" autocomplete="off"></div></div>
   <div class="cat-scroll" id="rcCatChips"></div>
-  <div id="rcBrowseList"></div>
+  <div id="rcBrowseList" style="flex:1"></div>
 </section>
 
 <section class="scr" id="rcShop">
-  <div class="top"><button type="button" class="back" id="rcShopBack">←</button><h1 id="rcShopTitle">Provider</h1><span style="width:36px"></span></div>
+  <div class="top"><button type="button" class="back" id="rcShopBack" aria-label="Back">←</button><h1 id="rcShopTitle">Provider</h1><span style="width:40px"></span></div>
   <div id="rcShopBody"></div>
 </section>
 
 <section class="scr" id="rcItem">
-  <div class="top"><button type="button" class="back" id="rcItemBack">←</button><h1 id="rcItemTitle">Item</h1><span style="width:36px"></span></div>
-  <div class="flow" id="rcFlowItem"></div>
-  <div class="pad" id="rcItemBody"></div>
-  <div class="btn-row"><button type="button" class="btn" id="rcBookBtn">Check availability &amp; request</button></div>
+  <div class="top"><button type="button" class="back" id="rcItemBack" aria-label="Back">←</button><h1 id="rcItemTitle">Details</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="rcFlowItem" aria-label="Progress"></nav>
+  <div class="pad" id="rcItemBody" style="flex:1"></div>
+  <div class="sticky-cta"><button type="button" class="btn" id="rcBookBtn">Check availability &amp; request</button></div>
 </section>
 
 <section class="scr" id="rcBook">
-  <div class="top"><button type="button" class="back" id="rcBookBack">←</button><h1 id="rcBookTitle">Book</h1><span style="width:36px"></span></div>
-  <div class="flow" id="rcFlowBook"></div>
-  <div class="pad" id="rcBookBody"></div>
-  <div class="btn-row"><button type="button" class="btn" id="rcSubmitBook">Send request</button></div>
+  <div class="top"><button type="button" class="back" id="rcBookBack" aria-label="Back">←</button><h1 id="rcBookTitle">Request</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="rcFlowBook" aria-label="Progress"></nav>
+  <div class="pad" id="rcBookBody" style="flex:1;padding-bottom:8px"></div>
+  <div class="sticky-cta"><button type="button" class="btn" id="rcSubmitBook">Request booking</button></div>
 </section>
 
 <section class="scr" id="rcSuccess">
-  <div class="top"><span style="width:36px"></span><h1>Done</h1><span style="width:36px"></span></div>
+  <h1 class="sr-only">Done</h1>
+  <div class="success-hero"><div class="ring" aria-hidden="true">✓</div></div>
   <div class="pad" id="rcSuccessBody"></div>
-  <div class="btn-row">
-    <button type="button" class="btn" id="rcSuccessHome">Back to search</button>
-    <button type="button" class="btn ghost" id="rcMyBtn2">My requests</button>
+  <div class="sticky-cta" style="position:relative;background:#fff;border:0">
+    <button type="button" class="btn" id="rcSuccessHome">Find more rentals</button>
+    <button type="button" class="btn ghost" id="rcMyBtn2" style="margin-top:10px">View my requests</button>
   </div>
 </section>
 
 <section class="scr" id="rcMy">
-  <div class="top"><button type="button" class="back" id="rcMyBack">←</button><h1>My requests</h1><span style="width:36px"></span></div>
+  <div class="top"><button type="button" class="back" id="rcMyBack" aria-label="Back">←</button><h1>My requests</h1><span style="width:40px"></span></div>
   <div class="pad">
-    <div class="fld"><label for="rcMyPhone">Mobile used when booking</label><input class="in" type="tel" id="rcMyPhone" placeholder="10-digit"></div>
-    <button type="button" class="btn ghost" id="rcMyRefresh" style="margin-bottom:12px">Refresh list</button>
+    <div class="fld"><label for="rcMyPhone">Your mobile number</label><input class="in" type="tel" id="rcMyPhone" placeholder="10-digit number used when booking" inputmode="numeric"></div>
+    <button type="button" class="btn ghost" id="rcMyRefresh" style="margin-bottom:16px">Show my bookings</button>
     <div id="rcMyBody"></div>
   </div>
 </section>
 
-<div class="toast" id="rcToast" role="status"></div>
+<div class="toast" id="rcToast" role="status" aria-live="polite"></div>
 </div></div>
 <!-- APP_START -->
 <script>
@@ -4976,6 +4992,7 @@ function rcToast(msg, bad) {
 function rcShow(screenId) {
   document.querySelectorAll('.scr').forEach(function (s) {
     s.classList.toggle('on', s.id === screenId);
+    s.classList.toggle('rc-home', s.id === 'rcSearch');
   });
   window.scrollTo(0, 0);
 }
@@ -5203,17 +5220,27 @@ function rcSubmitBooking(item, form) {
 }
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-5';
+const RC_BUILD = 'rental-customer-6';
 
-const RC_FLOW = ['Location', 'Category', 'Listings', 'Details', 'Request'];
+const RC_FLOW = ['Locate', 'Category', 'Browse', 'Details', 'Book'];
 
 function rcRenderFlowBar(elId, stepIndex) {
   const box = rcEl(elId);
   if (!box) return;
   box.innerHTML = RC_FLOW.map(function (label, i) {
-    const on = i <= stepIndex ? ' on' : '';
-    return '<i class="' + on.trim() + '"></i><span class="' + on.trim() + '">' + label + '</span>';
+    let cls = '';
+    if (i < stepIndex) cls = 'done';
+    else if (i === stepIndex) cls = 'on';
+    return '<span class="step ' + cls + '"><i>' + (i + 1) + '</i>' + label + '</span>';
   }).join('');
+}
+
+function rcListingPrice(item) {
+  const modes = availableModes(item);
+  if (!modes.length) return { text: '—', sub: '' };
+  const h = modes[0].hours || (isVehicle(item) ? 4 : 3);
+  const est = estimateFor(item, modes[0].id, h, 1, {});
+  return { text: inr(est.base), sub: 'From' };
 }
 
 const state = {
@@ -5265,12 +5292,12 @@ function rcRenderTrackChoices() {
   if (hint) {
     const served = ['Pathanamthitta', 'Alappuzha', 'Kottayam'];
     if (served.indexOf(state.district) >= 0) {
-      hint.innerHTML = 'Listings in <b>' + rcEsc(state.district) + '</b> update as you change district.';
+      hint.textContent = 'Showing rentals available in ' + state.district + '.';
     } else {
       hint.innerHTML =
-        'No demo shops in <b>' +
+        'No shops listed in <b>' +
         rcEsc(state.district) +
-        '</b> yet — try <b>Pathanamthitta</b> for sample generators, sound & cars.';
+        '</b> yet. Try <b>Pathanamthitta</b> to explore the demo catalogue.';
     }
   }
   const box = rcEl('rcTrackPick');
@@ -5289,8 +5316,8 @@ function rcRenderTrackChoices() {
       '</b><small>' +
       rcEsc(sub) +
       '</small><p class="track-count">' +
-      (count ? count + ' to browse in ' + rcEsc(state.district) : 'Try Pathanamthitta, Alappuzha or Kottayam') +
-      '</p></span></button>'
+      (count ? count + ' available' : 'Not in this district') +
+      '</p></span><span class="track-chev" aria-hidden="true">›</span></button>'
     );
   };
   box.innerHTML =
@@ -5316,25 +5343,28 @@ function rcListingCardHtml(entry) {
   const ic = category(i.category);
   const vsub = isVehicle(i) ? vehicleSubcategory(i.vehicle_subcategory) : null;
   const seatLine = num(i.passenger_seats) ? vehicleSeatLabel(i.passenger_seats) + ' · ' : '';
-  const tag = vsub ? vsub.icon + ' ' + vsub.label : ic ? ic.icon + ' ' + ic.display_label : '';
+  const icon = vsub ? vsub.icon : ic ? ic.icon : '📦';
+  const price = rcListingPrice(i);
   return (
     '<button type="button" class="listing" data-rc-item="' +
     rcEsc(i.id) +
-    '"><span class="accent-bar" style="background:' +
+    '"><span class="thumb-sm" style="background:linear-gradient(145deg,' +
     rcEsc(i.accent_color) +
-    '"></span><span class="grow"><span class="tag">' +
-    rcEsc(tag) +
-    '</span><b style="display:block;margin-top:4px;font-size:15px">' +
+    ',#1E3A8A)">' +
+    icon +
+    '</span><span class="grow"><span class="tag">' +
+    rcEsc(vsub ? vsub.label : ic ? ic.display_label : 'Rental') +
+    '</span><b style="display:block;margin-top:6px;font-size:15px;font-weight:900">' +
     rcEsc(i.name) +
-    '</b><p class="mut">' +
+    '</b><p class="mut" style="margin-top:4px">' +
     rcEsc(seatLine + i.variant_spec) +
-    '</p><p class="rate">' +
-    rcEsc(rateSummary(i)) +
     '</p><p class="prov">' +
     rcEsc(b.name) +
-    ' · ' +
-    rcEsc(rcShortPlace(b.address)) +
-    '</p></span></button>'
+    '</p></span><span class="price-tag"><small>' +
+    rcEsc(price.sub) +
+    '</small>' +
+    rcEsc(price.text) +
+    '</span></button>'
   );
 }
 
@@ -5363,8 +5393,8 @@ function rcRenderCategories() {
   if (lead) {
     lead.textContent =
       state.track === TRACK_VEHICLE
-        ? '9 types — hatchback through tourist bus. Seat counts are passengers + driver (total).'
-        : '6 categories — same as the owner “add item” step.';
+        ? 'Choose a vehicle type. Seats show passengers + driver (total).'
+        : 'Choose what you need — generators, sound, furniture, tools, and more.';
   }
   if (!list) return;
   const allN = rcCatalogEntries(state.track, state.district, '', 'all').length;
@@ -5493,9 +5523,7 @@ function rcRenderBrowse() {
   const entries = rcCatalogEntries(state.track, state.district, state.q, state.catFilter);
   if (!entries.length) {
     list.innerHTML =
-      '<div class="empty">Nothing active in ' +
-      rcEsc(state.district) +
-      ' for this category. Try <b>All</b>, another filter, or go back and change district.</div>';
+      '<div class="empty"><span class="empty-icon" aria-hidden="true">🔍</span>No listings here yet. Try <b>All</b>, another category, or a different district.</div>';
     return;
   }
   if (state.catFilter !== 'all') {
@@ -5604,6 +5632,7 @@ function rcRenderItem() {
   const body = rcEl('rcItemBody');
   const title = rcEl('rcItemTitle');
   if (!i || !body) return;
+  const vsub = isVehicle(i) ? vehicleSubcategory(i.vehicle_subcategory) : null;
   rcRenderFlowBar('rcFlowItem', 3);
   if (title) title.textContent = i.name;
   const policies =
@@ -5616,8 +5645,12 @@ function rcRenderItem() {
     '</div>';
   body.innerHTML =
     hero +
-    rcItemRowHtml(i, false) +
-    '<div class="card"><p class="fl">Terms on Gixbee</p><p class="mut">' +
+    '<div class="card" style="margin-top:0"><p class="rate" style="font-size:18px;margin:0 0 6px">' +
+    rcEsc(rateSummary(i)) +
+    '</p><p class="mut">' +
+    rcEsc((vsub ? vehicleSeatLabel(i.passenger_seats) + ' · ' : '') + i.variant_spec) +
+    '</p></div>' +
+    '<div class="card"><p class="fl">What you should know</p><p class="mut">' +
     rcEsc(policies) +
     '</p>' +
     (i.tolls_note && isVehicle(i) ? '<p class="mut">' + rcEsc(i.tolls_note) + '</p>' : '') +
@@ -5761,6 +5794,7 @@ function rcRenderBook() {
     '</p></div>';
   body.innerHTML = h;
   rcWireBookFields();
+  rcRefreshEstimate();
 }
 
 function rcEstimateHtml(st) {
@@ -5779,7 +5813,10 @@ function rcEstimateHtml(st) {
 
 function rcRefreshEstimate() {
   const box = rcEl('rcEstimate');
-  if (box) box.innerHTML = rcEstimateHtml(rcBookState());
+  const st = rcBookState();
+  if (box) box.innerHTML = rcEstimateHtml(st);
+  const btn = rcEl('rcSubmitBook');
+  if (btn) btn.disabled = !!(st.err && st.item);
 }
 
 function rcWireBookFields() {
@@ -5825,17 +5862,17 @@ function rcRenderSuccess() {
   if (!body || !r) return;
   const item = findItem(r.item_id);
   body.innerHTML =
-    '<div class="sent"><b>Request sent</b><p>Code <span class="code">' +
+    '<div class="card" style="margin-top:0"><p class="mut" style="margin:0 0 8px">Request <span class="code">' +
     rcEsc(r.code) +
-    '</span> — ' +
-    rcEsc(b ? b.name : 'Owner') +
-    ' will confirm before dispatch.</p></div>' +
+    '</span></p><p class="mut" style="margin:0">' +
+    rcEsc(b ? b.name : 'The owner') +
+    ' will confirm your slot. You will not be charged until they accept.</p></div>' +
     '<div class="card">' +
     kvRow('Item', item ? item.name : '—') +
     kvRow('When', fmtSlot(r.start_at, r.end_at)) +
     kvRow('Estimate', inr(r.base_inr)) +
     kvRow('Status', 'Pending owner confirmation') +
-    '</div><p class="mut">Track this under <b>My requests</b>. Same data appears in the owner’s Item Requests queue.</p>';
+    '</div><p class="mut" style="padding:0 16px">Track status anytime under <b>My requests</b>.</p>';
 }
 
 function kvRow(k, v) {
@@ -5867,7 +5904,8 @@ function rcRenderMy() {
     return;
   }
   if (!rows.length) {
-    body.innerHTML = '<div class="empty">No Gixbee requests found for this number.</div>';
+    body.innerHTML =
+      '<div class="empty"><span class="empty-icon" aria-hidden="true">📋</span>No bookings yet for this number.</div>';
     return;
   }
   body.innerHTML = rows
