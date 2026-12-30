@@ -1,6 +1,6 @@
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-6';
+const RC_BUILD = 'rental-customer-7';
 
 const RC_FLOW = ['Locate', 'Category', 'Browse', 'Details', 'Book'];
 
@@ -83,11 +83,10 @@ function rcRenderTrackChoices() {
   const box = rcEl('rcTrackPick');
   if (!box) return;
   const row = function (track, icon, title, sub, count) {
-    const disabled = count ? '' : ' style="opacity:.55"';
     return (
-      '<button type="button" class="track-opt"' +
-      disabled +
-      ' data-rc-pick-track="' +
+      '<button type="button" class="track-opt' +
+      (count ? '' : ' off') +
+      '" data-rc-pick-track="' +
       track +
       '"><span class="track-ico">' +
       icon +
@@ -596,7 +595,7 @@ function rcRefreshEstimate() {
   const st = rcBookState();
   if (box) box.innerHTML = rcEstimateHtml(st);
   const btn = rcEl('rcSubmitBook');
-  if (btn) btn.disabled = !!(st.err && st.item);
+  if (btn) btn.disabled = !!(st.err && String(st.err).trim());
 }
 
 function rcWireBookFields() {
@@ -795,6 +794,10 @@ function bootRentalCustomer() {
   document.body.addEventListener('click', function (e) {
     const pickTrack = e.target.closest('[data-rc-pick-track]');
     if (pickTrack) {
+      if (pickTrack.classList.contains('off')) {
+        rcToast('No listings in this district — try Pathanamthitta', true);
+        return;
+      }
       const track = pickTrack.dataset.rcPickTrack;
       rcReadDistrict();
       const n = rcTrackListingCount(track, state.district);
@@ -859,7 +862,12 @@ function bootRentalCustomer() {
 function startRentalCustomer() {
   if (startRentalCustomer.done || !rcEl('rcDistrict')) return;
   startRentalCustomer.done = true;
-  bootRentalCustomer();
+  try {
+    bootRentalCustomer();
+  } catch (e) {
+    console.error('Rental customer boot failed', e);
+    rcToast('Could not start rentals. Please hard-refresh this page.', true);
+  }
 }
 
 document.addEventListener('DOMContentLoaded', startRentalCustomer);

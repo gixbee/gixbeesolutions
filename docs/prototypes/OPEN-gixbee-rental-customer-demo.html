@@ -17,10 +17,10 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 100%);font-family:Inter,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
 .stage{min-height:100vh;display:flex;justify-content:center;padding:12px 8px 24px}
-.phone{width:min(100%,430px);background:var(--surface);min-height:min(920px,100vh);border-radius:40px;box-shadow:var(--shadow);overflow:hidden;position:relative;border:8px solid #0F172A;display:flex;flex-direction:column}
-.notch{height:32px;display:flex;justify-content:space-between;align-items:center;padding:0 20px;font-size:12px;font-weight:700;color:var(--mut);background:#fff}
-.scr{display:none;flex:1;overflow:auto;padding:0 0 calc(88px + var(--safe-bottom));background:var(--surface)}
-.scr.on{display:flex;flex-direction:column}
+.phone{width:min(100%,430px);background:var(--surface);height:min(920px,100dvh);max-height:100dvh;border-radius:40px;box-shadow:var(--shadow);overflow:hidden;position:relative;border:8px solid #0F172A;display:flex;flex-direction:column}
+.notch{flex:none;height:32px;display:flex;justify-content:space-between;align-items:center;padding:0 20px;font-size:12px;font-weight:700;color:var(--mut);background:#fff}
+.scr{display:none;flex:1 1 0;min-height:0;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 0 calc(88px + var(--safe-bottom));background:var(--surface)}
+.scr.on{display:block}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
 .scr.rc-home{padding-bottom:24px}
 .top{display:flex;align-items:center;gap:8px;padding:10px 14px 12px;background:rgba(255,255,255,.92);backdrop-filter:blur(12px);position:sticky;top:0;z-index:10;border-bottom:1px solid var(--line)}
@@ -36,7 +36,8 @@ body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 1
 .fld label{display:block;font-size:12px;font-weight:800;margin:0 0 8px;color:var(--accent2);letter-spacing:.02em;text-transform:uppercase}
 .field-box{display:flex;align-items:center;gap:10px;border:1.5px solid var(--line);background:#fff;border-radius:14px;padding:4px 14px;box-shadow:var(--shadow-sm)}
 .field-box .pin{font-size:18px}
-.field-box .in{border:0;box-shadow:none;padding:12px 0}
+.field-box .in{flex:1;min-width:0;width:100%;border:0;box-shadow:none;padding:12px 0;background:transparent}
+.field-box select.in{cursor:pointer}
 .in{width:100%;border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;font:inherit;font-weight:600;font-size:15px;background:#fff;transition:border-color .15s,box-shadow .15s}
 .in:focus{outline:none;border-color:#93C5FD;box-shadow:0 0 0 4px rgba(37,99,235,.12)}
 .search-wrap{position:relative;margin-bottom:12px}
@@ -64,7 +65,8 @@ body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 1
 .district-pill{display:inline-flex;align-items:center;gap:6px;margin:0 16px 10px;padding:8px 14px;border-radius:999px;background:#fff;border:1px solid var(--line);color:var(--accent-dark);font-size:12px;font-weight:800;box-shadow:var(--shadow-sm)}
 .track-pick{padding:0}
 .track-opt{display:flex;gap:14px;width:100%;text-align:left;border:1px solid var(--line);border-radius:18px;padding:16px;margin:0 0 12px;background:#fff;cursor:pointer;font:inherit;align-items:center;box-shadow:var(--shadow-sm);transition:transform .12s,border-color .12s,box-shadow .12s}
-.track-opt:active:not([style*="opacity"]){transform:scale(.985)}
+.track-opt.off{opacity:.5;cursor:not-allowed}
+.track-opt:active:not(.off){transform:scale(.985)}
 .track-opt:hover{border-color:#93C5FD}
 .track-ico{width:56px;height:56px;border-radius:16px;display:grid;place-items:center;font-size:30px;background:var(--soft);flex-shrink:0}
 .track-opt b{display:block;font-size:16px;color:var(--ink);font-weight:900;letter-spacing:-.02em}
@@ -4965,6 +4967,24 @@ function masterListForWizard(slug, vehicleSubSlug) {
 /** Rental customer prototype — market load, session, UI helpers (shared with owner store). */
 
 const RC_SESSION_KEY = 'gixbee_rental_customer_v1';
+let RC_MEM_STORAGE = null;
+
+function rcStorageGet(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch (e) {
+    return RC_MEM_STORAGE ? RC_MEM_STORAGE[key] : null;
+  }
+}
+
+function rcStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, val);
+  } catch (e) {
+    if (!RC_MEM_STORAGE) RC_MEM_STORAGE = {};
+    RC_MEM_STORAGE[key] = val;
+  }
+}
 
 function rcEl(id) {
   return document.getElementById(id);
@@ -4995,25 +5015,27 @@ function rcShow(screenId) {
     s.classList.toggle('rc-home', s.id === 'rcSearch');
   });
   window.scrollTo(0, 0);
+  const active = rcEl(screenId);
+  if (active) active.scrollTop = 0;
 }
 
 function rcSession() {
   try {
-    return JSON.parse(localStorage.getItem(RC_SESSION_KEY) || 'null') || { phone: '', first_name: '' };
+    return JSON.parse(rcStorageGet(RC_SESSION_KEY) || 'null') || { phone: '', first_name: '' };
   } catch (e) {
     return { phone: '', first_name: '' };
   }
 }
 
 function rcSaveSession(sess) {
-  localStorage.setItem(RC_SESSION_KEY, JSON.stringify(sess));
+  rcStorageSet(RC_SESSION_KEY, JSON.stringify(sess));
 }
 
 const RC_DEMO_BIZ_IDS = ['biz_malabar', 'biz_devika', 'biz_periyar'];
 
 function rcLoadMarket() {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    const raw = rcStorageGet(STORE_KEY);
     if (raw) {
       const d = JSON.parse(raw);
       if (validRoot(d)) useRoot(d);
@@ -5022,7 +5044,7 @@ function rcLoadMarket() {
   } catch (e) {
     const seeded = seedData();
     useRoot(seeded);
-    localStorage.setItem(STORE_KEY, JSON.stringify(seeded));
+    rcStorageSet(STORE_KEY, JSON.stringify(seeded));
     return root;
   }
   return rcEnsureCustomerCatalog();
@@ -5054,12 +5076,12 @@ function rcEnsureCustomerCatalog() {
     useRoot(seed);
     dirty = true;
   }
-  if (dirty) localStorage.setItem(STORE_KEY, JSON.stringify(root));
+  if (dirty) rcStorageSet(STORE_KEY, JSON.stringify(root));
   return root;
 }
 
 function rcSaveMarket() {
-  if (root) localStorage.setItem(STORE_KEY, JSON.stringify(root));
+  if (root) rcStorageSet(STORE_KEY, JSON.stringify(root));
 }
 
 function rcKeralaDistricts() {
@@ -5220,7 +5242,7 @@ function rcSubmitBooking(item, form) {
 }
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-6';
+const RC_BUILD = 'rental-customer-7';
 
 const RC_FLOW = ['Locate', 'Category', 'Browse', 'Details', 'Book'];
 
@@ -5303,11 +5325,10 @@ function rcRenderTrackChoices() {
   const box = rcEl('rcTrackPick');
   if (!box) return;
   const row = function (track, icon, title, sub, count) {
-    const disabled = count ? '' : ' style="opacity:.55"';
     return (
-      '<button type="button" class="track-opt"' +
-      disabled +
-      ' data-rc-pick-track="' +
+      '<button type="button" class="track-opt' +
+      (count ? '' : ' off') +
+      '" data-rc-pick-track="' +
       track +
       '"><span class="track-ico">' +
       icon +
@@ -5816,7 +5837,7 @@ function rcRefreshEstimate() {
   const st = rcBookState();
   if (box) box.innerHTML = rcEstimateHtml(st);
   const btn = rcEl('rcSubmitBook');
-  if (btn) btn.disabled = !!(st.err && st.item);
+  if (btn) btn.disabled = !!(st.err && String(st.err).trim());
 }
 
 function rcWireBookFields() {
@@ -6015,6 +6036,10 @@ function bootRentalCustomer() {
   document.body.addEventListener('click', function (e) {
     const pickTrack = e.target.closest('[data-rc-pick-track]');
     if (pickTrack) {
+      if (pickTrack.classList.contains('off')) {
+        rcToast('No listings in this district — try Pathanamthitta', true);
+        return;
+      }
       const track = pickTrack.dataset.rcPickTrack;
       rcReadDistrict();
       const n = rcTrackListingCount(track, state.district);
@@ -6079,7 +6104,12 @@ function bootRentalCustomer() {
 function startRentalCustomer() {
   if (startRentalCustomer.done || !rcEl('rcDistrict')) return;
   startRentalCustomer.done = true;
-  bootRentalCustomer();
+  try {
+    bootRentalCustomer();
+  } catch (e) {
+    console.error('Rental customer boot failed', e);
+    rcToast('Could not start rentals. Please hard-refresh this page.', true);
+  }
 }
 
 document.addEventListener('DOMContentLoaded', startRentalCustomer);

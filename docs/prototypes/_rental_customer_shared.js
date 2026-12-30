@@ -1,6 +1,24 @@
 /** Rental customer prototype — market load, session, UI helpers (shared with owner store). */
 
 const RC_SESSION_KEY = 'gixbee_rental_customer_v1';
+let RC_MEM_STORAGE = null;
+
+function rcStorageGet(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch (e) {
+    return RC_MEM_STORAGE ? RC_MEM_STORAGE[key] : null;
+  }
+}
+
+function rcStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, val);
+  } catch (e) {
+    if (!RC_MEM_STORAGE) RC_MEM_STORAGE = {};
+    RC_MEM_STORAGE[key] = val;
+  }
+}
 
 function rcEl(id) {
   return document.getElementById(id);
@@ -31,25 +49,27 @@ function rcShow(screenId) {
     s.classList.toggle('rc-home', s.id === 'rcSearch');
   });
   window.scrollTo(0, 0);
+  const active = rcEl(screenId);
+  if (active) active.scrollTop = 0;
 }
 
 function rcSession() {
   try {
-    return JSON.parse(localStorage.getItem(RC_SESSION_KEY) || 'null') || { phone: '', first_name: '' };
+    return JSON.parse(rcStorageGet(RC_SESSION_KEY) || 'null') || { phone: '', first_name: '' };
   } catch (e) {
     return { phone: '', first_name: '' };
   }
 }
 
 function rcSaveSession(sess) {
-  localStorage.setItem(RC_SESSION_KEY, JSON.stringify(sess));
+  rcStorageSet(RC_SESSION_KEY, JSON.stringify(sess));
 }
 
 const RC_DEMO_BIZ_IDS = ['biz_malabar', 'biz_devika', 'biz_periyar'];
 
 function rcLoadMarket() {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    const raw = rcStorageGet(STORE_KEY);
     if (raw) {
       const d = JSON.parse(raw);
       if (validRoot(d)) useRoot(d);
@@ -58,7 +78,7 @@ function rcLoadMarket() {
   } catch (e) {
     const seeded = seedData();
     useRoot(seeded);
-    localStorage.setItem(STORE_KEY, JSON.stringify(seeded));
+    rcStorageSet(STORE_KEY, JSON.stringify(seeded));
     return root;
   }
   return rcEnsureCustomerCatalog();
@@ -90,12 +110,12 @@ function rcEnsureCustomerCatalog() {
     useRoot(seed);
     dirty = true;
   }
-  if (dirty) localStorage.setItem(STORE_KEY, JSON.stringify(root));
+  if (dirty) rcStorageSet(STORE_KEY, JSON.stringify(root));
   return root;
 }
 
 function rcSaveMarket() {
-  if (root) localStorage.setItem(STORE_KEY, JSON.stringify(root));
+  if (root) rcStorageSet(STORE_KEY, JSON.stringify(root));
 }
 
 function rcKeralaDistricts() {
