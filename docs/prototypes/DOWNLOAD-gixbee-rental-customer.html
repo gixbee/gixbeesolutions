@@ -5148,7 +5148,7 @@ function rcSubmitBooking(item, form) {
 }
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-2';
+const RC_BUILD = 'rental-customer-3';
 
 const state = {
   track: TRACK_EQUIPMENT,
@@ -5726,11 +5726,16 @@ function rcOpenBrowse(track) {
   rcShow('rcBrowse');
 }
 
+function rcBind(id, evt, fn) {
+  const el = rcEl(id);
+  if (el) el[evt] = fn;
+}
+
 function bootRentalCustomer() {
   rcLoadMarket();
   rcRenderSearch();
 
-  rcEl('rcDistrictBtn').onclick = function () {
+  rcBind('rcDistrictBtn', 'onclick', function () {
     rcReadDistrict();
     if (!state.district) {
       rcToast('Choose your district');
@@ -5738,20 +5743,20 @@ function bootRentalCustomer() {
     }
     rcRenderPickTrack();
     rcShow('rcPickTrack');
-  };
+  });
 
-  rcEl('rcPickTrackBack').onclick = function () {
+  rcBind('rcPickTrackBack', 'onclick', function () {
     rcShow('rcSearch');
-  };
-  rcEl('rcBrowseBack').onclick = function () {
+  });
+  rcBind('rcBrowseBack', 'onclick', function () {
     rcRenderPickTrack();
     rcShow('rcPickTrack');
-  };
-  rcEl('rcShopBack').onclick = function () {
+  });
+  rcBind('rcShopBack', 'onclick', function () {
     rcRenderBrowse();
     rcShow('rcBrowse');
-  };
-  rcEl('rcItemBack').onclick = function () {
+  });
+  rcBind('rcItemBack', 'onclick', function () {
     if (state.itemBack === 'rcShop') {
       rcRenderShop();
       rcShow('rcShop');
@@ -5759,44 +5764,37 @@ function bootRentalCustomer() {
       rcRenderBrowse();
       rcShow('rcBrowse');
     }
-  };
-  rcEl('rcBookBack').onclick = function () {
+  });
+  rcBind('rcBookBack', 'onclick', function () {
     rcRenderItem();
     rcShow('rcItem');
-  };
-  rcEl('rcSuccessHome').onclick = function () {
+  });
+  rcBind('rcSuccessHome', 'onclick', function () {
     rcShow('rcSearch');
-  };
-  rcEl('rcMyBack').onclick = function () {
+  });
+  rcBind('rcMyBack', 'onclick', function () {
     rcShow('rcSearch');
-  };
+  });
 
   function openMy() {
     rcRenderMy();
     rcShow('rcMy');
   }
-  rcEl('rcMyBtn').onclick = openMy;
-  const my2 = rcEl('rcMyBtn2');
-  if (my2) my2.onclick = openMy;
-  rcEl('rcMyRefresh').onclick = function () {
+  rcBind('rcMyBtn', 'onclick', openMy);
+  rcBind('rcMyBtn2', 'onclick', openMy);
+  rcBind('rcMyRefresh', 'onclick', function () {
     const p = rcEl('rcMyPhone');
     if (p) rcSaveSession({ phone: p.value.replace(/\D/g, ''), first_name: rcSession().first_name });
     rcRenderMy();
-  };
+  });
 
-  rcEl('rcBookBtn').onclick = rcOpenBook;
-  rcEl('rcSubmitBook').onclick = rcSubmitBook;
+  rcBind('rcBookBtn', 'onclick', rcOpenBook);
+  rcBind('rcSubmitBook', 'onclick', rcSubmitBook);
 
   document.body.addEventListener('click', function (e) {
     const pickTrack = e.target.closest('[data-rc-pick-track]');
     if (pickTrack) {
-      const track = pickTrack.dataset.rcPickTrack;
-      const n = rcTrackListingCount(track, state.district);
-      if (!n) {
-        rcToast('No active listings in this district for that category', true);
-        return;
-      }
-      rcOpenBrowse(track);
+      rcOpenBrowse(pickTrack.dataset.rcPickTrack);
       return;
     }
     const cat = e.target.closest('[data-rc-cat]');
@@ -5842,7 +5840,7 @@ function bootRentalCustomer() {
 }
 
 function startRentalCustomer() {
-  if (startRentalCustomer.done || !rcEl('rcSearchBtn')) return;
+  if (startRentalCustomer.done || !rcEl('rcDistrictBtn')) return;
   startRentalCustomer.done = true;
   bootRentalCustomer();
 }
