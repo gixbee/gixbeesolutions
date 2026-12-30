@@ -1,24 +1,53 @@
-Gixbee Shop Customer — offers & daily coupon claim (shop-customer-4)
-==================================================
+Gixbee Shop Customer — offers & daily coupon claim (shop-customer-5)
+====================================================================
 
 PRIMARY DEMO:
 
   docs/prototypes/GIXBEE-SHOP-CUSTOMER-FINALFLOW5.html
   docs/prototypes/DOWNLOAD-gixbee-shop-customer.html
 
-Flow:
+Two features (every shop):
 
-  District → categories / shops → claim (2 coins) → coupon pass (GX- code)
-  → show at counter → owner marks Redeemed (or Cancel with coin refund)
-  → customer Refresh / My coupons (active + history: redeemed, cancelled, expired)
+  A — Walk-in offers (listing): shown on the shop page, valid for the date range.
+      Customer visits and mentions the offer. No coins, no GX- code.
 
-Uses the same localStorage keys as the shop owner prototype
-(gixbee_shop_owner_v2_<category>). Claims appear in owner "Coupon Taken".
+  B — Today’s coupon (limited batch): owner publishes a fixed number for today only.
+      Customer pays 2 coins, gets a personal GX- code. Only claimers can redeem that batch.
 
-Regenerate: python3 docs/prototypes/_gen_shop_customer_prototypes.py
+District → shop → (A) read offers / (B) claim coupon → pass → owner redeems in owner app.
+
+Real demo data (Pathanamthitta, market-v5-real):
+
+  Each of 13 categories has DIFFERENT listing offers vs today’s coupon where noted below.
+
+  dental_clinics     | List: Free OP consult, ₹300 scaling | Coupon: scaling (3/12 left)
+  fitness_gym        | List: 10% annual, ₹500 quarterly    | Coupon: quarterly (7/20)
+  labs_diagnostics   | List: Panel ₹1,499, cashback        | Coupon: cashback (20/25)
+  opticals           | List: BOGO + 20% frames             | Coupon: BOGO (2/10) HOT
+  jewellery          | List: 0% making, ₹750 off 30k+      | Coupon: ₹750 off (1/8) HOT
+  textiles_boutiques | List: 15% arrivals, ₹400 off        | Coupon: ₹400 off (25/30)
+  study_abroad       | List: Free assessment, 50% fee      | Coupon: 50% fee (3/5)
+  tailoring          | List: ₹150 stitching, free fall     | Coupon: ₹150 off (5/15)
+  medical_surgical   | List: 12% devices, ₹500 off         | Coupon: ₹500 off (5/18)
+  hardware_sanitary  | List: 8% fittings, gift voucher     | Coupon: gift voucher (18/22)
+  furniture          | List: Free delivery, 10% dining     | Coupon: 10% dining SOLD OUT (0/6)
+  paint_shops        | List: Free primer, ₹200 off         | Coupon: ₹200 off (12/20)
+  car_bike_accessories | List: 15% covers, ₹199 off        | Coupon: ₹199 off (8/25)
+
+E2E (customer + owner):
+
+  1. Customer: FINALFLOW5 → Pathanamthitta → try a scenario card or pick a shop.
+  2. Claim coupon (if slots left) → open GX- pass.
+  3. Owner: GIXBEE-SHOP-OWNER-FINALFLOW5.html?category=<slug> → Coupon Taken → Mark Redeemed.
+  4. Customer: Refresh on pass / My coupons.
+
+Reload demo: “Reload fresh demo shops” on customer home (clears localStorage seeds).
+
+Regenerate HTML: python3 docs/prototypes/_gen_shop_customer_prototypes.py
+                python3 docs/prototypes/_gen_shop_owner_prototypes.py
 
 Sources:
 
   shop-customer-flow-shell.html
-  _shop_owner_config.js / _shop_owner_core.js (shared rules)
+  _shop_owner_config.js / _shop_market_demo.js / _shop_owner_core.js
   _shop_customer_shared.js / _shop_customer_app.js

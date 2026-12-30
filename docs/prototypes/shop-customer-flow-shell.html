@@ -135,6 +135,23 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .ctx-tip{font-size:12px;font-weight:700;color:var(--accent2);margin:6px 0 0;line-height:1.4}
 .shop-name{display:block;margin-top:4px;font-size:11px;font-weight:700;color:var(--ink)}
 .step-hint{margin:0;font-size:12px;font-weight:700;color:var(--mut)}
+.two-features{margin:0 0 12px;padding:10px 12px;border-radius:14px;background:#fff;border:1px solid var(--line);font-size:12px;font-weight:700;line-height:1.45}
+.two-features.compact p{margin:0 0 6px}.two-features.compact p:last-child{margin:0}
+.feat{display:flex;gap:10px;margin:0 0 8px;padding:8px;border-radius:12px;background:#F8FAFC}
+.feat.coupon{background:#FFFBEB;border:1px solid #FDE68A}
+.feat-tag{display:grid;place-items:center;width:22px;height:22px;border-radius:8px;background:var(--accent);color:#fff;font-size:11px;font-weight:900;flex-shrink:0}
+.feat small{display:block;margin-top:4px;font-weight:600;color:var(--mut);line-height:1.35}
+.scenario-card{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:12px;border-radius:16px;border:1px solid var(--line);background:#fff;text-align:left;cursor:pointer;font:inherit;align-items:flex-start}
+.scenario-card.hot{border-color:#FCA5A5;background:#FFF1F2}
+.scenario-card.out{opacity:.85}
+.sc-ico{font-size:26px;line-height:1}
+.scenario-card b{font-size:13px;font-weight:900}
+.scenario-card small{font-size:11px;font-weight:700;color:var(--mut)}
+.pill-coupon,.pill-listing{display:inline-block;margin-right:6px;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:900;background:#FEF3C7;color:var(--accent2)}
+.pill-listing{background:#E0F2FE;color:#0369A1}
+.listing-card{position:relative}
+.listing-tag{position:absolute;top:12px;right:12px;font-size:9px;font-weight:900;text-transform:uppercase;color:var(--mut)}
+.btn.link{background:transparent;color:var(--accent2);font-size:14px;padding:10px}
 </style>
 </head>
 <body>
@@ -143,7 +160,7 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 
 <section class="scr sc-home on" id="scHome">
   <div class="top"><span style="width:40px"></span><h1>Shop offers</h1><button type="button" class="icon-btn" id="scMyBtn" aria-label="My coupons">🎟️</button></div>
-  <div class="banner"><b>Daily coupons &amp; deals</b><span>Claim at local shops — show code at the counter</span></div>
+  <div class="banner"><b>Offers &amp; today’s coupons</b><span>Walk-in deals (no code) + limited daily coupons (GX- pass)</span></div>
   <div class="pad">
     <div class="fld"><label for="scDistrict">Your district</label>
       <div class="field-box"><span>📍</span><select class="in" id="scDistrict" aria-label="District"></select></div>
@@ -154,6 +171,7 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
   <div id="scIdentityLine"></div>
   <div class="pad" id="scHowItWorks"></div>
   <div id="scActiveCoupon"></div>
+  <div id="scScenarioPick"></div>
   <p class="section-head">Choose your type of shop</p>
   <div id="scCategoryPick"></div>
   <div class="pad" style="padding-bottom:16px"><button type="button" class="btn link" id="scBrowseAllBtn">View all shops →</button></div>

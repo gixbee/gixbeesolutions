@@ -48,7 +48,7 @@ function loadStore() {
     return;
   }
   const data = readStore();
-  const valid = data && data.version === 2;
+  const valid = data && data.version === 2 && data.seed_profile === SO_MARKET_SEED_PROFILE;
   store = valid ? data : soSeedStore(ui.slug, now());
   if (soCloseEndedDays(store, now()) || !valid) saveStore();
 }

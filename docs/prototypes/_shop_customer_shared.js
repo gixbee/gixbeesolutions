@@ -91,6 +91,14 @@ function scStorageSet(key, val) {
   }
 }
 
+function scStorageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch (e) {
+    if (SC_MEM_STORAGE) delete SC_MEM_STORAGE[key];
+  }
+}
+
 function scEl(id) {
   return document.getElementById(id);
 }
@@ -204,13 +212,88 @@ function scWriteStore(slug, store) {
 function scEnsureShopStore(slug) {
   let store = scReadStore(slug);
   const now = scNow();
-  if (!store || store.version !== 2) {
+  if (!store || store.version !== 2 || store.seed_profile !== SO_MARKET_SEED_PROFILE) {
     store = soSeedStore(slug, now);
     scWriteStore(slug, store);
   } else {
     if (soCloseEndedDays(store, now)) scWriteStore(slug, store);
   }
   return store;
+}
+
+function scResetAllShopDemos() {
+  scAllCategorySlugs().forEach(function (slug) {
+    scStorageRemove(SC_SHOP_KEY_PREFIX + slug);
+  });
+  scEnsureMarketStores();
+}
+
+/** Guided E2E paths — each shop has different listing offers vs today’s coupon. */
+const SC_DEMO_SCENARIOS = [
+  {
+    slug: 'opticals',
+    title: 'Almost gone — claim fast',
+    story: 'Walk-in: BOGO frames. Today’s coupon: same BOGO but only 2 of 10 left.',
+    badge: 'hot',
+  },
+  {
+    slug: 'jewellery',
+    title: 'Different coupon vs listings',
+    story: 'Listings: 0% making on chains. Coupon today: ₹750 off ₹30,000+ (1 left).',
+    badge: 'hot',
+  },
+  {
+    slug: 'furniture',
+    title: 'Sold out today',
+    story: 'Walk-in delivery offer still shown. Coupon batch: 0 of 6 — try another shop.',
+    badge: 'out',
+  },
+  {
+    slug: 'dental_clinics',
+    title: 'Free consult + paid coupon',
+    story: 'Free OP consultation (info). Coupon: ₹300 off scaling — claim then show GX- code.',
+    badge: 'ok',
+  },
+  {
+    slug: 'labs_diagnostics',
+    title: 'Plenty left',
+    story: 'Panel offer listed. Coupon: cashback batch — 20 of 25 still available.',
+    badge: 'ok',
+  },
+];
+
+function scScenarioPickHtml() {
+  return (
+    '<p class="section-head" style="padding-top:4px">Try real demo scenarios</p>' +
+    '<p class="mut pad" style="margin-top:-6px">Each shop has <b>walk-in offers</b> (no code) and a separate <b>today’s coupon</b> (2 coins · GX- code).</p>' +
+    SC_DEMO_SCENARIOS.map(function (s) {
+      const cat = soCategory(s.slug);
+      return (
+        '<button type="button" class="scenario-card ' +
+        s.badge +
+        '" data-sc-scenario="' +
+        scEsc(s.slug) +
+        '"><span class="sc-ico">' +
+        cat.icon +
+        '</span><span class="grow"><b>' +
+        scEsc(s.title) +
+        '</b><small>' +
+        scEsc(cat.label) +
+        '</small><p class="mut" style="margin:6px 0 0;font-size:12px">' +
+        scEsc(s.story) +
+        '</p></span><span class="chev">›</span></button>'
+      );
+    }).join('') +
+    '<p class="mut pad" style="font-size:11px">Pair with owner demo → Coupon Taken → Mark Redeemed.</p>' +
+    '<button type="button" class="btn ghost compact" id="scResetDemoBtn" style="margin:0 16px 8px">Reload fresh demo shops</button>'
+  );
+}
+
+function scLiveListingCount(store) {
+  const today = soIstDate(scNow());
+  return store.offers.filter(function (o) {
+    return o.status === 'live' && soOfferUsableToday(o, today);
+  }).length;
 }
 
 function scAllCategorySlugs() {
@@ -285,19 +368,31 @@ function scCouponUrgency(available, total) {
 }
 
 function scHowItWorksHtml(compact) {
+  if (compact) {
+    return (
+      '<div class="two-features compact">' +
+      '<p><b>Walk-in offers</b> — read at shop, no Gixbee code.</p>' +
+      '<p><b>Today’s coupon</b> — limited slots · claim · show <b>GX-</b> code.</p></div>'
+    );
+  }
+  return scHowItWorksHtmlFull();
+}
+
+function scHowItWorksHtmlFull() {
   const steps = [
-    { n: '1', t: 'Pick a shop', d: 'Choose a category near you' },
+    { n: '1', t: 'Pick a shop', d: 'Browse offers or coupons' },
     { n: '2', t: 'Claim coupon', d: SO_CLAIM_COINS + ' coins · today only' },
     { n: '3', t: 'Visit shop', d: 'Go before midnight IST' },
     { n: '4', t: 'Show code', d: 'Staff redeems on your bill' },
   ];
-  if (compact) {
-    return (
-      '<p class="flow-help compact"><b>4 steps:</b> Pick shop → Claim → Visit → Show <b>GX-</b> code at counter.</p>'
-    );
-  }
   return (
-    '<div class="flow-help"><p class="fl" style="margin:0 0 10px">How it works</p><div class="flow-steps">' +
+    '<div class="flow-help"><p class="fl" style="margin:0 0 8px">Two ways to save</p>' +
+    '<div class="two-features">' +
+    '<div class="feat"><span class="feat-tag">A</span><b>Shop offers (listing)</b><small>Show the offer at billing · no coins · no personal code.</small></div>' +
+    '<div class="feat coupon"><span class="feat-tag">B</span><b>Today’s coupon</b><small>Limited per day · pay ' +
+    SO_CLAIM_COINS +
+    ' coins · your <b>GX-</b> code locks the deal to you.</small></div></div>' +
+    '<p class="fl" style="margin:14px 0 10px">If you claim (B)</p><div class="flow-steps">' +
     steps
       .map(function (s) {
         return (

@@ -135,6 +135,23 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .ctx-tip{font-size:12px;font-weight:700;color:var(--accent2);margin:6px 0 0;line-height:1.4}
 .shop-name{display:block;margin-top:4px;font-size:11px;font-weight:700;color:var(--ink)}
 .step-hint{margin:0;font-size:12px;font-weight:700;color:var(--mut)}
+.two-features{margin:0 0 12px;padding:10px 12px;border-radius:14px;background:#fff;border:1px solid var(--line);font-size:12px;font-weight:700;line-height:1.45}
+.two-features.compact p{margin:0 0 6px}.two-features.compact p:last-child{margin:0}
+.feat{display:flex;gap:10px;margin:0 0 8px;padding:8px;border-radius:12px;background:#F8FAFC}
+.feat.coupon{background:#FFFBEB;border:1px solid #FDE68A}
+.feat-tag{display:grid;place-items:center;width:22px;height:22px;border-radius:8px;background:var(--accent);color:#fff;font-size:11px;font-weight:900;flex-shrink:0}
+.feat small{display:block;margin-top:4px;font-weight:600;color:var(--mut);line-height:1.35}
+.scenario-card{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:12px;border-radius:16px;border:1px solid var(--line);background:#fff;text-align:left;cursor:pointer;font:inherit;align-items:flex-start}
+.scenario-card.hot{border-color:#FCA5A5;background:#FFF1F2}
+.scenario-card.out{opacity:.85}
+.sc-ico{font-size:26px;line-height:1}
+.scenario-card b{font-size:13px;font-weight:900}
+.scenario-card small{font-size:11px;font-weight:700;color:var(--mut)}
+.pill-coupon,.pill-listing{display:inline-block;margin-right:6px;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:900;background:#FEF3C7;color:var(--accent2)}
+.pill-listing{background:#E0F2FE;color:#0369A1}
+.listing-card{position:relative}
+.listing-tag{position:absolute;top:12px;right:12px;font-size:9px;font-weight:900;text-transform:uppercase;color:var(--mut)}
+.btn.link{background:transparent;color:var(--accent2);font-size:14px;padding:10px}
 </style>
 </head>
 <body>
@@ -143,7 +160,7 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 
 <section class="scr sc-home on" id="scHome">
   <div class="top"><span style="width:40px"></span><h1>Shop offers</h1><button type="button" class="icon-btn" id="scMyBtn" aria-label="My coupons">🎟️</button></div>
-  <div class="banner"><b>Daily coupons &amp; deals</b><span>Claim at local shops — show code at the counter</span></div>
+  <div class="banner"><b>Offers &amp; today’s coupons</b><span>Walk-in deals (no code) + limited daily coupons (GX- pass)</span></div>
   <div class="pad">
     <div class="fld"><label for="scDistrict">Your district</label>
       <div class="field-box"><span>📍</span><select class="in" id="scDistrict" aria-label="District"></select></div>
@@ -154,6 +171,7 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
   <div id="scIdentityLine"></div>
   <div class="pad" id="scHowItWorks"></div>
   <div id="scActiveCoupon"></div>
+  <div id="scScenarioPick"></div>
   <p class="section-head">Choose your type of shop</p>
   <div id="scCategoryPick"></div>
   <div class="pad" style="padding-bottom:16px"><button type="button" class="btn link" id="scBrowseAllBtn">View all shops →</button></div>
@@ -244,6 +262,371 @@ function soScenario(id) {
   return SO_SCENARIOS.filter(function (s) { return s.id === id; })[0] || null;
 }
 
+/** Realistic demo market: listing offers vs today’s limited coupon batch (per category). */
+
+const SO_MARKET_SEED_PROFILE = 'market-v5-real';
+
+const SO_MARKET_BY_SLUG = {
+  dental_clinics: {
+    address: 'Adoor Main Road, Pathanamthitta 691523',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Free OP consultation (first visit)',
+        custom_headline: 'Free OP consultation',
+        custom_summary: 'New patients only · Mon–Fri',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹300 off dental scaling',
+        reward_value: 300,
+        min_spend_inr: 1200,
+      },
+      {
+        status: 'paused',
+        scenario_type: 'cashback',
+        title: 'Weekend hygiene cashback',
+        reward_value: 150,
+        min_spend_inr: 800,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 12, today_claims: 9, redeem_indices: [1, 3, 5] },
+  },
+  fitness_gym: {
+    address: 'College Road, Thiruvalla, Pathanamthitta 689101',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '10% off annual membership',
+        reward_value: 10,
+        max_discount_inr: 2000,
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹500 off quarterly plan',
+        reward_value: 500,
+        min_spend_inr: 3500,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 20, today_claims: 13, redeem_indices: [0, 2, 4, 6, 8] },
+  },
+  labs_diagnostics: {
+    address: 'Kozhencherry, Pathanamthitta 689641',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Full body panel at ₹1,499',
+        custom_headline: 'Full body health panel',
+        custom_summary: '78 tests · fasting required · walk-in slots',
+      },
+      {
+        status: 'live',
+        scenario_type: 'cashback',
+        title: '₹150 cashback on panels',
+        reward_value: 150,
+        min_spend_inr: 2500,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 25, today_claims: 5, redeem_indices: [1, 3] },
+  },
+  opticals: {
+    address: 'SC Junction, Thiruvalla, Pathanamthitta 689101',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Buy 1 pair, 50% off second pair',
+        custom_headline: 'Second pair half price',
+        custom_summary: 'On frames & lenses · same bill',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '20% off designer frames',
+        reward_value: 20,
+        max_discount_inr: 2500,
+      },
+    ],
+    coupon: {
+      offerIndex: 0,
+      total_count: 10,
+      today_claims: 8,
+      redeem_indices: [0, 2, 4],
+      coupon_title: 'Today’s coupon: Second pair half price',
+    },
+  },
+  jewellery: {
+    address: 'Market Junction, Adoor, Pathanamthitta 691523',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Zero making on lightweight chains',
+        custom_headline: '0% making on select chains',
+        custom_summary: 'Excludes coins & bridal sets',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹750 off on ₹30,000+',
+        reward_value: 750,
+        min_spend_inr: 30000,
+      },
+    ],
+    coupon: {
+      offerIndex: 1,
+      total_count: 8,
+      today_claims: 7,
+      redeem_indices: [2, 5],
+      coupon_title: 'Today’s coupon: ₹750 off on ₹30,000+',
+    },
+  },
+  textiles_boutiques: {
+    address: 'Mallapally, Pathanamthitta 689532',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '15% off fresh arrivals',
+        reward_value: 15,
+        max_discount_inr: 1200,
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹400 off on ₹3,500+',
+        reward_value: 400,
+        min_spend_inr: 3500,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 30, today_claims: 5, redeem_indices: [1] },
+  },
+  study_abroad: {
+    address: 'Maramon, Pathanamthitta 689549',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Free profile assessment',
+        custom_headline: 'Free counselling session',
+        custom_summary: '30 min · UK/Canada/Australia',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '50% off application processing',
+        reward_value: 50,
+        max_discount_inr: 6000,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 5, today_claims: 2, redeem_indices: [0] },
+  },
+  tailoring: {
+    address: 'Pandalam, Pathanamthitta 689501',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹150 off stitching bill',
+        reward_value: 150,
+        min_spend_inr: 600,
+      },
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Free fall stitching on bridal blouse',
+        custom_headline: 'Free fall stitching',
+        custom_summary: 'With new blouse order · fabric extra',
+      },
+    ],
+    coupon: { offerIndex: 0, total_count: 15, today_claims: 10, redeem_indices: [1, 4, 7] },
+  },
+  medical_surgical: {
+    address: 'Pathanamthitta Town, Pathanamthitta 689645',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '12% off wellness devices',
+        reward_value: 12,
+        max_discount_inr: 1800,
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹500 off on ₹3,000+',
+        reward_value: 500,
+        min_spend_inr: 3000,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 18, today_claims: 13, redeem_indices: [2, 5, 9] },
+  },
+  hardware_sanitary: {
+    address: 'Ranni, Pathanamthitta 689673',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '8% off bathroom fittings',
+        reward_value: 8,
+        max_discount_inr: 900,
+      },
+      {
+        status: 'live',
+        scenario_type: 'spend_gift_voucher',
+        title: 'Gift voucher on bulk buy',
+        reward_value: 300,
+        min_spend_inr: 5000,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 22, today_claims: 4, redeem_indices: [0, 2] },
+  },
+  furniture: {
+    address: 'Kozhencherry–Thiruvalla Rd, Pathanamthitta 689641',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Free delivery above ₹18,000',
+        custom_headline: 'Free local delivery',
+        custom_summary: 'Showroom stock · standard sizes',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '10% off dining sets',
+        reward_value: 10,
+        max_discount_inr: 5000,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 6, today_claims: 6, redeem_indices: [0, 1, 2, 3, 4, 5] },
+  },
+  paint_shops: {
+    address: 'Cherukole, Adoor, Pathanamthitta 691523',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Free primer on 10L emulsion',
+        custom_headline: 'Free primer 1L',
+        custom_summary: 'Asian Paints interior range · today stock',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹200 off interior paints',
+        reward_value: 200,
+        min_spend_inr: 1500,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 20, today_claims: 8, redeem_indices: [3, 6] },
+  },
+  car_bike_accessories: {
+    address: 'Thiruvalla Bypass, Pathanamthitta 689101',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '15% off seat covers',
+        reward_value: 15,
+        max_discount_inr: 800,
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹199 off accessories ₹999+',
+        reward_value: 199,
+        min_spend_inr: 999,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 25, today_claims: 17, redeem_indices: [2, 5, 8, 11, 14] },
+  },
+};
+
+function soApplyMarketDemo(store, slug, now) {
+  const spec = SO_MARKET_BY_SLUG[slug];
+  if (!spec) return;
+  const cat = soCategory(slug);
+  const today = soIstDate(now);
+  const yesterday = soAddDays(today, -1);
+  const owner = store.business.owner_id;
+  const excl = cat.exclusion_hint.replace(/^e\.g\., /, '');
+
+  store.business.address = spec.address;
+  store.offers = [];
+  store.batches = [];
+  store.claims = [];
+  store.coin_ledger = [];
+  store.sample_index = 0;
+
+  spec.offers.forEach(function (o) {
+    const draft = Object.assign(
+      {
+        exclusion_note: excl,
+        valid_from: soAddDays(today, -3),
+        valid_until: soAddDays(today, 45),
+      },
+      o
+    );
+    soSaveOffer(store, owner, draft, o.status || 'live', now);
+  });
+
+  const cSpec = spec.coupon;
+  const couponOffer = store.offers[cSpec.offerIndex];
+  if (!couponOffer) return;
+
+  const yStart = soIstMidnight(yesterday);
+  const yTotal = cSpec.total_count || 20;
+  const yBatch = soCreateBatch(
+    store,
+    owner,
+    {
+      offer_id: couponOffer.id,
+      total_count: yTotal,
+      repeat_title: cSpec.coupon_title || '',
+    },
+    yStart + 8 * 3600000
+  ).batch;
+  [0, 1, 2, 3].forEach(function (i) {
+    const at = yStart + (9 + i) * 3600000;
+    const cl = soClaimCoupon(store, yBatch.id, soSampleCustomer(store.sample_index++), at).claim;
+    if (i === 0) soResolveClaim(store, owner, cl.id, 'redeemed', null, at + 1800000);
+    if (i === 1) soResolveClaim(store, 'op_1', cl.id, 'cancelled', 'product_not_liked', at + 1800000);
+  });
+  soCloseEndedDays(store, now);
+
+  const start = soIstMidnight(today);
+  const span = Math.max(1000, now - start);
+  const tBatch = soCreateBatch(
+    store,
+    owner,
+    {
+      offer_id: couponOffer.id,
+      total_count: cSpec.total_count,
+      repeat_title: cSpec.coupon_title || '',
+    },
+    start + Math.floor(span * 0.04)
+  ).batch;
+  if (cSpec.coupon_title) tBatch.offer_title = cSpec.coupon_title;
+
+  const n = cSpec.today_claims || 0;
+  const redeems = cSpec.redeem_indices || [];
+  for (let i = 0; i < n; i++) {
+    const at = start + Math.floor(span * (0.07 + i * 0.055));
+    const res = soClaimCoupon(store, tBatch.id, soSampleCustomer(store.sample_index++), at);
+    if (!res.ok) break;
+    const cl = res.claim;
+    if (redeems.indexOf(i) >= 0) {
+      soResolveClaim(store, i % 2 ? 'op_1' : owner, cl.id, 'redeemed', null, Math.min(now, at + 1200));
+    }
+  }
+  store.seed_profile = SO_MARKET_SEED_PROFILE;
+}
 /** Business rules for the shared shop owner flow. No DOM access here. */
 
 const SO_IST_OFFSET_MS = 330 * 60 * 1000;
@@ -793,33 +1176,8 @@ function soSeedStore(slug, now) {
     coin_ledger: [],
     sample_index: 0,
   };
-  const excl = cat.exclusion_hint.replace(/^e\.g\., /, '');
-  const yStart = soIstMidnight(yesterday);
-  soSaveOffer(store, owner, { scenario_type: 'cashback', reward_value: 100, title: 'Weekend cashback' }, 'draft', yStart);
-  soSaveOffer(store, owner, { scenario_type: 'flat_amount', reward_value: 500, min_spend_inr: 3000, title: 'Festive ₹500 off', valid_from: today, valid_until: soAddDays(today, 14) }, 'live', yStart);
-  store.offers[0].status = 'paused';
-  soSaveOffer(store, owner, { scenario_type: 'spend_gift_voucher', reward_value: 200, min_spend_inr: 1000, title: 'Gift voucher on ₹1,000+', exclusion_note: excl }, 'live', yStart);
-  const gift = store.offers[0];
-  soSaveOffer(store, owner, { scenario_type: 'flat_percent', reward_value: 10, max_discount_inr: 1000, title: 'Flat 10% off this month', exclusion_note: excl, valid_from: soAddDays(today, -2), valid_until: soAddDays(today, 20) }, 'live', yStart);
-
-  const yb = soCreateBatch(store, owner, { offer_id: gift.id, total_count: 20 }, yStart + 8 * 3600000).batch;
-  [0, 1, 2, 3].forEach(function (i) {
-    const at = yStart + (10 + i) * 3600000;
-    const cl = soClaimCoupon(store, yb.id, soSampleCustomer(store.sample_index++), at).claim;
-    if (i === 0) soResolveClaim(store, owner, cl.id, 'redeemed', null, at + 1800000);
-    if (i === 1) soResolveClaim(store, 'op_1', cl.id, 'cancelled', 'product_not_liked', at + 1800000);
-  });
-  soCloseEndedDays(store, now);
-
-  const start = soIstMidnight(today);
-  const span = Math.max(1000, now - start);
-  const tb = soCreateBatch(store, owner, { offer_id: gift.id, total_count: 20 }, start + Math.floor(span * 0.05)).batch;
-  store.sample_index = 0;
-  for (let i = 0; i < 7; i++) {
-    const at = start + Math.floor(span * (0.1 + i * 0.12));
-    const cl = soClaimCoupon(store, tb.id, soSampleCustomer(store.sample_index++), at).claim;
-    if ([1, 2, 3, 5].indexOf(i) >= 0) soResolveClaim(store, i % 2 ? 'op_1' : owner, cl.id, 'redeemed', null, Math.min(now, at + 1000));
-  }
+  soApplyMarketDemo(store, slug, now);
+  if (!store.seed_profile) store.seed_profile = SO_MARKET_SEED_PROFILE;
   return store;
 }
 
@@ -913,6 +1271,14 @@ function scStorageSet(key, val) {
   } catch (e) {
     if (!SC_MEM_STORAGE) SC_MEM_STORAGE = {};
     SC_MEM_STORAGE[key] = val;
+  }
+}
+
+function scStorageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch (e) {
+    if (SC_MEM_STORAGE) delete SC_MEM_STORAGE[key];
   }
 }
 
@@ -1029,13 +1395,88 @@ function scWriteStore(slug, store) {
 function scEnsureShopStore(slug) {
   let store = scReadStore(slug);
   const now = scNow();
-  if (!store || store.version !== 2) {
+  if (!store || store.version !== 2 || store.seed_profile !== SO_MARKET_SEED_PROFILE) {
     store = soSeedStore(slug, now);
     scWriteStore(slug, store);
   } else {
     if (soCloseEndedDays(store, now)) scWriteStore(slug, store);
   }
   return store;
+}
+
+function scResetAllShopDemos() {
+  scAllCategorySlugs().forEach(function (slug) {
+    scStorageRemove(SC_SHOP_KEY_PREFIX + slug);
+  });
+  scEnsureMarketStores();
+}
+
+/** Guided E2E paths — each shop has different listing offers vs today’s coupon. */
+const SC_DEMO_SCENARIOS = [
+  {
+    slug: 'opticals',
+    title: 'Almost gone — claim fast',
+    story: 'Walk-in: BOGO frames. Today’s coupon: same BOGO but only 2 of 10 left.',
+    badge: 'hot',
+  },
+  {
+    slug: 'jewellery',
+    title: 'Different coupon vs listings',
+    story: 'Listings: 0% making on chains. Coupon today: ₹750 off ₹30,000+ (1 left).',
+    badge: 'hot',
+  },
+  {
+    slug: 'furniture',
+    title: 'Sold out today',
+    story: 'Walk-in delivery offer still shown. Coupon batch: 0 of 6 — try another shop.',
+    badge: 'out',
+  },
+  {
+    slug: 'dental_clinics',
+    title: 'Free consult + paid coupon',
+    story: 'Free OP consultation (info). Coupon: ₹300 off scaling — claim then show GX- code.',
+    badge: 'ok',
+  },
+  {
+    slug: 'labs_diagnostics',
+    title: 'Plenty left',
+    story: 'Panel offer listed. Coupon: cashback batch — 20 of 25 still available.',
+    badge: 'ok',
+  },
+];
+
+function scScenarioPickHtml() {
+  return (
+    '<p class="section-head" style="padding-top:4px">Try real demo scenarios</p>' +
+    '<p class="mut pad" style="margin-top:-6px">Each shop has <b>walk-in offers</b> (no code) and a separate <b>today’s coupon</b> (2 coins · GX- code).</p>' +
+    SC_DEMO_SCENARIOS.map(function (s) {
+      const cat = soCategory(s.slug);
+      return (
+        '<button type="button" class="scenario-card ' +
+        s.badge +
+        '" data-sc-scenario="' +
+        scEsc(s.slug) +
+        '"><span class="sc-ico">' +
+        cat.icon +
+        '</span><span class="grow"><b>' +
+        scEsc(s.title) +
+        '</b><small>' +
+        scEsc(cat.label) +
+        '</small><p class="mut" style="margin:6px 0 0;font-size:12px">' +
+        scEsc(s.story) +
+        '</p></span><span class="chev">›</span></button>'
+      );
+    }).join('') +
+    '<p class="mut pad" style="font-size:11px">Pair with owner demo → Coupon Taken → Mark Redeemed.</p>' +
+    '<button type="button" class="btn ghost compact" id="scResetDemoBtn" style="margin:0 16px 8px">Reload fresh demo shops</button>'
+  );
+}
+
+function scLiveListingCount(store) {
+  const today = soIstDate(scNow());
+  return store.offers.filter(function (o) {
+    return o.status === 'live' && soOfferUsableToday(o, today);
+  }).length;
 }
 
 function scAllCategorySlugs() {
@@ -1110,19 +1551,31 @@ function scCouponUrgency(available, total) {
 }
 
 function scHowItWorksHtml(compact) {
+  if (compact) {
+    return (
+      '<div class="two-features compact">' +
+      '<p><b>Walk-in offers</b> — read at shop, no Gixbee code.</p>' +
+      '<p><b>Today’s coupon</b> — limited slots · claim · show <b>GX-</b> code.</p></div>'
+    );
+  }
+  return scHowItWorksHtmlFull();
+}
+
+function scHowItWorksHtmlFull() {
   const steps = [
-    { n: '1', t: 'Pick a shop', d: 'Choose a category near you' },
+    { n: '1', t: 'Pick a shop', d: 'Browse offers or coupons' },
     { n: '2', t: 'Claim coupon', d: SO_CLAIM_COINS + ' coins · today only' },
     { n: '3', t: 'Visit shop', d: 'Go before midnight IST' },
     { n: '4', t: 'Show code', d: 'Staff redeems on your bill' },
   ];
-  if (compact) {
-    return (
-      '<p class="flow-help compact"><b>4 steps:</b> Pick shop → Claim → Visit → Show <b>GX-</b> code at counter.</p>'
-    );
-  }
   return (
-    '<div class="flow-help"><p class="fl" style="margin:0 0 10px">How it works</p><div class="flow-steps">' +
+    '<div class="flow-help"><p class="fl" style="margin:0 0 8px">Two ways to save</p>' +
+    '<div class="two-features">' +
+    '<div class="feat"><span class="feat-tag">A</span><b>Shop offers (listing)</b><small>Show the offer at billing · no coins · no personal code.</small></div>' +
+    '<div class="feat coupon"><span class="feat-tag">B</span><b>Today’s coupon</b><small>Limited per day · pay ' +
+    SO_CLAIM_COINS +
+    ' coins · your <b>GX-</b> code locks the deal to you.</small></div></div>' +
+    '<p class="fl" style="margin:14px 0 10px">If you claim (B)</p><div class="flow-steps">' +
     steps
       .map(function (s) {
         return (
@@ -1355,7 +1808,7 @@ function num(v) {
 }
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-4';
+const SC_BUILD = 'shop-customer-5';
 const SC_FLOW = ['District', 'Choose shop', 'See offer', 'Claim', 'Redeem'];
 
 const state = {
@@ -1414,7 +1867,17 @@ function scWalletHtml() {
 
 function scOfferTeaser(store) {
   const batch = scTodayLiveBatch(store);
-  if (!batch) return { line: 'No live coupon today', available: 0, total: 0, batch: null, urgency: null };
+  const listings = scLiveListingCount(store);
+  if (!batch) {
+    return {
+      line: 'No coupon batch today',
+      available: 0,
+      total: 0,
+      batch: null,
+      urgency: null,
+      listings: listings,
+    };
+  }
   const av = scBatchAvailability(store, batch);
   const urgency = scCouponUrgency(av.available, av.total);
   return {
@@ -1423,6 +1886,7 @@ function scOfferTeaser(store) {
     total: av.total,
     batch: batch,
     urgency: urgency,
+    listings: listings,
   };
 }
 
@@ -1507,7 +1971,9 @@ function scRenderCouponPass() {
     ' · ' +
     scEsc(store.business.opening_hours || '') +
     '</p></div>' +
-    '<div class="card"><p class="fl">How redemption works</p>' +
+    '<div class="card"><p class="fl">What to do at this shop</p><p class="ctx-tip" style="margin:0 0 10px">' +
+    scEsc(scShopCustomerTips(row.slug).counter) +
+    '</p>' +
     scRedeemStepsHtml(claim) +
     '<p class="mut" style="margin:10px 0 0;font-size:12px">' +
     scEsc(SO_COUPON_NOTICE) +
@@ -1558,13 +2024,15 @@ function scRenderHome() {
   if (hint) {
     hint.textContent =
       state.district === 'Pathanamthitta'
-        ? 'Demo shops in Thiruvalla · claim → show code → staff redeems in owner app.'
+        ? '13 real demo shops · each has walk-in offers + a separate today’s coupon batch.'
         : 'Try Pathanamthitta for the full 13-category demo.';
   }
   const wallet = scEl('scHomeWallet');
   if (wallet) wallet.innerHTML = scWalletHtml();
   const how = scEl('scHowItWorks');
   if (how) how.innerHTML = scHowItWorksHtml(false);
+  const scen = scEl('scScenarioPick');
+  if (scen) scen.innerHTML = state.district === 'Pathanamthitta' ? scScenarioPickHtml() : '';
   const idLine = scEl('scIdentityLine');
   if (idLine) idLine.innerHTML = scIdentityNote(true);
   const activeBox = scEl('scActiveCoupon');
@@ -1610,9 +2078,10 @@ function scRenderHome() {
       '</p><p class="cat-meta">' +
       (t.batch
         ? sold
-          ? 'Sold out · 0 of ' + t.total + ' left'
-          : t.available + ' of ' + t.total + ' left today'
-        : 'View shop') +
+          ? 'Coupon sold out · 0 of ' + t.total
+          : 'Coupon: ' + t.available + ' of ' + t.total + ' left'
+        : 'No coupon today') +
+      (t.listings ? ' · ' + t.listings + ' walk-in offer' + (t.listings === 1 ? '' : 's') : '') +
       '</p></span><span class="chev">›</span></button>'
     );
   }).join('');
@@ -1709,7 +2178,8 @@ function scRenderShop() {
   if (title) title.textContent = store.business.name;
   const stepHint = scEl('scShopStepHint');
   if (stepHint) {
-    stepHint.textContent = 'Step 3 · Review today’s offer and claim your coupon';
+    stepHint.textContent =
+      'Walk-in offers below need no code · Today’s coupon above is limited — claim for your GX- pass';
   }
   const cust = scGixbeeCustomer();
   const batch = scTodayLiveBatch(store);
@@ -1733,9 +2203,21 @@ function scRenderShop() {
       })
       .join('') +
     '</div>';
+  const listingNote =
+    liveOffers.length && batch && batch.offer_id
+      ? (function () {
+          const linked = liveOffers.some(function (o) {
+            return o.id === batch.offer_id;
+          });
+          return linked
+            ? '<p class="mut" style="font-size:11px;margin:0 0 8px">Coupon uses the same deal as one walk-in offer below, but only claimers get a personal <b>GX-</b> code today.</p>'
+            : '<p class="mut" style="font-size:11px;margin:0 0 8px">Today’s coupon is <b>different</b> from the walk-in offers listed below.</p>';
+        })()
+      : '';
   let coupon =
     scShopContextHtml(state.slug) +
-    '<div class="card coupon-card"><p class="fl">Today&apos;s coupon · one per person per shop</p>';
+    '<div class="card coupon-card"><p class="fl"><span class="pill-coupon">B · Today&apos;s coupon</span> Limited · your personal GX- code</p>' +
+    listingNote;
   if (activeClaim) {
     coupon +=
       '<p class="offer-title">You already claimed today</p><p class="code-sm">' +
@@ -1802,22 +2284,28 @@ function scRenderShop() {
       };
     }
   }
-  let offersHtml = '<p class="section-label">Live offers (info)</p>';
+  let offersHtml =
+    '<p class="section-label"><span class="pill-listing">A · Walk-in offers</span> Show at shop · no Gixbee coupon</p>';
   offersHtml += liveOffers.length
     ? liveOffers
         .map(function (o) {
+          const isCouponDup = batch && batch.offer_id === o.id;
           return (
-            '<div class="card"><b>' +
+            '<div class="card listing-card"><span class="listing-tag">Info only</span><b>' +
             scEsc(o.title) +
             '</b><p class="rate">' +
             scEsc(soSummary(o, false)) +
             '</p><p class="mut">' +
             scEsc(soValidity(o)) +
-            '</p></div>'
+            '</p>' +
+            (isCouponDup
+              ? '<p class="mut" style="font-size:11px">Also published as <b>today’s limited coupon</b> — claim above if you want a GX- code.</p>'
+              : '') +
+            '</div>'
           );
         })
         .join('')
-    : '<p class="mut pad">No other live offers today.</p>';
+    : '<p class="mut pad">No walk-in offers listed today. Today’s coupon may still be live above.</p>';
   body.innerHTML =
     photos +
     '<div class="card"><p class="mut">📍 ' +
@@ -1973,6 +2461,20 @@ function bootShopCustomer() {
       state.slug = shop.dataset.scShop;
       scRenderShop();
       scShow('scShop');
+      return;
+    }
+    const scenBtn = e.target.closest('[data-sc-scenario]');
+    if (scenBtn) {
+      state.slug = scenBtn.dataset.scScenario;
+      state.category = state.slug;
+      scRenderShop();
+      scShow('scShop');
+      return;
+    }
+    if (e.target.closest('#scResetDemoBtn')) {
+      scResetAllShopDemos();
+      scRenderHome();
+      scToast('Demo shops reloaded with fresh offers & coupons');
     }
   });
   document.addEventListener('visibilitychange', function () {

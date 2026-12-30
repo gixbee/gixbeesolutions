@@ -5,6 +5,7 @@ from pathlib import Path
 DIR = Path(__file__).resolve().parent
 SHELL = DIR / "shop-customer-flow-shell.html"
 CONFIG = DIR / "_shop_owner_config.js"
+MARKET = DIR / "_shop_market_demo.js"
 CORE = DIR / "_shop_owner_core.js"
 SHARED = DIR / "_shop_customer_shared.js"
 APP = DIR / "_shop_customer_app.js"
@@ -27,6 +28,8 @@ def build_master() -> str:
     block = (
         "<!-- APP_START -->\n<script>\n"
         + CONFIG.read_text(encoding="utf-8")
+        + "\n"
+        + MARKET.read_text(encoding="utf-8")
         + "\n"
         + CORE.read_text(encoding="utf-8")
         + "\n"

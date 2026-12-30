@@ -1,6 +1,6 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-4';
+const SC_BUILD = 'shop-customer-5';
 const SC_FLOW = ['District', 'Choose shop', 'See offer', 'Claim', 'Redeem'];
 
 const state = {
@@ -59,7 +59,17 @@ function scWalletHtml() {
 
 function scOfferTeaser(store) {
   const batch = scTodayLiveBatch(store);
-  if (!batch) return { line: 'No live coupon today', available: 0, total: 0, batch: null, urgency: null };
+  const listings = scLiveListingCount(store);
+  if (!batch) {
+    return {
+      line: 'No coupon batch today',
+      available: 0,
+      total: 0,
+      batch: null,
+      urgency: null,
+      listings: listings,
+    };
+  }
   const av = scBatchAvailability(store, batch);
   const urgency = scCouponUrgency(av.available, av.total);
   return {
@@ -68,6 +78,7 @@ function scOfferTeaser(store) {
     total: av.total,
     batch: batch,
     urgency: urgency,
+    listings: listings,
   };
 }
 
@@ -152,7 +163,9 @@ function scRenderCouponPass() {
     ' · ' +
     scEsc(store.business.opening_hours || '') +
     '</p></div>' +
-    '<div class="card"><p class="fl">How redemption works</p>' +
+    '<div class="card"><p class="fl">What to do at this shop</p><p class="ctx-tip" style="margin:0 0 10px">' +
+    scEsc(scShopCustomerTips(row.slug).counter) +
+    '</p>' +
     scRedeemStepsHtml(claim) +
     '<p class="mut" style="margin:10px 0 0;font-size:12px">' +
     scEsc(SO_COUPON_NOTICE) +
@@ -203,13 +216,15 @@ function scRenderHome() {
   if (hint) {
     hint.textContent =
       state.district === 'Pathanamthitta'
-        ? 'Demo shops in Thiruvalla · claim → show code → staff redeems in owner app.'
+        ? '13 real demo shops · each has walk-in offers + a separate today’s coupon batch.'
         : 'Try Pathanamthitta for the full 13-category demo.';
   }
   const wallet = scEl('scHomeWallet');
   if (wallet) wallet.innerHTML = scWalletHtml();
   const how = scEl('scHowItWorks');
   if (how) how.innerHTML = scHowItWorksHtml(false);
+  const scen = scEl('scScenarioPick');
+  if (scen) scen.innerHTML = state.district === 'Pathanamthitta' ? scScenarioPickHtml() : '';
   const idLine = scEl('scIdentityLine');
   if (idLine) idLine.innerHTML = scIdentityNote(true);
   const activeBox = scEl('scActiveCoupon');
@@ -255,9 +270,10 @@ function scRenderHome() {
       '</p><p class="cat-meta">' +
       (t.batch
         ? sold
-          ? 'Sold out · 0 of ' + t.total + ' left'
-          : t.available + ' of ' + t.total + ' left today'
-        : 'View shop') +
+          ? 'Coupon sold out · 0 of ' + t.total
+          : 'Coupon: ' + t.available + ' of ' + t.total + ' left'
+        : 'No coupon today') +
+      (t.listings ? ' · ' + t.listings + ' walk-in offer' + (t.listings === 1 ? '' : 's') : '') +
       '</p></span><span class="chev">›</span></button>'
     );
   }).join('');
@@ -354,7 +370,8 @@ function scRenderShop() {
   if (title) title.textContent = store.business.name;
   const stepHint = scEl('scShopStepHint');
   if (stepHint) {
-    stepHint.textContent = 'Step 3 · Review today’s offer and claim your coupon';
+    stepHint.textContent =
+      'Walk-in offers below need no code · Today’s coupon above is limited — claim for your GX- pass';
   }
   const cust = scGixbeeCustomer();
   const batch = scTodayLiveBatch(store);
@@ -378,9 +395,21 @@ function scRenderShop() {
       })
       .join('') +
     '</div>';
+  const listingNote =
+    liveOffers.length && batch && batch.offer_id
+      ? (function () {
+          const linked = liveOffers.some(function (o) {
+            return o.id === batch.offer_id;
+          });
+          return linked
+            ? '<p class="mut" style="font-size:11px;margin:0 0 8px">Coupon uses the same deal as one walk-in offer below, but only claimers get a personal <b>GX-</b> code today.</p>'
+            : '<p class="mut" style="font-size:11px;margin:0 0 8px">Today’s coupon is <b>different</b> from the walk-in offers listed below.</p>';
+        })()
+      : '';
   let coupon =
     scShopContextHtml(state.slug) +
-    '<div class="card coupon-card"><p class="fl">Today&apos;s coupon · one per person per shop</p>';
+    '<div class="card coupon-card"><p class="fl"><span class="pill-coupon">B · Today&apos;s coupon</span> Limited · your personal GX- code</p>' +
+    listingNote;
   if (activeClaim) {
     coupon +=
       '<p class="offer-title">You already claimed today</p><p class="code-sm">' +
@@ -447,22 +476,28 @@ function scRenderShop() {
       };
     }
   }
-  let offersHtml = '<p class="section-label">Live offers (info)</p>';
+  let offersHtml =
+    '<p class="section-label"><span class="pill-listing">A · Walk-in offers</span> Show at shop · no Gixbee coupon</p>';
   offersHtml += liveOffers.length
     ? liveOffers
         .map(function (o) {
+          const isCouponDup = batch && batch.offer_id === o.id;
           return (
-            '<div class="card"><b>' +
+            '<div class="card listing-card"><span class="listing-tag">Info only</span><b>' +
             scEsc(o.title) +
             '</b><p class="rate">' +
             scEsc(soSummary(o, false)) +
             '</p><p class="mut">' +
             scEsc(soValidity(o)) +
-            '</p></div>'
+            '</p>' +
+            (isCouponDup
+              ? '<p class="mut" style="font-size:11px">Also published as <b>today’s limited coupon</b> — claim above if you want a GX- code.</p>'
+              : '') +
+            '</div>'
           );
         })
         .join('')
-    : '<p class="mut pad">No other live offers today.</p>';
+    : '<p class="mut pad">No walk-in offers listed today. Today’s coupon may still be live above.</p>';
   body.innerHTML =
     photos +
     '<div class="card"><p class="mut">📍 ' +
@@ -618,6 +653,20 @@ function bootShopCustomer() {
       state.slug = shop.dataset.scShop;
       scRenderShop();
       scShow('scShop');
+      return;
+    }
+    const scenBtn = e.target.closest('[data-sc-scenario]');
+    if (scenBtn) {
+      state.slug = scenBtn.dataset.scScenario;
+      state.category = state.slug;
+      scRenderShop();
+      scShow('scShop');
+      return;
+    }
+    if (e.target.closest('#scResetDemoBtn')) {
+      scResetAllShopDemos();
+      scRenderHome();
+      scToast('Demo shops reloaded with fresh offers & coupons');
     }
   });
   document.addEventListener('visibilitychange', function () {

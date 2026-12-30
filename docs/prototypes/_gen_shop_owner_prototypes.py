@@ -4,7 +4,7 @@ from pathlib import Path
 
 DIR = Path(__file__).resolve().parent
 SHELL = DIR / "shop-owner-flow-shell.html"
-PARTS = ["_shop_owner_config.js", "_shop_owner_core.js", "_shop_owner_app.js"]
+PARTS = ["_shop_owner_config.js", "_shop_market_demo.js", "_shop_owner_core.js", "_shop_owner_app.js"]
 MASTER = DIR / "GIXBEE-SHOP-OWNER-FINALFLOW.html"
 ALIASES = [
     "GIXBEE-SHOP-OWNER-FINALFLOW5.html",

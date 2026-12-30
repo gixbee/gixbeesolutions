@@ -547,32 +547,7 @@ function soSeedStore(slug, now) {
     coin_ledger: [],
     sample_index: 0,
   };
-  const excl = cat.exclusion_hint.replace(/^e\.g\., /, '');
-  const yStart = soIstMidnight(yesterday);
-  soSaveOffer(store, owner, { scenario_type: 'cashback', reward_value: 100, title: 'Weekend cashback' }, 'draft', yStart);
-  soSaveOffer(store, owner, { scenario_type: 'flat_amount', reward_value: 500, min_spend_inr: 3000, title: 'Festive ₹500 off', valid_from: today, valid_until: soAddDays(today, 14) }, 'live', yStart);
-  store.offers[0].status = 'paused';
-  soSaveOffer(store, owner, { scenario_type: 'spend_gift_voucher', reward_value: 200, min_spend_inr: 1000, title: 'Gift voucher on ₹1,000+', exclusion_note: excl }, 'live', yStart);
-  const gift = store.offers[0];
-  soSaveOffer(store, owner, { scenario_type: 'flat_percent', reward_value: 10, max_discount_inr: 1000, title: 'Flat 10% off this month', exclusion_note: excl, valid_from: soAddDays(today, -2), valid_until: soAddDays(today, 20) }, 'live', yStart);
-
-  const yb = soCreateBatch(store, owner, { offer_id: gift.id, total_count: 20 }, yStart + 8 * 3600000).batch;
-  [0, 1, 2, 3].forEach(function (i) {
-    const at = yStart + (10 + i) * 3600000;
-    const cl = soClaimCoupon(store, yb.id, soSampleCustomer(store.sample_index++), at).claim;
-    if (i === 0) soResolveClaim(store, owner, cl.id, 'redeemed', null, at + 1800000);
-    if (i === 1) soResolveClaim(store, 'op_1', cl.id, 'cancelled', 'product_not_liked', at + 1800000);
-  });
-  soCloseEndedDays(store, now);
-
-  const start = soIstMidnight(today);
-  const span = Math.max(1000, now - start);
-  const tb = soCreateBatch(store, owner, { offer_id: gift.id, total_count: 20 }, start + Math.floor(span * 0.05)).batch;
-  store.sample_index = 0;
-  for (let i = 0; i < 7; i++) {
-    const at = start + Math.floor(span * (0.1 + i * 0.12));
-    const cl = soClaimCoupon(store, tb.id, soSampleCustomer(store.sample_index++), at).claim;
-    if ([1, 2, 3, 5].indexOf(i) >= 0) soResolveClaim(store, i % 2 ? 'op_1' : owner, cl.id, 'redeemed', null, Math.min(now, at + 1000));
-  }
+  soApplyMarketDemo(store, slug, now);
+  if (!store.seed_profile) store.seed_profile = SO_MARKET_SEED_PROFILE;
   return store;
 }
