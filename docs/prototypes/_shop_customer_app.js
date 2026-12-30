@@ -1,7 +1,7 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-6';
-const SC_FLOW = ['District', 'Choose shop', 'See offer', 'Claim', 'Redeem'];
+const SC_BUILD = 'shop-customer-7';
+const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
 
 const state = {
   district: 'Pathanamthitta',
@@ -9,6 +9,8 @@ const state = {
   slug: '',
   lastClaim: null,
   viewClaimId: '',
+  confirmBatchId: '',
+  couponReturn: 'my',
 };
 
 function scRenderFlowBar(elId, stepIndex) {
@@ -59,15 +61,16 @@ function scWalletHtml() {
 
 function scOfferTeaser(store) {
   const batch = scTodayLiveBatch(store);
-  const listings = scLiveListingCount(store);
+  const walkIn = scWalkInOfferCount(store, batch);
   if (!batch) {
     return {
-      line: 'No coupon batch today',
+      line: 'No coupon today',
       available: 0,
       total: 0,
       batch: null,
       urgency: null,
-      listings: listings,
+      listings: walkIn,
+      walkIn: walkIn,
     };
   }
   const av = scBatchAvailability(store, batch);
@@ -78,7 +81,8 @@ function scOfferTeaser(store) {
     total: av.total,
     batch: batch,
     urgency: urgency,
-    listings: listings,
+    listings: walkIn,
+    walkIn: walkIn,
   };
 }
 
@@ -116,8 +120,9 @@ function scRedeemStepsHtml(claim) {
   );
 }
 
-function scOpenCouponPass(claimId) {
+function scOpenCouponPass(claimId, returnTo) {
   state.viewClaimId = claimId;
+  if (returnTo) state.couponReturn = returnTo;
   scRenderCouponPass();
   scShow('scCoupon');
 }
@@ -224,6 +229,7 @@ function scRenderHome() {
   if (wallet) wallet.innerHTML = scWalletHtml();
   const how = scEl('scHowItWorks');
   if (how) how.innerHTML = scHowItWorksHtml(false);
+  scRenderFlowBar('scFlowHome', 0);
   const scen = scEl('scScenarioPick');
   if (scen) scen.innerHTML = state.district === 'Pathanamthitta' ? scScenarioPickHtml() : '';
   const idLine = scEl('scIdentityLine');
@@ -239,7 +245,7 @@ function scRenderHome() {
     } else {
       const r = active[0];
       activeBox.innerHTML =
-        '<div class="card highlight"><p class="fl">Active coupon</p><b>' +
+        '<div class="card highlight"><p class="fl">🎟️ Active coupon ticket</p><b>' +
         scEsc(r.store.business.name) +
         '</b><p class="code-sm">' +
         scEsc(r.claim.claim_code) +
@@ -274,8 +280,9 @@ function scRenderHome() {
           ? 'Coupon sold out · 0 of ' + t.total
           : 'Coupon: ' + t.available + ' of ' + t.total + ' left'
         : 'No coupon today') +
-      (t.listings ? ' · ' + t.listings + ' walk-in offer' + (t.listings === 1 ? '' : 's') : '') +
-      '</p></span><span class="chev">›</span></button>'
+      '</p><p class="offer-lines"><span class="ol-walk">🏷️ ' +
+      t.walkIn +
+      ' walk-in</span></p></span><span class="chev">›</span></button>'
     );
   }).join('');
   picks.innerHTML =
@@ -341,17 +348,15 @@ function scRenderBrowse() {
         scEsc(e.store.business.name) +
         '</b><p class="mut">' +
         scEsc(t.line) +
-        '</p>' +
+        '</p><p class="offer-lines">' +
         (t.batch && t.total
-          ? '<p class="urgency-mini ' +
-            (t.urgency ? t.urgency.level : '') +
-            '">' +
-            t.available +
-            ' of ' +
-            t.total +
-            ' coupons left</p>'
-          : '') +
-        '</span><span class="side"><span class="avail' +
+          ? '<span class="ol-coupon">🎟️ ' +
+            (t.available ? t.available + '/' + t.total + ' coupon' : 'Coupon full') +
+            '</span>'
+          : '<span class="ol-coupon">🎟️ No coupon</span>') +
+        '<span class="ol-walk">🏷️ ' +
+        t.walkIn +
+        ' walk-in</span></p></span><span class="side"><span class="avail' +
         (t.available ? '' : ' out') +
         '">' +
         (t.batch ? (t.available ? t.available + '/' + t.total : 'Full') : '—') +
@@ -371,10 +376,10 @@ function scRenderShop() {
   if (title) title.textContent = store.business.name;
   const stepHint = scEl('scShopStepHint');
   if (stepHint) {
-    stepHint.textContent =
-      'Step 1: read the coupon ticket (GX- code) · Step 2: scroll for walk-in offers (no code)';
+    stepHint.textContent = 'Orange zone = coupon you claim & redeem · Blue cards = walk-in only';
   }
   const cust = scGixbeeCustomer();
+  const coinBal = scCoinBalance(cust.id);
   const batch = scTodayLiveBatch(store);
   const av = batch ? scBatchAvailability(store, batch) : null;
   const urgency = av ? scCouponUrgency(av.available, av.total) : null;
@@ -418,53 +423,118 @@ function scRenderShop() {
             '</b> of <b>' +
             av.total +
             '</b> coupons still available today</p>';
-      stickyHtml =
-        stickyUrg +
-        '<button type="button" class="btn" id="scClaimBtn">Claim for ' +
-        SO_CLAIM_COINS +
-        ' coins</button>';
+      if (coinBal < SO_CLAIM_COINS) {
+        stickyHtml =
+          '<p class="sticky-hint bad">Need ' +
+          SO_CLAIM_COINS +
+          ' coins to claim (you have ' +
+          coinBal +
+          '). Walk-in offers need no coins.</p>';
+      } else {
+        stickyHtml =
+          stickyUrg +
+          '<button type="button" class="btn" id="scClaimBtn">Claim coupon · ' +
+          SO_CLAIM_COINS +
+          ' coins</button>';
+      }
     } else if (batch && av && !av.available) {
       stickyHtml =
         '<p class="sticky-hint bad">0 of ' +
         av.total +
         ' left — all claimed. Try another shop or come back tomorrow.</p>';
+    } else {
+      stickyHtml =
+        '<p class="sticky-hint">No coupon to claim today · walk-in offers below need no code.</p>';
     }
     sticky.innerHTML = stickyHtml;
     const openPass = scEl('scOpenPassBtn');
     if (openPass) {
       openPass.onclick = function () {
-        scOpenCouponPass(activeClaim.id);
+        scOpenCouponPass(activeClaim.id, 'shop');
       };
     }
     const claimBtn = scEl('scClaimBtn');
     if (claimBtn) {
       claimBtn.onclick = function () {
-        scOpenClaim(batch.id);
+        scOpenClaimConfirm(batch.id);
       };
     }
   }
   const walkInHtml = scWalkInOffersSectionHtml(store, batch);
   body.innerHTML =
     photos +
-    '<div class="card"><p class="mut">📍 ' +
-    scEsc(store.business.address) +
-    '</p><p class="mut">☎ ' +
-    scEsc(store.business.phone) +
-    '</p></div>' +
-    scShopContextHtml(state.slug) +
+    scShopAddressCardHtml(store) +
     couponZone +
     walkInHtml +
+    '<p class="section-label">Before you visit</p>' +
+    scShopContextHtml(state.slug) +
     '<p class="mut pad" style="font-size:11px;text-align:center">' +
     scEsc(SO_COUPON_NOTICE) +
     '</p>';
+}
+
+function scOpenClaimConfirm(batchId) {
+  state.confirmBatchId = batchId;
+  scRenderConfirm();
+  scShow('scConfirm');
 }
 
 function scOpenClaim(batchId) {
   const res = scClaimAtShop(state.slug, batchId);
   if (res.err) return scToast(res.err, true);
   state.lastClaim = res;
+  state.confirmBatchId = '';
   scRenderClaimSuccess();
   scShow('scSuccess');
+}
+
+function scRenderConfirm() {
+  const store = scEnsureShopStore(state.slug);
+  const batch = store.batches.filter(function (b) {
+    return b.id === state.confirmBatchId;
+  })[0];
+  const body = scEl('scConfirmBody');
+  const sticky = scEl('scConfirmSticky');
+  if (!body || !batch) {
+    if (body) body.innerHTML = '<div class="empty">Coupon not available.</div>';
+    return;
+  }
+  scRenderFlowBar('scFlowConfirm', 3);
+  const cust = scGixbeeCustomer();
+  const bal = scCoinBalance(cust.id);
+  const after = Math.max(0, bal - SO_CLAIM_COINS);
+  const ok = bal >= SO_CLAIM_COINS;
+  body.innerHTML =
+    '<div class="pad">' +
+    scCouponTicketCardHtml(batch, store, {
+      foot: 'Staff apply only this ticket when they redeem your GX- code.',
+    }) +
+    '</div>' +
+    '<div class="confirm-wallet">Wallet: <b>' +
+    bal +
+    ' coins</b> → after claim: <span class="after"><b>' +
+    after +
+    ' coins</b></span><p class="mut" style="margin:8px 0 0;font-size:11px">One coupon per shop per day · valid until midnight IST</p></div>' +
+    '<div class="card"><b>' +
+    scEsc(store.business.name) +
+    '</b><p class="mut">Walk-in offers on the shop page are <b>not</b> included in this claim.</p></div>';
+  if (sticky) {
+    sticky.innerHTML = ok
+      ? '<button type="button" class="btn" id="scConfirmOk">Pay ' +
+        SO_CLAIM_COINS +
+        ' coins &amp; get GX- code</button>'
+      : '<p class="sticky-hint bad">Not enough coins. You need ' +
+        SO_CLAIM_COINS +
+        ', you have ' +
+        bal +
+        '.</p>';
+    const okBtn = scEl('scConfirmOk');
+    if (okBtn) {
+      okBtn.onclick = function () {
+        scOpenClaim(state.confirmBatchId);
+      };
+    }
+  }
 }
 
 function scRenderClaimSuccess() {
@@ -472,12 +542,14 @@ function scRenderClaimSuccess() {
   const r = state.lastClaim;
   if (!body || !r) return;
   const c = r.claim;
-  scRenderFlowBar('scFlowSuccess', 3);
+  scRenderFlowBar('scFlowSuccess', 4);
   body.innerHTML =
     '<div class="pass-card live"><p class="pass-label">Your GX- code</p><p class="code">' +
     scEsc(c.claim_code) +
-    '</p><p class="mut">Show at billing · staff redeems the coupon offer below</p></div>' +
+    '</p><p class="mut">Show at billing · staff redeems the coupon ticket below</p></div>' +
+    '<div class="pad">' +
     scCouponTicketCardHtml(c, r.store, { live: true }) +
+    '</div>' +
     '<div class="card"><b>' +
     scEsc(r.store.business.name) +
     '</b><p class="mut">Valid until midnight IST · ' +
@@ -487,7 +559,7 @@ function scRenderClaimSuccess() {
     '<div class="btn-row"><button type="button" class="btn" id="scSuccessPassBtn">Open coupon pass</button>' +
     '<button type="button" class="btn ghost" id="scSuccessMyBtn">My coupons</button></div>';
   scBind('scSuccessPassBtn', 'onclick', function () {
-    scOpenCouponPass(c.id);
+    scOpenCouponPass(c.id, 'success');
   });
   scBind('scSuccessMyBtn', 'onclick', function () {
     scRenderMy();
@@ -512,7 +584,7 @@ function scRenderMy() {
   });
   if (!rows.length) {
     body.innerHTML =
-      '<div class="empty">No coupons yet. Pick a shop, claim today&apos;s offer, then redeem at the counter.</div>';
+      '<div class="empty">No coupons yet. Open a shop, claim the <b>orange ticket</b>, then redeem at the counter.</div>';
     return;
   }
   function card(row) {
@@ -520,13 +592,11 @@ function scRenderMy() {
     return (
       '<button type="button" class="coupon-row" data-sc-open-claim="' +
       scEsc(c.id) +
-      '"><span class="grow"><span class="tag">' +
-      scEsc(soCategory(row.slug).label) +
-      '</span><b>' +
+      '"><span class="grow"><span class="tag">🎟️ Coupon</span><b>' +
       scEsc(row.store.business.name) +
       '</b><p class="code-sm">' +
       scEsc(c.claim_code) +
-      '</p><p class="mut">' +
+      '</p><p class="row-ticket">' +
       scEsc(c.offer_summary) +
       '</p></span><span class="col-status">' +
       scStatusBadge(c) +
@@ -537,7 +607,7 @@ function scRenderMy() {
   }
   let html = '';
   if (active.length) {
-    html += '<p class="section-label">Redeem today</p>' + active.map(card).join('');
+    html += '<p class="section-label">Redeem today (coupon ticket only)</p>' + active.map(card).join('');
   }
   if (history.length) {
     html += '<p class="section-label">History</p>' + history.map(card).join('');
@@ -574,8 +644,19 @@ function bootShopCustomer() {
     scShow('scBrowse');
   });
   scBind('scCouponBack', 'onclick', function () {
-    scRenderMy();
-    scShow('scMy');
+    if (state.couponReturn === 'shop' && state.slug) {
+      scRenderShop();
+      scShow('scShop');
+    } else if (state.couponReturn === 'success') {
+      scShow('scSuccess');
+    } else {
+      scRenderMy();
+      scShow('scMy');
+    }
+  });
+  scBind('scConfirmBack', 'onclick', function () {
+    scRenderShop();
+    scShow('scShop');
   });
   scBind('scSuccessHome', 'onclick', function () {
     scRenderHome();
@@ -589,7 +670,7 @@ function bootShopCustomer() {
   document.body.addEventListener('click', function (e) {
     const openClaim = e.target.closest('[data-sc-open-claim]');
     if (openClaim) {
-      scOpenCouponPass(openClaim.dataset.scOpenClaim);
+      scOpenCouponPass(openClaim.dataset.scOpenClaim, 'my');
       return;
     }
     const cat = e.target.closest('[data-sc-cat]');

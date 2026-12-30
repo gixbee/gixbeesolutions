@@ -181,6 +181,15 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .walk-in-card{position:relative;border-color:#E0F2FE;background:linear-gradient(180deg,#F8FAFC,#fff)}
 .walk-in-tag{position:absolute;top:12px;right:12px;font-size:9px;font-weight:900;text-transform:uppercase;padding:3px 7px;border-radius:6px;background:#E0F2FE;color:#0369A1}
 .walk-in-rate{color:#0369A1!important}
+.offer-lines{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.ol-coupon,.ol-walk{font-size:10px;font-weight:800;padding:4px 8px;border-radius:8px}
+.ol-coupon{background:#FFFBEB;color:#B45309}
+.ol-walk{background:#E0F2FE;color:#0369A1}
+.shop-hours{margin-top:6px;font-size:12px;font-weight:700;color:var(--open)}
+.confirm-wallet{margin:0 16px 12px;padding:12px 14px;border-radius:14px;background:#F8FAFC;border:1px solid var(--line);font-size:13px;font-weight:700}
+.confirm-wallet .after{color:var(--open)}
+.coupon-row .row-ticket{margin-top:8px;padding:10px;border-radius:12px;border:1px dashed #F59E0B;background:#FFFBEB;font-size:12px;font-weight:700;color:#92400E}
+.btn:disabled{opacity:.45;cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -189,7 +198,8 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 
 <section class="scr sc-home on" id="scHome">
   <div class="top"><span style="width:40px"></span><h1>Shop offers</h1><button type="button" class="icon-btn" id="scMyBtn" aria-label="My coupons">🎟️</button></div>
-  <div class="banner"><b>Offers &amp; today’s coupons</b><span>Walk-in deals (no code) + limited daily coupons (GX- pass)</span></div>
+  <nav class="stepper" id="scFlowHome" aria-label="Progress"></nav>
+  <div class="banner"><b>Offers &amp; today’s coupons</b><span>Orange ticket = GX- coupon · Blue card = walk-in only</span></div>
   <div class="pad">
     <div class="fld"><label for="scDistrict">Your district</label>
       <div class="field-box"><span>📍</span><select class="in" id="scDistrict" aria-label="District"></select></div>
@@ -221,6 +231,14 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
   <p class="step-hint pad" id="scShopStepHint"></p>
   <div id="scShopBody"></div>
   <div class="sticky-cta" id="scShopSticky"></div>
+</section>
+
+<section class="scr" id="scConfirm">
+  <div class="top"><button type="button" class="back" id="scConfirmBack" aria-label="Back">←</button><h1>Confirm claim</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="scFlowConfirm" aria-label="Progress"></nav>
+  <p class="step-hint pad" id="scConfirmHint">You are claiming today&apos;s <b>coupon offer</b> — not walk-in listings.</p>
+  <div id="scConfirmBody"></div>
+  <div class="sticky-cta" id="scConfirmSticky"></div>
 </section>
 
 <section class="scr" id="scSuccess">

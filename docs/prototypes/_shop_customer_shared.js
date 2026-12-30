@@ -289,11 +289,20 @@ function scScenarioPickHtml() {
   );
 }
 
-function scLiveListingCount(store) {
+function scWalkInOfferCount(store, batch) {
   const today = soIstDate(scNow());
   return store.offers.filter(function (o) {
-    return o.status === 'live' && soOfferUsableToday(o, today);
+    return (
+      o.status === 'live' &&
+      soOfferUsableToday(o, today) &&
+      !(batch && batch.offer_id === o.id)
+    );
   }).length;
+}
+
+function scLiveListingCount(store) {
+  const batch = scTodayLiveBatch(store);
+  return scWalkInOfferCount(store, batch);
 }
 
 function scAllCategorySlugs() {
@@ -482,11 +491,23 @@ function scCouponZoneShopHtml(ctx) {
       });
   }
   return (
-    '<div class="coupon-zone" aria-labelledby="scCouponZoneTitle">' +
-    '<p class="zone-kicker" id="scCouponZoneTitle">Today&apos;s coupon</p>' +
-    '<p class="zone-lead">Only this card is redeemed with your <b>GX-</b> code. It is separate from walk-in offers below.</p>' +
+    '<div class="coupon-zone" role="region" aria-labelledby="scCouponZoneTitle">' +
+    '<p class="zone-kicker" id="scCouponZoneTitle">Today&apos;s coupon offer</p>' +
+    '<p class="zone-lead">Redeem <b>only this ticket</b> with your GX- code after you claim. Walk-in cards below are different.</p>' +
     inner +
     '</div>'
+  );
+}
+
+function scShopAddressCardHtml(store) {
+  return (
+    '<div class="card shop-meta-card"><p class="mut" style="margin:0">📍 ' +
+    scEsc(store.business.address) +
+    '</p><p class="shop-hours">🕐 ' +
+    scEsc(store.business.opening_hours || 'Hours on request') +
+    '</p><p class="mut" style="margin:8px 0 0">☎ ' +
+    scEsc(store.business.phone) +
+    '</p></div>'
   );
 }
 

@@ -1,4 +1,4 @@
-Gixbee Shop Customer — offers & daily coupon claim (shop-customer-6)
+Gixbee Shop Customer — offers & daily coupon claim (shop-customer-7)
 ====================================================================
 
 PRIMARY DEMO:
@@ -14,7 +14,12 @@ Two features (every shop):
   B — Today’s coupon (limited batch): owner publishes a fixed number for today only.
       Customer pays 2 coins, gets a personal GX- code. Only claimers can redeem that batch.
 
-District → shop → (A) read offers / (B) claim coupon → pass → owner redeems in owner app.
+Production flow:
+
+  District → Pick shop → Shop page:
+    · Orange coupon zone + ticket (claim / GX- redeem)
+    · Divider → Blue walk-in cards (never duplicate coupon offer)
+  → Confirm claim (wallet check) → Success → Coupon pass → Owner redeems
 
 Real demo data (Pathanamthitta, market-v5-real):
 
