@@ -8,9 +8,9 @@ PRIMARY DEMO:
 
 Flow:
 
-  District → 13 shop categories (or browse all) → shop detail
-  → claim today's coupon (2 Gixbee coins) → show GX- code at counter
-  → My coupons
+  District → categories / shops → claim (2 coins) → coupon pass (GX- code)
+  → show at counter → owner marks Redeemed (or Cancel with coin refund)
+  → customer Refresh / My coupons (active + history: redeemed, cancelled, expired)
 
 Uses the same localStorage keys as the shop owner prototype
 (gixbee_shop_owner_v2_<category>). Claims appear in owner "Coupon Taken".

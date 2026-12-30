@@ -196,6 +196,108 @@ function scCustomerClaims(customerId) {
   });
 }
 
+function scReloadAllStores() {
+  scAllCategorySlugs().forEach(function (slug) {
+    scEnsureShopStore(slug);
+  });
+}
+
+function scFindCustomerClaim(claimId, customerId) {
+  let hit = null;
+  scAllCategorySlugs().forEach(function (slug) {
+    if (hit) return;
+    const store = scReadStore(slug);
+    if (!store) return;
+    (store.claims || []).forEach(function (c) {
+      if (c.id === claimId && (!customerId || c.customer_id === customerId)) {
+        hit = { slug: slug, store: store, claim: c };
+      }
+    });
+  });
+  return hit;
+}
+
+function scActiveClaimForShop(slug, customerId) {
+  const store = scReadStore(slug);
+  if (!store) return null;
+  const today = soIstDate(scNow());
+  return (
+    (store.claims || []).find(function (c) {
+      return c.customer_id === customerId && c.service_date === today && c.status === 'claimed';
+    }) || null
+  );
+}
+
+function scCancelReasonLabel(id) {
+  const row = SO_CANCEL_REASONS.find(function (r) {
+    return r.id === id;
+  });
+  return row ? row.label : id || 'Cancelled at shop';
+}
+
+function scMsUntilMidnightIst(now) {
+  const today = soIstDate(now);
+  return Math.max(0, Date.parse(soExpiresAt(today)) - now);
+}
+
+function scFormatCountdown(ms) {
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  if (h > 0) return h + 'h ' + m + 'm left today';
+  return m + ' min left today';
+}
+
+function scClaimStatusUi(claim, now) {
+  const n = now == null ? scNow() : now;
+  switch (claim.status) {
+    case 'claimed':
+      if (claim.service_date !== soIstDate(n)) {
+        return {
+          label: 'Expired',
+          hint: 'This coupon was not used before midnight IST.',
+          tone: 'muted',
+          step: 4,
+        };
+      }
+      return {
+        label: 'Ready to redeem',
+        hint: 'Show this screen at the billing counter.',
+        tone: 'active',
+        step: 2,
+        countdown: scFormatCountdown(scMsUntilMidnightIst(n)),
+      };
+    case 'redeemed':
+      return {
+        label: 'Redeemed',
+        hint: claim.resolved_at
+          ? 'Verified by shop · ' + soTime(claim.resolved_at)
+          : 'Offer applied successfully.',
+        tone: 'done',
+        step: 4,
+      };
+    case 'cancelled':
+      return {
+        label: 'Cancelled at shop',
+        hint:
+          scCancelReasonLabel(claim.cancel_reason) +
+          ' · ' +
+          SO_CLAIM_COINS +
+          ' coins refunded to your wallet.',
+        tone: 'cancel',
+        step: 4,
+      };
+    case 'expired':
+      return {
+        label: 'Expired',
+        hint: 'Not redeemed before midnight IST. No coin refund.',
+        tone: 'muted',
+        step: 4,
+      };
+    default:
+      return { label: claim.status, hint: '', tone: 'muted', step: 1 };
+  }
+}
+
 function scClaimAtShop(slug, batchId) {
   const store = scEnsureShopStore(slug);
   const now = scNow();

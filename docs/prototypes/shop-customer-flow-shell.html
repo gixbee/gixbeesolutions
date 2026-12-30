@@ -59,10 +59,18 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .fl{font-size:11px;font-weight:800;text-transform:uppercase;color:var(--mut)}
 .offer-title{font-size:17px;font-weight:900;color:var(--accent2);margin:6px 0}
 .coupon-card{background:linear-gradient(180deg,#FFFBEB,#fff)}
-.btn{width:calc(100% - 32px);margin:12px 16px 0;border:0;border-radius:14px;background:linear-gradient(180deg,#F59E0B,#D97706);color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit}
+.btn{width:100%;border:0;border-radius:14px;background:linear-gradient(180deg,#F59E0B,#D97706);color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit}
+.btn.compact{width:100%;margin-top:10px;padding:12px;font-size:14px}
+.btn.ghost{background:#fff;color:var(--accent2);border:1.5px solid #FDE68A}
+.btn-row{display:flex;flex-direction:column;gap:10px;padding:8px 16px 16px}
+.sticky-cta{position:sticky;bottom:0;padding:12px 16px calc(14px + var(--safe-bottom));background:linear-gradient(180deg,rgba(255,255,255,0),#fff 35%);border-top:1px solid var(--line);z-index:8}
 .coin-note{font-size:11px;font-weight:600;color:var(--mut);margin-top:10px}
+.pass-card{margin:12px 16px;padding:22px 16px;border-radius:22px;background:var(--soft);border:2px dashed #F59E0B;text-align:center}
+.pass-card.live{box-shadow:0 0 0 4px rgba(245,158,11,.25)}
+.pass-label{font-size:11px;font-weight:900;text-transform:uppercase;color:var(--mut);margin:0}
+.code{font-size:40px;font-weight:900;letter-spacing:.1em;color:var(--accent2);margin:8px 0;line-height:1.1}
+.countdown{font-size:13px;font-weight:900;color:var(--open);margin:6px 0 0}
 .code-card{margin:12px 16px;padding:20px;border-radius:20px;background:var(--soft);border:2px dashed #F59E0B;text-align:center}
-.code{font-size:36px;font-weight:900;letter-spacing:.08em;color:var(--accent2);margin:8px 0}
 .code-sm{font-size:18px;font-weight:900;color:var(--accent2);letter-spacing:.06em}
 .rate{font-weight:800;color:var(--accent2)}
 .section-label{padding:8px 16px;font-size:11px;font-weight:900;color:var(--mut);text-transform:uppercase}
@@ -72,6 +80,26 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .toast.bad{background:var(--bad)}
 .grow{flex:1;min-width:0}
 .btn.link{display:inline;width:auto;margin:0;background:transparent;color:var(--accent);font-size:13px;padding:8px 16px}
+.note{margin:0 16px 12px;padding:12px 14px;border-radius:14px;background:#FFFBEB;border:1px solid #FDE68A;font-size:12px;font-weight:600;color:#92400E;line-height:1.45}
+.note.id-note{color:var(--accent2);background:#F8FAFC;border-color:var(--line)}
+.card.highlight{border-color:#FDE68A;background:linear-gradient(180deg,#FFFBEB,#fff)}
+.status-pill{display:inline-block;font-size:10px;font-weight:900;padding:5px 10px;border-radius:999px;margin-top:6px}
+.status-pill.active{background:#DCFCE7;color:#166534}
+.status-pill.done{background:#DBEAFE;color:#1E40AF}
+.status-pill.cancel{background:#FEE2E2;color:#B91C1C}
+.status-pill.muted{background:#F1F5F9;color:#64748B}
+.redeem-steps{list-style:none;margin:12px 0 0;padding:0}
+.redeem-steps li{padding:10px 0 10px 36px;position:relative;border-left:2px solid #E2E8F0;margin-left:12px}
+.redeem-steps li:last-child{border-left-color:transparent}
+.redeem-steps li::before{content:'';position:absolute;left:-7px;top:14px;width:12px;height:12px;border-radius:50%;background:#E2E8F0}
+.redeem-steps li.done::before{background:#059669}
+.redeem-steps li.on::before{background:#F59E0B;box-shadow:0 0 0 4px rgba(245,158,11,.35)}
+.redeem-steps li b{display:block;font-size:13px}
+.redeem-steps li span{display:block;font-size:12px;color:var(--mut);font-weight:600;margin-top:2px}
+.coupon-row{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:14px;border:1px solid var(--line);border-radius:16px;background:#fff;text-align:left;cursor:pointer;font:inherit;align-items:flex-start}
+.col-status{text-align:right;min-width:100px}
+.col-status small{display:block;margin-top:6px;font-size:10px;color:var(--mut);font-weight:700}
+.bad{color:var(--bad);font-weight:800}
 </style>
 </head>
 <body>
