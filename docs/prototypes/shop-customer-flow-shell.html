@@ -152,6 +152,35 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .listing-card{position:relative}
 .listing-tag{position:absolute;top:12px;right:12px;font-size:9px;font-weight:900;text-transform:uppercase;color:var(--mut)}
 .btn.link{background:transparent;color:var(--accent2);font-size:14px;padding:10px}
+.coupon-zone{margin:0 0 8px;padding:16px 16px 14px;background:linear-gradient(180deg,#FFF7ED 0%,#FFFBEB 55%,#F8FAFC 100%);border-top:2px solid #FDBA74;border-bottom:2px solid #FDE68A}
+.coupon-zone.compact{margin:0 16px 12px;padding:14px;border-radius:18px;border:2px solid #FDBA74;background:linear-gradient(180deg,#FFFBEB,#fff)}
+.zone-kicker{margin:0 0 6px;font-size:11px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:#C2410C}
+.zone-lead{margin:0 0 12px;font-size:12px;font-weight:700;color:#9A3412;line-height:1.45}
+.zone-state{margin:0 0 10px;padding:10px 12px;border-radius:12px;font-size:12px;font-weight:800;line-height:1.4}
+.zone-state.claimed{background:#DCFCE7;color:#166534}
+.zone-state.sold{background:#FEE2E2;color:#B91C1C}
+.coupon-ticket{position:relative;margin:0;padding:16px 14px 14px;border-radius:18px;background:#fff;border:2px dashed #F59E0B;box-shadow:0 8px 28px rgba(217,119,6,.15)}
+.coupon-ticket.live{border-style:solid;box-shadow:0 0 0 4px rgba(245,158,11,.2),0 8px 28px rgba(217,119,6,.18)}
+.coupon-ticket.empty{border-style:dotted;background:#F8FAFC;box-shadow:none;border-color:#CBD5E1}
+.coupon-ticket::before,.coupon-ticket::after{content:'';position:absolute;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:#FFEDD5}
+.coupon-ticket::before{left:-9px;box-shadow:inset -1px 0 0 #FDE68A}
+.coupon-ticket::after{right:-9px;box-shadow:inset 1px 0 0 #FDE68A}
+.coupon-zone.compact .coupon-ticket::before,.coupon-zone.compact .coupon-ticket::after{background:#FFFBEB}
+.ticket-badge{margin:0 0 10px;font-size:10px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:#B45309}
+.ticket-badge.muted{color:var(--mut)}
+.ticket-title{margin:0;font-size:18px;font-weight:900;color:var(--accent2);line-height:1.2}
+.ticket-rate{margin:8px 0 0;font-size:15px;font-weight:800;color:var(--ink)}
+.ticket-excl{margin:10px 0 0;font-size:11px;font-weight:600;color:var(--mut);line-height:1.4}
+.ticket-code-label{margin:14px 0 4px;font-size:10px;font-weight:900;text-transform:uppercase;color:var(--mut)}
+.ticket-code{margin:0;font-size:22px;font-weight:900;letter-spacing:.08em;color:var(--accent2)}
+.ticket-foot{margin:12px 0 0;font-size:11px;font-weight:700;color:#92400E;line-height:1.45}
+.offer-split{display:flex;align-items:center;gap:10px;padding:6px 16px 4px;font-size:11px;font-weight:900;text-transform:uppercase;color:var(--mut)}
+.offer-split::before,.offer-split::after{content:'';flex:1;height:1px;background:var(--line)}
+.offer-split span{flex:none;padding:4px 8px;border-radius:999px;background:#F1F5F9}
+.listing-intro{margin-top:4px!important}
+.walk-in-card{position:relative;border-color:#E0F2FE;background:linear-gradient(180deg,#F8FAFC,#fff)}
+.walk-in-tag{position:absolute;top:12px;right:12px;font-size:9px;font-weight:900;text-transform:uppercase;padding:3px 7px;border-radius:6px;background:#E0F2FE;color:#0369A1}
+.walk-in-rate{color:#0369A1!important}
 </style>
 </head>
 <body>

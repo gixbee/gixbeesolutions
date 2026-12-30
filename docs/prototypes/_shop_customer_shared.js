@@ -388,10 +388,8 @@ function scHowItWorksHtmlFull() {
   return (
     '<div class="flow-help"><p class="fl" style="margin:0 0 8px">Two ways to save</p>' +
     '<div class="two-features">' +
-    '<div class="feat"><span class="feat-tag">A</span><b>Shop offers (listing)</b><small>Show the offer at billing · no coins · no personal code.</small></div>' +
-    '<div class="feat coupon"><span class="feat-tag">B</span><b>Today’s coupon</b><small>Limited per day · pay ' +
-    SO_CLAIM_COINS +
-    ' coins · your <b>GX-</b> code locks the deal to you.</small></div></div>' +
+    '<div class="feat coupon"><span class="feat-tag">1</span><b>Coupon ticket (orange)</b><small>The only offer redeemed with your <b>GX-</b> code after you claim.</small></div>' +
+    '<div class="feat"><span class="feat-tag">2</span><b>Walk-in cards (blue)</b><small>Separate listing deals · mention at shop · no coupon code.</small></div></div>' +
     '<p class="fl" style="margin:14px 0 10px">If you claim (B)</p><div class="flow-steps">' +
     steps
       .map(function (s) {
@@ -408,6 +406,125 @@ function scHowItWorksHtmlFull() {
       .join('') +
     '</div></div>'
   );
+}
+
+/** Redeemable coupon offer only — never reuse for walk-in listing cards. */
+function scCouponOfferTitle(src, store) {
+  if (src.offer_title) return src.offer_title;
+  if (src.custom_headline) return src.custom_headline;
+  return scBatchHeadline(src, store);
+}
+
+function scCouponOfferDetail(src, store) {
+  if (src.claim_code) return src.offer_summary || soSummary(src, true);
+  return soSummary(src, false);
+}
+
+function scCouponTicketCardHtml(src, store, opts) {
+  opts = opts || {};
+  const title = scCouponOfferTitle(src, store);
+  const detail = scCouponOfferDetail(src, store);
+  const code = opts.code || (src.claim_code ? src.claim_code : '');
+  const foot = opts.foot || '';
+  return (
+    '<div class="coupon-ticket' +
+    (opts.live ? ' live' : '') +
+    '"><p class="ticket-badge">Coupon offer · redeem with GX- code</p><p class="ticket-title">' +
+    scEsc(title) +
+    '</p><p class="ticket-rate">' +
+    scEsc(detail) +
+    '</p>' +
+    (src.exclusion_note
+      ? '<p class="ticket-excl"><b>Exclusions:</b> ' + scEsc(src.exclusion_note) + '</p>'
+      : '') +
+    (code
+      ? '<p class="ticket-code-label">Your code</p><p class="ticket-code">' + scEsc(code) + '</p>'
+      : '') +
+    (foot ? '<p class="ticket-foot">' + foot + '</p>' : '') +
+    '</div>'
+  );
+}
+
+function scCouponZoneShopHtml(ctx) {
+  const batch = ctx.batch;
+  const store = ctx.store;
+  const activeClaim = ctx.activeClaim;
+  const urgency = ctx.urgency;
+  const av = ctx.av;
+  let inner = '';
+  if (activeClaim) {
+    inner =
+      '<p class="zone-state claimed">✓ Claimed today — this is the offer staff will apply on your bill</p>' +
+      scCouponTicketCardHtml(activeClaim, store, { live: true, code: activeClaim.claim_code });
+  } else if (!batch) {
+    inner =
+      '<div class="coupon-ticket empty"><p class="ticket-badge muted">No coupon today</p><p class="mut" style="margin:0">This shop has no limited coupon batch right now. Walk-in offers below may still apply.</p></div>';
+  } else if (batch.claiming_paused) {
+    inner =
+      '<div class="coupon-ticket empty"><p class="ticket-badge muted">Claiming paused</p><p class="mut" style="margin:0">The shop paused claims. Try again later today.</p></div>';
+  } else if (av && av.available < 1) {
+    inner =
+      '<p class="zone-state sold">Today\'s coupon batch is full — 0 of ' +
+      av.total +
+      ' left. Walk-in offers below do not need a code.</p>' +
+      (urgency ? scUrgencyBlockHtml(urgency) : '') +
+      scCouponTicketCardHtml(batch, store, {
+        foot: 'This is what today&apos;s coupon was · new batch tomorrow after midnight IST.',
+      });
+  } else {
+    inner =
+      (urgency ? scUrgencyBlockHtml(urgency) : '') +
+      scCouponTicketCardHtml(batch, store, {
+        foot:
+          'Pay <b>' +
+          SO_CLAIM_COINS +
+          ' coins</b> to claim · you get one personal code · valid until midnight IST',
+      });
+  }
+  return (
+    '<div class="coupon-zone" aria-labelledby="scCouponZoneTitle">' +
+    '<p class="zone-kicker" id="scCouponZoneTitle">Today&apos;s coupon</p>' +
+    '<p class="zone-lead">Only this card is redeemed with your <b>GX-</b> code. It is separate from walk-in offers below.</p>' +
+    inner +
+    '</div>'
+  );
+}
+
+function scWalkInOffersSectionHtml(store, batch) {
+  const today = soIstDate(scNow());
+  const liveOffers = store.offers.filter(function (o) {
+    return o.status === 'live' && soOfferUsableToday(o, today);
+  });
+  const walkIn = liveOffers.filter(function (o) {
+    return !(batch && batch.offer_id === o.id);
+  });
+  let html =
+    '<div class="offer-split" role="separator"><span>Walk-in offers only</span></div>' +
+    '<p class="section-label listing-intro">Show these at the shop · <b>no Gixbee coupon</b> · not the same as the ticket above</p>';
+  if (!walkIn.length) {
+    html +=
+      '<p class="mut pad">No other walk-in offers today.' +
+      (batch && batch.offer_id
+        ? ' Today&apos;s coupon deal lives only in the ticket card above.'
+        : '') +
+      '</p>';
+    return html;
+  }
+  html += walkIn
+    .map(function (o) {
+      return (
+        '<div class="card walk-in-card"><span class="walk-in-tag">Walk-in</span><b>' +
+        scEsc(o.title) +
+        '</b><p class="rate walk-in-rate">' +
+        scEsc(soSummary(o, false)) +
+        '</p><p class="mut">' +
+        scEsc(soValidity(o)) +
+        (o.exclusion_note ? '<br><span style="font-size:11px">' + scEsc(o.exclusion_note) + '</span>' : '') +
+        '</p></div>'
+      );
+    })
+    .join('');
+  return html;
 }
 
 function scShopContextHtml(slug) {

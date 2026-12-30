@@ -1,6 +1,6 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-5';
+const SC_BUILD = 'shop-customer-6';
 const SC_FLOW = ['District', 'Choose shop', 'See offer', 'Claim', 'Redeem'];
 
 const state = {
@@ -146,14 +146,15 @@ function scRenderCouponPass() {
     scIdentityNote() +
     '<div class="pass-card' +
     (active ? ' live' : '') +
-    '"><p class="pass-label">Gixbee coupon</p><p class="code">' +
+    '"><p class="pass-label">Show this code at billing</p><p class="code">' +
     scEsc(claim.claim_code) +
     '</p>' +
     scStatusBadge(claim) +
     (ui.countdown ? '<p class="countdown">' + scEsc(ui.countdown) + '</p>' : '') +
-    '<p class="mut" style="text-align:center;margin-top:8px">' +
-    scEsc(claim.offer_summary) +
-    '</p></div>' +
+    '</div>' +
+    '<div class="coupon-zone compact"><p class="zone-kicker">Offer on this coupon</p><p class="zone-lead">Staff applies <b>only this deal</b> when they redeem your code — not walk-in offers.</p>' +
+    scCouponTicketCardHtml(claim, store, { live: true }) +
+    '</div>' +
     '<div class="card"><b>' +
     scEsc(store.business.name) +
     '</b><p class="mut">📍 ' +
@@ -371,16 +372,13 @@ function scRenderShop() {
   const stepHint = scEl('scShopStepHint');
   if (stepHint) {
     stepHint.textContent =
-      'Walk-in offers below need no code · Today’s coupon above is limited — claim for your GX- pass';
+      'Step 1: read the coupon ticket (GX- code) · Step 2: scroll for walk-in offers (no code)';
   }
   const cust = scGixbeeCustomer();
   const batch = scTodayLiveBatch(store);
   const av = batch ? scBatchAvailability(store, batch) : null;
   const urgency = av ? scCouponUrgency(av.available, av.total) : null;
   const activeClaim = scActiveClaimForShop(state.slug, cust.id);
-  const liveOffers = store.offers.filter(function (o) {
-    return o.status === 'live' && soOfferUsableToday(o, soIstDate(scNow()));
-  });
   let photos =
     '<div class="gallery">' +
     (store.photos || [])
@@ -395,44 +393,13 @@ function scRenderShop() {
       })
       .join('') +
     '</div>';
-  const listingNote =
-    liveOffers.length && batch && batch.offer_id
-      ? (function () {
-          const linked = liveOffers.some(function (o) {
-            return o.id === batch.offer_id;
-          });
-          return linked
-            ? '<p class="mut" style="font-size:11px;margin:0 0 8px">Coupon uses the same deal as one walk-in offer below, but only claimers get a personal <b>GX-</b> code today.</p>'
-            : '<p class="mut" style="font-size:11px;margin:0 0 8px">Today’s coupon is <b>different</b> from the walk-in offers listed below.</p>';
-        })()
-      : '';
-  let coupon =
-    scShopContextHtml(state.slug) +
-    '<div class="card coupon-card"><p class="fl"><span class="pill-coupon">B · Today&apos;s coupon</span> Limited · your personal GX- code</p>' +
-    listingNote;
-  if (activeClaim) {
-    coupon +=
-      '<p class="offer-title">You already claimed today</p><p class="code-sm">' +
-      scEsc(activeClaim.claim_code) +
-      '</p><p class="mut">Open your pass and show it at the counter.</p>';
-  } else if (!batch) {
-    coupon += '<p class="mut">No coupon batch live. Check again tomorrow (IST).</p>';
-  } else if (batch.claiming_paused) {
-    coupon += '<p class="mut">Claiming paused by shop. Try later today.</p>';
-  } else {
-    coupon += urgency ? scUrgencyBlockHtml(urgency) : '';
-    coupon +=
-      '<p class="offer-title">' +
-      scEsc(scBatchHeadline(batch, store)) +
-      '</p><p class="rate">' +
-      scEsc(soSummary(batch, false)) +
-      '</p>' +
-      (batch.exclusion_note ? '<p class="mut">' + scEsc(batch.exclusion_note) + '</p>' : '') +
-      '<p class="coin-note">' +
-      scEsc(SO_COUPON_NOTICE) +
-      '</p>';
-  }
-  coupon += '</div>';
+  const couponZone = scCouponZoneShopHtml({
+    batch: batch,
+    store: store,
+    activeClaim: activeClaim,
+    urgency: urgency,
+    av: av,
+  });
   let stickyHtml = '';
   if (sticky) {
     if (activeClaim) {
@@ -476,28 +443,7 @@ function scRenderShop() {
       };
     }
   }
-  let offersHtml =
-    '<p class="section-label"><span class="pill-listing">A · Walk-in offers</span> Show at shop · no Gixbee coupon</p>';
-  offersHtml += liveOffers.length
-    ? liveOffers
-        .map(function (o) {
-          const isCouponDup = batch && batch.offer_id === o.id;
-          return (
-            '<div class="card listing-card"><span class="listing-tag">Info only</span><b>' +
-            scEsc(o.title) +
-            '</b><p class="rate">' +
-            scEsc(soSummary(o, false)) +
-            '</p><p class="mut">' +
-            scEsc(soValidity(o)) +
-            '</p>' +
-            (isCouponDup
-              ? '<p class="mut" style="font-size:11px">Also published as <b>today’s limited coupon</b> — claim above if you want a GX- code.</p>'
-              : '') +
-            '</div>'
-          );
-        })
-        .join('')
-    : '<p class="mut pad">No walk-in offers listed today. Today’s coupon may still be live above.</p>';
+  const walkInHtml = scWalkInOffersSectionHtml(store, batch);
   body.innerHTML =
     photos +
     '<div class="card"><p class="mut">📍 ' +
@@ -505,8 +451,12 @@ function scRenderShop() {
     '</p><p class="mut">☎ ' +
     scEsc(store.business.phone) +
     '</p></div>' +
-    coupon +
-    offersHtml;
+    scShopContextHtml(state.slug) +
+    couponZone +
+    walkInHtml +
+    '<p class="mut pad" style="font-size:11px;text-align:center">' +
+    scEsc(SO_COUPON_NOTICE) +
+    '</p>';
 }
 
 function scOpenClaim(batchId) {
@@ -524,11 +474,10 @@ function scRenderClaimSuccess() {
   const c = r.claim;
   scRenderFlowBar('scFlowSuccess', 3);
   body.innerHTML =
-    '<div class="pass-card live"><p class="mut">Next: visit the shop</p><p class="code">' +
+    '<div class="pass-card live"><p class="pass-label">Your GX- code</p><p class="code">' +
     scEsc(c.claim_code) +
-    '</p><p class="mut">' +
-    scEsc(c.offer_summary) +
-    '</p></div>' +
+    '</p><p class="mut">Show at billing · staff redeems the coupon offer below</p></div>' +
+    scCouponTicketCardHtml(c, r.store, { live: true }) +
     '<div class="card"><b>' +
     scEsc(r.store.business.name) +
     '</b><p class="mut">Valid until midnight IST · ' +
