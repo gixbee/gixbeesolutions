@@ -65,6 +65,18 @@ function rcSaveSession(sess) {
   rcStorageSet(RC_SESSION_KEY, JSON.stringify(sess));
 }
 
+/** Production: filled from signed-in Gixbee user + profile / delivery address. */
+function rcGixbeeIdentity() {
+  const sess = rcSession();
+  let phone = String(sess.phone || '')
+    .replace(/\D/g, '')
+    .replace(/^91(?=\d{10}$)/, '');
+  if (!/^[6-9]\d{9}$/.test(phone)) phone = '9847012345';
+  const first_name = String(sess.first_name || '').trim() || 'Anjali';
+  const landmark = String(sess.landmark || '').trim() || 'Address on your Gixbee profile';
+  return { first_name: first_name, phone: phone, landmark: landmark };
+}
+
 const RC_DEMO_BIZ_IDS = ['biz_malabar', 'biz_devika', 'biz_periyar'];
 
 function rcLoadMarket() {
@@ -243,19 +255,14 @@ function rcSubmitBooking(item, form) {
   const endIso = istIso(end);
   const block = slotBlock(item.id, startIso, endIso, num(form.qty));
   if (block) return { err: block };
-  const phone = String(form.phone || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
-  if (!form.first_name || form.first_name.trim().length < 2) return { err: 'Enter your first name.' };
-  if (!/^[6-9]\d{9}$/.test(phone)) return { err: 'Enter a valid 10-digit mobile number.' };
-  if (!String(form.landmark || '').trim()) {
-    return { err: veh ? 'Enter pickup or site landmark.' : 'Enter the site landmark.' };
-  }
+  const who = rcGixbeeIdentity();
   const op = (biz.operators || []).find(function (o) {
     return o.status === 'active' && o.is_owner;
   }) || (biz.operators || []).find(function (o) { return o.status === 'active'; });
   const req = buildRequest(item, {
-    first_name: form.first_name.trim(),
-    phone: phone,
-    landmark: form.landmark.trim(),
+    first_name: who.first_name,
+    phone: who.phone,
+    landmark: who.landmark,
     qty: num(form.qty),
     start: start,
     end: end,
@@ -267,10 +274,10 @@ function rcSubmitBooking(item, form) {
     night_halt: !!form.night_halt,
     operator_id: op ? op.id : null,
   });
-  appendAudit(req, 'Request submitted via Gixbee', form.first_name.trim());
+  appendAudit(req, 'Request submitted via Gixbee', who.first_name);
   biz.requests.push(req);
   if (!root.next_code) root.next_code = 13;
   rcSaveMarket();
-  rcSaveSession({ phone: phone, first_name: form.first_name.trim() });
+  rcSaveSession({ phone: who.phone, first_name: who.first_name, landmark: who.landmark });
   return { req: req, biz: biz };
 }

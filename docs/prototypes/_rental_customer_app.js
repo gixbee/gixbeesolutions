@@ -1,6 +1,6 @@
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-7';
+const RC_BUILD = 'rental-customer-8';
 
 const RC_FLOW = ['Locate', 'Category', 'Browse', 'Details', 'Book'];
 
@@ -41,7 +41,6 @@ function rcReadDistrict() {
 }
 
 function rcRenderSearch() {
-  const sess = rcSession();
   const distSel = rcEl('rcDistrict');
   if (distSel && !distSel.options.length) {
     rcKeralaDistricts().forEach(function (d) {
@@ -56,10 +55,6 @@ function rcRenderSearch() {
       rcRenderTrackChoices();
     };
   }
-  const fn = rcEl('rcFirstName');
-  const ph = rcEl('rcPhone');
-  if (fn && sess.first_name) fn.value = sess.first_name;
-  if (ph && sess.phone) ph.value = sess.phone;
   rcEnsureCustomerCatalog();
   rcRenderTrackChoices();
 }
@@ -449,7 +444,6 @@ function rcRenderItem() {
 function rcDefaultBook(item) {
   const modes = availableModes(item);
   const veh = isVehicle(item);
-  const sess = rcSession();
   return {
     mode: modes[0] ? modes[0].id : 'hourly',
     start: addDays(todayIst(), 1) + 'T10:00',
@@ -457,9 +451,6 @@ function rcDefaultBook(item) {
     qty: 1,
     trip_type: 'local',
     night_halt: false,
-    first_name: sess.first_name || '',
-    phone: sess.phone || '',
-    landmark: '',
   };
 }
 
@@ -499,12 +490,19 @@ function rcRenderBook() {
   const st = rcBookState();
   const veh = isVehicle(item);
   const modes = availableModes(item);
-  const landLabel = veh ? 'Pickup / site landmark *' : 'Site landmark *';
+  const who = rcGixbeeIdentity();
   let h =
     '<p class="mut" style="padding:0 16px 8px">Pending until <b>' +
     rcEsc((bizOfItem(item.id) || {}).name || 'owner') +
     '</b> confirms. Estimate only — not a payment.</p>';
-  h += '<div class="book-section"><h4>1 · When &amp; how much</h4>';
+  h +=
+    '<div class="note" style="margin:0 16px 12px;background:#EFF6FF;border:1px solid #BFDBFE;color:#1E40AF">' +
+    'Booking as <b>' +
+    rcEsc(who.first_name) +
+    '</b> · •••• ' +
+    rcEsc(who.phone.slice(-4)) +
+    '. Name, mobile and site address use your <b>Gixbee account</b> — not entered here.</div>';
+  h += '<div class="book-section"><h4>When &amp; estimate</h4>';
   h += '<span class="fl">' + (veh ? 'Package' : 'Pricing mode') + '</span><div class="chips" id="rcModeChips">';
   modes.forEach(function (m) {
     h +=
@@ -552,25 +550,6 @@ function rcRenderBook() {
     rcEsc(form.qty) +
     '"></div>';
   h += '<div class="estimate" id="rcEstimate" style="margin:0">' + rcEstimateHtml(st) + '</div></div>';
-  h += '<div class="book-section"><h4>2 · Your details</h4>';
-  h +=
-    '<div class="fld" style="margin-bottom:8px"><label>First name *</label><input class="in" id="rcBfName" value="' +
-    rcEsc(form.first_name) +
-    '"></div>' +
-    '<div class="fld"><label>Mobile *</label><input class="in" type="tel" id="rcBPhone" placeholder="10-digit" value="' +
-    rcEsc(form.phone) +
-    '"></div>' +
-    '<div class="fld"><label>' +
-    landLabel +
-    '</label><input class="in" id="rcLandmark" placeholder="e.g. Kuttapuzha Junction" value="' +
-    rcEsc(form.landmark) +
-    '"></div></div>';
-  h +=
-    '<div class="book-section"><h4>3 · Review</h4><p class="mut" style="margin:0"><b>' +
-    rcEsc(item.name) +
-    '</b><br>' +
-    rcEsc(rateSummary(item)) +
-    '</p></div>';
   body.innerHTML = h;
   rcWireBookFields();
   rcRefreshEstimate();
@@ -610,9 +589,6 @@ function rcWireBookFields() {
   bind('rcStart', 'start');
   bind('rcHours', 'hours', num);
   bind('rcQty', 'qty', num);
-  bind('rcBfName', 'first_name');
-  bind('rcBPhone', 'phone');
-  bind('rcLandmark', 'landmark');
   const night = rcEl('rcNight');
   if (night) {
     night.onchange = function () {
