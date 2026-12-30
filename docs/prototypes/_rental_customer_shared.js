@@ -44,17 +44,52 @@ function rcSaveSession(sess) {
   localStorage.setItem(RC_SESSION_KEY, JSON.stringify(sess));
 }
 
+const RC_DEMO_BIZ_IDS = ['biz_malabar', 'biz_devika', 'biz_periyar'];
+
 function rcLoadMarket() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const d = JSON.parse(raw);
-      if (validRoot(d)) return useRoot(d);
+      if (validRoot(d)) useRoot(d);
+      else throw new Error('invalid root');
+    } else throw new Error('empty');
+  } catch (e) {
+    const seeded = seedData();
+    useRoot(seeded);
+    localStorage.setItem(STORE_KEY, JSON.stringify(seeded));
+    return root;
+  }
+  return rcEnsureCustomerCatalog();
+}
+
+/** Keep Malabar / Devika / Periyar demo listings available for the customer flow. */
+function rcEnsureCustomerCatalog() {
+  const seed = seedData();
+  let dirty = false;
+  seed.businesses.forEach(function (sb) {
+    let b = findBiz(sb.id);
+    if (!b) {
+      root.businesses.push(clone(sb));
+      dirty = true;
+      return;
     }
-  } catch (e) { /* fall through */ }
-  const seeded = seedData();
-  useRoot(seeded);
-  localStorage.setItem(STORE_KEY, JSON.stringify(seeded));
+    if (RC_DEMO_BIZ_IDS.indexOf(sb.id) < 0) return;
+    if (!rcActiveItems(b).length && rcActiveItems(sb).length) {
+      b.items = clone(sb.items);
+      b.status = 'active';
+      b.deleted_at = null;
+      if (!b.service_areas || !(b.service_areas.districts || []).length) {
+        b.service_areas = clone(sb.service_areas);
+      }
+      dirty = true;
+    }
+  });
+  if (!root.businesses.length) {
+    useRoot(seed);
+    dirty = true;
+  }
+  if (dirty) localStorage.setItem(STORE_KEY, JSON.stringify(root));
   return root;
 }
 

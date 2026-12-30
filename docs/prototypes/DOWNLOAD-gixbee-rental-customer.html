@@ -111,21 +111,15 @@ body{margin:0;background:#DBEAFE;font-family:Inter,system-ui,sans-serif;color:va
 
 <section class="scr on" id="rcSearch">
   <div class="top"><span style="width:36px"></span><h1>Rent on Gixbee</h1><button type="button" class="icon-btn" id="rcMyBtn" title="My requests">📋</button></div>
-  <div class="banner"><b>Rent near you</b><span>Choose district, then equipment or cars</span></div>
+  <div class="banner"><b>Rent near you</b><span>Pick district, then what you need</span></div>
   <div class="pad">
     <div class="fld"><label for="rcDistrict">Your district</label><select class="in" id="rcDistrict"></select></div>
-    <p class="mut">Next you pick <b>Equipment & Event</b> or <b>Car & Traveller</b>, then browse what is available in your district.</p>
-    <button type="button" class="btn" id="rcDistrictBtn">Continue</button>
+    <p class="mut" id="rcDistrictHint">Demo shops serve <b>Pathanamthitta</b>, <b>Alappuzha</b> & <b>Kottayam</b>.</p>
+    <p class="section-label" style="padding-left:0;margin-top:14px">What to rent?</p>
+    <div class="track-pick" id="rcTrackPick" style="padding:0"></div>
     <p class="build">Customer prototype · shares store with owner demo</p>
     <input type="hidden" id="rcFirstName"><input type="hidden" id="rcPhone">
   </div>
-</section>
-
-<section class="scr" id="rcPickTrack">
-  <div class="top"><button type="button" class="back" id="rcPickTrackBack">←</button><h1>What to rent?</h1><span style="width:36px"></span></div>
-  <p class="district-pill" id="rcPickDistrictLabel"></p>
-  <p class="ctx">Pick one — listings below match your district.</p>
-  <div class="track-pick" id="rcTrackPick"></div>
 </section>
 
 <section class="scr" id="rcBrowse">
@@ -4972,17 +4966,52 @@ function rcSaveSession(sess) {
   localStorage.setItem(RC_SESSION_KEY, JSON.stringify(sess));
 }
 
+const RC_DEMO_BIZ_IDS = ['biz_malabar', 'biz_devika', 'biz_periyar'];
+
 function rcLoadMarket() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const d = JSON.parse(raw);
-      if (validRoot(d)) return useRoot(d);
+      if (validRoot(d)) useRoot(d);
+      else throw new Error('invalid root');
+    } else throw new Error('empty');
+  } catch (e) {
+    const seeded = seedData();
+    useRoot(seeded);
+    localStorage.setItem(STORE_KEY, JSON.stringify(seeded));
+    return root;
+  }
+  return rcEnsureCustomerCatalog();
+}
+
+/** Keep Malabar / Devika / Periyar demo listings available for the customer flow. */
+function rcEnsureCustomerCatalog() {
+  const seed = seedData();
+  let dirty = false;
+  seed.businesses.forEach(function (sb) {
+    let b = findBiz(sb.id);
+    if (!b) {
+      root.businesses.push(clone(sb));
+      dirty = true;
+      return;
     }
-  } catch (e) { /* fall through */ }
-  const seeded = seedData();
-  useRoot(seeded);
-  localStorage.setItem(STORE_KEY, JSON.stringify(seeded));
+    if (RC_DEMO_BIZ_IDS.indexOf(sb.id) < 0) return;
+    if (!rcActiveItems(b).length && rcActiveItems(sb).length) {
+      b.items = clone(sb.items);
+      b.status = 'active';
+      b.deleted_at = null;
+      if (!b.service_areas || !(b.service_areas.districts || []).length) {
+        b.service_areas = clone(sb.service_areas);
+      }
+      dirty = true;
+    }
+  });
+  if (!root.businesses.length) {
+    useRoot(seed);
+    dirty = true;
+  }
+  if (dirty) localStorage.setItem(STORE_KEY, JSON.stringify(root));
   return root;
 }
 
@@ -5148,7 +5177,7 @@ function rcSubmitBooking(item, form) {
 }
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-3';
+const RC_BUILD = 'rental-customer-4';
 
 const state = {
   track: TRACK_EQUIPMENT,
@@ -5178,28 +5207,43 @@ function rcRenderSearch() {
       if (d === state.district) o.selected = true;
       distSel.appendChild(o);
     });
+    distSel.onchange = function () {
+      rcReadDistrict();
+      rcRenderTrackChoices();
+    };
   }
   const fn = rcEl('rcFirstName');
   const ph = rcEl('rcPhone');
   if (fn && sess.first_name) fn.value = sess.first_name;
   if (ph && sess.phone) ph.value = sess.phone;
+  rcEnsureCustomerCatalog();
+  rcRenderTrackChoices();
 }
 
-function rcRenderPickTrack() {
+function rcRenderTrackChoices() {
   rcReadDistrict();
-  rcLoadMarket();
-  const lbl = rcEl('rcPickDistrictLabel');
-  if (lbl) lbl.textContent = '📍 ' + state.district + ', Kerala';
   const equipN = rcTrackListingCount(TRACK_EQUIPMENT, state.district);
   const vehN = rcTrackListingCount(TRACK_VEHICLE, state.district);
+  const hint = rcEl('rcDistrictHint');
+  if (hint) {
+    const served = ['Pathanamthitta', 'Alappuzha', 'Kottayam'];
+    if (served.indexOf(state.district) >= 0) {
+      hint.innerHTML = 'Listings in <b>' + rcEsc(state.district) + '</b> update as you change district.';
+    } else {
+      hint.innerHTML =
+        'No demo shops in <b>' +
+        rcEsc(state.district) +
+        '</b> yet — try <b>Pathanamthitta</b> for sample generators, sound & cars.';
+    }
+  }
   const box = rcEl('rcTrackPick');
   if (!box) return;
   const row = function (track, icon, title, sub, count) {
-    const on = state.track === track ? ' on' : '';
+    const disabled = count ? '' : ' style="opacity:.55"';
     return (
-      '<button type="button" class="track-opt' +
-      on +
-      '" data-rc-pick-track="' +
+      '<button type="button" class="track-opt"' +
+      disabled +
+      ' data-rc-pick-track="' +
       track +
       '"><span class="track-ico">' +
       icon +
@@ -5208,7 +5252,7 @@ function rcRenderPickTrack() {
       '</b><small>' +
       rcEsc(sub) +
       '</small><p class="track-count">' +
-      (count ? count + ' available now' : 'None in this district yet') +
+      (count ? count + ' to browse in ' + rcEsc(state.district) : 'Try Pathanamthitta, Alappuzha or Kottayam') +
       '</p></span></button>'
     );
   };
@@ -5735,22 +5779,9 @@ function bootRentalCustomer() {
   rcLoadMarket();
   rcRenderSearch();
 
-  rcBind('rcDistrictBtn', 'onclick', function () {
-    rcReadDistrict();
-    if (!state.district) {
-      rcToast('Choose your district');
-      return;
-    }
-    rcRenderPickTrack();
-    rcShow('rcPickTrack');
-  });
-
-  rcBind('rcPickTrackBack', 'onclick', function () {
-    rcShow('rcSearch');
-  });
   rcBind('rcBrowseBack', 'onclick', function () {
-    rcRenderPickTrack();
-    rcShow('rcPickTrack');
+    rcRenderTrackChoices();
+    rcShow('rcSearch');
   });
   rcBind('rcShopBack', 'onclick', function () {
     rcRenderBrowse();
@@ -5794,7 +5825,14 @@ function bootRentalCustomer() {
   document.body.addEventListener('click', function (e) {
     const pickTrack = e.target.closest('[data-rc-pick-track]');
     if (pickTrack) {
-      rcOpenBrowse(pickTrack.dataset.rcPickTrack);
+      const track = pickTrack.dataset.rcPickTrack;
+      rcReadDistrict();
+      const n = rcTrackListingCount(track, state.district);
+      if (!n) {
+        rcToast('No listings here — choose Pathanamthitta, Alappuzha or Kottayam', true);
+        return;
+      }
+      rcOpenBrowse(track);
       return;
     }
     const cat = e.target.closest('[data-rc-cat]');
@@ -5840,7 +5878,7 @@ function bootRentalCustomer() {
 }
 
 function startRentalCustomer() {
-  if (startRentalCustomer.done || !rcEl('rcDistrictBtn')) return;
+  if (startRentalCustomer.done || !rcEl('rcDistrict')) return;
   startRentalCustomer.done = true;
   bootRentalCustomer();
 }

@@ -111,21 +111,15 @@ body{margin:0;background:#DBEAFE;font-family:Inter,system-ui,sans-serif;color:va
 
 <section class="scr on" id="rcSearch">
   <div class="top"><span style="width:36px"></span><h1>Rent on Gixbee</h1><button type="button" class="icon-btn" id="rcMyBtn" title="My requests">📋</button></div>
-  <div class="banner"><b>Rent near you</b><span>Choose district, then equipment or cars</span></div>
+  <div class="banner"><b>Rent near you</b><span>Pick district, then what you need</span></div>
   <div class="pad">
     <div class="fld"><label for="rcDistrict">Your district</label><select class="in" id="rcDistrict"></select></div>
-    <p class="mut">Next you pick <b>Equipment & Event</b> or <b>Car & Traveller</b>, then browse what is available in your district.</p>
-    <button type="button" class="btn" id="rcDistrictBtn">Continue</button>
+    <p class="mut" id="rcDistrictHint">Demo shops serve <b>Pathanamthitta</b>, <b>Alappuzha</b> & <b>Kottayam</b>.</p>
+    <p class="section-label" style="padding-left:0;margin-top:14px">What to rent?</p>
+    <div class="track-pick" id="rcTrackPick" style="padding:0"></div>
     <p class="build">Customer prototype · shares store with owner demo</p>
     <input type="hidden" id="rcFirstName"><input type="hidden" id="rcPhone">
   </div>
-</section>
-
-<section class="scr" id="rcPickTrack">
-  <div class="top"><button type="button" class="back" id="rcPickTrackBack">←</button><h1>What to rent?</h1><span style="width:36px"></span></div>
-  <p class="district-pill" id="rcPickDistrictLabel"></p>
-  <p class="ctx">Pick one — listings below match your district.</p>
-  <div class="track-pick" id="rcTrackPick"></div>
 </section>
 
 <section class="scr" id="rcBrowse">
