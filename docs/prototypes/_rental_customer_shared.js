@@ -263,10 +263,10 @@ function rcItemFromPriceInr(item) {
 
 const RC_PRICE_BRACKETS = [
   { id: 'all', label: 'Any budget' },
-  { id: 'u2000', label: 'Under ₹2k', max: 1999 },
-  { id: '2k_5k', label: '₹2k–5k', min: 2000, max: 5000 },
-  { id: '5k_10k', label: '₹5k–10k', min: 5001, max: 10000 },
-  { id: '10k_plus', label: '₹10k+', min: 10001 },
+  { id: 'u2000', label: 'Under ₹2,000', max: 1999 },
+  { id: '2k_5k', label: '₹2,000 – ₹5,000', min: 2000, max: 5000 },
+  { id: '5k_10k', label: '₹5,001 – ₹10,000', min: 5001, max: 10000 },
+  { id: '10k_plus', label: '₹10,001+', min: 10001 },
 ];
 
 function rcPriceBracket(id) {
@@ -276,31 +276,68 @@ function rcPriceBracket(id) {
   return found || RC_PRICE_BRACKETS[0];
 }
 
-function rcItemPassesPriceFilter(item, priceRangeId) {
-  if (!priceRangeId || priceRangeId === 'all') return true;
+function rcNormalizePriceFilter(priceFilter) {
+  if (!priceFilter || priceFilter === 'all') return { id: 'all' };
+  if (typeof priceFilter === 'string') return rcPriceBracket(priceFilter);
+  return priceFilter;
+}
+
+function rcItemPassesPriceFilter(item, priceFilter) {
+  const bracket = rcNormalizePriceFilter(priceFilter);
+  if (bracket.id === 'all') return true;
   const price = rcItemFromPriceInr(item);
   if (price == null) return false;
-  const bracket = rcPriceBracket(priceRangeId);
   if (bracket.min != null && price < bracket.min) return false;
-  if (bracket.max != null && price > bracket.max) return false;
+  if (bracket.max != null && isFinite(bracket.max) && price > bracket.max) return false;
   return true;
 }
 
+function rcPriceFilterRangeText(priceFilter) {
+  const b = rcNormalizePriceFilter(priceFilter);
+  if (b.id === 'all') return 'Any budget';
+  if (b.id === 'u2000') return 'Under ' + inr((b.max || 1999) + 1);
+  if (b.id === '10k_plus' || (b.min != null && b.max == null && b.id !== 'custom')) return inr(b.min) + '+';
+  if (b.id === 'custom') {
+    const hasMin = b.min != null && b.min > 0;
+    const hasMax = b.max != null && isFinite(b.max) && b.max > 0;
+    if (hasMin && hasMax) return inr(b.min) + ' – ' + inr(b.max);
+    if (hasMin) return inr(b.min) + '+';
+    if (hasMax) return 'Up to ' + inr(b.max);
+    return 'Any budget';
+  }
+  if (b.min != null && b.max != null && isFinite(b.max)) return inr(b.min) + ' – ' + inr(b.max);
+  if (b.label) return b.label;
+  return 'Custom range';
+}
+
 function rcPriceBracketLabel(id) {
-  return rcPriceBracket(id).label;
+  return rcPriceFilterRangeText(id);
+}
+
+function rcCatalogPriceExtents(track, district, rentalModeFilter) {
+  let minP = Infinity;
+  let maxP = 0;
+  rcCatalogEntries(track, district, '', 'all', rentalModeFilter || 'all', 'all').forEach(function (row) {
+    const p = rcItemFromPriceInr(row.item);
+    if (p == null) return;
+    if (p < minP) minP = p;
+    if (p > maxP) maxP = p;
+  });
+  if (!isFinite(minP)) return { min: 0, max: 0 };
+  return { min: minP, max: maxP };
 }
 
 /** Flat catalogue rows for customer browse (district + track + optional category + search). */
-function rcCatalogEntries(track, district, q, catFilter, rentalModeFilter, priceRangeFilter) {
+function rcCatalogEntries(track, district, q, catFilter, rentalModeFilter, priceFilter) {
   if (rentalModeFilter === undefined) rentalModeFilter = 'all';
-  if (priceRangeFilter === undefined) priceRangeFilter = 'all';
+  if (priceFilter === undefined) priceFilter = 'all';
   const out = [];
   rcVisibleBusinesses(track, district).forEach(function (b) {
     rcActiveItems(b).forEach(function (item) {
       if (!rcItemMatchesSearch(item, q)) return;
       if (!rcItemPassesCategoryFilter(item, track, catFilter)) return;
       if (!rcItemPassesRentalModeFilter(item, track, rentalModeFilter)) return;
-      if (!rcItemPassesPriceFilter(item, priceRangeFilter)) return;
+      if (!rcItemPassesPriceFilter(item, priceFilter)) return;
       out.push({ item: item, biz: b });
     });
   });

@@ -151,6 +151,15 @@ body{margin:0;background:linear-gradient(165deg,#DBEAFE 0%,#E0E7FF 45%,#F1F5F9 1
 .price-pill.off{opacity:.45;cursor:not-allowed}
 .price-pill b{display:block;font-size:12px;font-weight:900;line-height:1.2}
 .price-pill small{display:block;font-size:10px;font-weight:700;margin-top:3px;color:var(--mut);line-height:1.25}
+.price-range-panel{padding:0 16px 10px}
+.price-range-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin-bottom:8px}
+.price-fld{flex:1;min-width:96px}
+.price-fld span{display:block;font-size:10px;font-weight:800;text-transform:uppercase;color:var(--mut);margin-bottom:4px}
+.price-fld .in{padding:10px 12px;font-size:14px}
+.price-dash{font-weight:900;color:var(--mut);padding-bottom:12px}
+.price-apply{flex:none;width:auto;padding:11px 14px;font-size:13px;margin-bottom:1px}
+.price-active{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--accent2);background:var(--soft);border:1px solid #BFDBFE;border-radius:12px;padding:10px 12px;line-height:1.45}
+.price-active span{color:var(--mut);font-weight:700;display:block;font-size:10px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
 </style>
 </head>
 <body>
@@ -5274,10 +5283,10 @@ function rcItemFromPriceInr(item) {
 
 const RC_PRICE_BRACKETS = [
   { id: 'all', label: 'Any budget' },
-  { id: 'u2000', label: 'Under ₹2k', max: 1999 },
-  { id: '2k_5k', label: '₹2k–5k', min: 2000, max: 5000 },
-  { id: '5k_10k', label: '₹5k–10k', min: 5001, max: 10000 },
-  { id: '10k_plus', label: '₹10k+', min: 10001 },
+  { id: 'u2000', label: 'Under ₹2,000', max: 1999 },
+  { id: '2k_5k', label: '₹2,000 – ₹5,000', min: 2000, max: 5000 },
+  { id: '5k_10k', label: '₹5,001 – ₹10,000', min: 5001, max: 10000 },
+  { id: '10k_plus', label: '₹10,001+', min: 10001 },
 ];
 
 function rcPriceBracket(id) {
@@ -5287,31 +5296,68 @@ function rcPriceBracket(id) {
   return found || RC_PRICE_BRACKETS[0];
 }
 
-function rcItemPassesPriceFilter(item, priceRangeId) {
-  if (!priceRangeId || priceRangeId === 'all') return true;
+function rcNormalizePriceFilter(priceFilter) {
+  if (!priceFilter || priceFilter === 'all') return { id: 'all' };
+  if (typeof priceFilter === 'string') return rcPriceBracket(priceFilter);
+  return priceFilter;
+}
+
+function rcItemPassesPriceFilter(item, priceFilter) {
+  const bracket = rcNormalizePriceFilter(priceFilter);
+  if (bracket.id === 'all') return true;
   const price = rcItemFromPriceInr(item);
   if (price == null) return false;
-  const bracket = rcPriceBracket(priceRangeId);
   if (bracket.min != null && price < bracket.min) return false;
-  if (bracket.max != null && price > bracket.max) return false;
+  if (bracket.max != null && isFinite(bracket.max) && price > bracket.max) return false;
   return true;
 }
 
+function rcPriceFilterRangeText(priceFilter) {
+  const b = rcNormalizePriceFilter(priceFilter);
+  if (b.id === 'all') return 'Any budget';
+  if (b.id === 'u2000') return 'Under ' + inr((b.max || 1999) + 1);
+  if (b.id === '10k_plus' || (b.min != null && b.max == null && b.id !== 'custom')) return inr(b.min) + '+';
+  if (b.id === 'custom') {
+    const hasMin = b.min != null && b.min > 0;
+    const hasMax = b.max != null && isFinite(b.max) && b.max > 0;
+    if (hasMin && hasMax) return inr(b.min) + ' – ' + inr(b.max);
+    if (hasMin) return inr(b.min) + '+';
+    if (hasMax) return 'Up to ' + inr(b.max);
+    return 'Any budget';
+  }
+  if (b.min != null && b.max != null && isFinite(b.max)) return inr(b.min) + ' – ' + inr(b.max);
+  if (b.label) return b.label;
+  return 'Custom range';
+}
+
 function rcPriceBracketLabel(id) {
-  return rcPriceBracket(id).label;
+  return rcPriceFilterRangeText(id);
+}
+
+function rcCatalogPriceExtents(track, district, rentalModeFilter) {
+  let minP = Infinity;
+  let maxP = 0;
+  rcCatalogEntries(track, district, '', 'all', rentalModeFilter || 'all', 'all').forEach(function (row) {
+    const p = rcItemFromPriceInr(row.item);
+    if (p == null) return;
+    if (p < minP) minP = p;
+    if (p > maxP) maxP = p;
+  });
+  if (!isFinite(minP)) return { min: 0, max: 0 };
+  return { min: minP, max: maxP };
 }
 
 /** Flat catalogue rows for customer browse (district + track + optional category + search). */
-function rcCatalogEntries(track, district, q, catFilter, rentalModeFilter, priceRangeFilter) {
+function rcCatalogEntries(track, district, q, catFilter, rentalModeFilter, priceFilter) {
   if (rentalModeFilter === undefined) rentalModeFilter = 'all';
-  if (priceRangeFilter === undefined) priceRangeFilter = 'all';
+  if (priceFilter === undefined) priceFilter = 'all';
   const out = [];
   rcVisibleBusinesses(track, district).forEach(function (b) {
     rcActiveItems(b).forEach(function (item) {
       if (!rcItemMatchesSearch(item, q)) return;
       if (!rcItemPassesCategoryFilter(item, track, catFilter)) return;
       if (!rcItemPassesRentalModeFilter(item, track, rentalModeFilter)) return;
-      if (!rcItemPassesPriceFilter(item, priceRangeFilter)) return;
+      if (!rcItemPassesPriceFilter(item, priceFilter)) return;
       out.push({ item: item, biz: b });
     });
   });
@@ -5419,7 +5465,7 @@ function rcSubmitBooking(item, form) {
 }
 /** Gixbee rental customer flow — search, shop, item, book, my requests (v6 rules). */
 
-const RC_BUILD = 'rental-customer-11';
+const RC_BUILD = 'rental-customer-12';
 
 const RC_FLOW = ['Locate', 'Category', 'Browse', 'Details', 'Book'];
 
@@ -5447,6 +5493,8 @@ const state = {
   catFilter: 'all',
   rentalModeFilter: 'all',
   priceRange: 'all',
+  priceMin: '',
+  priceMax: '',
   bizId: '',
   itemId: '',
   book: null,
@@ -5458,6 +5506,22 @@ function rcModeFilterArg() {
   return state.track === TRACK_VEHICLE ? state.rentalModeFilter : 'all';
 }
 
+function rcPriceFilterArg() {
+  if (state.priceRange === 'custom') {
+    const min = num(state.priceMin);
+    const max = num(state.priceMax);
+    if (min > 0 || max > 0) {
+      return {
+        id: 'custom',
+        min: min > 0 ? min : 0,
+        max: max > 0 ? max : Infinity,
+        label: rcPriceFilterRangeText({ id: 'custom', min: min > 0 ? min : 0, max: max > 0 ? max : Infinity }),
+      };
+    }
+  }
+  return state.priceRange || 'all';
+}
+
 function rcCatalogRows(catFilter, q) {
   return rcCatalogEntries(
     state.track,
@@ -5465,19 +5529,27 @@ function rcCatalogRows(catFilter, q) {
     q == null ? state.q : q,
     catFilter,
     rcModeFilterArg(),
-    state.priceRange || 'all',
+    rcPriceFilterArg(),
   );
 }
 
-function rcPriceRangePickerHtml() {
+function rcPriceRangePickerHtml(suffix) {
   const track = state.track;
   const dist = state.district;
   const cur = state.priceRange || 'all';
   const mode = rcModeFilterArg();
+  const extents = rcCatalogPriceExtents(track, dist, mode);
+  const marketSpan =
+    extents.max > 0
+      ? 'Listings from <b>' + inr(extents.min) + ' – ' + inr(extents.max) + '</b> (starting estimate)'
+      : 'No priced listings in this district yet';
+  const active = rcPriceFilterRangeText(rcPriceFilterArg());
+  const matchN = rcCatalogEntries(track, dist, '', 'all', mode, rcPriceFilterArg()).length;
   let chipHtml = '';
   RC_PRICE_BRACKETS.forEach(function (b) {
     const n = rcPriceBracketCount(track, dist, b.id, mode);
     const off = b.id !== 'all' && !n;
+    const rangeSub = b.id === 'all' ? n + ' items' : rcPriceFilterRangeText(b.id);
     chipHtml +=
       '<button type="button" class="price-pill' +
       (cur === b.id ? ' on' : '') +
@@ -5487,22 +5559,86 @@ function rcPriceRangePickerHtml() {
       '"><b>' +
       rcEsc(b.label) +
       '</b><small>' +
-      (b.id === 'all' ? n + ' items' : n + ' match') +
+      rcEsc(rangeSub) +
+      (b.id !== 'all' ? ' · ' + n + ' match' : '') +
       '</small></button>';
   });
+  const minVal = state.priceMin !== '' && state.priceMin != null ? state.priceMin : extents.min || '';
+  const maxVal = state.priceMax !== '' && state.priceMax != null ? state.priceMax : extents.max || '';
+  const sid = suffix || 'main';
   return (
-    '<p class="section-head" style="padding:0 16px 6px;margin:0">Budget (from price)</p>' +
+    '<div class="price-range-panel">' +
+    '<p class="section-head" style="padding:0;margin:0 0 6px">Budget range</p>' +
+    '<p class="mut price-market" style="margin:0 0 10px;font-size:12px">' +
+    marketSpan +
+    '</p>' +
+    '<div class="price-range-row">' +
+    '<label class="price-fld"><span>Min ₹</span><input class="in" type="number" min="0" step="100" id="rcPriceMin' +
+    sid +
+    '" inputmode="numeric" value="' +
+    rcEsc(minVal) +
+    '" placeholder="' +
+    rcEsc(extents.min || 0) +
+    '"></label>' +
+    '<span class="price-dash" aria-hidden="true">–</span>' +
+    '<label class="price-fld"><span>Max ₹</span><input class="in" type="number" min="0" step="100" id="rcPriceMax' +
+    sid +
+    '" inputmode="numeric" value="' +
+    rcEsc(maxVal) +
+    '" placeholder="' +
+    rcEsc(extents.max || 0) +
+    '"></label>' +
+    '<button type="button" class="btn ghost price-apply" id="rcPriceApply' +
+    sid +
+    '">Apply</button></div>' +
+    '<p class="price-active"><span>Showing range</span> <b>' +
+    rcEsc(active) +
+    '</b> · ' +
+    matchN +
+    ' listing' +
+    (matchN === 1 ? '' : 's') +
+    '</p>' +
     '<div class="cat-scroll price-scroll">' +
     chipHtml +
-    '</div>'
+    '</div></div>'
   );
+}
+
+function rcWirePriceFilterBar(suffix) {
+  const sid = suffix || 'main';
+  const apply = rcEl('rcPriceApply' + sid);
+  const minIn = rcEl('rcPriceMin' + sid);
+  const maxIn = rcEl('rcPriceMax' + sid);
+  if (apply) {
+    apply.onclick = function () {
+      const min = minIn ? num(minIn.value) : 0;
+      const max = maxIn ? num(maxIn.value) : 0;
+      if (min > 0 && max > 0 && min > max) {
+        rcToast('Min must be less than or equal to max', true);
+        return;
+      }
+      if (min <= 0 && max <= 0) {
+        state.priceRange = 'all';
+        state.priceMin = '';
+        state.priceMax = '';
+      } else {
+        state.priceRange = 'custom';
+        state.priceMin = minIn ? minIn.value : '';
+        state.priceMax = maxIn ? maxIn.value : '';
+      }
+      if (rcEl('rcBrowse') && rcEl('rcBrowse').classList.contains('on')) rcRenderBrowse();
+      else rcRenderCategories();
+    };
+  }
 }
 
 function rcRenderPriceFilterBar(elId) {
   const box = rcEl(elId);
   if (!box) return;
-  box.innerHTML = rcPriceRangePickerHtml();
+  const suffix = elId === 'rcCatPriceBar' ? 'Cat' : 'Browse';
+  box.innerHTML = rcPriceRangePickerHtml(suffix);
   box.style.display = 'block';
+  rcWirePriceFilterBar(suffix);
 }
 
 function rcModeBadgeHtml(item) {
@@ -5526,19 +5662,19 @@ function rcVehicleModePickerHtml() {
     {
       id: 'all',
       label: 'All types',
-      count: rcVehicleModeCount(track, dist, 'all', state.priceRange || 'all'),
+      count: rcVehicleModeCount(track, dist, 'all', rcPriceFilterArg()),
       sub: ' total',
     },
     {
       id: 'with_driver',
       label: 'With driver',
-      count: rcVehicleModeCount(track, dist, 'with_driver', state.priceRange || 'all'),
+      count: rcVehicleModeCount(track, dist, 'with_driver', rcPriceFilterArg()),
       sub: ' with driver',
     },
     {
       id: 'self_drive',
       label: 'Self drive',
-      count: rcVehicleModeCount(track, dist, 'self_drive', state.priceRange || 'all'),
+      count: rcVehicleModeCount(track, dist, 'self_drive', rcPriceFilterArg()),
       sub: ' self drive',
     },
   ];
@@ -5770,6 +5906,8 @@ function rcOpenCategories(track) {
   state.catFilter = 'all';
   state.rentalModeFilter = 'all';
   state.priceRange = 'all';
+  state.priceMin = '';
+  state.priceMax = '';
   state.q = '';
   rcRenderCategories();
   rcShow('rcCategories');
@@ -5798,7 +5936,7 @@ function rcRenderBrowse() {
       distText += ' · ' + rcRentalModeLabel(state.rentalModeFilter);
     }
     if (state.priceRange && state.priceRange !== 'all') {
-      distText += ' · ' + rcPriceBracketLabel(state.priceRange);
+      distText += ' · ' + rcPriceFilterRangeText(rcPriceFilterArg());
     }
     distLbl.textContent = distText;
   }
@@ -6420,6 +6558,8 @@ function bootRentalCustomer() {
         return;
       }
       state.priceRange = pricePick.dataset.rcPriceRange;
+      state.priceMin = '';
+      state.priceMax = '';
       if (rcEl('rcBrowse') && rcEl('rcBrowse').classList.contains('on')) rcRenderBrowse();
       else rcRenderCategories();
       return;
