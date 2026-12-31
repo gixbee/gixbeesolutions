@@ -265,7 +265,7 @@ const SC_DEMO_SCENARIOS = [
 function scScenarioPickHtml() {
   return (
     '<p class="section-head" style="padding-top:4px">Try real demo scenarios</p>' +
-    '<p class="mut pad" style="margin-top:-6px">Each shop has <b>walk-in offers</b> (no code) and a separate <b>today’s coupon</b> (2 coins · GX- code).</p>' +
+    '<p class="mut pad" style="margin-top:-6px">Each shop has <b>shop offers</b> (no code) and a separate <b>today’s coupon</b> (claim → GX- code).</p>' +
     SC_DEMO_SCENARIOS.map(function (s) {
       const cat = soCategory(s.slug);
       return (
@@ -390,14 +390,14 @@ function scHowItWorksHtml(compact) {
 function scHowItWorksHtmlFull() {
   const steps = [
     { n: '1', t: 'Pick a shop', d: 'Browse offers or coupons' },
-    { n: '2', t: 'Claim coupon', d: SO_CLAIM_COINS + ' coins · today only' },
+    { n: '2', t: 'Claim coupon', d: 'Today only · saved to your account' },
     { n: '3', t: 'Visit shop', d: 'Go before midnight IST' },
     { n: '4', t: 'Show code', d: 'Staff redeems on your bill' },
   ];
   return (
     '<div class="flow-help"><p class="fl" style="margin:0 0 8px">Two ways to save</p>' +
     '<div class="two-features">' +
-    '<div class="feat coupon"><span class="feat-tag">1</span><b>Today&apos;s coupon</b><small>Limited daily offer · claim with coins · redeem with your <b>GX-</b> code.</small></div>' +
+    '<div class="feat coupon"><span class="feat-tag">1</span><b>Today&apos;s coupon</b><small>Limited daily offer · claim on Gixbee · redeem with your <b>GX-</b> code.</small></div>' +
     '<div class="feat"><span class="feat-tag">2</span><b>Shop offers</b><small>Listing deals from the shop · show at billing · no coupon code.</small></div></div>' +
     '<p class="fl" style="margin:14px 0 10px">After you claim</p><div class="flow-steps">' +
     steps
@@ -468,13 +468,9 @@ function scCouponOfferBodyHtml(src, store, opts) {
     '<p class="ticket-valid">Valid on ' +
     scEsc(soDateLabel(scCouponServiceDate(src))) +
     ' until midnight IST</p>';
-  if (!src.claim_code && opts.showClaimCost !== false) {
+  if (!src.claim_code) {
     h +=
-      '<p class="ticket-meta"><span>Claim cost:</span> ' +
-      SO_CLAIM_COINS +
-      ' Gixbee coins (₹' +
-      SO_CLAIM_COINS +
-      ') · one coupon per shop per day</p>';
+      '<p class="ticket-meta">One coupon per shop per day · tap Claim to lock this offer to your account</p>';
   }
   if (src.exclusion_note) {
     h += '<p class="ticket-excl"><b>Exclusions:</b> ' + scEsc(src.exclusion_note) + '</p>';
@@ -482,10 +478,41 @@ function scCouponOfferBodyHtml(src, store, opts) {
   return h;
 }
 
+function scCouponRedeemInTicketHtml(claim, slug, previewOnly) {
+  if (claim && claim.claim_code) {
+    const tips = slug ? scShopCustomerTips(slug) : null;
+    return (
+      '<div class="ticket-redeem">' +
+      '<p class="ticket-redeem-title">How to redeem this coupon</p>' +
+      scRedeemStepsHtml(claim) +
+      (tips
+        ? '<p class="ctx-tip" style="margin:10px 0 0"><b>At the shop:</b> ' + scEsc(tips.counter) + '</p>'
+        : '') +
+      '<p class="mut" style="margin:10px 0 0;font-size:11px">Staff confirms in the shop app · tap Refresh on this pass after they redeem.</p>' +
+      '</div>'
+    );
+  }
+  if (previewOnly) {
+    return (
+      '<div class="ticket-redeem preview">' +
+      '<p class="ticket-redeem-title">How you will redeem</p>' +
+      '<ol class="redeem-steps redeem-preview">' +
+      '<li><b>Claim</b><span>Save today&apos;s coupon offer to your account</span></li>' +
+      '<li><b>Visit the shop</b><span>Before midnight IST on the valid date</span></li>' +
+      '<li><b>Show GX- code</b><span>At the billing counter before payment</span></li>' +
+      '<li><b>Offer applied</b><span>Staff marks redeemed · you pay the reduced bill</span></li>' +
+      '</ol></div>'
+    );
+  }
+  return '';
+}
+
 function scCouponTicketCardHtml(src, store, opts) {
   opts = opts || {};
   const code = opts.code || (src.claim_code ? src.claim_code : '');
   const foot = opts.foot || '';
+  const redeemClaim = opts.claim || (src.claim_code ? src : null);
+  const slug = opts.slug || '';
   return (
     '<div class="coupon-ticket' +
     (opts.live ? ' live' : '') +
@@ -494,6 +521,7 @@ function scCouponTicketCardHtml(src, store, opts) {
     (code
       ? '<p class="ticket-code-label">Your GX- code</p><p class="ticket-code">' + scEsc(code) + '</p>'
       : '') +
+    scCouponRedeemInTicketHtml(redeemClaim, slug, opts.redeemPreview && !redeemClaim) +
     (foot ? '<p class="ticket-foot">' + foot + '</p>' : '') +
     '</div>'
   );
@@ -502,6 +530,7 @@ function scCouponTicketCardHtml(src, store, opts) {
 function scCouponZoneShopHtml(ctx) {
   const batch = ctx.batch;
   const store = ctx.store;
+  const slug = ctx.slug || (store.business && store.business.category) || '';
   const activeClaim = ctx.activeClaim;
   const urgency = ctx.urgency;
   const av = ctx.av;
@@ -509,7 +538,12 @@ function scCouponZoneShopHtml(ctx) {
   if (activeClaim) {
     inner =
       '<p class="zone-state claimed">✓ Claimed today — this is the offer staff will apply on your bill</p>' +
-      scCouponTicketCardHtml(activeClaim, store, { live: true, code: activeClaim.claim_code });
+      scCouponTicketCardHtml(activeClaim, store, {
+        live: true,
+        code: activeClaim.claim_code,
+        slug: slug,
+        claim: activeClaim,
+      });
   } else if (!batch) {
     inner =
       '<div class="coupon-ticket empty"><p class="ticket-badge muted">No coupon today</p><p class="mut" style="margin:0">This shop has no limited coupon batch right now. Walk-in offers below may still apply.</p></div>';
@@ -523,16 +557,17 @@ function scCouponZoneShopHtml(ctx) {
       ' left. Walk-in offers below do not need a code.</p>' +
       (urgency ? scUrgencyBlockHtml(urgency) : '') +
       scCouponTicketCardHtml(batch, store, {
-        foot: 'This is what today&apos;s coupon was · new batch tomorrow after midnight IST.',
+        slug: slug,
+        redeemPreview: true,
+        foot: 'New batch tomorrow after midnight IST.',
       });
   } else {
     inner =
       (urgency ? scUrgencyBlockHtml(urgency) : '') +
       scCouponTicketCardHtml(batch, store, {
-        foot:
-          'Pay <b>' +
-          SO_CLAIM_COINS +
-          ' coins</b> to claim · you get one personal code · valid until midnight IST',
+        slug: slug,
+        redeemPreview: true,
+        foot: 'Tap Claim below to receive your personal GX- code.',
       });
   }
   return (
@@ -755,18 +790,14 @@ function scClaimStatusUi(claim, now) {
     case 'cancelled':
       return {
         label: 'Cancelled at shop',
-        hint:
-          scCancelReasonLabel(claim.cancel_reason) +
-          ' · ' +
-          SO_CLAIM_COINS +
-          ' coins refunded to your wallet.',
+        hint: scCancelReasonLabel(claim.cancel_reason) + ' at the billing counter.',
         tone: 'cancel',
         step: 4,
       };
     case 'expired':
       return {
         label: 'Expired',
-        hint: 'Not redeemed before midnight IST. No coin refund.',
+        hint: 'Not redeemed before midnight IST.',
         tone: 'muted',
         step: 4,
       };
@@ -784,9 +815,6 @@ function scClaimAtShop(slug, batchId) {
     first_name: customer.first_name,
     phone: customer.phone,
   });
-  if (scCoinBalance(customer.id) < SO_CLAIM_COINS) {
-    return { err: 'You need ' + SO_CLAIM_COINS + ' Gixbee coins (₹' + SO_CLAIM_COINS + ') to claim.' };
-  }
   const existing = store.claims.filter(function (c) {
     return (
       c.customer_id === customer.id &&

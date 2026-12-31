@@ -1,6 +1,6 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-8';
+const SC_BUILD = 'shop-customer-9';
 const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -94,7 +94,7 @@ function scStatusBadge(claim) {
 function scRedeemStepsHtml(claim) {
   const ui = scClaimStatusUi(claim);
   const steps = [
-    { t: 'Claimed on phone', d: SO_CLAIM_COINS + ' coins paid · code is saved for you' },
+    { t: 'Claimed on Gixbee', d: 'Coupon offer and GX- code saved on your account' },
     { t: 'Go to the shop', d: 'Today only · before midnight IST' },
     { t: 'Show GX- code', d: 'Staff checks ' + claim.claim_code + ' at billing' },
     { t: 'Discount applied', d: 'They mark redeemed · you pay the reduced bill' },
@@ -149,16 +149,25 @@ function scRenderCouponPass() {
   const active = claim.status === 'claimed' && claim.service_date === soIstDate(scNow());
   body.innerHTML =
     scIdentityNote() +
-    '<div class="pass-card' +
-    (active ? ' live' : '') +
-    '"><p class="pass-label">Show this code at billing</p><p class="code">' +
-    scEsc(claim.claim_code) +
-    '</p>' +
+    '<div class="pad">' +
+    scCouponTicketCardHtml(claim, store, {
+      live: active,
+      code: claim.claim_code,
+      slug: row.slug,
+      claim: claim,
+    }) +
+    '</div>' +
+    '<div class="card"><p class="fl">Status</p>' +
     scStatusBadge(claim) +
     (ui.countdown ? '<p class="countdown">' + scEsc(ui.countdown) + '</p>' : '') +
-    '</div>' +
-    '<div class="coupon-zone compact"><p class="zone-kicker">Offer on this coupon</p><p class="zone-lead">Staff applies <b>only this deal</b> when they redeem your code — not walk-in offers.</p>' +
-    scCouponTicketCardHtml(claim, store, { live: true }) +
+    '<p class="rate" style="margin-top:8px">' +
+    scEsc(ui.label) +
+    '</p><p class="mut">' +
+    scEsc(ui.hint) +
+    '</p>' +
+    (claim.resolved_at && claim.status !== 'claimed'
+      ? '<p class="mut">Updated ' + scEsc(soTime(claim.resolved_at)) + ' IST</p>'
+      : '') +
     '</div>' +
     '<div class="card"><b>' +
     scEsc(store.business.name) +
@@ -168,29 +177,7 @@ function scRenderCouponPass() {
     scEsc(store.business.phone) +
     ' · ' +
     scEsc(store.business.opening_hours || '') +
-    '</p></div>' +
-    '<div class="card"><p class="fl">What to do at this shop</p><p class="ctx-tip" style="margin:0 0 10px">' +
-    scEsc(scShopCustomerTips(row.slug).counter) +
-    '</p>' +
-    scRedeemStepsHtml(claim) +
-    '<p class="mut" style="margin:10px 0 0;font-size:12px">' +
-    scEsc(SO_COUPON_NOTICE) +
-    '</p></div>' +
-    '<div class="card"><p class="fl">Status</p><p class="rate">' +
-    scEsc(ui.label) +
-    '</p><p class="mut">' +
-    scEsc(ui.hint) +
-    '</p>' +
-    (claim.exclusion_note
-      ? '<p class="mut"><b>Exclusions:</b> ' + scEsc(claim.exclusion_note) + '</p>'
-      : '') +
-    (claim.resolved_at && claim.status !== 'claimed'
-      ? '<p class="mut">Updated ' + scEsc(soTime(claim.resolved_at)) + ' IST</p>'
-      : '') +
-    '</div>' +
-  (active
-    ? '<p class="mut pad" style="text-align:center">Ask staff to tap <b>Mark Redeemed</b> in the shop owner app, then tap refresh below.</p>'
-    : '');
+    '</p></div>';
   const refresh = scEl('scCouponRefresh');
   if (refresh) {
     refresh.onclick = function () {
@@ -226,7 +213,7 @@ function scRenderHome() {
         : 'Try Pathanamthitta for the full 13-category demo.';
   }
   const wallet = scEl('scHomeWallet');
-  if (wallet) wallet.innerHTML = scWalletHtml();
+  if (wallet) wallet.innerHTML = '';
   const how = scEl('scHowItWorks');
   if (how) how.innerHTML = scHowItWorksHtml(false);
   scRenderFlowBar('scFlowHome', 0);
@@ -313,7 +300,7 @@ function scRenderBrowse() {
   }
   if (dist) dist.textContent = '📍 ' + state.district;
   const wallet = scEl('scBrowseWallet');
-  if (wallet) wallet.innerHTML = scWalletHtml();
+  if (wallet) wallet.innerHTML = '';
   const intro = scEl('scBrowseIntro');
   if (intro) {
     intro.innerHTML =
@@ -379,7 +366,6 @@ function scRenderShop() {
     stepHint.textContent = 'Today’s coupon (claim & GX- pass) is above · shop listing offers are below';
   }
   const cust = scGixbeeCustomer();
-  const coinBal = scCoinBalance(cust.id);
   const batch = scTodayLiveBatch(store);
   const av = batch ? scBatchAvailability(store, batch) : null;
   const urgency = av ? scCouponUrgency(av.available, av.total) : null;
@@ -401,6 +387,7 @@ function scRenderShop() {
   const couponZone = scCouponZoneShopHtml({
     batch: batch,
     store: store,
+    slug: state.slug,
     activeClaim: activeClaim,
     urgency: urgency,
     av: av,
@@ -423,20 +410,8 @@ function scRenderShop() {
             '</b> of <b>' +
             av.total +
             '</b> coupons still available today</p>';
-      if (coinBal < SO_CLAIM_COINS) {
-        stickyHtml =
-          '<p class="sticky-hint bad">Need ' +
-          SO_CLAIM_COINS +
-          ' coins to claim (you have ' +
-          coinBal +
-          '). Walk-in offers need no coins.</p>';
-      } else {
-        stickyHtml =
-          stickyUrg +
-          '<button type="button" class="btn" id="scClaimBtn">Claim coupon · ' +
-          SO_CLAIM_COINS +
-          ' coins</button>';
-      }
+      stickyHtml =
+        stickyUrg + '<button type="button" class="btn" id="scClaimBtn">Claim today&apos;s coupon</button>';
     } else if (batch && av && !av.available) {
       stickyHtml =
         '<p class="sticky-hint bad">0 of ' +
@@ -467,10 +442,7 @@ function scRenderShop() {
     couponZone +
     walkInHtml +
     '<p class="section-label">Before you visit</p>' +
-    scShopContextHtml(state.slug) +
-    '<p class="mut pad" style="font-size:11px;text-align:center">' +
-    scEsc(SO_COUPON_NOTICE) +
-    '</p>';
+    scShopContextHtml(state.slug);
 }
 
 function scOpenClaimConfirm(batchId) {
@@ -500,34 +472,20 @@ function scRenderConfirm() {
     return;
   }
   scRenderFlowBar('scFlowConfirm', 3);
-  const cust = scGixbeeCustomer();
-  const bal = scCoinBalance(cust.id);
-  const after = Math.max(0, bal - SO_CLAIM_COINS);
-  const ok = bal >= SO_CLAIM_COINS;
   body.innerHTML =
     '<div class="pad">' +
     scCouponTicketCardHtml(batch, store, {
-      foot: 'Staff apply only this ticket when they redeem your GX- code.',
+      slug: state.slug,
+      redeemPreview: true,
+      foot: 'Shop listing offers are not included in this coupon.',
     }) +
     '</div>' +
-    '<div class="confirm-wallet">Wallet: <b>' +
-    bal +
-    ' coins</b> → after claim: <span class="after"><b>' +
-    after +
-    ' coins</b></span><p class="mut" style="margin:8px 0 0;font-size:11px">One coupon per shop per day · valid until midnight IST</p></div>' +
     '<div class="card"><b>' +
     scEsc(store.business.name) +
-    '</b><p class="mut">Walk-in offers on the shop page are <b>not</b> included in this claim.</p></div>';
+    '</b><p class="mut">One coupon per shop per day · valid until midnight IST.</p></div>';
   if (sticky) {
-    sticky.innerHTML = ok
-      ? '<button type="button" class="btn" id="scConfirmOk">Pay ' +
-        SO_CLAIM_COINS +
-        ' coins &amp; get GX- code</button>'
-      : '<p class="sticky-hint bad">Not enough coins. You need ' +
-        SO_CLAIM_COINS +
-        ', you have ' +
-        bal +
-        '.</p>';
+    sticky.innerHTML =
+      '<button type="button" class="btn" id="scConfirmOk">Confirm &amp; get GX- code</button>';
     const okBtn = scEl('scConfirmOk');
     if (okBtn) {
       okBtn.onclick = function () {
@@ -544,18 +502,19 @@ function scRenderClaimSuccess() {
   const c = r.claim;
   scRenderFlowBar('scFlowSuccess', 4);
   body.innerHTML =
-    '<div class="pass-card live"><p class="pass-label">Your GX- code</p><p class="code">' +
-    scEsc(c.claim_code) +
-    '</p><p class="mut">Show at billing · staff redeems the coupon ticket below</p></div>' +
     '<div class="pad">' +
-    scCouponTicketCardHtml(c, r.store, { live: true }) +
+    scCouponTicketCardHtml(c, r.store, {
+      live: true,
+      code: c.claim_code,
+      slug: r.slug,
+      claim: c,
+    }) +
     '</div>' +
     '<div class="card"><b>' +
     scEsc(r.store.business.name) +
     '</b><p class="mut">Valid until midnight IST · ' +
     scEsc(soDateLabel(c.service_date)) +
     '</p></div>' +
-    scRedeemStepsHtml(c) +
     '<div class="btn-row"><button type="button" class="btn" id="scSuccessPassBtn">Open coupon pass</button>' +
     '<button type="button" class="btn ghost" id="scSuccessMyBtn">My coupons</button></div>';
   scBind('scSuccessPassBtn', 'onclick', function () {
@@ -573,7 +532,7 @@ function scRenderMy() {
   const cust = scGixbeeCustomer();
   if (!body) return;
   const w = scEl('scMyWallet');
-  if (w) w.innerHTML = scWalletHtml();
+  if (w) w.innerHTML = '';
   const rows = scCustomerClaims(cust.id);
   const today = soIstDate(scNow());
   const active = rows.filter(function (r) {

@@ -1,4 +1,4 @@
-Gixbee Shop Customer — offers & daily coupon claim (shop-customer-8)
+Gixbee Shop Customer — offers & daily coupon claim (shop-customer-9)
 ====================================================================
 
 PRIMARY DEMO:
