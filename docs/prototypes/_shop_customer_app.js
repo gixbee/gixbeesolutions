@@ -1,6 +1,6 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-7';
+const SC_BUILD = 'shop-customer-8';
 const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -340,7 +340,7 @@ function scRenderBrowse() {
       return (
         '<button type="button" class="shop-card" data-sc-shop="' +
         scEsc(e.slug) +
-        '"><span class="thumb" style="background:linear-gradient(145deg,#F59E0B,#D97706)">' +
+        '"><span class="thumb" style="background:linear-gradient(145deg,#10B981,#047857)">' +
         e.cat.icon +
         '</span><span class="grow"><span class="tag">' +
         scEsc(e.cat.label) +
@@ -376,7 +376,7 @@ function scRenderShop() {
   if (title) title.textContent = store.business.name;
   const stepHint = scEl('scShopStepHint');
   if (stepHint) {
-    stepHint.textContent = 'Orange zone = coupon you claim & redeem · Blue cards = walk-in only';
+    stepHint.textContent = 'Today’s coupon (claim & GX- pass) is above · shop listing offers are below';
   }
   const cust = scGixbeeCustomer();
   const coinBal = scCoinBalance(cust.id);
@@ -444,7 +444,7 @@ function scRenderShop() {
         ' left — all claimed. Try another shop or come back tomorrow.</p>';
     } else {
       stickyHtml =
-        '<p class="sticky-hint">No coupon to claim today · walk-in offers below need no code.</p>';
+        '<p class="sticky-hint">No coupon batch today · you can still use shop listing offers below.</p>';
     }
     sticky.innerHTML = stickyHtml;
     const openPass = scEl('scOpenPassBtn');
@@ -584,7 +584,7 @@ function scRenderMy() {
   });
   if (!rows.length) {
     body.innerHTML =
-      '<div class="empty">No coupons yet. Open a shop, claim the <b>orange ticket</b>, then redeem at the counter.</div>';
+      '<div class="empty">No coupons yet. Open a shop, claim <b>today&apos;s coupon offer</b>, then show your GX- code at the counter.</div>';
     return;
   }
   function card(row) {
@@ -596,8 +596,10 @@ function scRenderMy() {
       scEsc(row.store.business.name) +
       '</b><p class="code-sm">' +
       scEsc(c.claim_code) +
-      '</p><p class="row-ticket">' +
-      scEsc(c.offer_summary) +
+      '</p><p class="row-ticket"><b>' +
+      scEsc(scCouponOfferTitle(c, row.store)) +
+      '</b>' +
+      scEsc(soSummary(c, false) || c.offer_summary) +
       '</p></span><span class="col-status">' +
       scStatusBadge(c) +
       '<small>' +

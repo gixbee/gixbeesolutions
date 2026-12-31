@@ -8,9 +8,9 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
-:root{--accent:#D97706;--accent2:#B45309;--ink:#0F172A;--mut:#64748B;--line:#E2E8F0;--soft:#FFFBEB;--bad:#DC2626;--open:#059669;--shadow:0 10px 40px rgba(15,23,42,.08);--radius:16px;--safe-bottom:env(safe-area-inset-bottom,0px)}
+:root{--accent:#059669;--accent2:#047857;--ink:#0F172A;--mut:#64748B;--line:#E2E8F0;--soft:#ECFDF5;--soft2:#D1FAE5;--bad:#DC2626;--open:#059669;--shadow:0 10px 40px rgba(15,23,42,.08);--radius:16px;--safe-bottom:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 100%);font-family:Inter,system-ui,sans-serif;color:var(--ink)}
+body{margin:0;background:linear-gradient(165deg,#ECFDF5 0%,#D1FAE5 38%,#F8FAFC 100%);font-family:Inter,system-ui,sans-serif;color:var(--ink)}
 .stage{min-height:100vh;display:flex;justify-content:center;padding:12px 8px 24px}
 .phone{width:min(100%,430px);background:#fff;height:min(920px,100dvh);max-height:100dvh;border-radius:40px;box-shadow:var(--shadow);overflow:hidden;position:relative;border:8px solid #0F172A;display:flex;flex-direction:column}
 .notch{flex:none;height:32px;display:flex;justify-content:space-between;align-items:center;padding:0 20px;font-size:12px;font-weight:700;color:var(--mut)}
@@ -19,8 +19,8 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .scr.sc-home{padding-bottom:24px}
 .top{display:flex;align-items:center;gap:8px;padding:10px 14px 12px;background:rgba(255,255,255,.95);position:sticky;top:0;z-index:10;border-bottom:1px solid var(--line)}
 .top h1{margin:0;flex:1;text-align:center;font-size:17px;font-weight:900;color:var(--accent2)}
-.back,.icon-btn{border:0;background:#FEF3C7;width:40px;height:40px;border-radius:12px;font-size:18px;cursor:pointer;color:var(--accent2)}
-.banner{margin:12px 16px 14px;height:128px;border-radius:20px;background:linear-gradient(125deg,#B45309 0%,#D97706 48%,#F59E0B 100%);color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:18px;box-shadow:0 12px 32px rgba(217,119,6,.25)}
+.back,.icon-btn{border:0;background:var(--soft);width:40px;height:40px;border-radius:12px;font-size:18px;cursor:pointer;color:var(--accent2)}
+.banner{margin:12px 16px 14px;height:128px;border-radius:20px;background:linear-gradient(125deg,#047857 0%,#059669 50%,#10B981 100%);color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:18px;box-shadow:0 12px 32px rgba(5,150,105,.28)}
 .banner b{font-size:22px;font-weight:900;line-height:1.15}
 .banner span{font-size:13px;font-weight:600;opacity:.95;margin-top:4px;display:block}
 .pad{padding:0 16px}
@@ -28,7 +28,7 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .fld label{display:block;font-size:12px;font-weight:800;margin:0 0 8px;color:var(--accent2);text-transform:uppercase}
 .field-box{display:flex;align-items:center;gap:10px;border:1.5px solid var(--line);background:#fff;border-radius:14px;padding:4px 14px}
 .field-box .in{flex:1;min-width:0;border:0;padding:12px 0;font:inherit;font-weight:600}
-.wallet-pill{display:inline-flex;align-items:center;gap:6px;margin:0 16px 10px;padding:8px 14px;border-radius:999px;background:var(--soft);border:1px solid #FDE68A;font-size:12px;font-weight:800;color:var(--accent2)}
+.wallet-pill{display:inline-flex;align-items:center;gap:6px;margin:0 16px 10px;padding:8px 14px;border-radius:999px;background:var(--soft);border:1px solid #86EFAC;font-size:12px;font-weight:800;color:var(--accent2)}
 .wallet-pill small{font-weight:700;color:var(--mut)}
 .section-head{padding:0 16px 8px;font-size:11px;font-weight:900;color:var(--mut);letter-spacing:.06em;text-transform:uppercase}
 .cat-opt{display:flex;gap:12px;width:100%;text-align:left;border:1px solid var(--line);border-radius:18px;padding:14px;margin:0 16px 10px;background:#fff;cursor:pointer;font:inherit;align-items:center}
@@ -41,9 +41,9 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .stepper{display:flex;gap:4px;padding:8px 12px 10px;overflow-x:auto}
 .stepper .step{flex:none;font-size:10px;font-weight:800;color:var(--mut);display:flex;align-items:center;gap:4px;padding:6px 8px;border-radius:999px;background:#F8FAFC}
 .stepper .step i{font-style:normal;width:18px;height:18px;border-radius:50%;background:#E2E8F0;display:grid;place-items:center;font-size:10px}
-.stepper .step.on{background:#FEF3C7;color:var(--accent2)}
+.stepper .step.on{background:var(--soft);color:var(--accent2)}
 .stepper .step.on i{background:var(--accent);color:#fff}
-.stepper .step.done i{background:#FDE68A;color:var(--accent2)}
+.stepper .step.done i{background:var(--soft2);color:var(--accent2)}
 .shop-card{display:flex;gap:12px;width:calc(100% - 32px);margin:0 16px 12px;padding:12px;border:1px solid var(--line);border-radius:18px;background:#fff;text-align:left;cursor:pointer;font:inherit}
 .thumb{width:64px;height:64px;border-radius:16px;display:grid;place-items:center;font-size:30px;color:#fff;flex-shrink:0}
 .tag{font-size:10px;font-weight:800;padding:4px 8px;border-radius:8px;background:var(--soft);color:var(--accent2)}
@@ -58,19 +58,19 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .gph{min-width:120px;height:76px;border-radius:14px;display:grid;place-items:center;font-size:11px;font-weight:800;text-align:center;padding:6px}
 .fl{font-size:11px;font-weight:800;text-transform:uppercase;color:var(--mut)}
 .offer-title{font-size:17px;font-weight:900;color:var(--accent2);margin:6px 0}
-.coupon-card{background:linear-gradient(180deg,#FFFBEB,#fff)}
-.btn{width:100%;border:0;border-radius:14px;background:linear-gradient(180deg,#F59E0B,#D97706);color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit}
+.coupon-card{background:linear-gradient(180deg,var(--soft),#fff)}
+.btn{width:100%;border:0;border-radius:14px;background:linear-gradient(180deg,#10B981,#059669);color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit}
 .btn.compact{width:100%;margin-top:10px;padding:12px;font-size:14px}
-.btn.ghost{background:#fff;color:var(--accent2);border:1.5px solid #FDE68A}
+.btn.ghost{background:#fff;color:var(--accent2);border:1.5px solid #86EFAC}
 .btn-row{display:flex;flex-direction:column;gap:10px;padding:8px 16px 16px}
 .sticky-cta{position:sticky;bottom:0;padding:12px 16px calc(14px + var(--safe-bottom));background:linear-gradient(180deg,rgba(255,255,255,0),#fff 35%);border-top:1px solid var(--line);z-index:8}
 .coin-note{font-size:11px;font-weight:600;color:var(--mut);margin-top:10px}
-.pass-card{margin:12px 16px;padding:22px 16px;border-radius:22px;background:var(--soft);border:2px dashed #F59E0B;text-align:center}
-.pass-card.live{box-shadow:0 0 0 4px rgba(245,158,11,.25)}
+.pass-card{margin:12px 16px;padding:22px 16px;border-radius:22px;background:var(--soft);border:2px dashed #34D399;text-align:center}
+.pass-card.live{box-shadow:0 0 0 4px rgba(5,150,105,.22)}
 .pass-label{font-size:11px;font-weight:900;text-transform:uppercase;color:var(--mut);margin:0}
 .code{font-size:40px;font-weight:900;letter-spacing:.1em;color:var(--accent2);margin:8px 0;line-height:1.1}
 .countdown{font-size:13px;font-weight:900;color:var(--open);margin:6px 0 0}
-.code-card{margin:12px 16px;padding:20px;border-radius:20px;background:var(--soft);border:2px dashed #F59E0B;text-align:center}
+.code-card{margin:12px 16px;padding:20px;border-radius:20px;background:var(--soft);border:2px dashed #34D399;text-align:center}
 .code-sm{font-size:18px;font-weight:900;color:var(--accent2);letter-spacing:.06em}
 .rate{font-weight:800;color:var(--accent2)}
 .section-label{padding:8px 16px;font-size:11px;font-weight:900;color:var(--mut);text-transform:uppercase}
@@ -80,9 +80,9 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .toast.bad{background:var(--bad)}
 .grow{flex:1;min-width:0}
 .btn.link{display:inline;width:auto;margin:0;background:transparent;color:var(--accent);font-size:13px;padding:8px 16px}
-.note{margin:0 16px 12px;padding:12px 14px;border-radius:14px;background:#FFFBEB;border:1px solid #FDE68A;font-size:12px;font-weight:600;color:#92400E;line-height:1.45}
+.note{margin:0 16px 12px;padding:12px 14px;border-radius:14px;background:var(--soft);border:1px solid #86EFAC;font-size:12px;font-weight:600;color:var(--accent2);line-height:1.45}
 .note.id-note{color:var(--accent2);background:#F8FAFC;border-color:var(--line)}
-.card.highlight{border-color:#FDE68A;background:linear-gradient(180deg,#FFFBEB,#fff)}
+.card.highlight{border-color:#86EFAC;background:linear-gradient(180deg,var(--soft),#fff)}
 .status-pill{display:inline-block;font-size:10px;font-weight:900;padding:5px 10px;border-radius:999px;margin-top:6px}
 .status-pill.active{background:#DCFCE7;color:#166534}
 .status-pill.done{background:#DBEAFE;color:#1E40AF}
@@ -93,16 +93,16 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .redeem-steps li:last-child{border-left-color:transparent}
 .redeem-steps li::before{content:'';position:absolute;left:-7px;top:14px;width:12px;height:12px;border-radius:50%;background:#E2E8F0}
 .redeem-steps li.done::before{background:#059669}
-.redeem-steps li.on::before{background:#F59E0B;box-shadow:0 0 0 4px rgba(245,158,11,.35)}
+.redeem-steps li.on::before{background:var(--accent);box-shadow:0 0 0 4px rgba(5,150,105,.28)}
 .redeem-steps li b{display:block;font-size:13px}
 .redeem-steps li span{display:block;font-size:12px;color:var(--mut);font-weight:600;margin-top:2px}
 .coupon-row{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:14px;border:1px solid var(--line);border-radius:16px;background:#fff;text-align:left;cursor:pointer;font:inherit;align-items:flex-start}
 .col-status{text-align:right;min-width:100px}
 .col-status small{display:block;margin-top:6px;font-size:10px;color:var(--mut);font-weight:700}
 .bad{color:var(--bad);font-weight:800}
-.urgency{margin:0 0 14px;padding:14px;border-radius:16px;border:1.5px solid #FDE68A;background:linear-gradient(180deg,#FFFBEB,#FFF7ED)}
-.urgency.warn{border-color:#FDBA74;background:linear-gradient(180deg,#FFF7ED,#FFEDD5)}
-.urgency.hot{border-color:#FB923C;background:linear-gradient(180deg,#FFEDD5,#FED7AA);box-shadow:0 6px 20px rgba(234,88,12,.2)}
+.urgency{margin:0 0 14px;padding:14px;border-radius:16px;border:1.5px solid #86EFAC;background:linear-gradient(180deg,var(--soft),#fff)}
+.urgency.warn{border-color:#6EE7B7;background:linear-gradient(180deg,#ECFDF5,#D1FAE5)}
+.urgency.hot{border-color:#059669;background:linear-gradient(180deg,#D1FAE5,#A7F3D0);box-shadow:0 6px 20px rgba(5,150,105,.18)}
 .urgency.out{border-color:#FECACA;background:#FEF2F2}
 .urgency.compact{margin-bottom:10px;padding:10px 12px}
 .urgency-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px}
@@ -110,18 +110,18 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .urgency-num small{font-size:12px;font-weight:800;color:var(--mut);margin-left:4px}
 .urgency-of{font-size:12px;font-weight:800;color:var(--mut)}
 .urgency-track{height:8px;border-radius:999px;background:#E2E8F0;overflow:hidden;margin-bottom:8px}
-.urgency-track span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#F59E0B,#EA580C)}
-.urgency.hot .urgency-track span{background:linear-gradient(90deg,#EA580C,#DC2626)}
+.urgency-track span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#34D399,#059669)}
+.urgency.hot .urgency-track span{background:linear-gradient(90deg,#059669,#047857)}
 .urgency.out .urgency-track span{width:0!important}
 .urgency-line{margin:0;font-size:14px;font-weight:900;color:var(--ink)}
-.urgency-sub{margin:6px 0 0;font-size:12px;font-weight:700;color:#9A3412;line-height:1.4}
+.urgency-sub{margin:6px 0 0;font-size:12px;font-weight:700;color:var(--accent2);line-height:1.4}
 .urgency.meta,.urgency-meta{margin:8px 0 0;font-size:11px;font-weight:700;color:var(--mut)}
 .sticky-hint{margin:0 0 8px;font-size:12px;font-weight:700;color:var(--mut);text-align:center;line-height:1.4}
-.sticky-hint.urgent{color:#C2410C}
+.sticky-hint.urgent{color:var(--accent2)}
 .sticky-hint.bad{color:var(--bad)}
 .urgency-mini{font-size:11px;font-weight:900;margin-top:6px;color:var(--open)}
-.urgency-mini.warn{color:#C2410C}
-.urgency-mini.hot{color:#DC2626}
+.urgency-mini.warn{color:var(--accent2)}
+.urgency-mini.hot{color:#047857}
 .urgency-mini.out{color:var(--bad)}
 .flow-help{margin:0 16px 14px;padding:14px;border-radius:16px;background:#fff;border:1px solid var(--line)}
 .flow-help.compact{font-size:12px;font-weight:700;color:var(--mut);padding:10px 14px;line-height:1.45}
@@ -138,7 +138,7 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .two-features{margin:0 0 12px;padding:10px 12px;border-radius:14px;background:#fff;border:1px solid var(--line);font-size:12px;font-weight:700;line-height:1.45}
 .two-features.compact p{margin:0 0 6px}.two-features.compact p:last-child{margin:0}
 .feat{display:flex;gap:10px;margin:0 0 8px;padding:8px;border-radius:12px;background:#F8FAFC}
-.feat.coupon{background:#FFFBEB;border:1px solid #FDE68A}
+.feat.coupon{background:var(--soft);border:1px solid #86EFAC}
 .feat-tag{display:grid;place-items:center;width:22px;height:22px;border-radius:8px;background:var(--accent);color:#fff;font-size:11px;font-weight:900;flex-shrink:0}
 .feat small{display:block;margin-top:4px;font-weight:600;color:var(--mut);line-height:1.35}
 .scenario-card{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:12px;border-radius:16px;border:1px solid var(--line);background:#fff;text-align:left;cursor:pointer;font:inherit;align-items:flex-start}
@@ -147,48 +147,52 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 .sc-ico{font-size:26px;line-height:1}
 .scenario-card b{font-size:13px;font-weight:900}
 .scenario-card small{font-size:11px;font-weight:700;color:var(--mut)}
-.pill-coupon,.pill-listing{display:inline-block;margin-right:6px;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:900;background:#FEF3C7;color:var(--accent2)}
-.pill-listing{background:#E0F2FE;color:#0369A1}
+.pill-coupon,.pill-listing{display:inline-block;margin-right:6px;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:900;background:var(--soft);color:var(--accent2)}
+.pill-listing{background:#F0FDF4;color:var(--accent2);opacity:.9}
 .listing-card{position:relative}
 .listing-tag{position:absolute;top:12px;right:12px;font-size:9px;font-weight:900;text-transform:uppercase;color:var(--mut)}
 .btn.link{background:transparent;color:var(--accent2);font-size:14px;padding:10px}
-.coupon-zone{margin:0 0 8px;padding:16px 16px 14px;background:linear-gradient(180deg,#FFF7ED 0%,#FFFBEB 55%,#F8FAFC 100%);border-top:2px solid #FDBA74;border-bottom:2px solid #FDE68A}
-.coupon-zone.compact{margin:0 16px 12px;padding:14px;border-radius:18px;border:2px solid #FDBA74;background:linear-gradient(180deg,#FFFBEB,#fff)}
-.zone-kicker{margin:0 0 6px;font-size:11px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:#C2410C}
-.zone-lead{margin:0 0 12px;font-size:12px;font-weight:700;color:#9A3412;line-height:1.45}
+.coupon-zone{margin:0 0 8px;padding:16px 16px 14px;background:linear-gradient(180deg,#ECFDF5 0%,#F8FAFC 100%);border-top:2px solid #6EE7B7;border-bottom:2px solid #A7F3D0}
+.coupon-zone.compact{margin:0 16px 12px;padding:14px;border-radius:18px;border:2px solid #6EE7B7;background:linear-gradient(180deg,var(--soft),#fff)}
+.zone-kicker{margin:0 0 6px;font-size:11px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:var(--accent2)}
+.zone-lead{margin:0 0 12px;font-size:12px;font-weight:700;color:var(--mut);line-height:1.45}
 .zone-state{margin:0 0 10px;padding:10px 12px;border-radius:12px;font-size:12px;font-weight:800;line-height:1.4}
 .zone-state.claimed{background:#DCFCE7;color:#166534}
 .zone-state.sold{background:#FEE2E2;color:#B91C1C}
-.coupon-ticket{position:relative;margin:0;padding:16px 14px 14px;border-radius:18px;background:#fff;border:2px dashed #F59E0B;box-shadow:0 8px 28px rgba(217,119,6,.15)}
-.coupon-ticket.live{border-style:solid;box-shadow:0 0 0 4px rgba(245,158,11,.2),0 8px 28px rgba(217,119,6,.18)}
+.coupon-ticket{position:relative;margin:0;padding:16px 14px 14px;border-radius:18px;background:#fff;border:2px dashed #34D399;box-shadow:0 8px 28px rgba(5,150,105,.12)}
+.coupon-ticket.live{border-style:solid;box-shadow:0 0 0 4px rgba(5,150,105,.18),0 8px 28px rgba(5,150,105,.14)}
 .coupon-ticket.empty{border-style:dotted;background:#F8FAFC;box-shadow:none;border-color:#CBD5E1}
-.coupon-ticket::before,.coupon-ticket::after{content:'';position:absolute;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:#FFEDD5}
-.coupon-ticket::before{left:-9px;box-shadow:inset -1px 0 0 #FDE68A}
-.coupon-ticket::after{right:-9px;box-shadow:inset 1px 0 0 #FDE68A}
-.coupon-zone.compact .coupon-ticket::before,.coupon-zone.compact .coupon-ticket::after{background:#FFFBEB}
-.ticket-badge{margin:0 0 10px;font-size:10px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:#B45309}
+.coupon-ticket::before,.coupon-ticket::after{content:'';position:absolute;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:#D1FAE5}
+.coupon-ticket::before{left:-9px;box-shadow:inset -1px 0 0 #86EFAC}
+.coupon-ticket::after{right:-9px;box-shadow:inset 1px 0 0 #86EFAC}
+.coupon-zone.compact .coupon-ticket::before,.coupon-zone.compact .coupon-ticket::after{background:var(--soft)}
+.ticket-badge{margin:0 0 10px;font-size:10px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:var(--accent2)}
 .ticket-badge.muted{color:var(--mut)}
 .ticket-title{margin:0;font-size:18px;font-weight:900;color:var(--accent2);line-height:1.2}
 .ticket-rate{margin:8px 0 0;font-size:15px;font-weight:800;color:var(--ink)}
 .ticket-excl{margin:10px 0 0;font-size:11px;font-weight:600;color:var(--mut);line-height:1.4}
 .ticket-code-label{margin:14px 0 4px;font-size:10px;font-weight:900;text-transform:uppercase;color:var(--mut)}
 .ticket-code{margin:0;font-size:22px;font-weight:900;letter-spacing:.08em;color:var(--accent2)}
-.ticket-foot{margin:12px 0 0;font-size:11px;font-weight:700;color:#92400E;line-height:1.45}
+.ticket-foot{margin:12px 0 0;font-size:11px;font-weight:700;color:var(--accent2);line-height:1.45}
+.ticket-valid{margin:10px 0 0;font-size:11px;font-weight:800;color:var(--open)}
+.ticket-sub{margin:6px 0 0;font-size:13px;font-weight:600;color:var(--mut);line-height:1.4}
+.ticket-meta{margin:10px 0 0;padding-top:10px;border-top:1px dashed var(--line);font-size:11px;font-weight:700;color:var(--mut);line-height:1.5}
 .offer-split{display:flex;align-items:center;gap:10px;padding:6px 16px 4px;font-size:11px;font-weight:900;text-transform:uppercase;color:var(--mut)}
 .offer-split::before,.offer-split::after{content:'';flex:1;height:1px;background:var(--line)}
 .offer-split span{flex:none;padding:4px 8px;border-radius:999px;background:#F1F5F9}
 .listing-intro{margin-top:4px!important}
-.walk-in-card{position:relative;border-color:#E0F2FE;background:linear-gradient(180deg,#F8FAFC,#fff)}
-.walk-in-tag{position:absolute;top:12px;right:12px;font-size:9px;font-weight:900;text-transform:uppercase;padding:3px 7px;border-radius:6px;background:#E0F2FE;color:#0369A1}
-.walk-in-rate{color:#0369A1!important}
+.walk-in-card{position:relative;border-color:var(--line);background:#fff}
+.walk-in-tag{position:absolute;top:12px;right:12px;font-size:9px;font-weight:900;text-transform:uppercase;padding:3px 7px;border-radius:6px;background:#F1F5F9;color:var(--mut)}
+.walk-in-rate{color:var(--ink)!important}
 .offer-lines{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .ol-coupon,.ol-walk{font-size:10px;font-weight:800;padding:4px 8px;border-radius:8px}
-.ol-coupon{background:#FFFBEB;color:#B45309}
-.ol-walk{background:#E0F2FE;color:#0369A1}
+.ol-coupon{background:var(--soft);color:var(--accent2)}
+.ol-walk{background:#F1F5F9;color:var(--mut)}
 .shop-hours{margin-top:6px;font-size:12px;font-weight:700;color:var(--open)}
 .confirm-wallet{margin:0 16px 12px;padding:12px 14px;border-radius:14px;background:#F8FAFC;border:1px solid var(--line);font-size:13px;font-weight:700}
 .confirm-wallet .after{color:var(--open)}
-.coupon-row .row-ticket{margin-top:8px;padding:10px;border-radius:12px;border:1px dashed #F59E0B;background:#FFFBEB;font-size:12px;font-weight:700;color:#92400E}
+.coupon-row .row-ticket{margin-top:8px;padding:10px 10px 10px 12px;border-radius:12px;border:1px dashed #34D399;background:var(--soft);font-size:12px;font-weight:700;color:var(--accent2);text-align:left;line-height:1.4}
+.coupon-row .row-ticket b{display:block;font-size:13px;margin-bottom:4px;color:var(--ink)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 </style>
 </head>
@@ -199,7 +203,7 @@ body{margin:0;background:linear-gradient(165deg,#FEF3C7 0%,#FFEDD5 45%,#F8FAFC 1
 <section class="scr sc-home on" id="scHome">
   <div class="top"><span style="width:40px"></span><h1>Shop offers</h1><button type="button" class="icon-btn" id="scMyBtn" aria-label="My coupons">🎟️</button></div>
   <nav class="stepper" id="scFlowHome" aria-label="Progress"></nav>
-  <div class="banner"><b>Offers &amp; today’s coupons</b><span>Orange ticket = GX- coupon · Blue card = walk-in only</span></div>
+  <div class="banner"><b>Shop offers &amp; coupons</b><span>Daily coupon pass (GX- code) · separate shop listing offers</span></div>
   <div class="pad">
     <div class="fld"><label for="scDistrict">Your district</label>
       <div class="field-box"><span>📍</span><select class="in" id="scDistrict" aria-label="District"></select></div>
@@ -1627,9 +1631,9 @@ function scHowItWorksHtmlFull() {
   return (
     '<div class="flow-help"><p class="fl" style="margin:0 0 8px">Two ways to save</p>' +
     '<div class="two-features">' +
-    '<div class="feat coupon"><span class="feat-tag">1</span><b>Coupon ticket (orange)</b><small>The only offer redeemed with your <b>GX-</b> code after you claim.</small></div>' +
-    '<div class="feat"><span class="feat-tag">2</span><b>Walk-in cards (blue)</b><small>Separate listing deals · mention at shop · no coupon code.</small></div></div>' +
-    '<p class="fl" style="margin:14px 0 10px">If you claim (B)</p><div class="flow-steps">' +
+    '<div class="feat coupon"><span class="feat-tag">1</span><b>Today&apos;s coupon</b><small>Limited daily offer · claim with coins · redeem with your <b>GX-</b> code.</small></div>' +
+    '<div class="feat"><span class="feat-tag">2</span><b>Shop offers</b><small>Listing deals from the shop · show at billing · no coupon code.</small></div></div>' +
+    '<p class="fl" style="margin:14px 0 10px">After you claim</p><div class="flow-steps">' +
     steps
       .map(function (s) {
         return (
@@ -1659,25 +1663,70 @@ function scCouponOfferDetail(src, store) {
   return soSummary(src, false);
 }
 
-function scCouponTicketCardHtml(src, store, opts) {
+function scCouponServiceDate(src) {
+  return src.service_date || soIstDate(scNow());
+}
+
+/** Full offer block on every coupon ticket (title, benefit, validity, exclusions). */
+function scCouponOfferBodyHtml(src, store, opts) {
   opts = opts || {};
   const title = scCouponOfferTitle(src, store);
-  const detail = scCouponOfferDetail(src, store);
+  const benefitFull = soSummary(src, false);
+  const benefitRedeem = src.claim_code
+    ? src.offer_summary || soSummary(src, true)
+    : soSummary(src, true);
+  const scen = soScenario(src.scenario_type);
+  let h =
+    '<p class="ticket-badge">Coupon offer details</p><p class="ticket-title">' +
+    scEsc(title) +
+    '</p><p class="ticket-rate">' +
+    scEsc(benefitFull || benefitRedeem) +
+    '</p>';
+  if (benefitRedeem && benefitFull && benefitRedeem !== benefitFull) {
+    h += '<p class="ticket-sub">Applied at billing: ' + scEsc(benefitRedeem) + '</p>';
+  }
+  if (src.scenario_type === 'custom' && src.custom_summary) {
+    const merged = (benefitFull || '') + (benefitRedeem || '');
+    if (merged.indexOf(src.custom_summary) < 0) {
+      h += '<p class="ticket-sub">' + scEsc(src.custom_summary) + '</p>';
+    }
+  }
+  if (scen) {
+    h +=
+      '<p class="ticket-meta"><span>Offer type:</span> ' +
+      scEsc(scen.label) +
+      (scen.example ? ' · e.g. ' + scEsc(scen.example) : '') +
+      '</p>';
+  }
+  h +=
+    '<p class="ticket-valid">Valid on ' +
+    scEsc(soDateLabel(scCouponServiceDate(src))) +
+    ' until midnight IST</p>';
+  if (!src.claim_code && opts.showClaimCost !== false) {
+    h +=
+      '<p class="ticket-meta"><span>Claim cost:</span> ' +
+      SO_CLAIM_COINS +
+      ' Gixbee coins (₹' +
+      SO_CLAIM_COINS +
+      ') · one coupon per shop per day</p>';
+  }
+  if (src.exclusion_note) {
+    h += '<p class="ticket-excl"><b>Exclusions:</b> ' + scEsc(src.exclusion_note) + '</p>';
+  }
+  return h;
+}
+
+function scCouponTicketCardHtml(src, store, opts) {
+  opts = opts || {};
   const code = opts.code || (src.claim_code ? src.claim_code : '');
   const foot = opts.foot || '';
   return (
     '<div class="coupon-ticket' +
     (opts.live ? ' live' : '') +
-    '"><p class="ticket-badge">Coupon offer · redeem with GX- code</p><p class="ticket-title">' +
-    scEsc(title) +
-    '</p><p class="ticket-rate">' +
-    scEsc(detail) +
-    '</p>' +
-    (src.exclusion_note
-      ? '<p class="ticket-excl"><b>Exclusions:</b> ' + scEsc(src.exclusion_note) + '</p>'
-      : '') +
+    '">' +
+    scCouponOfferBodyHtml(src, store, opts) +
     (code
-      ? '<p class="ticket-code-label">Your code</p><p class="ticket-code">' + scEsc(code) + '</p>'
+      ? '<p class="ticket-code-label">Your GX- code</p><p class="ticket-code">' + scEsc(code) + '</p>'
       : '') +
     (foot ? '<p class="ticket-foot">' + foot + '</p>' : '') +
     '</div>'
@@ -1723,7 +1772,7 @@ function scCouponZoneShopHtml(ctx) {
   return (
     '<div class="coupon-zone" role="region" aria-labelledby="scCouponZoneTitle">' +
     '<p class="zone-kicker" id="scCouponZoneTitle">Today&apos;s coupon offer</p>' +
-    '<p class="zone-lead">Redeem <b>only this ticket</b> with your GX- code after you claim. Walk-in cards below are different.</p>' +
+    '<p class="zone-lead">This section is your <b>daily coupon offer</b> (claim → GX- code). Shop listing offers are listed separately below.</p>' +
     inner +
     '</div>'
   );
@@ -1750,8 +1799,8 @@ function scWalkInOffersSectionHtml(store, batch) {
     return !(batch && batch.offer_id === o.id);
   });
   let html =
-    '<div class="offer-split" role="separator"><span>Walk-in offers only</span></div>' +
-    '<p class="section-label listing-intro">Show these at the shop · <b>no Gixbee coupon</b> · not the same as the ticket above</p>';
+    '<div class="offer-split" role="separator"><span>Shop offers</span></div>' +
+    '<p class="section-label listing-intro">Listing offers from the shop · mention at billing · <b>no GX- coupon code</b></p>';
   if (!walkIn.length) {
     html +=
       '<p class="mut pad">No other walk-in offers today.' +
@@ -1764,7 +1813,7 @@ function scWalkInOffersSectionHtml(store, batch) {
   html += walkIn
     .map(function (o) {
       return (
-        '<div class="card walk-in-card"><span class="walk-in-tag">Walk-in</span><b>' +
+        '<div class="card walk-in-card"><span class="walk-in-tag">Shop offer</span><b>' +
         scEsc(o.title) +
         '</b><p class="rate walk-in-rate">' +
         scEsc(soSummary(o, false)) +
@@ -1993,7 +2042,7 @@ function num(v) {
 }
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-7';
+const SC_BUILD = 'shop-customer-8';
 const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -2333,7 +2382,7 @@ function scRenderBrowse() {
       return (
         '<button type="button" class="shop-card" data-sc-shop="' +
         scEsc(e.slug) +
-        '"><span class="thumb" style="background:linear-gradient(145deg,#F59E0B,#D97706)">' +
+        '"><span class="thumb" style="background:linear-gradient(145deg,#10B981,#047857)">' +
         e.cat.icon +
         '</span><span class="grow"><span class="tag">' +
         scEsc(e.cat.label) +
@@ -2369,7 +2418,7 @@ function scRenderShop() {
   if (title) title.textContent = store.business.name;
   const stepHint = scEl('scShopStepHint');
   if (stepHint) {
-    stepHint.textContent = 'Orange zone = coupon you claim & redeem · Blue cards = walk-in only';
+    stepHint.textContent = 'Today’s coupon (claim & GX- pass) is above · shop listing offers are below';
   }
   const cust = scGixbeeCustomer();
   const coinBal = scCoinBalance(cust.id);
@@ -2437,7 +2486,7 @@ function scRenderShop() {
         ' left — all claimed. Try another shop or come back tomorrow.</p>';
     } else {
       stickyHtml =
-        '<p class="sticky-hint">No coupon to claim today · walk-in offers below need no code.</p>';
+        '<p class="sticky-hint">No coupon batch today · you can still use shop listing offers below.</p>';
     }
     sticky.innerHTML = stickyHtml;
     const openPass = scEl('scOpenPassBtn');
@@ -2577,7 +2626,7 @@ function scRenderMy() {
   });
   if (!rows.length) {
     body.innerHTML =
-      '<div class="empty">No coupons yet. Open a shop, claim the <b>orange ticket</b>, then redeem at the counter.</div>';
+      '<div class="empty">No coupons yet. Open a shop, claim <b>today&apos;s coupon offer</b>, then show your GX- code at the counter.</div>';
     return;
   }
   function card(row) {

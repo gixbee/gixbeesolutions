@@ -1,4 +1,4 @@
-Gixbee Shop Customer — offers & daily coupon claim (shop-customer-7)
+Gixbee Shop Customer — offers & daily coupon claim (shop-customer-8)
 ====================================================================
 
 PRIMARY DEMO:
@@ -17,8 +17,8 @@ Two features (every shop):
 Production flow:
 
   District → Pick shop → Shop page:
-    · Orange coupon zone + ticket (claim / GX- redeem)
-    · Divider → Blue walk-in cards (never duplicate coupon offer)
+    · Today’s coupon section (full offer on ticket + claim / GX- redeem)
+    · Shop listing offers (never duplicate the coupon offer)
   → Confirm claim (wallet check) → Success → Coupon pass → Owner redeems
 
 Real demo data (Pathanamthitta, market-v5-real):
