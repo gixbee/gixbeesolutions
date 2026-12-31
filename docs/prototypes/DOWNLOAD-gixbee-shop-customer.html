@@ -1,0 +1,3063 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Gixbee — Offers &amp; Coupons</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{--accent:#059669;--accent2:#047857;--ink:#0F172A;--mut:#64748B;--line:#E2E8F0;--soft:#ECFDF5;--soft2:#D1FAE5;--bad:#DC2626;--open:#059669;--shadow:0 10px 40px rgba(15,23,42,.08);--radius:16px;--safe-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:linear-gradient(165deg,#ECFDF5 0%,#D1FAE5 38%,#F8FAFC 100%);font-family:Inter,system-ui,sans-serif;color:var(--ink)}
+.stage{min-height:100vh;display:flex;justify-content:center;padding:12px 8px 24px}
+.phone{width:min(100%,430px);background:#fff;height:min(920px,100dvh);max-height:100dvh;border-radius:40px;box-shadow:var(--shadow);overflow:hidden;position:relative;border:8px solid #0F172A;display:flex;flex-direction:column}
+.notch{flex:none;height:32px;display:flex;justify-content:space-between;align-items:center;padding:0 20px;font-size:12px;font-weight:700;color:var(--mut)}
+.scr{display:none;flex:1 1 0;min-height:0;overflow-y:auto;padding:0 0 calc(24px + var(--safe-bottom))}
+.scr.on{display:block}
+.scr.sc-home{padding-bottom:24px}
+.top{display:flex;align-items:center;gap:8px;padding:10px 14px 12px;background:rgba(255,255,255,.95);position:sticky;top:0;z-index:10;border-bottom:1px solid var(--line)}
+.top h1{margin:0;flex:1;text-align:center;font-size:17px;font-weight:900;color:var(--accent2)}
+.back,.icon-btn{border:0;background:var(--soft);width:40px;height:40px;border-radius:12px;font-size:18px;cursor:pointer;color:var(--accent2)}
+.banner{margin:12px 16px 14px;height:128px;border-radius:20px;background:linear-gradient(125deg,#047857 0%,#059669 50%,#10B981 100%);color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:18px;box-shadow:0 12px 32px rgba(5,150,105,.28)}
+.banner b{font-size:22px;font-weight:900;line-height:1.15}
+.banner span{font-size:13px;font-weight:600;opacity:.95;margin-top:4px;display:block}
+.pad{padding:0 16px}
+.fld{margin:0 0 14px}
+.fld label{display:block;font-size:12px;font-weight:800;margin:0 0 8px;color:var(--accent2);text-transform:uppercase}
+.field-box{display:flex;align-items:center;gap:10px;border:1.5px solid var(--line);background:#fff;border-radius:14px;padding:4px 14px}
+.field-box .in{flex:1;min-width:0;border:0;padding:12px 0;font:inherit;font-weight:600}
+.wallet-pill{display:inline-flex;align-items:center;gap:6px;margin:0 16px 10px;padding:8px 14px;border-radius:999px;background:var(--soft);border:1px solid #86EFAC;font-size:12px;font-weight:800;color:var(--accent2)}
+.wallet-pill small{font-weight:700;color:var(--mut)}
+.section-head{padding:0 16px 8px;font-size:11px;font-weight:900;color:var(--mut);letter-spacing:.06em;text-transform:uppercase}
+.cat-opt{display:flex;gap:12px;width:100%;text-align:left;border:1px solid var(--line);border-radius:18px;padding:14px;margin:0 16px 10px;background:#fff;cursor:pointer;font:inherit;align-items:center}
+.cat-opt.off{opacity:.5;cursor:not-allowed}
+.cat-ico{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-size:28px;background:var(--soft)}
+.cat-opt b{display:block;font-size:15px;font-weight:900}
+.cat-opt small{display:block;margin-top:4px;color:var(--mut);font-weight:600;font-size:12px}
+.cat-meta{margin-top:8px;font-size:11px;font-weight:800;color:var(--accent)}
+.chev{font-size:22px;color:#94A3B8}
+.stepper{display:flex;gap:4px;padding:8px 12px 10px;overflow-x:auto}
+.stepper .step{flex:none;font-size:10px;font-weight:800;color:var(--mut);display:flex;align-items:center;gap:4px;padding:6px 8px;border-radius:999px;background:#F8FAFC}
+.stepper .step i{font-style:normal;width:18px;height:18px;border-radius:50%;background:#E2E8F0;display:grid;place-items:center;font-size:10px}
+.stepper .step.on{background:var(--soft);color:var(--accent2)}
+.stepper .step.on i{background:var(--accent);color:#fff}
+.stepper .step.done i{background:var(--soft2);color:var(--accent2)}
+.shop-card{display:flex;gap:12px;width:calc(100% - 32px);margin:0 16px 12px;padding:12px;border:1px solid var(--line);border-radius:18px;background:#fff;text-align:left;cursor:pointer;font:inherit}
+.thumb{width:64px;height:64px;border-radius:16px;display:grid;place-items:center;font-size:30px;color:#fff;flex-shrink:0}
+.tag{font-size:10px;font-weight:800;padding:4px 8px;border-radius:8px;background:var(--soft);color:var(--accent2)}
+.shop-card b{display:block;margin-top:6px;font-size:15px;font-weight:900}
+.mut{color:var(--mut);font-size:13px;line-height:1.45;margin:4px 0}
+.meta{font-size:11px;font-weight:700;color:var(--mut)}
+.side{align-self:center;text-align:right}
+.avail{font-size:12px;font-weight:900;color:var(--open)}
+.avail.out{color:var(--bad)}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin:0 16px 12px}
+.gallery{display:flex;gap:10px;overflow-x:auto;padding:0 16px 12px}
+.gph{min-width:120px;height:76px;border-radius:14px;display:grid;place-items:center;font-size:11px;font-weight:800;text-align:center;padding:6px}
+.fl{font-size:11px;font-weight:800;text-transform:uppercase;color:var(--mut)}
+.offer-title{font-size:17px;font-weight:900;color:var(--accent2);margin:6px 0}
+.coupon-card{background:linear-gradient(180deg,var(--soft),#fff)}
+.btn{width:100%;border:0;border-radius:14px;background:linear-gradient(180deg,#10B981,#059669);color:#fff;font-weight:800;font-size:16px;padding:14px;cursor:pointer;font:inherit}
+.btn.compact{width:100%;margin-top:10px;padding:12px;font-size:14px}
+.btn.ghost{background:#fff;color:var(--accent2);border:1.5px solid #86EFAC}
+.btn-row{display:flex;flex-direction:column;gap:10px;padding:8px 16px 16px}
+.sticky-cta{position:sticky;bottom:0;padding:12px 16px calc(14px + var(--safe-bottom));background:linear-gradient(180deg,rgba(255,255,255,0),#fff 35%);border-top:1px solid var(--line);z-index:8}
+.coin-note{font-size:11px;font-weight:600;color:var(--mut);margin-top:10px}
+.pass-card{margin:12px 16px;padding:22px 16px;border-radius:22px;background:var(--soft);border:2px dashed #34D399;text-align:center}
+.pass-card.live{box-shadow:0 0 0 4px rgba(5,150,105,.22)}
+.pass-label{font-size:11px;font-weight:900;text-transform:uppercase;color:var(--mut);margin:0}
+.code{font-size:40px;font-weight:900;letter-spacing:.1em;color:var(--accent2);margin:8px 0;line-height:1.1}
+.countdown{font-size:13px;font-weight:900;color:var(--open);margin:6px 0 0}
+.code-card{margin:12px 16px;padding:20px;border-radius:20px;background:var(--soft);border:2px dashed #34D399;text-align:center}
+.code-sm{font-size:18px;font-weight:900;color:var(--accent2);letter-spacing:.06em}
+.rate{font-weight:800;color:var(--accent2)}
+.section-label{padding:8px 16px;font-size:11px;font-weight:900;color:var(--mut);text-transform:uppercase}
+.empty{margin:16px;padding:24px;text-align:center;color:var(--mut);font-weight:600;border:1px dashed #CBD5E1;border-radius:16px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(120%);background:#0F172A;color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;font-size:13px;z-index:99;transition:transform .2s;max-width:90%}
+.toast.on{transform:translateX(-50%) translateY(0)}
+.toast.bad{background:var(--bad)}
+.grow{flex:1;min-width:0}
+.btn.link{display:inline;width:auto;margin:0;background:transparent;color:var(--accent);font-size:13px;padding:8px 16px}
+.note{margin:0 16px 12px;padding:12px 14px;border-radius:14px;background:var(--soft);border:1px solid #86EFAC;font-size:12px;font-weight:600;color:var(--accent2);line-height:1.45}
+.note.id-note{color:var(--accent2);background:#F8FAFC;border-color:var(--line)}
+.card.highlight{border-color:#86EFAC;background:linear-gradient(180deg,var(--soft),#fff)}
+.status-pill{display:inline-block;font-size:10px;font-weight:900;padding:5px 10px;border-radius:999px;margin-top:6px}
+.status-pill.active{background:#DCFCE7;color:#166534}
+.status-pill.done{background:#DBEAFE;color:#1E40AF}
+.status-pill.cancel{background:#FEE2E2;color:#B91C1C}
+.status-pill.muted{background:#F1F5F9;color:#64748B}
+.redeem-steps{list-style:none;margin:12px 0 0;padding:0}
+.redeem-steps li{padding:10px 0 10px 36px;position:relative;border-left:2px solid #E2E8F0;margin-left:12px}
+.redeem-steps li:last-child{border-left-color:transparent}
+.redeem-steps li::before{content:'';position:absolute;left:-7px;top:14px;width:12px;height:12px;border-radius:50%;background:#E2E8F0}
+.redeem-steps li.done::before{background:#059669}
+.redeem-steps li.on::before{background:var(--accent);box-shadow:0 0 0 4px rgba(5,150,105,.28)}
+.redeem-steps li b{display:block;font-size:13px}
+.redeem-steps li span{display:block;font-size:12px;color:var(--mut);font-weight:600;margin-top:2px}
+.coupon-row{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:14px;border:1px solid var(--line);border-radius:16px;background:#fff;text-align:left;cursor:pointer;font:inherit;align-items:flex-start}
+.col-status{text-align:right;min-width:100px}
+.col-status small{display:block;margin-top:6px;font-size:10px;color:var(--mut);font-weight:700}
+.bad{color:var(--bad);font-weight:800}
+.urgency{margin:0 0 14px;padding:14px;border-radius:16px;border:1.5px solid #86EFAC;background:linear-gradient(180deg,var(--soft),#fff)}
+.urgency.warn{border-color:#6EE7B7;background:linear-gradient(180deg,#ECFDF5,#D1FAE5)}
+.urgency.hot{border-color:#059669;background:linear-gradient(180deg,#D1FAE5,#A7F3D0);box-shadow:0 6px 20px rgba(5,150,105,.18)}
+.urgency.out{border-color:#FECACA;background:#FEF2F2}
+.urgency.compact{margin-bottom:10px;padding:10px 12px}
+.urgency-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px}
+.urgency-num{font-size:28px;font-weight:900;color:var(--accent2);line-height:1}
+.urgency-num small{font-size:12px;font-weight:800;color:var(--mut);margin-left:4px}
+.urgency-of{font-size:12px;font-weight:800;color:var(--mut)}
+.urgency-track{height:8px;border-radius:999px;background:#E2E8F0;overflow:hidden;margin-bottom:8px}
+.urgency-track span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#34D399,#059669)}
+.urgency.hot .urgency-track span{background:linear-gradient(90deg,#059669,#047857)}
+.urgency.out .urgency-track span{width:0!important}
+.urgency-line{margin:0;font-size:14px;font-weight:900;color:var(--ink)}
+.urgency-sub{margin:6px 0 0;font-size:12px;font-weight:700;color:var(--accent2);line-height:1.4}
+.urgency.meta,.urgency-meta{margin:8px 0 0;font-size:11px;font-weight:700;color:var(--mut)}
+.sticky-hint{margin:0 0 8px;font-size:12px;font-weight:700;color:var(--mut);text-align:center;line-height:1.4}
+.sticky-hint.urgent{color:var(--accent2)}
+.sticky-hint.bad{color:var(--bad)}
+.urgency-mini{font-size:11px;font-weight:900;margin-top:6px;color:var(--open)}
+.urgency-mini.warn{color:var(--accent2)}
+.urgency-mini.hot{color:#047857}
+.urgency-mini.out{color:var(--bad)}
+.flow-help{margin:0 16px 14px;padding:14px;border-radius:16px;background:#fff;border:1px solid var(--line)}
+.flow-help.compact{font-size:12px;font-weight:700;color:var(--mut);padding:10px 14px;line-height:1.45}
+.flow-steps{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.flow-step{padding:10px;border-radius:12px;background:var(--soft);min-height:72px}
+.flow-n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:11px;font-weight:900;margin-bottom:6px}
+.flow-step b{display:block;font-size:12px;line-height:1.25}
+.flow-step small{display:block;margin-top:4px;font-size:10px;font-weight:700;color:var(--mut);line-height:1.3}
+.shop-context{display:flex;gap:12px;margin:0 16px 12px;padding:14px;border-radius:16px;background:#fff;border:1px solid var(--line)}
+.ctx-ico{font-size:32px;line-height:1}
+.ctx-tip{font-size:12px;font-weight:700;color:var(--accent2);margin:6px 0 0;line-height:1.4}
+.shop-name{display:block;margin-top:4px;font-size:11px;font-weight:700;color:var(--ink)}
+.step-hint{margin:0;font-size:12px;font-weight:700;color:var(--mut)}
+.two-features{margin:0 0 12px;padding:10px 12px;border-radius:14px;background:#fff;border:1px solid var(--line);font-size:12px;font-weight:700;line-height:1.45}
+.two-features.compact p{margin:0 0 6px}.two-features.compact p:last-child{margin:0}
+.feat{display:flex;gap:10px;margin:0 0 8px;padding:8px;border-radius:12px;background:#F8FAFC}
+.feat.coupon{background:var(--soft);border:1px solid #86EFAC}
+.feat-tag{display:grid;place-items:center;width:22px;height:22px;border-radius:8px;background:var(--accent);color:#fff;font-size:11px;font-weight:900;flex-shrink:0}
+.feat small{display:block;margin-top:4px;font-weight:600;color:var(--mut);line-height:1.35}
+.scenario-card{display:flex;gap:10px;width:calc(100% - 32px);margin:0 16px 10px;padding:12px;border-radius:16px;border:1px solid var(--line);background:#fff;text-align:left;cursor:pointer;font:inherit;align-items:flex-start}
+.scenario-card.hot{border-color:#FCA5A5;background:#FFF1F2}
+.scenario-card.out{opacity:.85}
+.sc-ico{font-size:26px;line-height:1}
+.scenario-card b{font-size:13px;font-weight:900}
+.scenario-card small{font-size:11px;font-weight:700;color:var(--mut)}
+.pill-coupon,.pill-listing{display:inline-block;margin-right:6px;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:900;background:var(--soft);color:var(--accent2)}
+.pill-listing{background:#F0FDF4;color:var(--accent2);opacity:.9}
+.listing-card{position:relative}
+.listing-tag{position:absolute;top:12px;right:12px;font-size:9px;font-weight:900;text-transform:uppercase;color:var(--mut)}
+.btn.link{background:transparent;color:var(--accent2);font-size:14px;padding:10px}
+.coupon-zone{margin:0 0 8px;padding:16px 16px 14px;background:linear-gradient(180deg,#ECFDF5 0%,#F8FAFC 100%);border-top:2px solid #6EE7B7;border-bottom:2px solid #A7F3D0}
+.coupon-zone.compact{margin:0 16px 12px;padding:14px;border-radius:18px;border:2px solid #6EE7B7;background:linear-gradient(180deg,var(--soft),#fff)}
+.zone-kicker{margin:0 0 6px;font-size:11px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:var(--accent2)}
+.zone-lead{margin:0 0 12px;font-size:12px;font-weight:700;color:var(--mut);line-height:1.45}
+.zone-state{margin:0 0 10px;padding:10px 12px;border-radius:12px;font-size:12px;font-weight:800;line-height:1.4}
+.zone-state.claimed{background:#DCFCE7;color:#166534}
+.zone-state.sold{background:#FEE2E2;color:#B91C1C}
+.coupon-ticket{position:relative;margin:0;padding:16px 14px 14px;border-radius:18px;background:#fff;border:2px dashed #34D399;box-shadow:0 8px 28px rgba(5,150,105,.12)}
+.coupon-ticket.live{border-style:solid;box-shadow:0 0 0 4px rgba(5,150,105,.18),0 8px 28px rgba(5,150,105,.14)}
+.coupon-ticket.empty{border-style:dotted;background:#F8FAFC;box-shadow:none;border-color:#CBD5E1}
+.coupon-ticket::before,.coupon-ticket::after{content:'';position:absolute;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:#D1FAE5}
+.coupon-ticket::before{left:-9px;box-shadow:inset -1px 0 0 #86EFAC}
+.coupon-ticket::after{right:-9px;box-shadow:inset 1px 0 0 #86EFAC}
+.coupon-zone.compact .coupon-ticket::before,.coupon-zone.compact .coupon-ticket::after{background:var(--soft)}
+.ticket-badge{margin:0 0 10px;font-size:10px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:var(--accent2)}
+.ticket-badge.muted{color:var(--mut)}
+.ticket-title{margin:0;font-size:18px;font-weight:900;color:var(--accent2);line-height:1.2}
+.ticket-rate{margin:8px 0 0;font-size:15px;font-weight:800;color:var(--ink)}
+.ticket-excl{margin:10px 0 0;font-size:11px;font-weight:600;color:var(--mut);line-height:1.4}
+.ticket-code-label{margin:14px 0 4px;font-size:10px;font-weight:900;text-transform:uppercase;color:var(--mut)}
+.ticket-code{margin:0;font-size:22px;font-weight:900;letter-spacing:.08em;color:var(--accent2)}
+.ticket-foot{margin:12px 0 0;font-size:11px;font-weight:700;color:var(--accent2);line-height:1.45}
+.ticket-valid{margin:10px 0 0;font-size:11px;font-weight:800;color:var(--open)}
+.ticket-sub{margin:6px 0 0;font-size:13px;font-weight:600;color:var(--mut);line-height:1.4}
+.ticket-meta{margin:10px 0 0;padding-top:10px;border-top:1px dashed var(--line);font-size:11px;font-weight:700;color:var(--mut);line-height:1.5}
+.ticket-redeem{margin-top:14px;padding-top:12px;border-top:2px dashed #86EFAC}
+.ticket-redeem-title{margin:0 0 10px;font-size:11px;font-weight:900;text-transform:uppercase;color:var(--accent2)}
+.ticket-redeem.preview .redeem-preview{margin:0;padding-left:0;list-style:none}
+.ticket-redeem.preview .redeem-preview li{padding:8px 0;border-left:0;margin-left:0}
+.ticket-redeem.preview .redeem-preview li::before{display:none}
+.ticket-redeem .redeem-steps{margin-top:0}
+.offer-split{display:flex;align-items:center;gap:10px;padding:6px 16px 4px;font-size:11px;font-weight:900;text-transform:uppercase;color:var(--mut)}
+.offer-split::before,.offer-split::after{content:'';flex:1;height:1px;background:var(--line)}
+.offer-split span{flex:none;padding:4px 8px;border-radius:999px;background:#F1F5F9}
+.listing-intro{margin-top:4px!important}
+.walk-in-card{position:relative;border-color:var(--line);background:#fff}
+.walk-in-tag{position:absolute;top:12px;right:12px;font-size:9px;font-weight:900;text-transform:uppercase;padding:3px 7px;border-radius:6px;background:#F1F5F9;color:var(--mut)}
+.walk-in-rate{color:var(--ink)!important}
+.offer-lines{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.ol-coupon,.ol-walk{font-size:10px;font-weight:800;padding:4px 8px;border-radius:8px}
+.ol-coupon{background:var(--soft);color:var(--accent2)}
+.ol-walk{background:#F1F5F9;color:var(--mut)}
+.shop-hours{margin-top:6px;font-size:12px;font-weight:700;color:var(--open)}
+.confirm-wallet{margin:0 16px 12px;padding:12px 14px;border-radius:14px;background:#F8FAFC;border:1px solid var(--line);font-size:13px;font-weight:700}
+.confirm-wallet .after{color:var(--open)}
+.coupon-row .row-ticket{margin-top:8px;padding:10px 10px 10px 12px;border-radius:12px;border:1px dashed #34D399;background:var(--soft);font-size:12px;font-weight:700;color:var(--accent2);text-align:left;line-height:1.4}
+.coupon-row .row-ticket b{display:block;font-size:13px;margin-bottom:4px;color:var(--ink)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.coupon-batch-block:last-child{margin-bottom:0}
+.ticket-claim{margin-top:12px}
+.ticket-sold{margin:10px 0 0;font-size:12px;font-weight:800;color:var(--bad);text-align:center}
+.notch-live{font-size:10px;font-weight:800;color:var(--open);letter-spacing:.02em}
+.live-stock.inside-ticket{margin:14px 0 0;padding:0;border:0;background:transparent}
+.live-stock.inside-ticket .live-stock-inner{padding:14px;border-radius:16px;border:1.5px solid #86EFAC;background:linear-gradient(165deg,#fff 0%,var(--soft) 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
+.live-stock.warn .live-stock-inner{border-color:#6EE7B7;background:linear-gradient(165deg,#fff,#ECFDF5)}
+.live-stock.hot .live-stock-inner{border-color:#059669;background:linear-gradient(165deg,#ECFDF5,#D1FAE5);box-shadow:0 8px 24px rgba(5,150,105,.14),inset 0 1px 0 rgba(255,255,255,.85)}
+.live-stock.out .live-stock-inner{border-color:#FECACA;background:linear-gradient(165deg,#FFF,#FEF2F2)}
+.live-stock-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.live-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:rgba(5,150,105,.12);font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.06em;color:var(--accent2)}
+.live-dot{width:7px;height:7px;border-radius:50%;background:#10B981;box-shadow:0 0 0 3px rgba(16,185,129,.35);animation:livePulse 1.6s ease-in-out infinite}
+.live-stock.out .live-dot{background:#94A3B8;box-shadow:none;animation:none}
+@keyframes livePulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.75;transform:scale(.88)}}
+.live-reset{font-size:10px;font-weight:800;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.live-stock-hero{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:10px}
+.live-stock-main{display:flex;align-items:baseline;gap:4px;line-height:1}
+.live-left-num{font-size:40px;font-weight:900;color:var(--accent2);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.live-left-label{font-size:13px;font-weight:900;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.live-stock-of{font-size:12px;font-weight:800;color:var(--mut);text-align:right;line-height:1.35}
+.live-stock-of strong{font-size:18px;font-weight:900;color:var(--ink);display:block;margin-top:2px}
+.live-track-wrap{margin-bottom:10px}
+.live-track{display:flex;height:10px;border-radius:999px;overflow:hidden;background:#E2E8F0}
+.live-track-taken{background:linear-gradient(90deg,#CBD5E1,#94A3B8);transition:width .45s ease}
+.live-track-left{background:linear-gradient(90deg,#34D399,#059669);transition:width .45s ease}
+.live-stock.hot .live-track-left{background:linear-gradient(90deg,#059669,#047857)}
+.live-stock.out .live-track-left{width:0!important}
+.live-line{margin:0;font-size:15px;font-weight:900;color:var(--ink);line-height:1.3}
+.live-sub{margin:6px 0 0;font-size:11px;font-weight:800;color:var(--accent2);line-height:1.45}
+.live-alert{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:rgba(5,150,105,.1);font-size:11px;font-weight:800;color:#065F46;line-height:1.35}
+.live-meta{margin:8px 0 0;font-size:11px;font-weight:700;color:var(--mut);font-variant-numeric:tabular-nums}
+.coupon-batch-block{margin:0 0 18px;padding:0 0 4px}
+.coupon-ticket{padding:18px 16px 16px}
+.ticket-redeem{margin-top:16px}
+</style>
+</head>
+<body>
+<div class="stage"><div class="phone">
+<div class="notch"><span id="scNotchClock">--:--</span><span style="font-weight:900;color:var(--accent2)">Gixbee</span><span class="notch-live">● IST</span></div>
+
+<section class="scr sc-home on" id="scHome">
+  <div class="top"><span style="width:40px"></span><h1>Offers near you</h1><button type="button" class="icon-btn" id="scMyBtn" aria-label="My coupons">🎟️</button></div>
+  <nav class="stepper" id="scFlowHome" aria-label="Progress"></nav>
+  <div class="banner"><b>Offers &amp; daily coupons</b><span>Walk-in listing deals · or claim a GX- coupon pass</span></div>
+  <div class="pad">
+    <div class="fld"><label for="scDistrict">Your district</label>
+      <div class="field-box"><span>📍</span><select class="in" id="scDistrict" aria-label="District"></select></div>
+    </div>
+    <p class="mut" id="scDistrictHint" style="margin-top:-6px">Coupons are valid until midnight IST.</p>
+  </div>
+  <div id="scHomeWallet"></div>
+  <div class="pad" id="scHowItWorks"></div>
+  <div id="scActiveCoupon"></div>
+  <p class="section-head">Browse by category</p>
+  <div id="scCategoryPick"></div>
+  <div class="pad" style="padding-bottom:16px"><button type="button" class="btn link" id="scBrowseAllBtn">Browse all categories →</button></div>
+</section>
+
+<section class="scr" id="scBrowse">
+  <div class="top"><button type="button" class="back" id="scBrowseBack" aria-label="Back">←</button><h1 id="scBrowseTitle">Browse</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="scFlowBrowse" aria-label="Progress"></nav>
+  <p class="mut pad" id="scBrowseDistrict"></p>
+  <div id="scBrowseWallet"></div>
+  <div class="pad" id="scBrowseIntro"></div>
+  <div id="scBrowseList"></div>
+</section>
+
+<section class="scr" id="scShop">
+  <div class="top"><button type="button" class="back" id="scShopBack" aria-label="Back">←</button><h1 id="scShopTitle">Offers</h1><button type="button" class="icon-btn" id="scMyBtn2" aria-label="My coupons">🎟️</button></div>
+  <nav class="stepper" id="scFlowShop" aria-label="Progress"></nav>
+  <p class="step-hint pad" id="scShopStepHint"></p>
+  <div id="scShopBody"></div>
+  <div class="sticky-cta" id="scShopSticky"></div>
+</section>
+
+<section class="scr" id="scConfirm">
+  <div class="top"><button type="button" class="back" id="scConfirmBack" aria-label="Back">←</button><h1>Confirm claim</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="scFlowConfirm" aria-label="Progress"></nav>
+  <p class="step-hint pad" id="scConfirmHint">You are claiming today&apos;s <b>coupon offer</b> — not walk-in listings.</p>
+  <div id="scConfirmBody"></div>
+  <div class="sticky-cta" id="scConfirmSticky"></div>
+</section>
+
+<section class="scr" id="scSuccess">
+  <div class="top"><span style="width:40px"></span><h1>Coupon claimed</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="scFlowSuccess" aria-label="Progress"></nav>
+  <div id="scSuccessBody"></div>
+  <div class="pad"><button type="button" class="btn ghost" id="scSuccessHome">Back to home</button></div>
+</section>
+
+<section class="scr" id="scCoupon">
+  <div class="top"><button type="button" class="back" id="scCouponBack" aria-label="Back">←</button><h1 id="scCouponTitle">Coupon</h1><span style="width:40px"></span></div>
+  <nav class="stepper" id="scFlowCoupon" aria-label="Progress"></nav>
+  <div id="scCouponBody"></div>
+  <div class="sticky-cta"><button type="button" class="btn ghost" id="scCouponRefresh">Refresh status</button></div>
+</section>
+
+<section class="scr" id="scMy">
+  <div class="top"><button type="button" class="back" id="scMyBack" aria-label="Back">←</button><h1>My coupons</h1><button type="button" class="icon-btn" id="scMyRefresh" title="Refresh">↻</button></div>
+  <div id="scMyWallet"></div>
+  <div id="scMyBody"></div>
+</section>
+
+<div class="toast" id="scToast" role="status"></div>
+</div></div>
+<!-- APP_START -->
+<script>
+/** Shared owner flow config for the 13 shop and clinic categories. */
+
+const SO_CATEGORIES = [
+  { slug: 'dental_clinics', label: 'Dental Clinics', exclusion_hint: 'e.g., Valid on scaling & consultation; excludes implants', icon: '🦷', sample: 'Smile Care Dental Clinic' },
+  { slug: 'fitness_gym', label: 'Fitness & Gym', exclusion_hint: 'e.g., Valid for new annual or quarterly plans only', icon: '🏋️', sample: 'PowerHouse Fitness' },
+  { slug: 'labs_diagnostics', label: 'Diagnostic Clinics', exclusion_hint: 'e.g., Applies to full-body panels; home visit extra', icon: '🧪', sample: 'LifeLine Diagnostic Clinic' },
+  { slug: 'opticals', label: 'Opticals', exclusion_hint: 'e.g., Valid on frames & lenses; excludes contact lens packs', icon: '👓', sample: 'ClearView Opticals' },
+  { slug: 'jewellery', label: 'Jewellery', exclusion_hint: 'e.g., Discount on making charges; excludes gold coins', icon: '💍', sample: 'Swarnam Jewellers' },
+  { slug: 'textiles_boutiques', label: 'Textiles & Boutiques', exclusion_hint: 'e.g., Valid on fresh arrivals; excludes bridal orders', icon: '🥻', sample: 'Kasavu Textiles' },
+  { slug: 'study_abroad', label: 'Study Abroad', exclusion_hint: 'e.g., Applies to application processing fee only', icon: '🎓', sample: 'Global Path Study Abroad' },
+  { slug: 'tailoring', label: 'Tailoring', exclusion_hint: 'e.g., Valid on stitching charges; fabric excluded', icon: '🧵', sample: 'Perfect Fit Tailors' },
+  { slug: 'medical_surgical', label: 'Medical & Surgical', exclusion_hint: 'e.g., Valid on surgical & wellness devices; Rx excluded', icon: '🩺', sample: 'CarePlus Medical & Surgical' },
+  { slug: 'hardware_sanitary', label: 'Hardware & Sanitary', exclusion_hint: 'e.g., Valid on fittings & faucets; cement excluded', icon: '🔧', sample: 'BuildRight Hardware' },
+  { slug: 'furniture', label: 'Furniture', exclusion_hint: 'e.g., Excludes custom-order upholstery & delivery', icon: '🛋️', sample: 'Teakwood Furniture' },
+  { slug: 'paint_shops', label: 'Paint Shops', exclusion_hint: 'e.g., Valid on interior emulsions; primer excluded', icon: '🎨', sample: 'Rainbow Paints' },
+  { slug: 'car_bike_accessories', label: 'Car & Bike Accessories', exclusion_hint: 'e.g., Valid on seat covers & lighting; fitting extra', icon: '🏍️', sample: 'Speed Auto Accessories' },
+];
+
+const SO_SCENARIOS = [
+  { id: 'flat_percent', label: 'Flat percentage off', short: '% Off', icon: '%', example: 'Flat 50% off' },
+  { id: 'flat_amount', label: 'Flat rupee discount', short: 'Flat Off', icon: '₹', example: '₹500 off' },
+  { id: 'spend_gift_voucher', label: 'Spend & get gift voucher', short: 'Gift Voucher', icon: '🎁', example: 'Buy worth ₹5,000 → Get ₹500 gift voucher' },
+  { id: 'cashback', label: 'Cashback', short: 'Cashback', icon: '💰', example: '₹200 cashback on ₹1,000+' },
+  { id: 'custom', label: 'Custom offer', short: 'Custom', icon: '✨', example: 'Buy 1 Get 1 or Free eye test with frames' },
+];
+
+const SO_CANCEL_REASONS = [
+  { id: 'product_not_liked', label: 'Product not liked' },
+  { id: 'size_stock_unavailable', label: 'Size / stock unavailable' },
+  { id: 'other', label: 'Other' },
+];
+
+const SO_CLAIM_COINS = 2;
+const SO_RESTORE_DAYS = 30;
+const SO_COUPON_NOTICE =
+  'Customers pay 2 coins (₹2) to claim. Refunded automatically if you cancel at the billing counter before 12:00 AM IST.';
+
+function soCategory(slug) {
+  return SO_CATEGORIES.filter(function (c) { return c.slug === slug; })[0] || SO_CATEGORIES[0];
+}
+
+/** Customer-facing venue words (clinic vs shop vs gym…) per category. */
+const SO_VENUE_KIND = {
+  dental_clinics: 'clinic',
+  labs_diagnostics: 'clinic',
+  medical_surgical: 'clinic',
+  fitness_gym: 'gym',
+  study_abroad: 'centre',
+  tailoring: 'tailor',
+};
+
+function soVenueTerms(slug) {
+  const kind = SO_VENUE_KIND[slug] || 'shop';
+  const packs = {
+    clinic: {
+      sing: 'clinic',
+      plur: 'clinics',
+      Sing: 'Clinic',
+      Plur: 'Clinics',
+      offers: 'Clinic offers',
+      offerTag: 'Clinic offer',
+      listingIntro: 'Walk-in offers at the clinic · mention at billing · no GX- coupon code',
+      zoneLead: 'Limited daily coupons (claim → GX- code). Separate from clinic offers above.',
+      perDay: 'One coupon per clinic per day',
+      atVenue: 'At the clinic',
+      visit: 'Visit the clinic',
+      goTo: 'Go to the clinic',
+      ownerApp: 'clinic app',
+      verifiedBy: 'Verified by clinic',
+      cancelledAt: 'Cancelled at clinic',
+      browseAll: 'All clinics',
+      emptyDistrict: 'No clinics in this district',
+      emptyHere: 'No clinics here',
+      hasCoupon: 'at this clinic',
+    },
+    gym: {
+      sing: 'gym',
+      plur: 'gyms',
+      Sing: 'Gym',
+      Plur: 'Gyms',
+      offers: 'Gym offers',
+      offerTag: 'Gym offer',
+      listingIntro: 'Walk-in offers at the gym · mention at billing · no GX- coupon code',
+      zoneLead: 'Limited daily coupons (claim → GX- code). Separate from gym offers above.',
+      perDay: 'One coupon per gym per day',
+      atVenue: 'At the gym',
+      visit: 'Visit the gym',
+      goTo: 'Go to the gym',
+      ownerApp: 'gym app',
+      verifiedBy: 'Verified by gym',
+      cancelledAt: 'Cancelled at gym',
+      browseAll: 'All gyms',
+      emptyDistrict: 'No gyms in this district',
+      emptyHere: 'No gyms here',
+      hasCoupon: 'at this gym',
+    },
+    centre: {
+      sing: 'centre',
+      plur: 'centres',
+      Sing: 'Centre',
+      Plur: 'Centres',
+      offers: 'Centre offers',
+      offerTag: 'Centre offer',
+      listingIntro: 'Walk-in offers at the centre · mention at billing · no GX- coupon code',
+      zoneLead: 'Limited daily coupons (claim → GX- code). Separate from centre offers above.',
+      perDay: 'One coupon per centre per day',
+      atVenue: 'At the centre',
+      visit: 'Visit the centre',
+      goTo: 'Go to the centre',
+      ownerApp: 'centre app',
+      verifiedBy: 'Verified by centre',
+      cancelledAt: 'Cancelled at centre',
+      browseAll: 'All centres',
+      emptyDistrict: 'No centres in this district',
+      emptyHere: 'No centres here',
+      hasCoupon: 'at this centre',
+    },
+    tailor: {
+      sing: 'tailor',
+      plur: 'tailors',
+      Sing: 'Tailor',
+      Plur: 'Tailors',
+      offers: 'Tailor offers',
+      offerTag: 'Tailor offer',
+      listingIntro: 'Walk-in offers at the tailor · mention at billing · no GX- coupon code',
+      zoneLead: 'Limited daily coupons (claim → GX- code). Separate from tailor offers above.',
+      perDay: 'One coupon per tailor per day',
+      atVenue: 'At the tailor',
+      visit: 'Visit the tailor',
+      goTo: 'Go to the tailor',
+      ownerApp: 'shop app',
+      verifiedBy: 'Verified by tailor',
+      cancelledAt: 'Cancelled at tailor',
+      browseAll: 'All tailors',
+      emptyDistrict: 'No tailors in this district',
+      emptyHere: 'No tailors here',
+      hasCoupon: 'at this tailor',
+    },
+    shop: {
+      sing: 'shop',
+      plur: 'shops',
+      Sing: 'Shop',
+      Plur: 'Shops',
+      offers: 'Shop offers',
+      offerTag: 'Shop offer',
+      listingIntro: 'Walk-in offers at the shop · mention at billing · no GX- coupon code',
+      zoneLead: 'Limited daily coupons (claim → GX- code). Separate from shop offers above.',
+      perDay: 'One coupon per shop per day',
+      atVenue: 'At the shop',
+      visit: 'Visit the shop',
+      goTo: 'Go to the shop',
+      ownerApp: 'shop app',
+      verifiedBy: 'Verified by shop',
+      cancelledAt: 'Cancelled at shop',
+      browseAll: 'All shops',
+      emptyDistrict: 'No shops in this district',
+      emptyHere: 'No shops here',
+      hasCoupon: 'at this shop',
+    },
+  };
+  return packs[kind] || packs.shop;
+}
+function soScenario(id) {
+  return SO_SCENARIOS.filter(function (s) { return s.id === id; })[0] || null;
+}
+
+/** Realistic demo market: listing offers vs today’s limited coupon batch (per category). */
+
+const SO_MARKET_SEED_PROFILE = 'market-v6-dental-2coupons';
+
+const SO_MARKET_BY_SLUG = {
+  dental_clinics: {
+    address: 'Adoor Main Road, Pathanamthitta 691523',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Free OP consultation (first visit)',
+        custom_headline: 'Free OP consultation',
+        custom_summary: 'New patients only · Mon–Fri',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹300 off dental scaling',
+        reward_value: 300,
+        min_spend_inr: 1200,
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹200 off teeth cleaning',
+        reward_value: 200,
+        min_spend_inr: 600,
+      },
+      {
+        status: 'paused',
+        scenario_type: 'cashback',
+        title: 'Weekend hygiene cashback',
+        reward_value: 150,
+        min_spend_inr: 800,
+      },
+    ],
+    coupons: [
+      { offerIndex: 1, total_count: 25, today_claims: 5, redeem_indices: [1, 3] },
+      { offerIndex: 2, total_count: 15, today_claims: 10, redeem_indices: [0, 2, 4] },
+    ],
+  },
+  fitness_gym: {
+    address: 'College Road, Thiruvalla, Pathanamthitta 689101',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '10% off annual membership',
+        reward_value: 10,
+        max_discount_inr: 2000,
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹500 off quarterly plan',
+        reward_value: 500,
+        min_spend_inr: 3500,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 20, today_claims: 13, redeem_indices: [0, 2, 4, 6, 8] },
+  },
+  labs_diagnostics: {
+    address: 'Kozhencherry, Pathanamthitta 689641',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Full body panel at ₹1,499',
+        custom_headline: 'Full body health panel',
+        custom_summary: '78 tests · fasting required · walk-in slots',
+      },
+      {
+        status: 'live',
+        scenario_type: 'cashback',
+        title: '₹150 cashback on panels',
+        reward_value: 150,
+        min_spend_inr: 2500,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 25, today_claims: 5, redeem_indices: [1, 3] },
+  },
+  opticals: {
+    address: 'SC Junction, Thiruvalla, Pathanamthitta 689101',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Buy 1 pair, 50% off second pair',
+        custom_headline: 'Second pair half price',
+        custom_summary: 'On frames & lenses · same bill',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '20% off designer frames',
+        reward_value: 20,
+        max_discount_inr: 2500,
+      },
+    ],
+    coupon: {
+      offerIndex: 0,
+      total_count: 10,
+      today_claims: 8,
+      redeem_indices: [0, 2, 4],
+      coupon_title: 'Today’s coupon: Second pair half price',
+    },
+  },
+  jewellery: {
+    address: 'Market Junction, Adoor, Pathanamthitta 691523',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Zero making on lightweight chains',
+        custom_headline: '0% making on select chains',
+        custom_summary: 'Excludes coins & bridal sets',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹750 off on ₹30,000+',
+        reward_value: 750,
+        min_spend_inr: 30000,
+      },
+    ],
+    coupon: {
+      offerIndex: 1,
+      total_count: 8,
+      today_claims: 7,
+      redeem_indices: [2, 5],
+      coupon_title: 'Today’s coupon: ₹750 off on ₹30,000+',
+    },
+  },
+  textiles_boutiques: {
+    address: 'Mallapally, Pathanamthitta 689532',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '15% off fresh arrivals',
+        reward_value: 15,
+        max_discount_inr: 1200,
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹400 off on ₹3,500+',
+        reward_value: 400,
+        min_spend_inr: 3500,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 30, today_claims: 5, redeem_indices: [1] },
+  },
+  study_abroad: {
+    address: 'Maramon, Pathanamthitta 689549',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Free profile assessment',
+        custom_headline: 'Free counselling session',
+        custom_summary: '30 min · UK/Canada/Australia',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '50% off application processing',
+        reward_value: 50,
+        max_discount_inr: 6000,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 5, today_claims: 2, redeem_indices: [0] },
+  },
+  tailoring: {
+    address: 'Pandalam, Pathanamthitta 689501',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹150 off stitching bill',
+        reward_value: 150,
+        min_spend_inr: 600,
+      },
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Free fall stitching on bridal blouse',
+        custom_headline: 'Free fall stitching',
+        custom_summary: 'With new blouse order · fabric extra',
+      },
+    ],
+    coupon: { offerIndex: 0, total_count: 15, today_claims: 10, redeem_indices: [1, 4, 7] },
+  },
+  medical_surgical: {
+    address: 'Pathanamthitta Town, Pathanamthitta 689645',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '12% off wellness devices',
+        reward_value: 12,
+        max_discount_inr: 1800,
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹500 off on ₹3,000+',
+        reward_value: 500,
+        min_spend_inr: 3000,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 18, today_claims: 13, redeem_indices: [2, 5, 9] },
+  },
+  hardware_sanitary: {
+    address: 'Ranni, Pathanamthitta 689673',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '8% off bathroom fittings',
+        reward_value: 8,
+        max_discount_inr: 900,
+      },
+      {
+        status: 'live',
+        scenario_type: 'spend_gift_voucher',
+        title: 'Gift voucher on bulk buy',
+        reward_value: 300,
+        min_spend_inr: 5000,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 22, today_claims: 4, redeem_indices: [0, 2] },
+  },
+  furniture: {
+    address: 'Kozhencherry–Thiruvalla Rd, Pathanamthitta 689641',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Free delivery above ₹18,000',
+        custom_headline: 'Free local delivery',
+        custom_summary: 'Showroom stock · standard sizes',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '10% off dining sets',
+        reward_value: 10,
+        max_discount_inr: 5000,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 6, today_claims: 6, redeem_indices: [0, 1, 2, 3, 4, 5] },
+  },
+  paint_shops: {
+    address: 'Cherukole, Adoor, Pathanamthitta 691523',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'custom',
+        title: 'Free primer on 10L emulsion',
+        custom_headline: 'Free primer 1L',
+        custom_summary: 'Asian Paints interior range · today stock',
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹200 off interior paints',
+        reward_value: 200,
+        min_spend_inr: 1500,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 20, today_claims: 8, redeem_indices: [3, 6] },
+  },
+  car_bike_accessories: {
+    address: 'Thiruvalla Bypass, Pathanamthitta 689101',
+    offers: [
+      {
+        status: 'live',
+        scenario_type: 'flat_percent',
+        title: '15% off seat covers',
+        reward_value: 15,
+        max_discount_inr: 800,
+      },
+      {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹199 off accessories ₹999+',
+        reward_value: 199,
+        min_spend_inr: 999,
+      },
+    ],
+    coupon: { offerIndex: 1, total_count: 25, today_claims: 17, redeem_indices: [2, 5, 8, 11, 14] },
+  },
+};
+
+function soApplyMarketDemo(store, slug, now) {
+  const spec = SO_MARKET_BY_SLUG[slug];
+  if (!spec) return;
+  const cat = soCategory(slug);
+  const today = soIstDate(now);
+  const yesterday = soAddDays(today, -1);
+  const owner = store.business.owner_id;
+  const excl = cat.exclusion_hint.replace(/^e\.g\., /, '');
+
+  store.business.address = spec.address;
+  store.offers = [];
+  store.batches = [];
+  store.claims = [];
+  store.coin_ledger = [];
+  store.sample_index = 0;
+
+  spec.offers.forEach(function (o) {
+    const draft = Object.assign(
+      {
+        exclusion_note: excl,
+        valid_from: soAddDays(today, -3),
+        valid_until: soAddDays(today, 45),
+      },
+      o
+    );
+    soSaveOffer(store, owner, draft, o.status || 'live', now);
+  });
+
+  const couponSpecs =
+    spec.coupons && spec.coupons.length
+      ? spec.coupons
+      : spec.coupon
+        ? [spec.coupon]
+        : [];
+  if (!couponSpecs.length) {
+    store.seed_profile = SO_MARKET_SEED_PROFILE;
+    return;
+  }
+
+  const firstSpec = couponSpecs[0];
+  const firstOffer = store.offers[firstSpec.offerIndex];
+  if (firstOffer) {
+    const yStart = soIstMidnight(yesterday);
+    const yTotal = firstSpec.total_count || 20;
+    const yBatch = soCreateBatch(
+      store,
+      owner,
+      {
+        offer_id: firstOffer.id,
+        total_count: yTotal,
+        repeat_title: firstSpec.coupon_title || '',
+      },
+      yStart + 8 * 3600000
+    ).batch;
+    [0, 1, 2, 3].forEach(function (i) {
+      const at = yStart + (9 + i) * 3600000;
+      const cl = soClaimCoupon(store, yBatch.id, soSampleCustomer(store.sample_index++), at).claim;
+      if (i === 0) soResolveClaim(store, owner, cl.id, 'redeemed', null, at + 1800000);
+      if (i === 1) soResolveClaim(store, 'op_1', cl.id, 'cancelled', 'product_not_liked', at + 1800000);
+    });
+  }
+  soCloseEndedDays(store, now);
+
+  const start = soIstMidnight(today);
+  const span = Math.max(1000, now - start);
+  couponSpecs.forEach(function (cSpec, idx) {
+    const couponOffer = store.offers[cSpec.offerIndex];
+    if (!couponOffer) return;
+
+    const tBatch = soCreateBatch(
+      store,
+      owner,
+      {
+        offer_id: couponOffer.id,
+        total_count: cSpec.total_count,
+        repeat_title: cSpec.coupon_title || '',
+      },
+      start + Math.floor(span * (0.04 + idx * 0.04))
+    ).batch;
+    if (cSpec.coupon_title) tBatch.offer_title = cSpec.coupon_title;
+
+    const n = cSpec.today_claims || 0;
+    const redeems = cSpec.redeem_indices || [];
+    for (let i = 0; i < n; i++) {
+      const at = start + Math.floor(span * (0.07 + idx * 0.03 + i * 0.055));
+      const res = soClaimCoupon(store, tBatch.id, soSampleCustomer(store.sample_index++), at);
+      if (!res.ok) break;
+      const cl = res.claim;
+      if (redeems.indexOf(i) >= 0) {
+        soResolveClaim(store, i % 2 ? 'op_1' : owner, cl.id, 'redeemed', null, Math.min(now, at + 1200));
+      }
+    }
+  });
+  store.seed_profile = SO_MARKET_SEED_PROFILE;
+}
+/** Business rules for the shared shop owner flow. No DOM access here. */
+
+const SO_IST_OFFSET_MS = 330 * 60 * 1000;
+const SO_DAY_MS = 24 * 60 * 60 * 1000;
+
+function soIstDate(ms) {
+  return new Date(ms + SO_IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+function soIstIso(ms) {
+  return new Date(ms + SO_IST_OFFSET_MS).toISOString().slice(0, 19) + '+05:30';
+}
+function soIstMidnight(date) {
+  return Date.parse(date + 'T00:00:00+05:30');
+}
+function soAddDays(date, n) {
+  return soIstDate(soIstMidnight(date) + n * SO_DAY_MS);
+}
+function soExpiresAt(date) {
+  return date + 'T23:59:59+05:30';
+}
+function soInr(n) {
+  return '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+}
+function soTime(iso) {
+  const d = new Date(Date.parse(iso) + SO_IST_OFFSET_MS);
+  const h = d.getUTCHours();
+  const m = String(d.getUTCMinutes()).padStart(2, '0');
+  return (h % 12 || 12) + ':' + m + ' ' + (h < 12 ? 'AM' : 'PM');
+}
+function soDateLabel(date) {
+  if (!date) return '';
+  return new Date(date + 'T12:00:00Z').toLocaleDateString('en-IN', {
+    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+  });
+}
+function soUid(prefix) {
+  return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+function soNum(v) {
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : NaN;
+}
+function soOneLine(v) {
+  return String(v || '').replace(/[\r\n]+/g, ' ').trim();
+}
+
+/* ---------- Offers ---------- */
+
+function soValidateScenario(o) {
+  const type = o.scenario_type;
+  if (!soScenario(type)) return 'Choose an offer type.';
+  if (type === 'custom') {
+    if (!String(o.custom_headline || '').trim()) return 'Enter the offer headline.';
+    if (!String(o.custom_summary || '').trim()) return 'Enter the reward summary.';
+    return '';
+  }
+  const reward = soNum(o.reward_value);
+  const min = soNum(o.min_spend_inr);
+  const max = soNum(o.max_discount_inr);
+  if (type === 'flat_percent') {
+    if (reward == null || !(reward >= 1 && reward <= 90)) return 'Enter a discount between 1% and 90%.';
+    if (max != null && !(max > 0)) return 'Maximum discount must be more than ₹0, or leave it blank.';
+    return '';
+  }
+  if (type === 'spend_gift_voucher') {
+    if (min == null || !(min > 0)) return 'Enter the minimum spend amount.';
+    if (reward == null || !(reward > 0)) return 'Enter the gift voucher amount.';
+    return '';
+  }
+  if (reward == null || !(reward > 0)) return type === 'cashback' ? 'Enter the cashback amount.' : 'Enter the discount amount.';
+  if (min != null && !(min > 0)) return 'Minimum spend must be more than ₹0, or leave it blank.';
+  return '';
+}
+
+function soValidateDetails(o) {
+  const title = String(o.title || '').trim();
+  if (title.length < 3 || title.length > 80) return 'Offer title must be 3 to 80 characters.';
+  if (o.valid_from && o.valid_until && o.valid_until < o.valid_from) return 'End date must be on or after the start date.';
+  return '';
+}
+
+function soCleanScenario(o) {
+  const type = o.scenario_type;
+  const out = {
+    scenario_type: type,
+    reward_value: null,
+    min_spend_inr: null,
+    max_discount_inr: null,
+    custom_headline: '',
+    custom_summary: '',
+    exclusion_note: soOneLine(o.exclusion_note),
+  };
+  if (type === 'custom') {
+    out.custom_headline = String(o.custom_headline || '').trim();
+    out.custom_summary = String(o.custom_summary || '').trim();
+    return out;
+  }
+  out.reward_value = soNum(o.reward_value);
+  if (type === 'flat_percent') out.max_discount_inr = soNum(o.max_discount_inr);
+  else out.min_spend_inr = soNum(o.min_spend_inr);
+  return out;
+}
+
+function soSummary(o, forCoupon) {
+  const min = soNum(o.min_spend_inr);
+  const max = soNum(o.max_discount_inr);
+  const r = soNum(o.reward_value);
+  switch (o.scenario_type) {
+    case 'flat_percent':
+      return 'Flat ' + r + '% off' + (max ? ' (up to ' + soInr(max) + ')' : '');
+    case 'flat_amount':
+      return soInr(r) + ' off' + (min ? ' on ' + soInr(min) + '+' : '');
+    case 'spend_gift_voucher':
+      return forCoupon
+        ? soInr(r) + ' gift coupon on ' + soInr(min) + '+'
+        : 'Buy worth ' + soInr(min) + ' → Get ' + soInr(r) + ' gift voucher';
+    case 'cashback':
+      return soInr(r) + ' cashback' + (min ? ' on ' + soInr(min) + '+' : '');
+    case 'custom':
+      return [o.custom_headline, o.custom_summary].filter(Boolean).join(' · ');
+    default:
+      return '';
+  }
+}
+
+function soValidity(o) {
+  if (o.valid_from && o.valid_until) return soDateLabel(o.valid_from) + ' – ' + soDateLabel(o.valid_until);
+  if (o.valid_from) return 'From ' + soDateLabel(o.valid_from);
+  if (o.valid_until) return 'Until ' + soDateLabel(o.valid_until);
+  return 'Ongoing until paused';
+}
+
+function soOfferWindow(o, today) {
+  if (o.valid_until && o.valid_until < today) return 'ended';
+  if (o.valid_from && o.valid_from > today) return 'scheduled';
+  return 'open';
+}
+
+function soOfferUsableToday(o, today) {
+  return o.status === 'live' && soOfferWindow(o, today) === 'open';
+}
+
+/* ---------- Permissions ---------- */
+
+const SO_OPERATOR_ALLOWED = ['edit_offer', 'create_coupon', 'pause_coupon', 'search_claims', 'mark_redeemed', 'cancel_coupon'];
+
+function soActorActive(store, actorId) {
+  if (actorId === store.business.owner_id) return true;
+  return store.operators.some(function (op) { return op.id === actorId && op.status === 'active'; });
+}
+
+function soCan(store, actorId, action) {
+  if (actorId === store.business.owner_id) return true;
+  return soActorActive(store, actorId) && SO_OPERATOR_ALLOWED.indexOf(action) >= 0;
+}
+
+function soActorName(store, id) {
+  if (id === store.business.owner_id) return store.business.owner_name + ' (Owner)';
+  const op = store.operators.filter(function (x) { return x.id === id; })[0];
+  return op ? op.name : 'Unknown';
+}
+
+function soGuard(store, actorId, action) {
+  if (!soActorActive(store, actorId)) return 'Your operator access has been disabled.';
+  if (!soCan(store, actorId, action)) return 'Only the owner can do this.';
+  if (store.business.deleted_at && action !== 'restore_business') return 'Restore the business to make changes.';
+  return '';
+}
+
+function soSaveOffer(store, actorId, draft, status, now) {
+  const err = soGuard(store, actorId, 'edit_offer') || soValidateScenario(draft) || soValidateDetails(draft);
+  if (err) return { ok: false, error: err };
+  if (status === 'live' && draft.valid_until && draft.valid_until < soIstDate(now)) {
+    return { ok: false, error: 'End date has passed. Choose a later date to publish.' };
+  }
+  const fields = Object.assign(soCleanScenario(draft), {
+    title: String(draft.title).trim(),
+    valid_from: draft.valid_from || null,
+    valid_until: draft.valid_until || null,
+    status: status,
+    updated_at: soIstIso(now),
+    updated_by: actorId,
+  });
+  const existing = draft.id ? store.offers.filter(function (o) { return o.id === draft.id; })[0] : null;
+  if (existing) {
+    Object.assign(existing, fields);
+    return { ok: true, offer: existing };
+  }
+  const offer = Object.assign({ id: soUid('off'), created_at: soIstIso(now), created_by: actorId }, fields);
+  store.offers.unshift(offer);
+  return { ok: true, offer: offer };
+}
+
+function soToggleOffer(store, actorId, id, now) {
+  const err = soGuard(store, actorId, 'edit_offer');
+  if (err) return { ok: false, error: err };
+  const o = store.offers.filter(function (x) { return x.id === id; })[0];
+  if (!o || o.status === 'draft') return { ok: false, error: 'Publish this draft first.' };
+  if (o.status === 'paused' && soOfferWindow(o, soIstDate(now)) === 'ended') {
+    return { ok: false, error: 'This offer has ended. Edit the end date to make it live.' };
+  }
+  o.status = o.status === 'live' ? 'paused' : 'live';
+  o.updated_at = soIstIso(now);
+  o.updated_by = actorId;
+  return { ok: true, offer: o };
+}
+
+/* ---------- Daily coupon batches ---------- */
+
+function soValidCount(v) {
+  const n = soNum(v);
+  return n != null && Number.isInteger(n) && n >= 1 ? n : null;
+}
+
+/* Cancelled claims are an audit counter only: their slots return to available. */
+function soBatchCounts(store, batch) {
+  const c = { total: batch.total_count, claimed: 0, redeemed: 0, cancelled: 0, expired: 0, available: 0 };
+  store.claims.forEach(function (cl) {
+    if (cl.batch_id === batch.id && c[cl.status] != null) c[cl.status] += 1;
+  });
+  c.available = batch.closed_at ? 0 : Math.max(0, c.total - (c.claimed + c.redeemed));
+  return c;
+}
+
+function soSyncAvailable(store, batch) {
+  batch.available_count = soBatchCounts(store, batch).available;
+  return batch.available_count;
+}
+
+/* Terms frozen onto a batch at publish and onto each claim at claim time. */
+function soTermsSnapshot(src, title) {
+  return Object.assign(soCleanScenario(src), { offer_title: title != null ? title : (src.offer_title || '') });
+}
+
+function soTodayBatches(store, now) {
+  const today = soIstDate(now);
+  return store.batches.filter(function (b) { return b.service_date === today && !b.closed_at; });
+}
+
+function soYesterdayBatches(store, now) {
+  const y = soAddDays(soIstDate(now), -1);
+  return store.batches
+    .filter(function (b) { return b.service_date === y; })
+    .sort(function (a, b) { return Date.parse(b.created_at) - Date.parse(a.created_at); });
+}
+
+function soCreateBatch(store, actorId, input, now) {
+  const err = soGuard(store, actorId, 'create_coupon');
+  if (err) return { ok: false, error: err };
+  const today = soIstDate(now);
+  let source = input;
+  if (input.offer_id) {
+    source = store.offers.filter(function (o) { return o.id === input.offer_id; })[0];
+    if (!source || !soOfferUsableToday(source, today)) return { ok: false, error: 'Choose a live offer that is valid today.' };
+  }
+  const sErr = soValidateScenario(source);
+  if (sErr) return { ok: false, error: sErr };
+  const total = soValidCount(input.total_count);
+  if (!total) return { ok: false, error: 'Enter a whole number of coupons, 1 or more.' };
+  const batch = Object.assign(soTermsSnapshot(source, input.offer_id ? source.title : (input.repeat_title || '')), {
+    id: soUid('bat'),
+    offer_id: input.offer_id || input.repeat_offer_id || null,
+    service_date: today,
+    expires_at: soExpiresAt(today),
+    total_count: total,
+    available_count: total,
+    status: 'live',
+    claiming_paused: false,
+    created_at: soIstIso(now),
+    created_by: actorId,
+    closed_at: null,
+  });
+  if (input.repeated_from) batch.repeated_from = input.repeated_from;
+  store.batches.unshift(batch);
+  return { ok: true, batch: batch };
+}
+
+/* Fresh setup for today copied from yesterday's batch (latest one by default). */
+function soRepeatYesterdaySetup(store, batchId, now) {
+  const list = soYesterdayBatches(store, now);
+  const y = batchId ? list.filter(function (b) { return b.id === batchId; })[0] : list[0];
+  if (!y) return null;
+  return Object.assign(soCleanScenario(y), {
+    total_count: y.total_count,
+    repeated_from: y.id,
+    repeat_title: y.offer_title || '',
+    repeat_offer_id: y.offer_id || null,
+    repeat_summary: soSummary(y, true),
+  });
+}
+
+function soFindBatch(store, id) {
+  return store.batches.filter(function (b) { return b.id === id; })[0];
+}
+
+function soBatchOpen(batch, now) {
+  return !!batch && !batch.closed_at && batch.service_date === soIstDate(now);
+}
+
+function soSetBatchTotal(store, actorId, id, value, now) {
+  const err = soGuard(store, actorId, 'create_coupon');
+  if (err) return { ok: false, error: err };
+  const b = soFindBatch(store, id);
+  if (!soBatchOpen(b, now)) return { ok: false, error: 'This coupon batch has closed.' };
+  const n = soValidCount(value);
+  if (!n) return { ok: false, error: 'Enter a whole number of coupons, 1 or more.' };
+  const c = soBatchCounts(store, b);
+  const used = c.claimed + c.redeemed;
+  if (n < used) return { ok: false, error: 'Total cannot go below ' + used + ' (claimed + redeemed).' };
+  b.total_count = n;
+  b.available_count = n - used;
+  return { ok: true, batch: b };
+}
+
+function soToggleBatchPause(store, actorId, id, now) {
+  const err = soGuard(store, actorId, 'pause_coupon');
+  if (err) return { ok: false, error: err };
+  const b = soFindBatch(store, id);
+  if (!soBatchOpen(b, now)) return { ok: false, error: 'This coupon batch has closed.' };
+  b.claiming_paused = !b.claiming_paused;
+  b.status = b.claiming_paused ? 'paused' : 'live';
+  return { ok: true, batch: b };
+}
+
+/* ---------- Claims ---------- */
+
+function soClaimCode(store, date) {
+  const used = {};
+  store.claims.forEach(function (c) { if (c.service_date === date) used[c.claim_code] = true; });
+  const chars = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const start = Math.floor(Math.random() * 90);
+  for (let i = 0; i < 90; i++) {
+    const code = 'GX-' + (10 + ((start + i) % 90));
+    if (!used[code]) return code;
+  }
+  for (let a = 0; a < chars.length; a++) {
+    for (let b = 0; b < chars.length; b++) {
+      const code = 'GX-' + chars[a] + chars[b];
+      if (!used[code]) return code;
+    }
+  }
+  return null;
+}
+
+function soClaimCoupon(store, batchId, customer, now) {
+  soCloseEndedDays(store, now);
+  if (store.business.deleted_at) return { ok: false, error: 'Business is not listed.' };
+  const b = soFindBatch(store, batchId);
+  if (!soBatchOpen(b, now)) return { ok: false, error: 'This coupon batch has closed.' };
+  if (b.claiming_paused) return { ok: false, error: 'Claiming is paused for this coupon.' };
+  if (soBatchCounts(store, b).available < 1) return { ok: false, error: 'No coupons left in this batch.' };
+  const code = soClaimCode(store, b.service_date);
+  if (!code) return { ok: false, error: 'Daily claim limit reached.' };
+  const claim = Object.assign(soTermsSnapshot(b), {
+    id: soUid('clm'),
+    batch_id: b.id,
+    service_date: b.service_date,
+    customer_id: customer.id,
+    customer_first_name: customer.first_name,
+    phone_last4: String(customer.phone_last4).slice(-4),
+    claim_code: code,
+    offer_summary: soSummary(b, true),
+    claimed_at: soIstIso(now),
+    status: 'claimed',
+    coins_paid: SO_CLAIM_COINS,
+    resolved_at: null,
+    cancel_reason: null,
+    handled_by_operator_id: null,
+  });
+  store.claims.push(claim);
+  store.coin_ledger.push({ claim_id: claim.id, customer_id: claim.customer_id, entry_type: 'coupon_claim', amount: -SO_CLAIM_COINS, created_at: claim.claimed_at });
+  soSyncAvailable(store, b);
+  return { ok: true, claim: claim };
+}
+
+function soClaimActionable(claim, now) {
+  return !!claim && claim.status === 'claimed' && claim.service_date === soIstDate(now);
+}
+
+function soResolveClaim(store, actorId, claimId, status, reason, now) {
+  const err = soGuard(store, actorId, status === 'redeemed' ? 'mark_redeemed' : 'cancel_coupon');
+  if (err) return { ok: false, error: err };
+  soCloseEndedDays(store, now);
+  if (status !== 'redeemed' && status !== 'cancelled') return { ok: false, error: 'Unknown coupon action.' };
+  const claim = store.claims.filter(function (c) { return c.id === claimId; })[0];
+  if (!claim) return { ok: false, error: 'Coupon not found.' };
+  if (!soClaimActionable(claim, now)) return { ok: false, error: 'This coupon is already ' + claim.status + '.' };
+  claim.status = status;
+  claim.resolved_at = soIstIso(now);
+  claim.handled_by_operator_id = actorId;
+  if (status === 'cancelled') {
+    claim.cancel_reason = reason || null;
+    const refunded = store.coin_ledger.some(function (e) {
+      return e.claim_id === claim.id && e.entry_type === 'shop_cancel_refund';
+    });
+    if (!refunded) {
+      store.coin_ledger.push({
+        claim_id: claim.id,
+        customer_id: claim.customer_id,
+        entry_type: 'shop_cancel_refund',
+        amount: SO_CLAIM_COINS,
+        created_at: claim.resolved_at,
+        handled_by_operator_id: actorId,
+      });
+    }
+  }
+  const b = soFindBatch(store, claim.batch_id);
+  if (b) soSyncAvailable(store, b);
+  return { ok: true, claim: claim };
+}
+
+function soCloseEndedDays(store, now) {
+  const today = soIstDate(now);
+  let changed = false;
+  store.batches.forEach(function (b) {
+    if (!b.closed_at && b.service_date < today) {
+      b.closed_at = soAddDays(b.service_date, 1) + 'T00:00:00+05:30';
+      b.available_count = 0;
+      b.status = 'closed';
+      changed = true;
+    }
+  });
+  store.claims.forEach(function (c) {
+    if (c.status === 'claimed' && c.service_date < today) {
+      c.status = 'expired';
+      c.resolved_at = soAddDays(c.service_date, 1) + 'T00:00:00+05:30';
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+function soFilterClaims(store, f) {
+  const q = String(f.query || '').trim().toLowerCase();
+  return store.claims
+    .slice()
+    .reverse()
+    .filter(function (c) {
+      if (c.service_date !== f.date) return false;
+      if (f.status && f.status !== 'all' && c.status !== f.status) return false;
+      if (f.scenario && f.scenario !== 'all' && c.scenario_type !== f.scenario) return false;
+      if (!q) return true;
+      return (
+        c.phone_last4.indexOf(q) >= 0 ||
+        c.customer_first_name.toLowerCase().indexOf(q) >= 0 ||
+        c.claim_code.toLowerCase().indexOf(q) >= 0
+      );
+    })
+    .sort(function (a, b) { return Date.parse(b.claimed_at) - Date.parse(a.claimed_at); });
+}
+
+/* ---------- Operators and deletion ---------- */
+
+function soAddOperator(store, actorId, name, phone, now) {
+  const err = soGuard(store, actorId, 'manage_operators');
+  if (err) return { ok: false, error: err };
+  name = String(name || '').trim();
+  phone = String(phone || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+  if (name.length < 2) return { ok: false, error: 'Enter the operator name.' };
+  if (!/^[6-9]\d{9}$/.test(phone)) return { ok: false, error: 'Enter a valid 10-digit mobile number.' };
+  if (phone === store.business.owner_phone || store.operators.some(function (o) { return o.phone === phone; })) {
+    return { ok: false, error: 'This number already has access.' };
+  }
+  const op = { id: soUid('op'), name: name, phone: phone, status: 'active', created_at: soIstIso(now) };
+  store.operators.push(op);
+  return { ok: true, operator: op };
+}
+
+function soToggleOperator(store, actorId, id) {
+  const err = soGuard(store, actorId, 'manage_operators');
+  if (err) return { ok: false, error: err };
+  const op = store.operators.filter(function (o) { return o.id === id; })[0];
+  if (!op) return { ok: false, error: 'The primary owner cannot be removed.' };
+  op.status = op.status === 'active' ? 'disabled' : 'active';
+  return { ok: true, operator: op };
+}
+
+function soDeleteBusiness(store, actorId, now) {
+  const err = soGuard(store, actorId, 'delete_business');
+  if (err) return { ok: false, error: err };
+  store.business.deleted_at = soIstIso(now);
+  store.business.visible_in_search = false;
+  return { ok: true };
+}
+
+function soRestoreDaysLeft(store, now) {
+  if (!store.business.deleted_at) return 0;
+  const left = Date.parse(store.business.deleted_at) + SO_RESTORE_DAYS * SO_DAY_MS - now;
+  return Math.max(0, Math.ceil(left / SO_DAY_MS));
+}
+
+function soRestoreBusiness(store, actorId, now) {
+  const err = soGuard(store, actorId, 'restore_business');
+  if (err) return { ok: false, error: err };
+  if (!store.business.deleted_at) return { ok: false, error: 'Business is already active.' };
+  if (soRestoreDaysLeft(store, now) < 1) return { ok: false, error: 'The 30-day restore window has ended.' };
+  store.business.deleted_at = null;
+  store.business.visible_in_search = true;
+  return { ok: true };
+}
+
+/* ---------- Sample data ---------- */
+
+const SO_SAMPLE_CUSTOMERS = [
+  ['Anjali', '4821'], ['Rahul', '1937'], ['Fathima', '6602'], ['Vishnu', '2258'], ['Anjali', '4821'],
+  ['Meera', '7714'], ['Arjun', '3096'], ['Sneha', '5540'], ['Nikhil', '8812'], ['Divya', '0467'],
+  ['Joseph', '6129'], ['Lakshmi', '3375'],
+];
+
+function soSampleCustomer(i) {
+  const row = SO_SAMPLE_CUSTOMERS[i % SO_SAMPLE_CUSTOMERS.length];
+  return { id: 'cus_' + (i + 1), first_name: row[0], phone_last4: row[1] };
+}
+
+function soSeedStore(slug, now) {
+  const cat = soCategory(slug);
+  const today = soIstDate(now);
+  const yesterday = soAddDays(today, -1);
+  const owner = 'owner_1';
+  const store = {
+    version: 2,
+    seeded_on: soIstDate(Date.now()),
+    business: {
+      category: cat.slug,
+      name: cat.sample,
+      address: 'MG Road, Thiruvalla, Kerala 689101',
+      phone: '9847012345',
+      opening_hours: 'Mon–Sat, 9:30 AM – 8:00 PM',
+      gstin: '32ABCDE1234F1Z5',
+      owner_id: owner,
+      owner_name: 'Suresh',
+      owner_phone: '9847012345',
+      deleted_at: null,
+      visible_in_search: true,
+    },
+    reviews: [{ name: 'Priya', stars: 5 }, { name: 'Ajay', stars: 4 }],
+    operators: [{ id: 'op_1', name: 'Ramesh', phone: '9895011122', status: 'active', created_at: soIstIso(now) }],
+    photos: [
+      { id: 'ph_1', emoji: '🏪', label: 'Storefront', cover: true },
+      { id: 'ph_2', emoji: cat.icon, label: 'Inside', cover: false },
+      { id: 'ph_3', emoji: '🧾', label: 'Billing counter', cover: false },
+    ],
+    offers: [],
+    batches: [],
+    claims: [],
+    coin_ledger: [],
+    sample_index: 0,
+  };
+  soApplyMarketDemo(store, slug, now);
+  if (!store.seed_profile) store.seed_profile = SO_MARKET_SEED_PROFILE;
+  return store;
+}
+
+/** Shop customer prototype — load owner stores, session, marketplace helpers. */
+
+/** Plain-language hints per shop category — customer-facing only. */
+const SC_SHOP_CUSTOMER_TIPS = {
+  dental_clinics: {
+    line: 'Dental check-ups, scaling & consultation offers.',
+    counter: 'Book or walk in · show coupon at billing before payment.',
+  },
+  fitness_gym: {
+    line: 'Gym memberships & quarterly plan discounts.',
+    counter: 'Show at front desk when signing up or renewing.',
+  },
+  labs_diagnostics: {
+    line: 'Lab tests & full-body health packages.',
+    counter: 'Show at sample collection or billing counter.',
+  },
+  opticals: {
+    line: 'Frames, lenses & eye-test bundles.',
+    counter: 'Choose frames first · show coupon when you pay.',
+  },
+  jewellery: {
+    line: 'Making-charge discounts & festive jewellery deals.',
+    counter: 'Show before bill is printed at the jewellery counter.',
+  },
+  textiles_boutiques: {
+    line: 'Boutique & textile purchase offers.',
+    counter: 'Show at billing when you settle your cart.',
+  },
+  study_abroad: {
+    line: 'Counselling & application-fee concessions.',
+    counter: 'Show at the consultancy front desk.',
+  },
+  tailoring: {
+    line: 'Stitching & alteration offers.',
+    counter: 'Show when collecting finished work or paying advance.',
+  },
+  medical_surgical: {
+    line: 'Wellness devices & surgical supply discounts.',
+    counter: 'Show at pharmacy / billing before invoice.',
+  },
+  hardware_sanitary: {
+    line: 'Fittings, faucets & hardware purchase deals.',
+    counter: 'Show at shop billing counter before payment.',
+  },
+  furniture: {
+    line: 'Showroom furniture & home setup offers.',
+    counter: 'Show when you confirm order & pay deposit.',
+  },
+  paint_shops: {
+    line: 'Paint & coating purchase discounts.',
+    counter: 'Show at counter when buying tins / shades.',
+  },
+  car_bike_accessories: {
+    line: 'Seat covers, lights & accessory deals.',
+    counter: 'Show before fitting charges are added to bill.',
+  },
+};
+
+function scShopCustomerTips(slug) {
+  return (
+    SC_SHOP_CUSTOMER_TIPS[slug] || {
+      line: 'Local offers for today only.',
+      counter: 'Show your Gixbee code at the billing counter.',
+    }
+  );
+}
+
+function scExclusionPlain(cat) {
+  return String((cat && cat.exclusion_hint) || '').replace(/^e\.g\.,\s*/i, '');
+}
+
+const SC_SESSION_KEY = 'gixbee_shop_customer_v1';
+const SC_SHOP_KEY_PREFIX = 'gixbee_shop_owner_v2_';
+const SC_START_COINS = 24;
+let SC_MEM_STORAGE = null;
+
+function scStorageGet(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch (e) {
+    return SC_MEM_STORAGE ? SC_MEM_STORAGE[key] : null;
+  }
+}
+
+function scStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, val);
+  } catch (e) {
+    if (!SC_MEM_STORAGE) SC_MEM_STORAGE = {};
+    SC_MEM_STORAGE[key] = val;
+  }
+}
+
+function scStorageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch (e) {
+    if (SC_MEM_STORAGE) delete SC_MEM_STORAGE[key];
+  }
+}
+
+function scEl(id) {
+  return document.getElementById(id);
+}
+
+function scEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function scToast(msg, bad) {
+  const t = scEl('scToast');
+  if (!t) return;
+  t.textContent = msg;
+  t.className = 'toast on' + (bad ? ' bad' : '');
+  clearTimeout(scToast._tm);
+  scToast._tm = setTimeout(function () {
+    t.className = 'toast';
+  }, 3200);
+}
+
+function scShow(screenId) {
+  document.querySelectorAll('.scr').forEach(function (s) {
+    s.classList.toggle('on', s.id === screenId);
+    s.classList.toggle('sc-home', s.id === 'scHome');
+  });
+  window.scrollTo(0, 0);
+  const active = scEl(screenId);
+  if (active) active.scrollTop = 0;
+}
+
+function scSession() {
+  try {
+    return JSON.parse(scStorageGet(SC_SESSION_KEY) || 'null') || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function scSaveSession(sess) {
+  scStorageSet(SC_SESSION_KEY, JSON.stringify(sess));
+}
+
+function scClockOffset() {
+  return +(scStorageGet('gixbee_shop_owner_clock_offset') || 0);
+}
+
+function scNow() {
+  return Date.now() + scClockOffset();
+}
+
+/** Logged-in Gixbee user — production from auth profile. */
+function scGixbeeCustomer() {
+  const sess = scSession();
+  let phone = String(sess.phone || '')
+    .replace(/\D/g, '')
+    .replace(/^91(?=\d{10}$)/, '');
+  if (!/^[6-9]\d{9}$/.test(phone)) phone = '9847012345';
+  const first = String(sess.first_name || '').trim() || 'Anjali';
+  const id = sess.customer_id || 'cus_gixbee_' + phone.slice(-4);
+  return {
+    id: id,
+    first_name: first,
+    phone: phone,
+    phone_last4: phone.slice(-4),
+  };
+}
+
+function scKeralaDistricts() {
+  return [
+    'Pathanamthitta',
+    'Alappuzha',
+    'Kottayam',
+    'Thiruvananthapuram',
+    'Ernakulam',
+    'Thrissur',
+    'Kollam',
+    'Idukki',
+    'Palakkad',
+    'Malappuram',
+    'Kozhikode',
+    'Wayanad',
+    'Kannur',
+    'Kasaragod',
+  ];
+}
+
+function scShopServesDistrict(store, district) {
+  if (!district) return true;
+  const addr = String((store.business && store.business.address) || '').toLowerCase();
+  const d = district.toLowerCase();
+  if (addr.indexOf(d) >= 0) return true;
+  if (district === 'Pathanamthitta' && addr.indexOf('thiruvalla') >= 0) return true;
+  return district === 'Pathanamthitta';
+}
+
+function scReadStore(slug) {
+  try {
+    return JSON.parse(scStorageGet(SC_SHOP_KEY_PREFIX + slug) || 'null');
+  } catch (e) {
+    return null;
+  }
+}
+
+function scWriteStore(slug, store) {
+  scStorageSet(SC_SHOP_KEY_PREFIX + slug, JSON.stringify(store));
+}
+
+function scEnsureShopStore(slug) {
+  let store = scReadStore(slug);
+  const now = scNow();
+  if (!store || store.version !== 2 || store.seed_profile !== SO_MARKET_SEED_PROFILE) {
+    store = soSeedStore(slug, now);
+    scWriteStore(slug, store);
+  } else {
+    if (soCloseEndedDays(store, now)) scWriteStore(slug, store);
+  }
+  return store;
+}
+
+function scResetAllShopDemos() {
+  scAllCategorySlugs().forEach(function (slug) {
+    scStorageRemove(SC_SHOP_KEY_PREFIX + slug);
+  });
+  scEnsureMarketStores();
+}
+
+function scCouponLinkedOfferIds(store) {
+  const ids = {};
+  scTodayLiveBatchesList(store).forEach(function (b) {
+    if (b.offer_id) ids[b.offer_id] = true;
+  });
+  return ids;
+}
+
+function scWalkInOfferCount(store) {
+  const today = soIstDate(scNow());
+  const linked = scCouponLinkedOfferIds(store);
+  return store.offers.filter(function (o) {
+    return o.status === 'live' && soOfferUsableToday(o, today) && !linked[o.id];
+  }).length;
+}
+
+function scLiveListingCount(store) {
+  return scWalkInOfferCount(store);
+}
+
+function scAllCategorySlugs() {
+  return SO_CATEGORIES.map(function (c) {
+    return c.slug;
+  });
+}
+
+function scEnsureMarketStores() {
+  scAllCategorySlugs().forEach(scEnsureShopStore);
+}
+
+function scTodayLiveBatchesList(store) {
+  const now = scNow();
+  soCloseEndedDays(store, now);
+  return soTodayBatches(store, now).filter(function (b) {
+    return !b.claiming_paused && b.status !== 'paused';
+  });
+}
+
+function scTodayLiveBatch(store) {
+  return scTodayLiveBatchesList(store)[0] || null;
+}
+
+function scBatchHeadline(batch, store) {
+  if (!batch) return 'No coupon today';
+  return batch.offer_title || soSummary(batch, true) || 'Daily coupon';
+}
+
+/** Daily batch scarcity — same counts as owner (`claimed + redeemed` vs `total_count`). */
+function scBatchAvailability(store, batch) {
+  if (!batch) return { available: 0, total: 0, claimed: 0, redeemed: 0 };
+  const c = soBatchCounts(store, batch);
+  return {
+    available: c.available,
+    total: c.total,
+    claimed: c.claimed,
+    redeemed: c.redeemed,
+    taken: c.claimed + c.redeemed,
+  };
+}
+
+function scCouponUrgency(available, total) {
+  if (!total || total <= 0) {
+    return { text: 'No batch today', sub: '', level: 'none', pct: 0, available: 0, total: 0 };
+  }
+  if (available <= 0) {
+    return {
+      text: '0 of ' + total + ' left today',
+      sub: 'All ' + total + ' coupons were claimed. New batch tomorrow after midnight IST.',
+      level: 'out',
+      pct: 0,
+      available: 0,
+      total: total,
+    };
+  }
+  const pct = Math.round((available / total) * 100);
+  let level = 'ok';
+  let sub = 'Limited daily batch · resets at midnight IST';
+  if (available <= 3 || available / total <= 0.15) {
+    level = 'hot';
+    sub = 'Almost gone — claim now before today\'s batch runs out';
+  } else if (available <= 8 || available / total <= 0.35) {
+    level = 'warn';
+    sub = 'Going fast — only a few coupons left for today';
+  }
+  return {
+    text: available + ' of ' + total + ' coupons remaining',
+    sub: sub,
+    level: level,
+    pct: pct,
+    available: available,
+    total: total,
+  };
+}
+
+function scHowItWorksHtml(compact) {
+  if (compact) {
+    return (
+      '<div class="two-features compact">' +
+      '<p><b>Walk-in offers</b> — mention at billing, no Gixbee code.</p>' +
+      '<p><b>Today’s coupon</b> — limited slots · claim · show <b>GX-</b> code.</p></div>'
+    );
+  }
+  return scHowItWorksHtmlFull();
+}
+
+function scHowItWorksHtmlFull() {
+  const steps = [
+    { n: '1', t: 'Pick a place', d: 'Clinic, shop, gym, or other category' },
+    { n: '2', t: 'Claim coupon', d: 'Today only · saved to your account' },
+    { n: '3', t: 'Visit & redeem', d: 'Go before midnight IST' },
+    { n: '4', t: 'Show GX- code', d: 'Staff applies offer on your bill' },
+  ];
+  return (
+    '<div class="flow-help"><p class="fl" style="margin:0 0 8px">Two ways to save</p>' +
+    '<div class="two-features">' +
+    '<div class="feat coupon"><span class="feat-tag">1</span><b>Today&apos;s coupon</b><small>Limited daily offer · claim on Gixbee · redeem with your <b>GX-</b> code.</small></div>' +
+    '<div class="feat"><span class="feat-tag">2</span><b>Walk-in offers</b><small>Listing deals at the place · mention at billing · no coupon code.</small></div></div>' +
+    '<p class="fl" style="margin:14px 0 10px">After you claim</p><div class="flow-steps">' +
+    steps
+      .map(function (s) {
+        return (
+          '<div class="flow-step"><span class="flow-n">' +
+          s.n +
+          '</span><b>' +
+          scEsc(s.t) +
+          '</b><small>' +
+          scEsc(s.d) +
+          '</small></div>'
+        );
+      })
+      .join('') +
+    '</div></div>'
+  );
+}
+
+/** Redeemable coupon offer only — never reuse for walk-in listing cards. */
+function scCouponOfferTitle(src, store) {
+  if (src.offer_title) return src.offer_title;
+  if (src.custom_headline) return src.custom_headline;
+  return scBatchHeadline(src, store);
+}
+
+function scCouponOfferDetail(src, store) {
+  if (src.claim_code) return src.offer_summary || soSummary(src, true);
+  return soSummary(src, false);
+}
+
+function scCouponServiceDate(src) {
+  return src.service_date || soIstDate(scNow());
+}
+
+/** Full offer block on every coupon ticket (title, benefit, validity, exclusions). */
+function scCouponOfferBodyHtml(src, store, opts) {
+  opts = opts || {};
+  const title = scCouponOfferTitle(src, store);
+  const benefitFull = soSummary(src, false);
+  const benefitRedeem = src.claim_code
+    ? src.offer_summary || soSummary(src, true)
+    : soSummary(src, true);
+  const scen = soScenario(src.scenario_type);
+  let h =
+    '<p class="ticket-badge">Coupon offer details</p><p class="ticket-title">' +
+    scEsc(title) +
+    '</p><p class="ticket-rate">' +
+    scEsc(benefitFull || benefitRedeem) +
+    '</p>';
+  if (benefitRedeem && benefitFull && benefitRedeem !== benefitFull) {
+    h += '<p class="ticket-sub">Applied at billing: ' + scEsc(benefitRedeem) + '</p>';
+  }
+  if (src.scenario_type === 'custom' && src.custom_summary) {
+    const merged = (benefitFull || '') + (benefitRedeem || '');
+    if (merged.indexOf(src.custom_summary) < 0) {
+      h += '<p class="ticket-sub">' + scEsc(src.custom_summary) + '</p>';
+    }
+  }
+  if (scen) {
+    h +=
+      '<p class="ticket-meta"><span>Offer type:</span> ' +
+      scEsc(scen.label) +
+      (scen.example ? ' · e.g. ' + scEsc(scen.example) : '') +
+      '</p>';
+  }
+  h +=
+    '<p class="ticket-valid">Valid on ' +
+    scEsc(soDateLabel(scCouponServiceDate(src))) +
+    ' until midnight IST</p>';
+  if (!src.claim_code) {
+    const slug = opts.slug || (store.business && store.business.category) || '';
+    const v = soVenueTerms(slug);
+    h +=
+      '<p class="ticket-meta">' +
+      scEsc(v.perDay) +
+      ' · tap Claim to lock this offer to your account</p>';
+  }
+  if (src.exclusion_note) {
+    h += '<p class="ticket-excl"><b>Exclusions:</b> ' + scEsc(src.exclusion_note) + '</p>';
+  }
+  return h;
+}
+
+function scCouponRedeemInTicketHtml(claim, slug, previewOnly) {
+  if (claim && claim.claim_code) {
+    const tips = slug ? scShopCustomerTips(slug) : null;
+    return (
+      '<div class="ticket-redeem">' +
+      '<p class="ticket-redeem-title">How to redeem this coupon</p>' +
+      scRedeemStepsHtml(claim, slug) +
+      (tips
+        ? '<p class="ctx-tip" style="margin:10px 0 0"><b>' +
+          scEsc(soVenueTerms(slug).atVenue) +
+          ':</b> ' +
+          scEsc(tips.counter) +
+          '</p>'
+        : '') +
+      '<p class="mut" style="margin:10px 0 0;font-size:11px">Staff confirms in the ' +
+      scEsc(soVenueTerms(slug).ownerApp) +
+      ' · tap Refresh on this pass after they redeem.</p>' +
+      '</div>'
+    );
+  }
+  if (previewOnly) {
+    const v = slug ? soVenueTerms(slug) : soVenueTerms('');
+    return (
+      '<div class="ticket-redeem preview">' +
+      '<p class="ticket-redeem-title">How you will redeem</p>' +
+      '<ol class="redeem-steps redeem-preview">' +
+      '<li><b>Claim</b><span>Save today&apos;s coupon offer to your account</span></li>' +
+      '<li><b>' +
+      scEsc(v.visit) +
+      '</b><span>Before midnight IST on the valid date</span></li>' +
+      '<li><b>Show GX- code</b><span>At the billing counter before payment</span></li>' +
+      '<li><b>Offer applied</b><span>Staff marks redeemed · you pay the reduced bill</span></li>' +
+      '</ol></div>'
+    );
+  }
+  return '';
+}
+
+function scCouponTicketCardHtml(src, store, opts) {
+  opts = opts || {};
+  const code = opts.code || (src.claim_code ? src.claim_code : '');
+  const foot = opts.foot || '';
+  const redeemClaim = opts.claim || (src.claim_code ? src : null);
+  const slug = opts.slug || '';
+  return (
+    '<div class="coupon-ticket' +
+    (opts.live ? ' live' : '') +
+    '">' +
+    scCouponOfferBodyHtml(src, store, opts) +
+    (opts.urgency
+      ? scUrgencyBlockHtml(opts.urgency, {
+          insideTicket: true,
+          batchId: opts.batchId || src.id,
+          slug: slug,
+        })
+      : '') +
+    (code
+      ? '<p class="ticket-code-label">Your GX- code</p><p class="ticket-code">' + scEsc(code) + '</p>'
+      : '') +
+    scCouponRedeemInTicketHtml(redeemClaim, slug, opts.redeemPreview && !redeemClaim) +
+    (foot ? '<p class="ticket-foot">' + foot + '</p>' : '') +
+    '</div>'
+  );
+}
+
+function scCouponBatchBlockHtml(batch, store, slug, activeClaim) {
+  const av = scBatchAvailability(store, batch);
+  const urgency = scCouponUrgency(av.available, av.total);
+  const claimedHere = activeClaim && activeClaim.batch_id === batch.id;
+  let html = '<div class="coupon-batch-block">';
+  if (claimedHere) {
+    html +=
+      '<p class="zone-state claimed">✓ You claimed this coupon today</p>' +
+      scCouponTicketCardHtml(activeClaim, store, {
+        live: true,
+        code: activeClaim.claim_code,
+        slug: slug,
+        claim: activeClaim,
+      }) +
+      '<button type="button" class="btn compact ticket-claim" data-sc-open-claim="' +
+      scEsc(activeClaim.id) +
+      '">Open coupon pass</button>';
+  } else if (activeClaim) {
+    const v = soVenueTerms(slug);
+    html +=
+      '<p class="mut" style="margin:0 0 10px;font-size:12px">You already have a coupon ' +
+      scEsc(v.hasCoupon) +
+      ' today. ' +
+      scEsc(v.perDay) +
+      '.</p>' +
+      scCouponTicketCardHtml(batch, store, {
+        slug: slug,
+        redeemPreview: true,
+        urgency: urgency,
+        batchId: batch.id,
+      });
+  } else if (av.available < 1) {
+    html += scCouponTicketCardHtml(batch, store, {
+      slug: slug,
+      redeemPreview: true,
+      urgency: urgency,
+      batchId: batch.id,
+      foot: 'All slots claimed for today · new batch tomorrow after midnight IST.',
+    });
+    html += '<p class="mut ticket-sold">Sold out today</p>';
+  } else {
+    html += scCouponTicketCardHtml(batch, store, {
+      slug: slug,
+      redeemPreview: true,
+      urgency: urgency,
+      batchId: batch.id,
+      foot: 'This offer is locked to your GX- code after you claim.',
+    });
+    html +=
+      '<button type="button" class="btn compact ticket-claim" data-sc-claim-batch="' +
+      scEsc(batch.id) +
+      '">Claim this coupon</button>';
+  }
+  return html + '</div>';
+}
+
+function scCouponZoneShopHtml(ctx) {
+  const store = ctx.store;
+  const slug = ctx.slug || (store.business && store.business.category) || '';
+  const v = soVenueTerms(slug);
+  const activeClaim = ctx.activeClaim;
+  const paused = (store.batches || []).filter(function (b) {
+    return b.service_date === soIstDate(scNow()) && !b.closed_at && b.claiming_paused;
+  });
+  const batches = scTodayLiveBatchesList(store);
+  let inner = '';
+  if (activeClaim && !batches.some(function (b) { return b.id === activeClaim.batch_id; })) {
+    inner =
+      '<p class="zone-state claimed">✓ Claimed today</p>' +
+      scCouponTicketCardHtml(activeClaim, store, {
+        live: true,
+        code: activeClaim.claim_code,
+        slug: slug,
+        claim: activeClaim,
+      }) +
+      '<button type="button" class="btn compact ticket-claim" data-sc-open-claim="' +
+      scEsc(activeClaim.id) +
+      '">Open coupon pass</button>';
+  } else if (!batches.length && !paused.length) {
+    inner =
+      '<div class="coupon-ticket empty"><p class="ticket-badge muted">No coupon today</p><p class="mut" style="margin:0">No limited coupon right now. ' +
+      scEsc(v.offers) +
+      ' above may still apply.</p></div>';
+  } else if (!batches.length && paused.length) {
+    inner =
+      '<div class="coupon-ticket empty"><p class="ticket-badge muted">Claiming paused</p><p class="mut" style="margin:0">This ' +
+      scEsc(v.sing) +
+      ' paused new claims. Try again later today.</p></div>';
+  } else {
+    inner = batches
+      .map(function (b) {
+        return scCouponBatchBlockHtml(b, store, slug, activeClaim);
+      })
+      .join('');
+  }
+  return (
+    '<div class="coupon-zone" role="region" aria-labelledby="scCouponZoneTitle">' +
+    '<p class="zone-kicker" id="scCouponZoneTitle">Today&apos;s coupon offers</p>' +
+    '<p class="zone-lead">' +
+    scEsc(v.zoneLead) +
+    '</p>' +
+    inner +
+    '</div>'
+  );
+}
+
+function scShopAddressCardHtml(store) {
+  return (
+    '<div class="card shop-meta-card"><p class="mut" style="margin:0">📍 ' +
+    scEsc(store.business.address) +
+    '</p><p class="shop-hours">🕐 ' +
+    scEsc(store.business.opening_hours || 'Hours on request') +
+    '</p><p class="mut" style="margin:8px 0 0">☎ ' +
+    scEsc(store.business.phone) +
+    '</p></div>'
+  );
+}
+
+function scWalkInOffersSectionHtml(store) {
+  const slug = (store.business && store.business.category) || '';
+  const v = soVenueTerms(slug);
+  const today = soIstDate(scNow());
+  const linked = scCouponLinkedOfferIds(store);
+  const liveOffers = store.offers.filter(function (o) {
+    return o.status === 'live' && soOfferUsableToday(o, today);
+  });
+  const walkIn = liveOffers.filter(function (o) {
+    return !linked[o.id];
+  });
+  let html =
+    '<div class="offer-split" role="separator"><span>' +
+    scEsc(v.offers) +
+    '</span></div>' +
+    '<p class="section-label listing-intro">' +
+    scEsc(v.listingIntro) +
+    '</p>';
+  if (!walkIn.length) {
+    html +=
+      '<p class="mut pad">No other walk-in offers today.' +
+      (Object.keys(linked).length
+        ? ' Today&apos;s coupon deals are in the section below.'
+        : '') +
+      '</p>';
+    return html;
+  }
+  html += walkIn
+    .map(function (o) {
+      return (
+        '<div class="card walk-in-card"><span class="walk-in-tag">' +
+        scEsc(v.offerTag) +
+        '</span><b>' +
+        scEsc(o.title) +
+        '</b><p class="rate walk-in-rate">' +
+        scEsc(soSummary(o, false)) +
+        '</p><p class="mut">' +
+        scEsc(soValidity(o)) +
+        (o.exclusion_note ? '<br><span style="font-size:11px">' + scEsc(o.exclusion_note) + '</span>' : '') +
+        '</p></div>'
+      );
+    })
+    .join('');
+  return html;
+}
+
+function scShopContextHtml(slug) {
+  const cat = soCategory(slug);
+  const tips = scShopCustomerTips(slug);
+  return (
+    '<div class="shop-context"><span class="ctx-ico">' +
+    cat.icon +
+    '</span><div class="grow"><b>' +
+    scEsc(cat.label) +
+    '</b><p class="mut" style="margin:4px 0">' +
+    scEsc(tips.line) +
+    '</p><p class="ctx-tip"><b>' +
+    scEsc(soVenueTerms(slug).atVenue) +
+    ':</b> ' +
+    scEsc(tips.counter) +
+    '</p><p class="mut" style="font-size:11px;margin:6px 0 0">' +
+    scEsc(scExclusionPlain(cat)) +
+    '</p></div></div>'
+  );
+}
+
+function scIstMsUntilMidnight(now) {
+  const today = soIstDate(now);
+  const nextMid = soIstMidnight(soAddDays(today, 1));
+  return Math.max(0, nextMid - now);
+}
+
+function scFormatIstCountdown(ms) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const ss = s < 10 ? '0' + s : '' + s;
+  if (h > 0) return 'Resets in ' + h + 'h ' + m + 'm ' + ss + 's';
+  return 'Resets in ' + m + 'm ' + ss + 's';
+}
+
+function scLiveStockMetaLine(urgency) {
+  const taken = urgency.total - urgency.available;
+  if (taken > 0) {
+    return taken + ' already claimed · ' + urgency.available + ' still available';
+  }
+  return urgency.available + ' available · be the first to claim';
+}
+
+function scLiveStockInTicketHtml(urgency, opts) {
+  const taken = urgency.total - urgency.available;
+  const pctLeft = urgency.total ? Math.max(0, Math.round((urgency.available / urgency.total) * 100)) : 0;
+  const pctTaken = urgency.total ? Math.max(0, 100 - pctLeft) : 0;
+  const slug = opts.slug || '';
+  const alert =
+    urgency.level === 'hot' || urgency.level === 'warn' || urgency.level === 'out'
+      ? '<p class="live-alert">' + scEsc(urgency.sub) + '</p>'
+      : '';
+  return (
+    '<div class="live-stock urgency inside-ticket ' +
+    urgency.level +
+    '" role="status" data-sc-live-stock data-batch-id="' +
+    scEsc(opts.batchId) +
+    '" data-shop-slug="' +
+    scEsc(slug) +
+    '"><div class="live-stock-inner">' +
+    '<div class="live-stock-head">' +
+    '<span class="live-pill"><span class="live-dot" aria-hidden="true"></span>Live now</span>' +
+    '<span class="live-reset" data-sc-reset-clock aria-live="polite">' +
+    scEsc(scFormatIstCountdown(scIstMsUntilMidnight(scNow()))) +
+    '</span></div>' +
+    '<div class="live-stock-hero">' +
+    '<div class="live-stock-main"><span class="live-left-num" data-sc-live-left>' +
+    urgency.available +
+    '</span><span class="live-left-label">left</span></div>' +
+    '<div class="live-stock-of">out of <strong data-sc-live-total>' +
+    urgency.total +
+    '</strong> today</div></div>' +
+    '<div class="live-track-wrap" aria-hidden="true"><div class="live-track">' +
+    '<span class="live-track-taken" data-sc-live-taken-bar style="width:' +
+    pctTaken +
+    '%"></span>' +
+    '<span class="live-track-left" data-sc-live-left-bar style="width:' +
+    pctLeft +
+    '%"></span></div></div>' +
+    '<p class="live-line" data-sc-live-line>' +
+    scEsc(urgency.text) +
+    '</p>' +
+    '<p class="live-sub">Limited daily batch · resets at midnight IST</p>' +
+    alert +
+    '<p class="live-meta" data-sc-live-meta>' +
+    scEsc(scLiveStockMetaLine(urgency)) +
+    '</p></div></div>'
+  );
+}
+
+function scUrgencyBlockHtml(urgency, opts) {
+  if (!urgency || urgency.level === 'none') return '';
+  opts = opts || {};
+  const compact = opts.compact;
+  const insideTicket = opts.insideTicket;
+  if (insideTicket && opts.batchId) {
+    return scLiveStockInTicketHtml(urgency, opts);
+  }
+  const taken = urgency.total - urgency.available;
+  const fill = urgency.total ? Math.max(4, Math.round((urgency.available / urgency.total) * 100)) : 0;
+  return (
+    '<div class="urgency ' +
+    urgency.level +
+    (compact ? ' compact' : '') +
+    (insideTicket ? ' inside-ticket' : '') +
+    '" role="status"><div class="urgency-top"><span class="urgency-num"><b>' +
+    urgency.available +
+    '</b><small>left</small></span><span class="urgency-of">out of <b>' +
+    urgency.total +
+    '</b> today</span></div>' +
+    (!compact || insideTicket
+      ? '<div class="urgency-track" aria-hidden="true"><span style="width:' +
+        fill +
+        '%"></span></div>'
+      : '') +
+    '<p class="urgency-line">' +
+    scEsc(urgency.text) +
+    '</p>' +
+    (compact && !insideTicket ? '' : '<p class="urgency-sub">' + scEsc(urgency.sub) + '</p>') +
+    (taken > 0 && (!compact || insideTicket)
+      ? '<p class="urgency-meta">' +
+        taken +
+        ' already claimed · ' +
+        urgency.available +
+        ' still available</p>'
+      : '') +
+    '</div>'
+  );
+}
+
+function scCoinBalance(customerId) {
+  let bal = SC_START_COINS;
+  scAllCategorySlugs().forEach(function (slug) {
+    const store = scReadStore(slug);
+    if (!store || !store.coin_ledger) return;
+    store.coin_ledger.forEach(function (e) {
+      if (e.customer_id === customerId) bal += num(e.amount);
+    });
+  });
+  return Math.max(0, bal);
+}
+
+function scCustomerClaims(customerId) {
+  const out = [];
+  scAllCategorySlugs().forEach(function (slug) {
+    const store = scReadStore(slug);
+    if (!store) return;
+    (store.claims || []).forEach(function (c) {
+      if (c.customer_id === customerId) {
+        out.push({ slug: slug, store: store, claim: c });
+      }
+    });
+  });
+  return out.sort(function (a, b) {
+    return Date.parse(b.claim.claimed_at) - Date.parse(a.claim.claimed_at);
+  });
+}
+
+function scReloadAllStores() {
+  scAllCategorySlugs().forEach(function (slug) {
+    scEnsureShopStore(slug);
+  });
+}
+
+function scFindCustomerClaim(claimId, customerId) {
+  let hit = null;
+  scAllCategorySlugs().forEach(function (slug) {
+    if (hit) return;
+    const store = scReadStore(slug);
+    if (!store) return;
+    (store.claims || []).forEach(function (c) {
+      if (c.id === claimId && (!customerId || c.customer_id === customerId)) {
+        hit = { slug: slug, store: store, claim: c };
+      }
+    });
+  });
+  return hit;
+}
+
+function scActiveClaimForShop(slug, customerId) {
+  const store = scReadStore(slug);
+  if (!store) return null;
+  const today = soIstDate(scNow());
+  return (
+    (store.claims || []).find(function (c) {
+      return c.customer_id === customerId && c.service_date === today && c.status === 'claimed';
+    }) || null
+  );
+}
+
+function scCancelReasonLabel(id) {
+  const row = SO_CANCEL_REASONS.find(function (r) {
+    return r.id === id;
+  });
+  return row ? row.label : id || 'Cancelled at shop';
+}
+
+function scMsUntilMidnightIst(now) {
+  const today = soIstDate(now);
+  return Math.max(0, Date.parse(soExpiresAt(today)) - now);
+}
+
+function scFormatCountdown(ms) {
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  if (h > 0) return h + 'h ' + m + 'm left today';
+  return m + ' min left today';
+}
+
+function scClaimStatusUi(claim, now, slug) {
+  const n = now == null ? scNow() : now;
+  const v = soVenueTerms(slug || '');
+  switch (claim.status) {
+    case 'claimed':
+      if (claim.service_date !== soIstDate(n)) {
+        return {
+          label: 'Expired',
+          hint: 'This coupon was not used before midnight IST.',
+          tone: 'muted',
+          step: 4,
+        };
+      }
+      return {
+        label: 'Ready to redeem',
+        hint: 'Show this screen at the billing counter.',
+        tone: 'active',
+        step: 2,
+        countdown: scFormatCountdown(scMsUntilMidnightIst(n)),
+      };
+    case 'redeemed':
+      return {
+        label: 'Redeemed',
+        hint: claim.resolved_at
+          ? v.verifiedBy + ' · ' + soTime(claim.resolved_at)
+          : 'Offer applied successfully.',
+        tone: 'done',
+        step: 4,
+      };
+    case 'cancelled':
+      return {
+        label: v.cancelledAt,
+        hint: scCancelReasonLabel(claim.cancel_reason) + ' at the billing counter.',
+        tone: 'cancel',
+        step: 4,
+      };
+    case 'expired':
+      return {
+        label: 'Expired',
+        hint: 'Not redeemed before midnight IST.',
+        tone: 'muted',
+        step: 4,
+      };
+    default:
+      return { label: claim.status, hint: '', tone: 'muted', step: 1 };
+  }
+}
+
+function scClaimAtShop(slug, batchId) {
+  const store = scEnsureShopStore(slug);
+  const now = scNow();
+  const customer = scGixbeeCustomer();
+  scSaveSession({
+    customer_id: customer.id,
+    first_name: customer.first_name,
+    phone: customer.phone,
+  });
+  const existing = store.claims.filter(function (c) {
+    return (
+      c.customer_id === customer.id &&
+      c.service_date === soIstDate(now) &&
+      c.status === 'claimed' &&
+      c.batch_id === batchId
+    );
+  });
+  const v = soVenueTerms(slug);
+  if (existing.length) return { err: 'You already have an active coupon for this ' + v.sing + ' today.' };
+  const res = soClaimCoupon(store, batchId, customer, now);
+  if (!res.ok) return { err: res.error };
+  scWriteStore(slug, store);
+  return { claim: res.claim, store: store, slug: slug };
+}
+
+function num(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+/** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
+
+const SC_BUILD = 'shop-customer-15';
+const SC_FLOW = ['District', 'Browse', 'Offers', 'Claim', 'Redeem'];
+
+const state = {
+  district: 'Pathanamthitta',
+  category: 'all',
+  slug: '',
+  lastClaim: null,
+  viewClaimId: '',
+  confirmBatchId: '',
+  couponReturn: 'my',
+};
+
+function scRenderFlowBar(elId, stepIndex) {
+  const box = scEl(elId);
+  if (!box) return;
+  box.innerHTML = SC_FLOW.map(function (label, i) {
+    let cls = '';
+    if (i < stepIndex) cls = 'done';
+    else if (i === stepIndex) cls = 'on';
+    return '<span class="step ' + cls + '"><i>' + (i + 1) + '</i>' + label + '</span>';
+  }).join('');
+}
+
+function scReadDistrict() {
+  const d = scEl('scDistrict');
+  if (d) state.district = d.value;
+}
+
+function scWalletHtml() {
+  const cust = scGixbeeCustomer();
+  const bal = scCoinBalance(cust.id);
+  return (
+    '<span class="wallet-pill" title="Gixbee coins">🪙 ' +
+    bal +
+    ' coins <small>(₹' +
+    bal +
+    ')</small></span>'
+  );
+}
+
+function scOfferTeaser(store) {
+  const batch = scTodayLiveBatch(store);
+  const walkIn = scWalkInOfferCount(store);
+  if (!batch) {
+    return {
+      line: 'No coupon today',
+      available: 0,
+      total: 0,
+      batch: null,
+      urgency: null,
+      listings: walkIn,
+      walkIn: walkIn,
+    };
+  }
+  const av = scBatchAvailability(store, batch);
+  const urgency = scCouponUrgency(av.available, av.total);
+  return {
+    line: scBatchHeadline(batch, store),
+    available: av.available,
+    total: av.total,
+    batch: batch,
+    urgency: urgency,
+    listings: walkIn,
+    walkIn: walkIn,
+  };
+}
+
+function scStatusBadge(claim, slug) {
+  const ui = scClaimStatusUi(claim, null, slug);
+  return '<span class="status-pill ' + ui.tone + '">' + scEsc(ui.label) + '</span>';
+}
+
+function scRedeemStepsHtml(claim, slug) {
+  const ui = scClaimStatusUi(claim, null, slug);
+  const v = soVenueTerms(slug || '');
+  const steps = [
+    { t: 'Claimed on Gixbee', d: 'Coupon offer and GX- code saved on your account' },
+    { t: v.goTo, d: 'Today only · before midnight IST' },
+    { t: 'Show GX- code', d: 'Staff checks ' + claim.claim_code + ' at billing' },
+    { t: 'Discount applied', d: 'They mark redeemed · you pay the reduced bill' },
+  ];
+  return (
+    '<ol class="redeem-steps">' +
+    steps
+      .map(function (s, i) {
+        const done = ui.step > i + 1 || (ui.step === 4 && i < 4);
+        const on = ui.step === i + 1;
+        return (
+          '<li class="' +
+          (done ? 'done' : on ? 'on' : '') +
+          '"><b>' +
+          scEsc(s.t) +
+          '</b><span>' +
+          scEsc(s.d) +
+          '</span></li>'
+        );
+      })
+      .join('') +
+    '</ol>'
+  );
+}
+
+function scOpenCouponPass(claimId, returnTo) {
+  state.viewClaimId = claimId;
+  if (returnTo) state.couponReturn = returnTo;
+  scRenderCouponPass();
+  scShow('scCoupon');
+}
+
+function scRenderCouponPass() {
+  scReloadAllStores();
+  const cust = scGixbeeCustomer();
+  const row = scFindCustomerClaim(state.viewClaimId, cust.id);
+  const body = scEl('scCouponBody');
+  const title = scEl('scCouponTitle');
+  if (!body || !row) {
+    body.innerHTML = '<div class="empty">Coupon not found.</div>';
+    return;
+  }
+  const c = row.claim;
+  const store = scEnsureShopStore(row.slug);
+  const fresh = store.claims.find(function (x) {
+    return x.id === c.id;
+  });
+  const claim = fresh || c;
+  const ui = scClaimStatusUi(claim, null, row.slug);
+  scRenderFlowBar('scFlowCoupon', 4);
+  if (title) title.textContent = claim.status === 'claimed' ? 'Show at counter' : 'Coupon';
+  const active = claim.status === 'claimed' && claim.service_date === soIstDate(scNow());
+  body.innerHTML =
+    '<div class="pad">' +
+    scCouponTicketCardHtml(claim, store, {
+      live: active,
+      code: claim.claim_code,
+      slug: row.slug,
+      claim: claim,
+    }) +
+    '</div>' +
+    '<div class="card"><p class="fl">Status</p>' +
+    scStatusBadge(claim, row.slug) +
+    (ui.countdown ? '<p class="countdown">' + scEsc(ui.countdown) + '</p>' : '') +
+    '<p class="rate" style="margin-top:8px">' +
+    scEsc(ui.label) +
+    '</p><p class="mut">' +
+    scEsc(ui.hint) +
+    '</p>' +
+    (claim.resolved_at && claim.status !== 'claimed'
+      ? '<p class="mut">Updated ' + scEsc(soTime(claim.resolved_at)) + ' IST</p>'
+      : '') +
+    '</div>' +
+    '<div class="card"><b>' +
+    scEsc(store.business.name) +
+    '</b><p class="mut">📍 ' +
+    scEsc(store.business.address) +
+    '</p><p class="mut">☎ ' +
+    scEsc(store.business.phone) +
+    ' · ' +
+    scEsc(store.business.opening_hours || '') +
+    '</p></div>';
+  const refresh = scEl('scCouponRefresh');
+  if (refresh) {
+    refresh.onclick = function () {
+      scReloadAllStores();
+      scRenderCouponPass();
+      scToast('Status updated');
+    };
+  }
+}
+
+function scRenderHome() {
+  scReadDistrict();
+  scEnsureMarketStores();
+  const distSel = scEl('scDistrict');
+  if (distSel && !distSel.options.length) {
+    scKeralaDistricts().forEach(function (d) {
+      const o = document.createElement('option');
+      o.value = d;
+      o.textContent = d;
+      if (d === state.district) o.selected = true;
+      distSel.appendChild(o);
+    });
+    distSel.onchange = function () {
+      scReadDistrict();
+      scRenderHome();
+    };
+  }
+  const wallet = scEl('scHomeWallet');
+  if (wallet) wallet.innerHTML = '';
+  const how = scEl('scHowItWorks');
+  if (how) how.innerHTML = scHowItWorksHtml(false);
+  scRenderFlowBar('scFlowHome', 0);
+  const activeBox = scEl('scActiveCoupon');
+  const cust = scGixbeeCustomer();
+  const active = scCustomerClaims(cust.id).filter(function (r) {
+    return r.claim.status === 'claimed' && r.claim.service_date === soIstDate(scNow());
+  });
+  if (activeBox) {
+    if (!active.length) {
+      activeBox.innerHTML = '';
+    } else {
+      const r = active[0];
+      activeBox.innerHTML =
+        '<div class="card highlight"><p class="fl">🎟️ Active coupon ticket</p><b>' +
+        scEsc(r.store.business.name) +
+        '</b><p class="code-sm">' +
+        scEsc(r.claim.claim_code) +
+        '</p><button type="button" class="btn compact" data-sc-open-claim="' +
+        scEsc(r.claim.id) +
+        '">Open pass · redeem at counter</button></div>';
+    }
+  }
+  const picks = scEl('scCategoryPick');
+  if (!picks) return;
+  const rows = SO_CATEGORIES.map(function (cat) {
+    const store = scEnsureShopStore(cat.slug);
+    if (!scShopServesDistrict(store, state.district) || store.business.deleted_at) return '';
+    const t = scOfferTeaser(store);
+    const sold = t.batch && t.available < 1;
+    return (
+      '<button type="button" class="cat-opt' +
+      (sold ? ' off' : '') +
+      '" data-sc-cat="' +
+      scEsc(cat.slug) +
+      '"><span class="cat-ico">' +
+      cat.icon +
+      '</span><span class="grow"><b>' +
+      scEsc(cat.label) +
+      '</b><small>' +
+      scEsc(scShopCustomerTips(cat.slug).line) +
+      '</small><p class="shop-name">' +
+      scEsc(store.business.name) +
+      '</p><p class="cat-meta">' +
+      (t.batch
+        ? sold
+          ? 'Coupon sold out · 0 of ' + t.total
+          : 'Coupon: ' + t.available + ' of ' + t.total + ' left'
+        : 'No coupon today') +
+      '</p><p class="offer-lines"><span class="ol-walk">🏷️ ' +
+      t.walkIn +
+      ' listing' +
+      (t.walkIn === 1 ? '' : 's') +
+      '</span></p></span><span class="chev">›</span></button>'
+    );
+  }).join('');
+  picks.innerHTML =
+    rows ||
+    '<div class="empty">No offers in this district yet. Try another district.</div>';
+}
+
+function scOpenCategory(slug) {
+  state.category = slug;
+  scRenderBrowse();
+  scShow('scBrowse');
+}
+
+function scOpenBrowseAll() {
+  state.category = 'all';
+  scRenderBrowse();
+  scShow('scBrowse');
+}
+
+function scRenderBrowse() {
+  scReadDistrict();
+  scEnsureMarketStores();
+  scRenderFlowBar('scFlowBrowse', 1);
+  const title = scEl('scBrowseTitle');
+  const dist = scEl('scBrowseDistrict');
+  if (title) {
+    title.textContent = state.category === 'all' ? 'Browse all' : soCategory(state.category).label;
+  }
+  if (dist) dist.textContent = '📍 ' + state.district;
+  const wallet = scEl('scBrowseWallet');
+  if (wallet) wallet.innerHTML = '';
+  const intro = scEl('scBrowseIntro');
+  if (intro) {
+    intro.innerHTML =
+      state.category === 'all'
+        ? scHowItWorksHtml(true)
+        : scShopContextHtml(state.category);
+  }
+  const list = scEl('scBrowseList');
+  if (!list) return;
+  const slugs = state.category === 'all' ? scAllCategorySlugs() : [state.category];
+  const entries = [];
+  slugs.forEach(function (slug) {
+    const store = scEnsureShopStore(slug);
+    if (!scShopServesDistrict(store, state.district) || store.business.deleted_at) return;
+    entries.push({ slug: slug, store: store, teaser: scOfferTeaser(store), cat: soCategory(slug) });
+  });
+  if (!entries.length) {
+    const empty =
+      state.category === 'all'
+        ? 'Nothing listed here. Try <b>Pathanamthitta</b>.'
+        : soVenueTerms(state.category).emptyHere + '. Try <b>Pathanamthitta</b>.';
+    list.innerHTML = '<div class="empty">' + empty + '</div>';
+    return;
+  }
+  list.innerHTML = entries
+    .map(function (e) {
+      const t = e.teaser;
+      return (
+        '<button type="button" class="shop-card" data-sc-shop="' +
+        scEsc(e.slug) +
+        '"><span class="thumb" style="background:linear-gradient(145deg,#10B981,#047857)">' +
+        e.cat.icon +
+        '</span><span class="grow"><span class="tag">' +
+        scEsc(e.cat.label) +
+        '</span><b>' +
+        scEsc(e.store.business.name) +
+        '</b><p class="mut">' +
+        scEsc(t.line) +
+        '</p><p class="offer-lines">' +
+        (t.batch && t.total
+          ? '<span class="ol-coupon">🎟️ ' +
+            (t.available ? t.available + '/' + t.total + ' coupon' : 'Coupon full') +
+            '</span>'
+          : '<span class="ol-coupon">🎟️ No coupon</span>') +
+        '<span class="ol-walk">🏷️ ' +
+        t.walkIn +
+        ' walk-in</span></p></span><span class="side"><span class="avail' +
+        (t.available ? '' : ' out') +
+        '">' +
+        (t.batch ? (t.available ? t.available + '/' + t.total : 'Full') : '—') +
+        '</span></span></button>'
+      );
+    })
+    .join('');
+}
+
+function scUpdateStatusBarClock() {
+  const el = scEl('scNotchClock');
+  if (!el) return;
+  const fmt = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+  el.textContent = fmt.format(new Date(scNow()));
+}
+
+function scTickResetClocks() {
+  const txt = scFormatIstCountdown(scIstMsUntilMidnight(scNow()));
+  document.querySelectorAll('[data-sc-reset-clock]').forEach(function (node) {
+    node.textContent = txt;
+  });
+}
+
+function scSyncLiveStockPanels(slug) {
+  if (!slug) return;
+  const store = scEnsureShopStore(slug);
+  document.querySelectorAll('[data-sc-live-stock]').forEach(function (panel) {
+    const panelSlug = panel.getAttribute('data-shop-slug');
+    if (panelSlug && panelSlug !== slug) return;
+    const batchId = panel.getAttribute('data-batch-id');
+    const batch = (store.batches || []).filter(function (b) {
+      return b.id === batchId;
+    })[0];
+    if (!batch) return;
+    const av = scBatchAvailability(store, batch);
+    const urgency = scCouponUrgency(av.available, av.total);
+    const pctLeft = av.total ? Math.max(0, Math.round((av.available / av.total) * 100)) : 0;
+    const pctTaken = av.total ? Math.max(0, 100 - pctLeft) : 0;
+    panel.className = 'live-stock urgency inside-ticket ' + urgency.level;
+    const left = panel.querySelector('[data-sc-live-left]');
+    const total = panel.querySelector('[data-sc-live-total]');
+    const line = panel.querySelector('[data-sc-live-line]');
+    const meta = panel.querySelector('[data-sc-live-meta]');
+    const takenBar = panel.querySelector('[data-sc-live-taken-bar]');
+    const leftBar = panel.querySelector('[data-sc-live-left-bar]');
+    if (left) left.textContent = String(av.available);
+    if (total) total.textContent = String(av.total);
+    if (line) line.textContent = urgency.text;
+    if (meta) meta.textContent = scLiveStockMetaLine(urgency);
+    if (takenBar) takenBar.style.width = pctTaken + '%';
+    if (leftBar) leftBar.style.width = pctLeft + '%';
+    const alert = panel.querySelector('.live-alert');
+    if (alert && (urgency.level === 'hot' || urgency.level === 'warn' || urgency.level === 'out')) {
+      alert.textContent = urgency.sub;
+    }
+  });
+}
+
+function scStartRealtimeUi() {
+  if (scStartRealtimeUi._on) return;
+  scStartRealtimeUi._on = true;
+  scUpdateStatusBarClock();
+  scTickResetClocks();
+  scStartRealtimeUi._tm = setInterval(function () {
+    scUpdateStatusBarClock();
+    scTickResetClocks();
+    const shopOn = scEl('scShop') && scEl('scShop').classList.contains('on');
+    const confirmOn = scEl('scConfirm') && scEl('scConfirm').classList.contains('on');
+    if ((shopOn || confirmOn) && state.slug) scSyncLiveStockPanels(state.slug);
+  }, 1000);
+}
+
+function scRenderShop() {
+  const store = scEnsureShopStore(state.slug);
+  const body = scEl('scShopBody');
+  const title = scEl('scShopTitle');
+  const sticky = scEl('scShopSticky');
+  if (!body) return;
+  scRenderFlowBar('scFlowShop', 2);
+  if (title) title.textContent = store.business.name;
+  const stepHint = scEl('scShopStepHint');
+  if (stepHint) {
+    const v = soVenueTerms(state.slug);
+    stepHint.textContent =
+      v.offers + ' first · today’s coupons below · tap Claim on each offer';
+  }
+  const cust = scGixbeeCustomer();
+  const batch = scTodayLiveBatch(store);
+  const av = batch ? scBatchAvailability(store, batch) : null;
+  const urgency = av ? scCouponUrgency(av.available, av.total) : null;
+  const activeClaim = scActiveClaimForShop(state.slug, cust.id);
+  let photos =
+    '<div class="gallery">' +
+    (store.photos || [])
+      .map(function (p) {
+        return (
+          '<div class="gph" style="background:#FEF3C7"><span>' +
+          p.emoji +
+          '<br>' +
+          scEsc(p.label) +
+          '</span></div>'
+        );
+      })
+      .join('') +
+    '</div>';
+  const couponZone = scCouponZoneShopHtml({
+    batch: batch,
+    store: store,
+    slug: state.slug,
+    activeClaim: activeClaim,
+    urgency: urgency,
+    av: av,
+  });
+  if (sticky) {
+    sticky.innerHTML = activeClaim
+      ? '<p class="sticky-hint">Coupon ready — use <b>Open coupon pass</b> on your card above.</p>'
+      : '';
+  }
+  const walkInHtml = scWalkInOffersSectionHtml(store);
+  body.innerHTML =
+    photos +
+    scShopAddressCardHtml(store) +
+    walkInHtml +
+    couponZone;
+  scSyncLiveStockPanels(state.slug);
+}
+
+function scOpenClaimConfirm(batchId) {
+  state.confirmBatchId = batchId;
+  scRenderConfirm();
+  scShow('scConfirm');
+}
+
+function scOpenClaim(batchId) {
+  const res = scClaimAtShop(state.slug, batchId);
+  if (res.err) return scToast(res.err, true);
+  state.lastClaim = res;
+  state.confirmBatchId = '';
+  scRenderClaimSuccess();
+  scShow('scSuccess');
+}
+
+function scRenderConfirm() {
+  const store = scEnsureShopStore(state.slug);
+  const batch = store.batches.filter(function (b) {
+    return b.id === state.confirmBatchId;
+  })[0];
+  const body = scEl('scConfirmBody');
+  const sticky = scEl('scConfirmSticky');
+  if (!body || !batch) {
+    if (body) body.innerHTML = '<div class="empty">Coupon not available.</div>';
+    return;
+  }
+  scRenderFlowBar('scFlowConfirm', 3);
+  const av = scBatchAvailability(store, batch);
+  const urgency = scCouponUrgency(av.available, av.total);
+  body.innerHTML =
+    '<div class="pad">' +
+    scCouponTicketCardHtml(batch, store, {
+      slug: state.slug,
+      redeemPreview: true,
+      urgency: urgency,
+      batchId: batch.id,
+      foot: soVenueTerms(state.slug).offers + ' are not included in this coupon.',
+    }) +
+    '</div>' +
+    '<div class="card"><b>' +
+    scEsc(store.business.name) +
+    '</b><p class="mut">' +
+    scEsc(soVenueTerms(state.slug).perDay) +
+    ' · valid until midnight IST.</p></div>';
+  scSyncLiveStockPanels(state.slug);
+  if (sticky) {
+    sticky.innerHTML =
+      '<button type="button" class="btn" id="scConfirmOk">Confirm &amp; get GX- code</button>';
+    const okBtn = scEl('scConfirmOk');
+    if (okBtn) {
+      okBtn.onclick = function () {
+        scOpenClaim(state.confirmBatchId);
+      };
+    }
+  }
+}
+
+function scRenderClaimSuccess() {
+  const body = scEl('scSuccessBody');
+  const r = state.lastClaim;
+  if (!body || !r) return;
+  const c = r.claim;
+  scRenderFlowBar('scFlowSuccess', 4);
+  body.innerHTML =
+    '<div class="pad">' +
+    scCouponTicketCardHtml(c, r.store, {
+      live: true,
+      code: c.claim_code,
+      slug: r.slug,
+      claim: c,
+    }) +
+    '</div>' +
+    '<div class="card"><b>' +
+    scEsc(r.store.business.name) +
+    '</b><p class="mut">Valid until midnight IST · ' +
+    scEsc(soDateLabel(c.service_date)) +
+    '</p></div>' +
+    '<div class="btn-row"><button type="button" class="btn" id="scSuccessPassBtn">Open coupon pass</button>' +
+    '<button type="button" class="btn ghost" id="scSuccessMyBtn">My coupons</button></div>';
+  scBind('scSuccessPassBtn', 'onclick', function () {
+    scOpenCouponPass(c.id, 'success');
+  });
+  scBind('scSuccessMyBtn', 'onclick', function () {
+    scRenderMy();
+    scShow('scMy');
+  });
+}
+
+function scRenderMy() {
+  scReloadAllStores();
+  const body = scEl('scMyBody');
+  const cust = scGixbeeCustomer();
+  if (!body) return;
+  const w = scEl('scMyWallet');
+  if (w) w.innerHTML = '';
+  const rows = scCustomerClaims(cust.id);
+  const today = soIstDate(scNow());
+  const active = rows.filter(function (r) {
+    return r.claim.status === 'claimed' && r.claim.service_date === today;
+  });
+  const history = rows.filter(function (r) {
+    return !(r.claim.status === 'claimed' && r.claim.service_date === today);
+  });
+  if (!rows.length) {
+    body.innerHTML =
+      '<div class="empty">No coupons yet. Pick a clinic or shop, claim <b>today&apos;s coupon</b>, then show your GX- code at the counter.</div>';
+    return;
+  }
+  function card(row) {
+    const c = row.claim;
+    return (
+      '<button type="button" class="coupon-row" data-sc-open-claim="' +
+      scEsc(c.id) +
+      '"><span class="grow"><span class="tag">🎟️ Coupon</span><b>' +
+      scEsc(row.store.business.name) +
+      '</b><p class="code-sm">' +
+      scEsc(c.claim_code) +
+      '</p><p class="row-ticket"><b>' +
+      scEsc(scCouponOfferTitle(c, row.store)) +
+      '</b>' +
+      scEsc(soSummary(c, false) || c.offer_summary) +
+      '</p></span><span class="col-status">' +
+      scStatusBadge(c) +
+      '<small>' +
+      scEsc(soDateLabel(c.service_date)) +
+      '</small></span></button>'
+    );
+  }
+  let html = '';
+  if (active.length) {
+    html += '<p class="section-label">Redeem today (coupon ticket only)</p>' + active.map(card).join('');
+  }
+  if (history.length) {
+    html += '<p class="section-label">History</p>' + history.map(card).join('');
+  }
+  body.innerHTML = html;
+}
+
+function scBind(id, evt, fn) {
+  const node = scEl(id);
+  if (node) node[evt] = fn;
+}
+
+function bootShopCustomer() {
+  scEnsureMarketStores();
+  scRenderHome();
+  scBind('scMyBtn', 'onclick', function () {
+    scRenderMy();
+    scShow('scMy');
+  });
+  scBind('scMyBtn2', 'onclick', function () {
+    scRenderMy();
+    scShow('scMy');
+  });
+  scBind('scMyBack', 'onclick', function () {
+    scRenderHome();
+    scShow('scHome');
+  });
+  scBind('scBrowseBack', 'onclick', function () {
+    scRenderHome();
+    scShow('scHome');
+  });
+  scBind('scShopBack', 'onclick', function () {
+    scRenderBrowse();
+    scShow('scBrowse');
+  });
+  scBind('scCouponBack', 'onclick', function () {
+    if (state.couponReturn === 'shop' && state.slug) {
+      scRenderShop();
+      scShow('scShop');
+    } else if (state.couponReturn === 'success') {
+      scShow('scSuccess');
+    } else {
+      scRenderMy();
+      scShow('scMy');
+    }
+  });
+  scBind('scConfirmBack', 'onclick', function () {
+    scRenderShop();
+    scShow('scShop');
+  });
+  scBind('scSuccessHome', 'onclick', function () {
+    scRenderHome();
+    scShow('scHome');
+  });
+  scBind('scBrowseAllBtn', 'onclick', scOpenBrowseAll);
+  scBind('scMyRefresh', 'onclick', function () {
+    scRenderMy();
+    scToast('Refreshed');
+  });
+  document.body.addEventListener('click', function (e) {
+    const openClaim = e.target.closest('[data-sc-open-claim]');
+    if (openClaim) {
+      const fromShop = scEl('scShop') && scEl('scShop').classList.contains('on') ? 'shop' : 'my';
+      scOpenCouponPass(openClaim.dataset.scOpenClaim, fromShop);
+      return;
+    }
+    const cat = e.target.closest('[data-sc-cat]');
+    if (cat && !cat.classList.contains('off')) {
+      scOpenCategory(cat.dataset.scCat);
+      return;
+    }
+    const shop = e.target.closest('[data-sc-shop]');
+    if (shop) {
+      state.slug = shop.dataset.scShop;
+      scRenderShop();
+      scShow('scShop');
+      return;
+    }
+    const claimBatch = e.target.closest('[data-sc-claim-batch]');
+    if (claimBatch) {
+      scOpenClaimConfirm(claimBatch.dataset.scClaimBatch);
+      return;
+    }
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible') return;
+    if (scEl('scCoupon') && scEl('scCoupon').classList.contains('on')) scRenderCouponPass();
+    if (scEl('scMy') && scEl('scMy').classList.contains('on')) scRenderMy();
+  });
+  scShow('scHome');
+  scStartRealtimeUi();
+}
+
+function startShopCustomer() {
+  if (startShopCustomer.done || !scEl('scDistrict')) return;
+  startShopCustomer.done = true;
+  try {
+    bootShopCustomer();
+  } catch (e) {
+    console.error('Shop customer boot failed', e);
+    scToast('Could not start shop flow. Hard-refresh this page.', true);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', startShopCustomer);
+setTimeout(startShopCustomer, 0);
+</script>
+<!-- APP_END -->
+</body>
+</html>
