@@ -1,6 +1,6 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-9';
+const SC_BUILD = 'shop-customer-10';
 const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -363,7 +363,7 @@ function scRenderShop() {
   if (title) title.textContent = store.business.name;
   const stepHint = scEl('scShopStepHint');
   if (stepHint) {
-    stepHint.textContent = 'Today’s coupon (claim & GX- pass) is above · shop listing offers are below';
+    stepHint.textContent = 'Shop offers first · today’s coupons below with Claim on each offer';
   }
   const cust = scGixbeeCustomer();
   const batch = scTodayLiveBatch(store);
@@ -392,55 +392,17 @@ function scRenderShop() {
     urgency: urgency,
     av: av,
   });
-  let stickyHtml = '';
   if (sticky) {
-    if (activeClaim) {
-      stickyHtml =
-        '<p class="sticky-hint">Your coupon is ready — show the pass at billing.</p><button type="button" class="btn" id="scOpenPassBtn">Open coupon pass</button>';
-    } else if (batch && av && av.available > 0) {
-      const stickyUrg =
-        urgency && urgency.level === 'hot'
-          ? '<p class="sticky-hint urgent">Only <b>' +
-            av.available +
-            '</b> of <b>' +
-            av.total +
-            '</b> left — claim now</p>'
-          : '<p class="sticky-hint"><b>' +
-            av.available +
-            '</b> of <b>' +
-            av.total +
-            '</b> coupons still available today</p>';
-      stickyHtml =
-        stickyUrg + '<button type="button" class="btn" id="scClaimBtn">Claim today&apos;s coupon</button>';
-    } else if (batch && av && !av.available) {
-      stickyHtml =
-        '<p class="sticky-hint bad">0 of ' +
-        av.total +
-        ' left — all claimed. Try another shop or come back tomorrow.</p>';
-    } else {
-      stickyHtml =
-        '<p class="sticky-hint">No coupon batch today · you can still use shop listing offers below.</p>';
-    }
-    sticky.innerHTML = stickyHtml;
-    const openPass = scEl('scOpenPassBtn');
-    if (openPass) {
-      openPass.onclick = function () {
-        scOpenCouponPass(activeClaim.id, 'shop');
-      };
-    }
-    const claimBtn = scEl('scClaimBtn');
-    if (claimBtn) {
-      claimBtn.onclick = function () {
-        scOpenClaimConfirm(batch.id);
-      };
-    }
+    sticky.innerHTML = activeClaim
+      ? '<p class="sticky-hint">Coupon ready — use <b>Open coupon pass</b> on your card above.</p>'
+      : '';
   }
   const walkInHtml = scWalkInOffersSectionHtml(store, batch);
   body.innerHTML =
     photos +
     scShopAddressCardHtml(store) +
-    couponZone +
     walkInHtml +
+    couponZone +
     '<p class="section-label">Before you visit</p>' +
     scShopContextHtml(state.slug);
 }
@@ -631,7 +593,8 @@ function bootShopCustomer() {
   document.body.addEventListener('click', function (e) {
     const openClaim = e.target.closest('[data-sc-open-claim]');
     if (openClaim) {
-      scOpenCouponPass(openClaim.dataset.scOpenClaim, 'my');
+      const fromShop = scEl('scShop') && scEl('scShop').classList.contains('on') ? 'shop' : 'my';
+      scOpenCouponPass(openClaim.dataset.scOpenClaim, fromShop);
       return;
     }
     const cat = e.target.closest('[data-sc-cat]');
@@ -644,6 +607,11 @@ function bootShopCustomer() {
       state.slug = shop.dataset.scShop;
       scRenderShop();
       scShow('scShop');
+      return;
+    }
+    const claimBatch = e.target.closest('[data-sc-claim-batch]');
+    if (claimBatch) {
+      scOpenClaimConfirm(claimBatch.dataset.scClaimBatch);
       return;
     }
     const scenBtn = e.target.closest('[data-sc-scenario]');

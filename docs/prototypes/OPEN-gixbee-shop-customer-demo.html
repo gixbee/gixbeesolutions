@@ -200,6 +200,10 @@ body{margin:0;background:linear-gradient(165deg,#ECFDF5 0%,#D1FAE5 38%,#F8FAFC 1
 .coupon-row .row-ticket{margin-top:8px;padding:10px 10px 10px 12px;border-radius:12px;border:1px dashed #34D399;background:var(--soft);font-size:12px;font-weight:700;color:var(--accent2);text-align:left;line-height:1.4}
 .coupon-row .row-ticket b{display:block;font-size:13px;margin-bottom:4px;color:var(--ink)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
+.coupon-batch-block{margin:0 0 14px}
+.coupon-batch-block:last-child{margin-bottom:0}
+.ticket-claim{margin-top:12px}
+.ticket-sold{margin:10px 0 0;font-size:12px;font-weight:800;color:var(--bad);text-align:center}
 </style>
 </head>
 <body>
@@ -1555,13 +1559,16 @@ function scEnsureMarketStores() {
   scAllCategorySlugs().forEach(scEnsureShopStore);
 }
 
-function scTodayLiveBatch(store) {
+function scTodayLiveBatchesList(store) {
   const now = scNow();
   soCloseEndedDays(store, now);
-  const list = soTodayBatches(store, now).filter(function (b) {
+  return soTodayBatches(store, now).filter(function (b) {
     return !b.claiming_paused && b.status !== 'paused';
   });
-  return list[0] || null;
+}
+
+function scTodayLiveBatch(store) {
+  return scTodayLiveBatchesList(store)[0] || null;
 }
 
 function scBatchHeadline(batch, store) {
@@ -1767,53 +1774,89 @@ function scCouponTicketCardHtml(src, store, opts) {
   );
 }
 
-function scCouponZoneShopHtml(ctx) {
-  const batch = ctx.batch;
-  const store = ctx.store;
-  const slug = ctx.slug || (store.business && store.business.category) || '';
-  const activeClaim = ctx.activeClaim;
-  const urgency = ctx.urgency;
-  const av = ctx.av;
-  let inner = '';
-  if (activeClaim) {
-    inner =
-      '<p class="zone-state claimed">✓ Claimed today — this is the offer staff will apply on your bill</p>' +
+function scCouponBatchBlockHtml(batch, store, slug, activeClaim) {
+  const av = scBatchAvailability(store, batch);
+  const urgency = scCouponUrgency(av.available, av.total);
+  const claimedHere = activeClaim && activeClaim.batch_id === batch.id;
+  let html = '<div class="coupon-batch-block">';
+  if (claimedHere) {
+    html +=
+      '<p class="zone-state claimed">✓ You claimed this coupon today</p>' +
       scCouponTicketCardHtml(activeClaim, store, {
         live: true,
         code: activeClaim.claim_code,
         slug: slug,
         claim: activeClaim,
-      });
-  } else if (!batch) {
-    inner =
-      '<div class="coupon-ticket empty"><p class="ticket-badge muted">No coupon today</p><p class="mut" style="margin:0">This shop has no limited coupon batch right now. Walk-in offers below may still apply.</p></div>';
-  } else if (batch.claiming_paused) {
-    inner =
-      '<div class="coupon-ticket empty"><p class="ticket-badge muted">Claiming paused</p><p class="mut" style="margin:0">The shop paused claims. Try again later today.</p></div>';
-  } else if (av && av.available < 1) {
-    inner =
-      '<p class="zone-state sold">Today\'s coupon batch is full — 0 of ' +
-      av.total +
-      ' left. Walk-in offers below do not need a code.</p>' +
-      (urgency ? scUrgencyBlockHtml(urgency) : '') +
+      }) +
+      '<button type="button" class="btn compact ticket-claim" data-sc-open-claim="' +
+      scEsc(activeClaim.id) +
+      '">Open coupon pass</button>';
+  } else if (activeClaim) {
+    html +=
+      '<p class="mut" style="margin:0 0 10px;font-size:12px">You already have a coupon at this shop today. Only one coupon per shop per day.</p>' +
+      scCouponTicketCardHtml(batch, store, { slug: slug, redeemPreview: true });
+  } else if (av.available < 1) {
+    html += urgency ? scUrgencyBlockHtml(urgency) : '';
+    html +=
       scCouponTicketCardHtml(batch, store, {
         slug: slug,
         redeemPreview: true,
-        foot: 'New batch tomorrow after midnight IST.',
-      });
+        foot: 'All slots claimed for today · new batch tomorrow after midnight IST.',
+      }) +
+      '<p class="mut ticket-sold">Sold out today</p>';
   } else {
+    html += urgency ? scUrgencyBlockHtml(urgency) : '';
+    html += scCouponTicketCardHtml(batch, store, {
+      slug: slug,
+      redeemPreview: true,
+      foot: 'This offer is locked to your GX- code after you claim.',
+    });
+    html +=
+      '<button type="button" class="btn compact ticket-claim" data-sc-claim-batch="' +
+      scEsc(batch.id) +
+      '">Claim this coupon</button>';
+  }
+  return html + '</div>';
+}
+
+function scCouponZoneShopHtml(ctx) {
+  const store = ctx.store;
+  const slug = ctx.slug || (store.business && store.business.category) || '';
+  const activeClaim = ctx.activeClaim;
+  const paused = (store.batches || []).filter(function (b) {
+    return b.service_date === soIstDate(scNow()) && !b.closed_at && b.claiming_paused;
+  });
+  const batches = scTodayLiveBatchesList(store);
+  let inner = '';
+  if (activeClaim && !batches.some(function (b) { return b.id === activeClaim.batch_id; })) {
     inner =
-      (urgency ? scUrgencyBlockHtml(urgency) : '') +
-      scCouponTicketCardHtml(batch, store, {
+      '<p class="zone-state claimed">✓ Claimed today</p>' +
+      scCouponTicketCardHtml(activeClaim, store, {
+        live: true,
+        code: activeClaim.claim_code,
         slug: slug,
-        redeemPreview: true,
-        foot: 'Tap Claim below to receive your personal GX- code.',
-      });
+        claim: activeClaim,
+      }) +
+      '<button type="button" class="btn compact ticket-claim" data-sc-open-claim="' +
+      scEsc(activeClaim.id) +
+      '">Open coupon pass</button>';
+  } else if (!batches.length && !paused.length) {
+    inner =
+      '<div class="coupon-ticket empty"><p class="ticket-badge muted">No coupon today</p><p class="mut" style="margin:0">No limited coupon right now. Shop offers above may still apply at the clinic.</p></div>';
+  } else if (!batches.length && paused.length) {
+    inner =
+      '<div class="coupon-ticket empty"><p class="ticket-badge muted">Claiming paused</p><p class="mut" style="margin:0">The shop paused new claims. Try again later today.</p></div>';
+  } else {
+    inner = batches
+      .map(function (b) {
+        return scCouponBatchBlockHtml(b, store, slug, activeClaim);
+      })
+      .join('');
   }
   return (
     '<div class="coupon-zone" role="region" aria-labelledby="scCouponZoneTitle">' +
-    '<p class="zone-kicker" id="scCouponZoneTitle">Today&apos;s coupon offer</p>' +
-    '<p class="zone-lead">This section is your <b>daily coupon offer</b> (claim → GX- code). Shop listing offers are listed separately below.</p>' +
+    '<p class="zone-kicker" id="scCouponZoneTitle">Today&apos;s coupon offers</p>' +
+    '<p class="zone-lead">Limited daily coupons (claim → GX- code). Separate from shop offers above.</p>' +
     inner +
     '</div>'
   );
@@ -1846,7 +1889,7 @@ function scWalkInOffersSectionHtml(store, batch) {
     html +=
       '<p class="mut pad">No other walk-in offers today.' +
       (batch && batch.offer_id
-        ? ' Today&apos;s coupon deal lives only in the ticket card above.'
+        ? ' Today&apos;s coupon deal is in the section below.'
         : '') +
       '</p>';
     return html;
@@ -2076,7 +2119,7 @@ function num(v) {
 }
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-9';
+const SC_BUILD = 'shop-customer-10';
 const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -2439,7 +2482,7 @@ function scRenderShop() {
   if (title) title.textContent = store.business.name;
   const stepHint = scEl('scShopStepHint');
   if (stepHint) {
-    stepHint.textContent = 'Today’s coupon (claim & GX- pass) is above · shop listing offers are below';
+    stepHint.textContent = 'Shop offers first · today’s coupons below with Claim on each offer';
   }
   const cust = scGixbeeCustomer();
   const batch = scTodayLiveBatch(store);
@@ -2468,55 +2511,17 @@ function scRenderShop() {
     urgency: urgency,
     av: av,
   });
-  let stickyHtml = '';
   if (sticky) {
-    if (activeClaim) {
-      stickyHtml =
-        '<p class="sticky-hint">Your coupon is ready — show the pass at billing.</p><button type="button" class="btn" id="scOpenPassBtn">Open coupon pass</button>';
-    } else if (batch && av && av.available > 0) {
-      const stickyUrg =
-        urgency && urgency.level === 'hot'
-          ? '<p class="sticky-hint urgent">Only <b>' +
-            av.available +
-            '</b> of <b>' +
-            av.total +
-            '</b> left — claim now</p>'
-          : '<p class="sticky-hint"><b>' +
-            av.available +
-            '</b> of <b>' +
-            av.total +
-            '</b> coupons still available today</p>';
-      stickyHtml =
-        stickyUrg + '<button type="button" class="btn" id="scClaimBtn">Claim today&apos;s coupon</button>';
-    } else if (batch && av && !av.available) {
-      stickyHtml =
-        '<p class="sticky-hint bad">0 of ' +
-        av.total +
-        ' left — all claimed. Try another shop or come back tomorrow.</p>';
-    } else {
-      stickyHtml =
-        '<p class="sticky-hint">No coupon batch today · you can still use shop listing offers below.</p>';
-    }
-    sticky.innerHTML = stickyHtml;
-    const openPass = scEl('scOpenPassBtn');
-    if (openPass) {
-      openPass.onclick = function () {
-        scOpenCouponPass(activeClaim.id, 'shop');
-      };
-    }
-    const claimBtn = scEl('scClaimBtn');
-    if (claimBtn) {
-      claimBtn.onclick = function () {
-        scOpenClaimConfirm(batch.id);
-      };
-    }
+    sticky.innerHTML = activeClaim
+      ? '<p class="sticky-hint">Coupon ready — use <b>Open coupon pass</b> on your card above.</p>'
+      : '';
   }
   const walkInHtml = scWalkInOffersSectionHtml(store, batch);
   body.innerHTML =
     photos +
     scShopAddressCardHtml(store) +
-    couponZone +
     walkInHtml +
+    couponZone +
     '<p class="section-label">Before you visit</p>' +
     scShopContextHtml(state.slug);
 }
@@ -2707,7 +2712,8 @@ function bootShopCustomer() {
   document.body.addEventListener('click', function (e) {
     const openClaim = e.target.closest('[data-sc-open-claim]');
     if (openClaim) {
-      scOpenCouponPass(openClaim.dataset.scOpenClaim, 'my');
+      const fromShop = scEl('scShop') && scEl('scShop').classList.contains('on') ? 'shop' : 'my';
+      scOpenCouponPass(openClaim.dataset.scOpenClaim, fromShop);
       return;
     }
     const cat = e.target.closest('[data-sc-cat]');
@@ -2720,6 +2726,11 @@ function bootShopCustomer() {
       state.slug = shop.dataset.scShop;
       scRenderShop();
       scShow('scShop');
+      return;
+    }
+    const claimBatch = e.target.closest('[data-sc-claim-batch]');
+    if (claimBatch) {
+      scOpenClaimConfirm(claimBatch.dataset.scClaimBatch);
       return;
     }
     const scenBtn = e.target.closest('[data-sc-scenario]');
