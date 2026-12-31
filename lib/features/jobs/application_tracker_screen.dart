@@ -15,6 +15,7 @@ import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import 'application_actions.dart';
 import 'application_date_filter.dart';
+import 'application_invitations.dart';
 import 'hiring_progress_screen.dart';
 import 'job_module_header.dart';
 import 'job_requirements.dart' show PublishedJobInfo;
@@ -24,11 +25,15 @@ class ApplicationTrackerScreen extends ConsumerStatefulWidget {
   const ApplicationTrackerScreen({
     super.key,
     this.focusApplicationId,
+    this.showInvitations = false,
+    this.focusInvitationJobId,
     this.onGoToProfiles,
     this.now = DateTime.now,
   });
 
   final String? focusApplicationId;
+  final bool showInvitations;
+  final String? focusInvitationJobId;
   final VoidCallback? onGoToProfiles;
   final DateTime Function() now;
 
@@ -73,7 +78,10 @@ class _ApplicationTrackerScreenState
   bool _failed = false;
   _Tab _tab = _Tab.all;
   ApplicationDateFilter _filter = const ApplicationDateFilter();
-  final _submittedAt = DateFormat('MMM d, h:mm a');
+  final _cardTime = DateFormat('MMM d, h:mm a');
+  late bool _invitationsOpen = widget.showInvitations;
+  late String? _invitationJobId = widget.focusInvitationJobId;
+  late String? _focusApplicationId = widget.focusApplicationId;
 
   @override
   void initState() {
@@ -93,8 +101,29 @@ class _ApplicationTrackerScreenState
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _updateDates();
-      unawaited(_fetchApplications());
+      unawaited(_refresh());
     }
+  }
+
+  Future<void> _refresh() async {
+    if (_invitationsOpen) ref.invalidate(pendingJobInvitationsProvider);
+    await _fetchApplications();
+  }
+
+  void _toggleInvitations() {
+    setState(() {
+      _invitationsOpen = !_invitationsOpen;
+      _invitationJobId = null;
+    });
+  }
+
+  void _onApplied() {
+    setState(() {
+      _invitationsOpen = false;
+      _focusApplicationId = null;
+      _tab = _Tab.all;
+      _filter = const ApplicationDateFilter();
+    });
   }
 
   Future<void> _fetchApplications() async {
@@ -105,6 +134,18 @@ class _ApplicationTrackerScreenState
       if (!mounted || generation != _generation) return;
       _applications = applications.where((a) => a.createdAt != null).toList()
         ..sort((a, b) => b.createdAt!.compareTo(a.createdAt!));
+      // An older invitation notification can point to an already submitted job.
+      if (_invitationJobId != null) {
+        for (final app in _applications) {
+          if (app.jobPost.requestId == null &&
+              app.jobPost.id == _invitationJobId) {
+            _focusApplicationId = app.id;
+            _invitationJobId = null;
+            _invitationsOpen = false;
+            break;
+          }
+        }
+      }
       _loading = _failed = false;
       _updateDates();
     } catch (_) {
@@ -115,6 +156,15 @@ class _ApplicationTrackerScreenState
         });
       }
     }
+  }
+
+  // Show the committed result while the full Applications list refreshes.
+  void _confirmShare(JobApplication app, Map<String, dynamic> result) {
+    if (!mounted) return;
+    final index = _applications.indexOf(app);
+    if (index < 0) return;
+    final updated = app.confirmContactShare(result);
+    if (updated != null) setState(() => _applications[index] = updated);
   }
 
   // Reclassify at midnight and remove expired cards even when this tab stays open.
@@ -218,7 +268,7 @@ class _ApplicationTrackerScreenState
 
     // Put a deep-linked card in the first lazily built slot, even when it
     // would be pages down. Keep the underlying history and counts unchanged.
-    final focus = widget.focusApplicationId;
+    final focus = _focusApplicationId;
     if (focus != null && _tab == _Tab.all && !_filter.isActive) {
       final index = visible.indexWhere((app) => app.id == focus);
       if (index > 0) visible.insert(0, visible.removeAt(index));
@@ -232,24 +282,45 @@ class _ApplicationTrackerScreenState
           constraints: const BoxConstraints(maxWidth: 720),
           child: RefreshIndicator(
             color: context.gxSuccessInk,
-            onRefresh: _fetchApplications,
-            child: ListView.builder(
+            onRefresh: _refresh,
+            child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(bottom: 20),
-              itemCount: visible.isEmpty || _failed ? 2 : visible.length + 1,
-              itemBuilder: (context, index) {
-                if (index == 0) return _header(today, recent, old);
-                if (_failed || visible.isEmpty) return _placeholder();
-                final app = visible[index - 1];
-                return _ApplicationCard(
-                  key: ValueKey(app.id),
-                  application: app,
-                  highlighted: app.id == focus,
-                  submitted: _submittedAt.format(app.createdAt!.toLocal()),
-                  showDetails: () => _openApplication(app),
-                  onRefresh: _fetchApplications,
-                );
-              },
+              slivers: [
+                SliverToBoxAdapter(
+                    child: JobModuleHeader(
+                  title: 'Applications',
+                  subtitle: 'Your job applications',
+                  onBell: _toggleInvitations,
+                )),
+                if (_invitationsOpen && !_loading)
+                  ApplicationInvitations(
+                    applications: _applications,
+                    focusJobId: _invitationJobId,
+                    onClose: _toggleInvitations,
+                    onApplied: _onApplied,
+                    onGoToProfiles: widget.onGoToProfiles,
+                  ),
+                SliverToBoxAdapter(child: _header(today, recent, old)),
+                if (_failed || visible.isEmpty)
+                  SliverToBoxAdapter(child: _placeholder())
+                else
+                  SliverList.builder(
+                    itemCount: visible.length,
+                    itemBuilder: (context, index) {
+                      final app = visible[index];
+                      return _ApplicationCard(
+                        key: ValueKey(app.id),
+                        application: app,
+                        highlighted: app.id == focus,
+                        cardTime: _cardTime,
+                        onShared: (result) => _confirmShare(app, result),
+                        showDetails: () => _openApplication(app),
+                        onRefresh: _fetchApplications,
+                      );
+                    },
+                  ),
+                const SliverToBoxAdapter(child: SizedBox(height: 20)),
+              ],
             ),
           ),
         ),
@@ -260,19 +331,10 @@ class _ApplicationTrackerScreenState
   Widget _header(DateTime today, int recent, int old) {
     final colors = context.gx;
     return Column(children: [
-      JobModuleHeader(
-        title: 'Applications',
-        subtitle: 'Your job applications',
-        onBell: () async {
-          final refresh = await openJobInvites(context,
-              onGoToProfiles: widget.onGoToProfiles);
-          if (mounted && refresh) await _fetchApplications();
-        },
-      ),
       if (!_loading &&
           !_failed &&
-          widget.focusApplicationId != null &&
-          !_applications.any((app) => app.id == widget.focusApplicationId))
+          _focusApplicationId != null &&
+          !_applications.any((app) => app.id == _focusApplicationId))
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 18, vertical: 8),
           child: Text('This application is no longer available.'),
@@ -403,14 +465,16 @@ class _ApplicationCard extends StatelessWidget {
   const _ApplicationCard({
     super.key,
     required this.application,
-    required this.submitted,
+    required this.cardTime,
+    required this.onShared,
     required this.showDetails,
     required this.highlighted,
     required this.onRefresh,
   });
 
   final JobApplication application;
-  final String submitted;
+  final DateFormat cardTime;
+  final ValueChanged<Map<String, dynamic>> onShared;
   final VoidCallback showDetails;
   final bool highlighted;
   final Future<void> Function() onRefresh;
@@ -508,7 +572,8 @@ class _ApplicationCard extends StatelessWidget {
                   _DetailLine(Icons.payments_outlined,
                       pay.isEmpty ? 'Pay not specified' : pay),
                   _DetailLine(Icons.location_on_outlined, location),
-                  _DetailLine(Icons.calendar_today_outlined, submitted),
+                  _DetailLine(Icons.calendar_today_outlined,
+                      cardTime.format(application.createdAt!.toLocal())),
                   if (status != CandidateApplicationStatus.underReview)
                     _DecisionNotice(
                       shortlisted:
@@ -521,15 +586,85 @@ class _ApplicationCard extends StatelessWidget {
             ),
           ),
         ),
+        if (application.contactSharedAt case final sharedAt?)
+          _ContactSharedBanner(cardTime.format(sharedAt.toLocal())),
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
           child: ApplicationActions(
               application: application,
+              onShared: onShared,
               promptForContact: highlighted,
               onRefresh: onRefresh),
         ),
         Divider(indent: 18, endIndent: 18, height: 1, color: colors.border),
       ]),
+    );
+  }
+}
+
+class _ContactSharedBanner extends StatelessWidget {
+  const _ContactSharedBanner(this.time);
+  final String time;
+
+  @override
+  Widget build(BuildContext context) {
+    final green = context.gxSuccessInk;
+    final surface =
+        context.gxIsLight ? const Color(0xFFDEFADE) : context.gxSuccessSurface;
+    final divider = Container(
+      margin: const EdgeInsets.symmetric(horizontal: 8),
+      height: 21,
+      width: 1,
+      color: green.withValues(alpha: .25),
+    );
+    final label = Text('Contact Number Shared',
+        style: TextStyle(
+            color: green,
+            fontWeight: FontWeight.w800,
+            fontSize: 13,
+            height: 1.25));
+    final timestamp = Text(time,
+        style: TextStyle(
+            color: context.gx.ink, fontSize: 12, fontWeight: FontWeight.w500));
+
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(18, 8, 18, 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          color: surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: green.withValues(alpha: .12)),
+        ),
+        child: Row(children: [
+          Stack(children: [
+            Icon(Icons.call_outlined, size: 24, color: green),
+            Positioned(
+                right: 0,
+                top: 0,
+                child: ColoredBox(
+                    color: surface,
+                    child: Icon(Icons.check_circle_rounded,
+                        size: 12, color: green))),
+          ]),
+          divider,
+          Expanded(child: LayoutBuilder(builder: (context, constraints) {
+            if (constraints.maxWidth <
+                MediaQuery.textScalerOf(context).scale(260)) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [label, const SizedBox(height: 2), timestamp],
+              );
+            }
+            return Row(children: [
+              Expanded(flex: 3, child: label),
+              divider,
+              Flexible(flex: 2, child: timestamp),
+            ]);
+          })),
+        ]),
+      ),
     );
   }
 }

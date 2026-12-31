@@ -425,6 +425,7 @@ class JobApplication {
   final String? jobChatId;
   final bool contactRequested;
   final bool contactShared;
+  final DateTime? contactSharedAt;
   final int? revision;
   final DateTime? createdAt;
 
@@ -443,6 +444,7 @@ class JobApplication {
     this.jobChatId,
     this.contactRequested = false,
     this.contactShared = false,
+    this.contactSharedAt,
     this.revision,
     this.createdAt,
   }) : candidateStatus = candidateStatus ??
@@ -455,6 +457,49 @@ class JobApplication {
                 CandidateApplicationStatus.shortlisted,
               _ => CandidateApplicationStatus.underReview,
             };
+
+  // Only the server can confirm a share. A request, application or status
+  // change timestamp is never a substitute for the time consent was saved.
+  static DateTime? _sharedAt(Map<String, dynamic> data) {
+    if (data['contactShared'] != true ||
+        data['contactRequested'] == true ||
+        data['contactDeclined'] == true) {
+      return null;
+    }
+    return DateTime.tryParse(data['contactSharedAt']?.toString() ?? '');
+  }
+
+  JobApplication? confirmContactShare(Map<String, dynamic> result) {
+    final at = _sharedAt(result);
+    if (at == null ||
+        !contactRequested ||
+        contactShared ||
+        result['interestId'] != id ||
+        jobPost.employerId.isEmpty ||
+        result['employerId'] != jobPost.employerId ||
+        revision == null ||
+        result['revision'] != revision! + 1) {
+      return null;
+    }
+    return JobApplication(
+      id: id,
+      jobPost: jobPost,
+      applicantId: applicantId,
+      applicantName: applicantName,
+      applicantPhone: applicantPhone,
+      sharedProfile: sharedProfile,
+      coverLetter: coverLetter,
+      resumeUrl: resumeUrl,
+      status: status,
+      candidateStatus: candidateStatus,
+      canChat: canChat,
+      jobChatId: jobChatId,
+      contactShared: true,
+      contactSharedAt: at,
+      revision: revision! + 1,
+      createdAt: createdAt,
+    );
+  }
 
   factory JobApplication.fromJson(Map<String, dynamic> json) {
     final status = ApplicationStatus.fromCode(json['status']);
@@ -492,6 +537,7 @@ class JobApplication {
       jobChatId: json['jobChatId']?.toString(),
       contactRequested: json['contactRequested'] == true,
       contactShared: canContact,
+      contactSharedAt: canContact ? _sharedAt(json) : null,
       revision: (json['revision'] as num?)?.toInt(),
       createdAt:
           json['createdAt'] != null ? DateTime.parse(json['createdAt']) : null,

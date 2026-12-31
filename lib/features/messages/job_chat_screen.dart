@@ -15,6 +15,7 @@ import 'job_chat_composer.dart';
 import 'job_chat_content.dart';
 
 enum _Action {
+  details(Icons.info_outline_rounded, 'Chat privacy & retention'),
   report(Icons.outlined_flag_rounded, 'Report User'),
   block(Icons.block_rounded, 'Block User'),
   privacy(Icons.privacy_tip_outlined, 'Privacy & Terms');
@@ -246,7 +247,14 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
     }
   }
 
+  bool get _asEmployer => _peer != null && _peer == _chat?.candidateId;
+
   Future<void> _act(_Action action) async {
+    if (action == _Action.details) {
+      final chat = _chat;
+      if (chat != null) showChatDetails(context, chat, asEmployer: _asEmployer);
+      return;
+    }
     if (action == _Action.privacy) {
       await Navigator.push(context,
           MaterialPageRoute(builder: (_) => const ChatPoliciesScreen()));
@@ -302,39 +310,47 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
 
   Widget _actions(double width) => Row(
         children: [
-          for (final action in _Action.values)
+          for (final action in const [
+            _Action.report,
+            _Action.block,
+            _Action.privacy
+          ]) ...[
+            if (action != _Action.report)
+              Container(width: 1, height: 24, color: context.gx.border),
             Expanded(
+              flex: action == _Action.privacy ? 6 : 5,
               child: TextButton(
                 onPressed: _updating ? null : () => _act(action),
                 style: TextButton.styleFrom(
                   foregroundColor: Theme.of(context).colorScheme.onSurface,
                   padding:
-                      const EdgeInsets.symmetric(vertical: 10, horizontal: 3),
+                      const EdgeInsets.symmetric(vertical: 4, horizontal: 3),
                 ),
                 child: Wrap(
-                  direction: width >= 300 && width < 350
-                      ? Axis.vertical
-                      : Axis.horizontal,
                   alignment: WrapAlignment.center,
                   crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 5,
+                  spacing: 3,
                   children: [
                     Icon(action.icon,
                         size: 19,
                         color: switch (action) {
                           _Action.block => Theme.of(context).colorScheme.error,
-                          _Action.privacy => context.gxSuccessInk,
+                          _Action.privacy ||
+                          _Action.details =>
+                            context.gxSuccessInk,
                           _Action.report => context.gx.ink,
                         }),
                     Text(_label(action),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                             fontSize: width < 400 ? 11 : 13,
+                            height: 1.15,
                             fontWeight: FontWeight.w600)),
                   ],
                 ),
               ),
             ),
+          ],
         ],
       );
 
@@ -352,6 +368,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
       );
     }
     return JobChatComposer(
+      key: const ValueKey('job-chat-composer'),
       input: _input,
       compact: compact,
       sending: _sending,
@@ -368,7 +385,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
       });
     }
     final chat = _chat;
-    final asEmployer = chat != null && _peer == chat.candidateId;
+    final asEmployer = _asEmployer;
     if (chat != null) {
       final scope = asEmployer ? 'hire_service' : 'find_job';
       final allowed = ref
@@ -385,15 +402,17 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
               final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
               final height = box.maxHeight / scale;
               final compact = height < 460;
-              final compactSafety = height < 654 || box.maxWidth / scale < 350;
+              final width = box.maxWidth / scale;
+              final compactSafety = height < 520 || width < 285;
+              final showActions = height >= 350 && width >= 245;
               return Column(children: [
                 if (height >= 180) ...[
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    padding: const EdgeInsets.symmetric(vertical: 3),
                     child: Row(children: [
                       const BackButton(),
                       Expanded(
-                        child: chat != null && height >= 320
+                        child: chat != null && height >= 210
                             ? JobChatHeading(chat: chat, asEmployer: asEmployer)
                             : Text(
                                 chat?.peerName(asEmployer: asEmployer) ??
@@ -437,13 +456,12 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                   if (height >= 320)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: ChatSafetyCard(compact: compactSafety),
+                      child: JobChatSafety(compact: compactSafety),
                     ),
                   _composer(chat, compact),
-                  if (height >= 350 &&
-                      MediaQuery.viewInsetsOf(context).bottom == 0) ...[
+                  if (showActions) ...[
                     const Divider(height: 1),
-                    _actions(box.maxWidth / scale),
+                    _actions(width),
                   ],
                 ],
               ]);

@@ -2,9 +2,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gixbee/features/jobs/hiring_offers_screen.dart';
+import 'package:gixbee/features/jobs/application_tracker_screen.dart';
 import 'package:gixbee/features/jobs/hiring_progress_screen.dart';
 import 'package:gixbee/features/jobs/matched_job_detail_screen.dart';
+import 'package:gixbee/repositories/hiring_repository.dart';
 import 'package:gixbee/repositories/matching_repository.dart';
 import 'package:gixbee/shared/models/job_post.dart';
 
@@ -16,6 +17,7 @@ class _Offers extends MatchingRepository {
   final offer = <String, dynamic>{
     'id': 'interest',
     'requestId': 'request',
+    'employerId': 'employer',
     'businessName': 'Example Co',
     'jobType': 'Electrician',
     'location': 'Kollam',
@@ -28,7 +30,7 @@ class _Offers extends MatchingRepository {
   Future<Map<String, dynamic>> catalog() async => {};
 
   @override
-  Future<List<Map<String, dynamic>>> listOffers() async => [offer];
+  Future<List<Map<String, dynamic>>> listOffers() async => [Map.of(offer)];
 
   @override
   Future<JobPost> getLiveOffer(String requestId) async {
@@ -43,12 +45,21 @@ class _Offers extends MatchingRepository {
   }
 
   @override
-  Future<List<Map<String, dynamic>>> listPreferences() async => [];
+  Future<void> setOfferSaved(String requestId, {required bool saved}) async {
+    actions.add('save-$requestId-$saved');
+    offer['savedUntil'] = saved
+        ? DateTime.now().toUtc().add(const Duration(hours: 1)).toIso8601String()
+        : null;
+  }
 
   @override
   Future<Map<String, dynamic>> respondToOffer(String requestId,
       {required bool interested}) async {
     actions.add('$requestId-$interested');
+    if (!interested) {
+      offer.addAll({'response': 'NOT_INTERESTED', 'open': false});
+      return {'response': 'NOT_INTERESTED'};
+    }
     offer.addAll({
       'response': 'INTERESTED',
       'open': false,
@@ -57,7 +68,7 @@ class _Offers extends MatchingRepository {
       'revision': 5,
       'contactRequested': true,
     });
-    return {};
+    return {'response': 'INTERESTED', 'applicationId': offer['id']};
   }
 
   @override
@@ -81,18 +92,66 @@ class _Offers extends MatchingRepository {
       };
 
   @override
-  Future<void> updateApplication(
+  Future<Map<String, dynamic>> updateApplication(
       String interestId, String action, Map<String, dynamic> body) async {
-    if (action == 'share-contact') expect(body, {'revision': 5});
+    if (action == 'share-contact') {
+      expect(body, {'revision': 5});
+      offer.addAll({
+        'revision': 6,
+        'contactRequested': false,
+        'contactShared': true,
+        'contactSharedAt': DateTime.now().toUtc().toIso8601String(),
+      });
+    }
     actions.add('$interestId-$action');
+    return {...offer, 'interestId': interestId};
+  }
+}
+
+class _Applications extends HiringRepository {
+  _Applications(this.repo) : super(Dio());
+
+  final _Offers repo;
+
+  @override
+  Future<List<JobApplication>> getMyApplications() async {
+    final offer = repo.offer;
+    if (offer['response'] != 'INTERESTED') return [];
+    return [
+      JobApplication.fromJson({
+        ...offer,
+        'id': offer['applicationId'] ?? offer['id'],
+        'status': offer['applicationStatus'] ?? 'APPLIED',
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+        'jobPost': {
+          'id': offer['jobId'] ?? offer['id'],
+          'title': offer['jobType'],
+          'businessName': offer['businessName'],
+          'employerId': offer['employerId'],
+          'requestId': offer['requestId'],
+          'location': offer['location'],
+        },
+      }),
+    ];
+  }
+
+  @override
+  Future<void> notInterested(String jobId, String? reason) async {
+    repo.actions.add('skip-board-$jobId');
+    repo.offer['open'] = false;
   }
 }
 
 void main() {
   Future<void> open(WidgetTester tester, _Offers repo) async {
     await tester.pumpWidget(ProviderScope(
-      overrides: [matchingRepositoryProvider.overrideWithValue(repo)],
-      child: const MaterialApp(home: Scaffold(body: HiringOffersScreen())),
+      overrides: [
+        matchingRepositoryProvider.overrideWithValue(repo),
+        hiringRepositoryProvider.overrideWithValue(_Applications(repo)),
+      ],
+      child: const MaterialApp(
+        home: Scaffold(body: ApplicationTrackerScreen(showInvitations: true)),
+      ),
     ));
     await tester.pumpAndSettle();
   }
@@ -115,6 +174,7 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text("I'm Interested"), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('Smart Hiring confirms profile and contact separately',
@@ -128,6 +188,10 @@ void main() {
     await press(tester, "I'm Interested");
     await press(tester, 'Share profile');
     expect(repo.actions, ['request-true']);
+    expect(find.text('All (1)'), findsOneWidget);
+    expect(find.text('Under Review'), findsOneWidget);
+    expect(find.text('Open Chat'), findsOneWidget);
+    expect(find.text('View job'), findsNothing);
     await press(tester, 'Share My Contact Number');
     expect(find.textContaining('The employer, Example Co', findRichText: true),
         findsOneWidget);
@@ -136,6 +200,24 @@ void main() {
     await press(tester, 'Share My Contact Number');
     await press(tester, 'Confirm & Share');
     expect(repo.actions, ['request-true', 'interest-share-contact']);
+    expect(find.text('Contact Number Shared'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('saving or skipping an invitation never creates an application',
+      (tester) async {
+    final repo = _Offers();
+    await open(tester, repo);
+    expect(find.text('All (0)'), findsOneWidget);
+    await press(tester, 'Later');
+    expect(repo.actions, ['save-request-true']);
+    await press(tester, 'Skip');
+    expect(repo.actions, ['save-request-true', 'request-false']);
+    expect(find.text('View job'), findsNothing);
+    expect(find.text('All (0)'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   for (final employer in [false, true]) {
@@ -175,9 +257,15 @@ void main() {
     });
     await open(tester, repo);
     expect(find.text('View job'), findsOneWidget);
-    expect(find.text('Open chat'), findsNothing);
+    expect(find.text('Open Chat'), findsNothing);
     expect(find.text("I'm Interested"), findsNothing);
     expect(repo.actions, isEmpty);
+    await press(tester, 'Skip');
+    expect(repo.actions, ['skip-board-job']);
+    expect(find.text('View job'), findsNothing);
+    expect(find.text('All (0)'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
@@ -195,13 +283,15 @@ void main() {
       'open': false,
     });
     await open(tester, repo);
-    await press(tester, 'Interested');
+    expect(find.text('All (1)'), findsOneWidget);
+    expect(find.byKey(const ValueKey('board-application')), findsOneWidget);
     expect(find.text('Shortlisted'), findsOneWidget);
     expect(find.text('View job'), findsNothing);
-    expect(find.text('Open chat'), findsNothing);
+    expect(find.text('Open Chat'), findsNothing);
     expect(find.text('Application progress'), findsNothing);
     expect(find.text("I'm Interested"), findsNothing);
     expect(repo.actions, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('A seeker sees the employer and the published requirements',

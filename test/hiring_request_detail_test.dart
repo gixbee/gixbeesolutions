@@ -129,11 +129,12 @@ class _Hiring extends MatchingRepository {
   }
 
   @override
-  Future<void> updateApplication(
+  Future<_Row> updateApplication(
       String interestId, String action, _Row body) async {
     contacts.add((interestId, action, body));
     rows.firstWhere((r) => r['interestId'] == interestId)['contactRequested'] =
         true;
+    return {};
   }
 }
 

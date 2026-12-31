@@ -3,7 +3,7 @@
 //! and bookmark APIs, and its original preference identifies the profile chip.
 use super::{
     eligible_requests, AppError, AppResult, AppState, AuthUser, Json, Path, State, Uuid,
-    OFFER_OPEN, PENDING_PROFILE_MATCH, SAME_EMPLOYER, SHARED_PROFILE,
+    CONTACT_SHARED_AT, OFFER_OPEN, PENDING_PROFILE_MATCH, SAME_EMPLOYER, SHARED_PROFILE,
 };
 use futures::{stream, StreamExt};
 use serde_json::{json, Value};
@@ -62,7 +62,7 @@ pub(crate) fn application_history() -> String {
                   {job} AS "jobPost", NULL::text AS "coverLetter", NULL::text AS "resumeUrl",
                   hi.decision::text AS decision, hi.progress->>'stage' AS stage,
                   COALESCE(hi.progress->'contactRequested'='true'::jsonb,false) AS "contactRequested",
-                  hi.revision
+                  hi.revision, {CONTACT_SHARED_AT} AS "contactSharedAt"
            FROM hiring_interests hi JOIN {} ON hr.id=hi."requestId"
            LEFT JOIN LATERAL job_chat_link(hi.id) chat ON true
            LEFT JOIN job_preferences profile ON profile.id=hi."preferenceId" AND profile."userId"=hi."candidateId"

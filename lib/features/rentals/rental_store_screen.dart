@@ -7,7 +7,16 @@ import '../../shared/widgets/shop_gallery.dart';
 import '../../theme.dart';
 import 'rental_images.dart';
 import 'rental_item_card.dart';
-import 'rental_listing_options.dart';
+import 'rental_market.dart';
+
+void openRentalProvider(BuildContext context, Map<String, dynamic> item) {
+  final store = Map<String, dynamic>.from(item['store'] as Map? ?? {});
+  store['id'] ??= item['businessId'];
+  store['name'] ??= item['vendorName'];
+  if (store['id'] == null) return;
+  Navigator.push(context,
+      MaterialPageRoute(builder: (_) => RentalStoreScreen(store: store)));
+}
 
 /// Items belonging to one nearby verified rental store.
 class RentalStoreScreen extends ConsumerWidget {
@@ -113,17 +122,16 @@ class _StoreCatalogState extends ConsumerState<_StoreCatalog> {
 
   @override
   Widget build(BuildContext context) {
-    final present = <String>{
-      for (final item in widget.catalog.rows) '${item['category'] ?? 'OTHER'}',
-    };
-    final chips =
-        kRentalCategories.where((c) => present.contains(c.$1)).toList();
-    final items = _category == null || !present.contains(_category)
-        ? widget.catalog.rows
-        : widget.catalog.rows
-            .where((i) => '${i['category']}' == _category)
-            .toList();
+    final listings = widget.catalog.rows.map(RentalListing.new).toList();
+    final chips = {for (final item in listings) item.group: item.category};
+    final selected = chips.containsKey(_category) ? _category : null;
+    final items = selected == null
+        ? listings
+        : listings.where((item) => item.group == selected).toList();
     final hours = widget.store['openingHours']?.toString().trim() ?? '';
+    final description = widget.store['description']?.toString().trim() ?? '';
+    final areas =
+        (widget.store['serviceAreas'] as List? ?? const []).join(', ');
     final photos = (widget.store['photos'] as List? ?? const [])
         .whereType<String>()
         .where((url) => url.isNotEmpty)
@@ -134,13 +142,19 @@ class _StoreCatalogState extends ConsumerState<_StoreCatalog> {
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          if (hours.isNotEmpty || photos.isNotEmpty)
+          if (hours.isNotEmpty ||
+              photos.isNotEmpty ||
+              description.isNotEmpty ||
+              areas.isNotEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 child: Column(
                   spacing: 12,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (description.isNotEmpty) Text(description),
+                    if (areas.isNotEmpty) Text('Service areas · $areas'),
                     if (hours.isNotEmpty)
                       Row(children: [
                         Icon(Icons.schedule_outlined,
@@ -159,7 +173,7 @@ class _StoreCatalogState extends ConsumerState<_StoreCatalog> {
           if (chips.length > 1)
             SliverToBoxAdapter(
                 child: SizedBox(
-              height: 44,
+              height: 56,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
@@ -168,17 +182,17 @@ class _StoreCatalogState extends ConsumerState<_StoreCatalog> {
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
                       label: const Text('All'),
-                      selected: _category == null,
+                      selected: selected == null,
                       onSelected: (_) => setState(() => _category = null),
                     ),
                   ),
-                  for (final c in chips)
+                  for (final c in chips.entries)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: ChoiceChip(
-                        label: Text(c.$2),
-                        selected: _category == c.$1,
-                        onSelected: (_) => setState(() => _category = c.$1),
+                        label: Text(c.value),
+                        selected: selected == c.key,
+                        onSelected: (_) => setState(() => _category = c.key),
                       ),
                     ),
                 ],
@@ -197,15 +211,10 @@ class _StoreCatalogState extends ConsumerState<_StoreCatalog> {
           else
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-              sliver: SliverGrid.builder(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 0.68,
-                ),
+              sliver: SliverList.builder(
                 itemCount: items.length,
-                itemBuilder: (context, i) => RentalItemCard(item: items[i]),
+                itemBuilder: (context, i) =>
+                    RentalItemCard(items[i], inStore: true),
               ),
             ),
           if (widget.catalog.hasMore)

@@ -254,6 +254,20 @@ const SAME_EMPLOYER: &str =
 const SHARED_PROFILE: &str =
     "hi.response='INTERESTED' AND COALESCE(hi.progress->>'stage','')<>'WITHDRAWN'";
 
+// The row lock, revision check and write in progress::action commit the grant
+// and its server-stamped history entry together. Reuse that event for existing
+// and new grants alike. Both queries apply SAME_EMPLOYER. For older rows
+// without sharedWith, require the chat's pinned participant pair as proof.
+const CONTACT_SHARED_AT: &str = r#"
+    CASE WHEN hi.progress->'contactShared'='true'::jsonb
+          AND hi.progress->'contactRequested' IS DISTINCT FROM 'true'::jsonb
+          AND hi.progress->'contactDeclined' IS DISTINCT FROM 'true'::jsonb
+          AND hi.progress->>'stage' IS DISTINCT FROM 'WITHDRAWN'
+          AND (hi.progress->>'sharedWith' IS NOT NULL OR chat.id IS NOT NULL)
+         THEN jsonb_path_query_array(hi.progress,
+              '$.history[*] ? (@.action == "share-contact" && @.by == "Candidate").at')->-1
+    END"#;
+
 // Recheck the invited profile after edits. Already answered offers remain
 // part of the application history even when preferences change.
 const PENDING_PROFILE_MATCH: &str = concat!(

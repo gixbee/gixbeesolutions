@@ -249,10 +249,10 @@ class HomeScreen extends ConsumerWidget {
       ),
       _QuadData(
         title: 'Rentals',
-        tag: 'Tools, gear & supplies',
+        tag: 'Equipment & vehicles',
         icon: Icons.handyman_rounded,
         accent: context.gxInfoInk,
-        onTap: () => _go(context, const RentalsCatalogScreen()),
+        onTap: () => RentalsCatalogScreen.open(context),
       ),
     ];
     return Padding(

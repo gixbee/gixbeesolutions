@@ -92,7 +92,9 @@ async fn board_interest_hides_other_positions_and_pending_alerts_only_for_this_p
     assert_eq!(get(OFFERS).await.as_array().unwrap().len(), 2);
     let initial_inbox = get("/notifications/inbox").await;
     let notices = initial_inbox.as_array().unwrap();
-    assert!(notices.iter().any(|n| n["type"] == "board_invite"));
+    assert!(notices
+        .iter()
+        .any(|n| n["type"] == "board_invite" && n["jobId"] == json!(pending)));
     assert!(notices.iter().any(|n| n["requestId"] == json!(live)));
     let path = format!("/hiring/jobs/{applied}/interest");
     let submitted = ok(&app, &token, "POST", &path, json!({"profileId":role})).await;

@@ -20,7 +20,6 @@ import 'features/profile/profile_screen.dart';
 import 'features/jobs/booking_detail_screen.dart';
 import 'features/activity/activity_screen.dart';
 import 'features/jobs/find_job_module.dart';
-import 'features/jobs/job_module_header.dart' show openJobInvites;
 import 'features/jobs/matched_job_actions.dart' show refreshCandidateOffers;
 import 'features/business/hiring_requests_screen.dart';
 import 'features/business/hiring_pipeline_screen.dart';
@@ -262,7 +261,8 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
           switch (message.data['type']) {
             'worker_job_access' =>
               ref.read(userAccessProvider).allows('earn_hourly'),
-            'hiring_offer' => ref.read(userAccessProvider).allows('find_job'),
+            'hiring_offer' || 'board_invite' =>
+              ref.read(userAccessProvider).allows('find_job'),
             _ => true,
           },
     );
@@ -590,16 +590,19 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       return;
     }
 
-    // Smart Hiring deep links
     if (type == 'rental_request' || type == 'rental_status') {
       if (fromUserGesture && mounted) {
+        final id = data['reservationId'];
         await Navigator.push(context, MaterialPageRoute(builder: (_) =>
           data['audience'] == 'owner' || type == 'rental_request'
-              ? const AccessGuard(scope: 'business', child: OwnerRentalsScreen())
-              : const MyRentalsScreen()));
+              ? AccessGuard(
+                  scope: 'business',
+                  child: OwnerRentalsScreen(initialReservationId: id, showRequests: true))
+              : MyRentalsScreen(initialReservationId: id)));
       }
       return;
     }
+    // Smart Hiring deep links
     final application = candidateApplicationTarget(data);
     if (application != null) {
       if (fromUserGesture) {
@@ -665,17 +668,11 @@ class _MainWrapperState extends ConsumerState<MainWrapper>
       return;
     }
     if (type == 'board_invite') {
-      if (fromUserGesture && mounted) {
-        await openJobInvites(
-          context,
-          onGoToProfiles: () {
-            if (!mounted) return;
-            Navigator.push(
-              context,
-              ModuleRoute.findJob(builder: (_) => const FindJobModule(initialIndex: 2)),
-            );
-          },
-        );
+      if (data['audience'] == 'employer') return;
+      if (fromUserGesture) {
+        await FindJobModule.openInvitations(context, jobId: data['jobId']);
+      } else if (ref.read(userAccessProvider).allows('find_job')) {
+        refreshHiringOffers(ref);
       }
       return;
     }

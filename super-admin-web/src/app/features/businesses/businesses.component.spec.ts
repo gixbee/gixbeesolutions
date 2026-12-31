@@ -8,19 +8,30 @@ describe('Business verification', () => {
   const api = '/api/businesses/admin/verification';
   const district = { id: 'd', name: 'Kottayam' };
   const city = { id: 'c', name: 'Pala' };
-  const categories = [{ id: 'cat1', name: 'Catering' }, { id: 'cat2', name: 'Photography' }];
+  const businessTypes = [
+    { id: 'SERVICE', name: 'Service Business' }, { id: 'HIRING', name: 'Hiring Business' },
+    { id: 'RENTAL', name: 'Rental Business' }, { id: 'SHOP', name: 'Shop' },
+  ];
+  const categories = [
+    { id: 'cat1', name: 'Catering', businessType: 'SERVICE' },
+    { id: 'cat2', name: 'Photography', businessType: 'SERVICE' },
+    { id: 'HIRING', name: 'Direct Employer / For Hire', businessType: 'HIRING' },
+    { id: 'CARS', name: 'Cars', businessType: 'RENTAL' },
+    { id: 'LABS', name: 'Diagnostics & Labs', businessType: 'SHOP' },
+    { id: 'custom', name: 'New master entry', businessType: null },
+  ];
   const teams = [
     { id: 'team', name: 'West team', canAssign: true },
     { id: 'past', name: 'Former team', canAssign: false },
   ];
   const business = {
     id: 'shop', name: 'Events', type: 'HIRING', status: 'PENDING', documentUrl: 'doc',
-    cityName: city.name, districtName: district.name, stateName: 'Kerala', categories, team: teams[0],
+    cityName: city.name, districtName: district.name, stateName: 'Kerala', categories: [categories[2]], team: teams[0],
     owner: { name: 'Owner', phoneNumber: 'Private contact' }, hiringProfile: { workEmail: 'Private email' },
   };
   const result = {
-    page: 1, limit: 25, items: [business], total: 26, canAssign: true, canManageTeams: false,
-    counts: { PENDING: 26, NEEDS_CHANGES: 4, VERIFIED: 8, REJECTED: 2 },
+    page: 1, limit: 25, items: [business], total: 40, canAssign: true, canManageTeams: false,
+    counts: { ALL: 40, PENDING: 26, NEEDS_CHANGES: 4, VERIFIED: 8, REJECTED: 2 },
   };
   let fixture: ComponentFixture<BusinessesComponent>;
   let page: BusinessesComponent;
@@ -52,22 +63,103 @@ describe('Business verification', () => {
     fixture.detectChanges();
     http.expectOne(api + '/options').flush({
       states: [{ id: 's', name: 'Kerala' }, { id: 's2', name: 'Tamil Nadu' }],
-      categories, teams, canAssign, canManageTeams: false,
+      businessTypes, categories, teams, canAssign, canManageTeams: false,
     });
-    request({ status: 'PENDING' }).flush({ ...result, canAssign });
+    request({}).flush({ ...result, canAssign });
     fixture.detectChanges();
   }
+
+  function clickType(label: string) {
+    const buttons = host.querySelectorAll<HTMLButtonElement>('.business-types button');
+    Array.from(buttons).find(button => button.textContent?.trim() === label)!.click();
+    fixture.detectChanges();
+  }
+
+  function categoryIds() {
+    return Array.from(host.querySelectorAll<HTMLInputElement>('.choices input'), input => input.value);
+  }
+
+  it('starts with all registrations and restricts category choices to their master type', () => {
+    start();
+    host.querySelector('summary')!.click();
+    expect(host.querySelector('.statuses [aria-pressed=true]')!.textContent).toContain('All');
+    expect(host.querySelector('.statuses .value')!.textContent).toContain('40');
+    expect(categoryIds()).toEqual(categories.map(c => c.id));
+    expect(host.querySelector('.category-groups')!.textContent).toContain('Other');
+    for (const type of businessTypes) {
+      clickType(type.name);
+      request({ businessType: type.id }).flush(result);
+      expect(categoryIds()).toEqual(categories.filter(c => c.businessType === type.id).map(c => c.id));
+    }
+    host.querySelector<HTMLInputElement>('.choices input')!.click();
+    request({ businessType: 'SHOP', categoryIds: 'LABS' }).flush(result);
+    page.categoryQuery = 'Labs';
+    clickType('Service Business');
+    request({ businessType: 'SERVICE' }).flush(result);
+    expect(categoryIds()).toEqual(['cat1', 'cat2']);
+    expect(page.categoryIds.size).toBe(0);
+    clickType('All');
+    request({}).flush(result);
+    expect(categoryIds()).toHaveSize(categories.length);
+  });
+
+  it('keeps selections across category searches, removes chips and clears only category filters on All', () => {
+    start();
+    host.querySelector('summary')!.click();
+    page.status = 'VERIFIED';
+    page.teamId = 'team';
+    page.query = 'ID';
+    const params = { teamId: 'team', q: 'ID', status: 'VERIFIED' };
+    host.querySelector<HTMLInputElement>('.choices input[value=cat1]')!.click();
+    request({ ...params, categoryIds: 'cat1' }).flush(result);
+    const search = host.querySelector<HTMLInputElement>('[aria-label="Search business categories"]')!;
+    search.value = 'lab';
+    search.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(categoryIds()).toEqual(['LABS']);
+    host.querySelector<HTMLInputElement>('.choices input')!.click();
+    request({ ...params, categoryIds: 'cat1,LABS' }).flush({
+      ...result, total: 1, counts: { ALL: 7, PENDING: 2, NEEDS_CHANGES: 4, VERIFIED: 1, REJECTED: 0 },
+    });
+    fixture.detectChanges();
+    expect(Array.from(host.querySelectorAll('.statuses .value'), el => el.textContent?.trim()))
+      .toEqual(['7', '2', '4', '1', '0']);
+    host.querySelector<HTMLButtonElement>('[aria-label="Remove Catering"]')!.click();
+    request({ ...params, categoryIds: 'LABS' }).flush(result);
+    clickType('All');
+    request(params).flush(result);
+    expect(categoryIds()).toHaveSize(categories.length);
+    expect(host.querySelector('.chips')).toBeNull();
+  });
+
+  it('uses the same type for assignment confirmation and submission without selecting all its categories', () => {
+    start();
+    clickType('Rental Business');
+    request({ businessType: 'RENTAL' }).flush(result);
+    page.openAssignment();
+    page.destination = 'team';
+    fixture.detectChanges();
+    expect(host.querySelector('dialog')!.textContent).toContain('Rental Business');
+    expect(page.targetCount).toBe(30);
+    page.assign();
+    const assignment = http.expectOne(api + '/assign');
+    expect(JSON.parse(assignment.request.serializeBody() as string)).toEqual({
+      teamId: 'team', filters: { businessType: 'RENTAL' },
+    });
+    assignment.flush({ assigned: 30 });
+    request({ businessType: 'RENTAL' }).flush(result);
+  });
 
   it('loads only children of the current parent, pages and searches locations, and cancels stale requests', fakeAsync(() => {
     start();
     page.changeState('s');
     fixture.detectChanges();
-    request({ status: 'PENDING', stateId: 's' }).flush(result);
+    request({ stateId: 's' }).flush(result);
     request({ stateId: 's', limit: '100' }, '/locations').flush({ items: [district], total: 1 });
     page.changeDistrict(district);
     fixture.detectChanges();
     const params = { stateId: 's', districtId: 'd' };
-    request({ ...params, status: 'PENDING' }).flush(result);
+    request(params).flush(result);
     request({ ...params, limit: '50' }, '/locations').flush({ items: [city], total: 51 });
     fixture.detectChanges();
     host.querySelector<HTMLButtonElement>('app-location-select button')!.click();
@@ -84,18 +176,23 @@ describe('Business verification', () => {
     expect(stale.cancelled).toBeTrue();
     expect(page.city).toBeNull();
     expect(page.district).toBeNull();
-    request({ status: 'PENDING', stateId: 's2' }).flush(result);
+    request({ stateId: 's2' }).flush(result);
     request({ stateId: 's2', limit: '100' }, '/locations').flush({ items: [], total: 0 });
   }));
 
-  it('combines search, location, category, team and status through paging and clears every filter', () => {
+  it('combines search, location, type, category, team and status through paging and clears every filter', () => {
     start();
     page.query = ' Events ';
     page.stateId = 's';
     page.district = district;
     page.city = city;
     page.teamId = 'team';
-    const params = { q: 'Events', stateId: 's', districtId: 'd', locationId: 'c', teamId: 'team', status: 'PENDING' };
+    page.status = 'PENDING';
+    const params = {
+      q: 'Events', stateId: 's', districtId: 'd', locationId: 'c', teamId: 'team', status: 'PENDING', businessType: 'SERVICE',
+    };
+    page.changeBusinessType('SERVICE');
+    request(params).flush(result);
     page.toggleCategory('cat1');
     const stale = request({ ...params, categoryIds: 'cat1' });
     page.toggleCategory('cat2');
@@ -144,7 +241,7 @@ describe('Business verification', () => {
     expect(host.querySelector('.filters')?.textContent).toContain('Former team (unavailable)');
     page.teamId = 'past';
     page.load(1);
-    request({ status: 'PENDING', teamId: 'past' }).flush(result);
+    request({ teamId: 'past' }).flush(result);
     page.selected.add(business.id);
     page.openAssignment();
     fixture.detectChanges();
@@ -168,7 +265,7 @@ describe('Business verification', () => {
     expect(page.assignmentFailed).toBeTrue();
     page.assign();
     http.expectOne(api + '/assign').flush({ assigned: 1 });
-    request({ status: 'PENDING' }).flush(result);
+    request({}).flush(result);
     expect(page.selected.size).toBe(0);
   });
 

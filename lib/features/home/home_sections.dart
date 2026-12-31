@@ -77,11 +77,9 @@ class EventPackagesStrip extends StatelessWidget {
             _EventTile(
               icon: icon,
               title: title,
-              onTap: () => _push(
-                  context,
-                  service == null
-                      ? const RentalsCatalogScreen()
-                      : BookServicesSplitScreen(initialService: service)),
+              onTap: () => service == null
+                  ? RentalsCatalogScreen.open(context)
+                  : _push(context, BookServicesSplitScreen(initialService: service)),
             ),
           _EventTile(
             icon: Icons.brush_rounded,

@@ -289,6 +289,123 @@ async fn legacy_service_cities_only_resolve_to_unique_master_places() {
 
 #[tokio::test]
 #[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn verification_catalogue_groups_registration_codes_even_before_first_use() {
+    let (state, app) = fixture().await;
+    let (_, admin) = staff(&state, "OPERATOR", "businesses").await;
+    let options = get(&app, &admin, OPTIONS).await;
+    let types = &options["businessTypes"];
+    assert_eq!(types.as_array().unwrap().len(), 4);
+    let categories = options["categories"].as_array().unwrap();
+    for (kind, codes) in [
+        ("SERVICE", "HALL,PHOTOGRAPHY,DECORATION,CATERING,MAKEUP"),
+        ("HIRING", "HIRING"),
+        ("RENTAL", "EQUIPMENT,CARS,TRAVELLERS"),
+        (
+            "SHOP",
+            "JEWELLERY,TEXTILES,ELECTRONICS,FURNITURE,OPTICALS,FITNESS,DENTAL,\
+             MEDICAL,PAINT,HARDWARE,STUDY ABROAD,TAILORING,LABS",
+        ),
+    ] {
+        assert!(find(types, kind)["name"].is_string());
+        for id in codes.split(',') {
+            assert_eq!(
+                categories
+                    .iter()
+                    .filter(|c| c["id"] == id && c["businessType"] == kind)
+                    .count(),
+                1,
+                "{kind}/{id} in {categories:?}"
+            );
+        }
+    }
+    for query in ["businessType=UNKNOWN", "categoryIds=CATERING,"] {
+        let path = format!("{QUEUE}?{query}");
+        assert_eq!(api(&app, &admin, "GET", &path, Value::Null).await.0, 400);
+    }
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
+async fn verification_filters_by_stored_type_and_distinct_registration_not_inventory_count() {
+    let (state, app) = fixture().await;
+    let (_, admin) = staff(&state, "OPERATOR", "businesses").await;
+    let (owner, _) = user(&state).await;
+    let area = region(&state).await;
+    let town = format!("a{area}");
+    // Service arrays, legacy specialty values, registrations without a subtype,
+    // and a fleet with two different vehicles in the same category.
+    sqlx::query(
+        r#"WITH registrations AS (
+             INSERT INTO businesses ("ownerId","locationId",location,name,type,specialty,"eventServices","deletedAt")
+             SELECT $1,$2,'Street',name,kind::businesses_type_enum,specialty,services::jsonb,
+                    CASE WHEN name='Removed' THEN now() END
+             FROM (VALUES
+               ('Salon','SERVICE',NULL,'["MAKEUP","MAKEUP"]'),
+               ('Lab','SHOP','Diagnostics & Labs','[]'),
+               ('Employer','HIRING',NULL,'[]'),
+               ('Uncategorized','RENTAL',NULL,'[]'),
+               ('Tools','RENTAL','equipment','[]'),
+               ('Car','RENTAL','car','[]'),
+               ('Bus','RENTAL','traveller','[]'),
+               ('Unspecified','RENTAL','vehicle','[]'),
+               ('Fleet','RENTAL','vehicle','[]'),
+               ('Removed','RENTAL','car','[]')
+             ) AS data(name,kind,specialty,services)
+             RETURNING id,name
+           )
+           INSERT INTO rental_items ("businessId","ownerId",name,"hourlyRate","rentalTerms")
+           SELECT id,$1,model,100,jsonb_build_object('vehicleType',model)
+           FROM registrations CROSS JOIN (VALUES ('suvs'),('sedans'),('tempo_travellers')) fleet(model)
+           WHERE name='Fleet'"#,
+    )
+    .bind(owner)
+    .bind(&town)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    registration(&state, &town, "Study", "VERIFIED", Some("Study Abroad")).await;
+    let path = format!("{QUEUE}?stateId={area}");
+    let all = get(&app, &admin, &path).await;
+    assert_eq!(all["counts"]["ALL"], 10);
+    assert_eq!(all["total"], 10);
+    for (filter, expected) in [
+        (
+            "businessType=RENTAL",
+            "Bus,Car,Fleet,Tools,Uncategorized,Unspecified",
+        ),
+        ("businessType=RENTAL&categoryIds=VEHICLE", "Unspecified"),
+        ("businessType=RENTAL&categoryIds=EQUIPMENT", "Tools"),
+        ("businessType=RENTAL&categoryIds=CARS", "Car,Fleet"),
+        ("businessType=RENTAL&categoryIds=TRAVELLERS", "Bus,Fleet"),
+        (
+            "businessType=RENTAL&categoryIds=CARS,TRAVELLERS",
+            "Bus,Car,Fleet",
+        ),
+        (
+            "businessType=SHOP&categoryIds=LABS,STUDY%20ABROAD",
+            "Lab,Study",
+        ),
+        ("businessType=SERVICE&categoryIds=MAKEUP", "Salon"),
+        ("businessType=HIRING&categoryIds=HIRING", "Employer"),
+        ("businessType=HIRING&categoryIds=LABS", ""),
+        ("categoryIds=UNREGISTERED_CATEGORY", ""),
+    ] {
+        let list = get(&app, &admin, &format!("{path}&{filter}")).await;
+        let mut names: Vec<_> = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["name"].as_str().unwrap())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names.join(","), expected, "{filter}");
+        assert_eq!(list["total"], names.len());
+        assert_eq!(list["counts"]["ALL"], names.len());
+    }
+}
+
+#[tokio::test]
+#[ignore = "Requires the isolated PostgreSQL contract schema"]
 async fn combined_filters_count_each_business_once_across_categories_and_pages() {
     let (state, app) = fixture().await;
     let (_, admin) = staff(&state, "OPERATOR", "businesses").await;
@@ -327,7 +444,7 @@ async fn combined_filters_count_each_business_once_across_categories_and_pages()
         assert!(find(services, id)["name"].is_string());
     }
     let query = format!("{scope}&categoryIds={optical},CATERING,PHOTOGRAPHY");
-    let expected = json!({"PENDING":1,"NEEDS_CHANGES":1,"VERIFIED":1,"REJECTED":1});
+    let expected = json!({"ALL":4,"PENDING":1,"NEEDS_CHANGES":1,"VERIFIED":1,"REJECTED":1});
     let mut seen = std::collections::HashSet::new();
     for page in [1, 2] {
         let list = get(&app, &admin, &format!("{query}&limit=2&page={page}")).await;
@@ -441,7 +558,8 @@ async fn assignment_is_a_filtered_snapshot_and_limits_document_and_review_access
     assert_eq!(list["canAssign"], true);
     assert_eq!(list["canManageTeams"], false);
     let assignment = json!({"teamId":team,"filters":{
-        "stateId":area,"districtId":format!("d{area}"),"locationId":town,"categoryIds":["PHOTOGRAPHY"]
+        "stateId":area,"districtId":format!("d{area}"),"locationId":town,
+        "businessType":"SERVICE","categoryIds":["CATERING","PHOTOGRAPHY"]
     }});
     let unscoped = json!({"teamId":team,"filters":{}});
     assert_eq!(api(&app, &manager, "POST", ASSIGN, unscoped).await.0, 400);
@@ -458,6 +576,19 @@ async fn assignment_is_a_filtered_snapshot_and_limits_document_and_review_access
     assert_eq!(assigned["canManageTeams"], true);
     assert_eq!(assigned["total"], 2);
     assert_eq!(find(&assigned["items"], &pending)["team"]["id"], team);
+    let combined = format!(
+        "{path}&districtId=d{area}&locationId={town}&businessType=SERVICE\
+         &categoryIds=CATERING,PHOTOGRAPHY&teamId={team}&status=PENDING"
+    );
+    for search in ["events", &pending] {
+        let result = get(&app, &manager, &format!("{combined}&q={search}")).await;
+        assert_eq!(result["total"], 1);
+        assert_eq!(result["items"][0]["id"], pending);
+        assert_eq!(
+            result["counts"]["ALL"],
+            if search == "events" { 2 } else { 1 }
+        );
+    }
     let queue = get(&app, &reviewer, &path).await;
     assert_eq!(queue["canAssign"], false);
     assert_eq!(queue["total"], 2);
@@ -467,7 +598,7 @@ async fn assignment_is_a_filtered_snapshot_and_limits_document_and_review_access
     assert!(row["owner"].get("id").is_none());
     assert_eq!(
         queue["counts"],
-        json!({"PENDING":1,"NEEDS_CHANGES":1,"VERIFIED":0,"REJECTED":0})
+        json!({"ALL":2,"PENDING":1,"NEEDS_CHANGES":1,"VERIFIED":0,"REJECTED":0})
     );
     assert_eq!(
         api(&app, &reviewer, "GET", "/businesses/admin/all", Value::Null)
@@ -508,6 +639,24 @@ async fn assignment_is_a_filtered_snapshot_and_limits_document_and_review_access
     ok(&app, &manager, "POST", ASSIGN, explicit).await;
     let doc = format!("/businesses/{late}/verification-document");
     assert_eq!(get(&app, &reviewer, &doc).await, "contract-pdf");
+
+    // A type is a valid assignment scope even without a state or any category.
+    // Never silently broaden an invalid type to the complete queue.
+    let shop = registration(&state, &town, &area, "PENDING", Some("Hardware")).await;
+    registration(&state, &town, &area, "PENDING", None).await;
+    let mut by_type = json!({"teamId": team, "filters":{"businessType":"UNKNOWN", "q":area}});
+    assert_eq!(
+        api(&app, &manager, "POST", ASSIGN, by_type.clone()).await.0,
+        400
+    );
+    by_type["filters"]["businessType"] = json!("SHOP");
+    assert_eq!(
+        ok(&app, &manager, "POST", ASSIGN, by_type).await["assigned"],
+        1
+    );
+    let scoped = get(&app, &reviewer, &format!("{path}&q={area}")).await;
+    assert_eq!(scoped["total"], 1);
+    assert_eq!(scoped["items"][0]["id"], shop);
     input["isActive"] = json!(false);
     ok(&app, &admin, "PUT", &format!("{TEAMS}/{team}"), input).await;
     cannot_review(&app, &reviewer, &late).await;

@@ -50,8 +50,6 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 \ir ../../scripts/earn_hourly_directory.sql
 \ir ../../scripts/pro_registration.sql
 \ir ../../scripts/advertisements.sql
-\ir ../../scripts/business_verification_categories.sql
-\ir ../../scripts/business_verification.sql
 \ir ../../scripts/job_seeker_directory.sql
 \ir ../../scripts/instant_job_dispatch.sql
 \ir ../../scripts/job_profile_availability.sql
@@ -68,3 +66,5 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 \ir ../../scripts/rental_booking_terms.sql
 \ir ../../scripts/rental_calendar.sql
 \ir ../../scripts/rental_business_details.sql
+\ir ../../scripts/business_verification_categories.sql
+\ir ../../scripts/business_verification.sql

@@ -40,9 +40,10 @@ class _Matching extends MatchingRepository {
   final actions = <(String, String, Map<String, dynamic>)>[];
 
   @override
-  Future<void> updateApplication(
+  Future<Map<String, dynamic>> updateApplication(
       String interestId, String action, Map<String, dynamic> body) async {
     actions.add((interestId, action, body));
+    return {};
   }
 }
 
@@ -53,6 +54,7 @@ JobApplication _app({
   bool shared = false,
   bool requested = true,
   String company = 'GreenBuild',
+  String employerId = 'employer',
   int revision = 3,
 }) =>
     JobApplication.fromJson({
@@ -66,7 +68,7 @@ JobApplication _app({
       'jobPost': {
         'id': 'job',
         'title': 'Electrician',
-        'employerId': 'employer',
+        'employerId': employerId,
         'businessName': company,
         if (smart) 'requestId': 'request',
       },
@@ -124,6 +126,8 @@ void main() {
 
   testWidgets('shortlisted board applications open the employer thread',
       (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     application.value = _app(smart: false, status: 'SHORTLISTED');
     await open(tester);
     expect(find.text('Share My Contact Number'), findsNothing);
@@ -131,6 +135,11 @@ void main() {
     expect(find.byType(JobChatScreen), findsOneWidget);
     expect(chat.thread, 'application');
     expect(find.text('GreenBuild'), findsOneWidget);
+    expect(find.text('Job: Electrician'), findsOneWidget);
+    expect(find.text('Verified Employer'), findsNothing);
+    expect(find.text('Secure Chat').hitTestable(), findsOneWidget);
+    expect(find.text('Auto delete: 28 Mar 2027, 3:21 PM IST'), findsOneWidget);
+    expect(find.text('Stay safe on Gixbee').hitTestable(), findsOneWidget);
     expect(matching.actions, isEmpty);
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
@@ -231,6 +240,18 @@ void main() {
     await tester.pump();
     await press(tester, 'Confirm & Share');
     expect(matching.actions, isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('consent is bound to the employer ID even for identical names',
+      (tester) async {
+    await open(tester);
+    await press(tester, 'Share My Contact Number');
+    application.value = _app(employerId: 'different-owner');
+    await tester.pump();
+    await press(tester, 'Confirm & Share');
+    expect(matching.actions, isEmpty);
+    expect(refreshes, 0);
     await tester.pump(const Duration(seconds: 5));
   });
 

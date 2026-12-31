@@ -52,7 +52,7 @@ pub(super) async fn detail(
         hi."requestId", hi."candidateId", hr."jobType", hr.description, hr."displayLocation" AS location, hr."employerId",
         u.name AS "candidateName", hr."businessName",
         CASE WHEN hr."employerId"=$2 THEN u."phoneNumber" END AS "candidatePhoneRaw",
-        chat.id AS "jobChatId",
+        chat.id AS "jobChatId", {CONTACT_SHARED_AT} AS "contactSharedAt",
         COALESCE(chat.sendable,false) AND NOT job_chat_blocked(hr."employerId",hi."candidateId") AS "canChat",
         ({COLLECTING}) AS collecting,
         CASE WHEN hi."candidateId"=$2 THEN p."seekerDetails"->>'resumeId' END AS "profileResumeId"
@@ -102,6 +102,7 @@ pub(super) async fn detail(
         "jobChatId": row.get::<Option<Uuid>, _>("jobChatId"),
         "canChat": can_chat,
         "contactShared": shared,
+        "contactSharedAt": row.get::<Option<Value>, _>("contactSharedAt"),
         "contactRequested": requested,
         "canRequestContact": can_request,
         "canShareResume": can_share_resume,
@@ -574,7 +575,11 @@ pub(super) async fn action(
     ) {
         engine::refresh_employer(state.clone(), employer, request_id);
     }
-    if (is_employer && action != "view") || accepted || declined {
+    if (is_employer && action != "view")
+        || accepted
+        || declined
+        || matches!(action.as_str(), "share-contact" | "decline-contact")
+    {
         crate::hiring::refresh_applications(&state, candidate);
     }
     if action == "accept-invite" {

@@ -109,6 +109,29 @@ class RentalsRepository {
   List<Map<String, dynamic>> _asList(dynamic data) =>
       (data as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
 
+  /// Category and budget counts must include listings beyond the first page.
+  Future<List<Map<String, dynamic>>> districtCatalog(
+      String districtId, CancelToken cancelToken) async {
+    const limit = 100;
+    final items = <String, Map<String, dynamic>>{};
+    for (var page = 1;; page++) {
+      final response = await _dio.get('/rentals/catalog',
+          queryParameters: {
+            'districtId': districtId,
+            'page': page,
+            'limit': limit,
+          },
+          cancelToken: cancelToken);
+      final rows = _asList(response.data);
+      final before = items.length;
+      for (final row in rows) {
+        items[row['id'].toString()] = row;
+      }
+      if (rows.length < limit || items.length == before) break;
+    }
+    return items.values.toList();
+  }
+
   // ── Catalog / items ─────────────────────────────────────────────────────
 
   Future<List<Map<String, dynamic>>> getStores({
@@ -253,11 +276,13 @@ class RentalsRepository {
     String? pricingMode,
     String? tripType,
     bool nightHalt = false,
+    bool licenceConfirmed = false,
   }) async {
     final res = await _dio.post('/rentals/$itemId/reserve', data: {
       if (pricingMode != null) 'pricingMode': pricingMode,
       if (tripType != null) 'tripType': tripType,
       if (nightHalt) 'nightHalt': true,
+      if (licenceConfirmed) 'licenceConfirmed': true,
       'startTime': start.toUtc().toIso8601String(),
       'endTime': end.toUtc().toIso8601String(),
       'quantity': quantity,
@@ -267,8 +292,9 @@ class RentalsRepository {
     return Map<String, dynamic>.from(res.data as Map);
   }
 
-  Future<List<Map<String, dynamic>>> myReservations() async {
-    final res = await _dio.get('/rentals/reservations/my');
+  Future<List<Map<String, dynamic>>> myReservations({int offset = 0}) async {
+    final res = await _dio
+        .get('/rentals/reservations/my', queryParameters: {'offset': offset});
     return _asList(res.data);
   }
 

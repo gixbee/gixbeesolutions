@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gixbee/features/rentals/rental_item_detail_screen.dart';
+import 'package:gixbee/repositories/auth_repository.dart';
+import 'package:gixbee/shared/models/user.dart';
 import 'package:gixbee/repositories/rentals_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -186,24 +188,41 @@ void main() {
     dio.interceptors.add(InterceptorsWrapper(onRequest: (req, handler) {
       if (req.method == 'POST') {
         submitted = req;
-        handler.resolve(
-            Response(requestOptions: req, data: {'status': 'PENDING'}));
+        handler.resolve(Response(requestOptions: req, data: {
+          'status': 'PENDING_OWNER_CONFIRMATION',
+          'id': 'request-1',
+          'code': 'GX-123',
+          'startTime': req.data['startTime'],
+          'endTime': req.data['endTime'],
+          'totalPrice': '1750.00',
+        }));
       } else {
         handler.resolve(Response(
             requestOptions: req, data: req.path == '/rentals/car' ? item : []));
       }
     }));
     await tester.pumpWidget(ProviderScope(overrides: [
+      currentUserProvider.overrideWith(
+          (_) async => User(id: 'customer', name: 'Test', phone: '9000001234')),
       rentalsRepositoryProvider.overrideWithValue(RentalsRepository(dio))
     ], child: const MaterialApp(home: RentalItemDetailScreen(itemId: 'car'))));
     await tester.pumpAndSettle();
+    await tap('Check availability & request');
+    expect(find.textContaining('•••• 1234'), findsOneWidget);
     await tap('Outstation');
     await tap('Night halt · ₹300 per vehicle');
-    await tap('Pick start');
+    final datePicker = find.byKey(const ValueKey('rental-start'));
+    await tester.ensureVisible(datePicker);
+    await tester.tap(datePicker);
+    await tester.pumpAndSettle();
     await tap('Confirm date');
     await tap('Confirm time');
-    expect(find.text('₹1750.00'), findsOneWidget);
-    await tap('Request to rent');
+    expect(find.text('₹1,750'), findsOneWidget);
+    await tap('Request booking');
+    expect(find.text('Request GX-123'), findsOneWidget);
+    expect(find.text('Pending owner confirmation'), findsOneWidget);
+    expect(find.text('Find more rentals'), findsOneWidget);
+    expect(find.text('View my requests'), findsOneWidget);
     expect(submitted?.path, '/rentals/car/reserve');
     final body = submitted!.data as Map;
     expect(body['pricingMode'], '4h_40km');

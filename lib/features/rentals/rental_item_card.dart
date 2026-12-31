@@ -1,113 +1,129 @@
 import 'package:flutter/material.dart';
 import '../../shared/media/profile_photo.dart';
-import '../../shared/widgets/gx_pressable.dart';
 import '../../theme.dart';
 import 'rental_images.dart';
+import 'rental_market.dart';
+import 'rental_store_screen.dart';
+import 'rental_templates.dart';
 import 'rental_packages.dart';
 import 'rental_item_detail_screen.dart';
 import 'rental_listing_options.dart';
 
+IconData rentalCategoryIcon(String key) => switch (key) {
+      'power_generators' => Icons.bolt,
+      'pumps_washers' => Icons.water_drop_outlined,
+      'sound_mike_lighting' => Icons.mic_none_rounded,
+      'event_furniture_pandal' => Icons.chair_outlined,
+      'construction_tools' => Icons.construction_rounded,
+      'cooling_utilities' => Icons.ac_unit,
+      'tourist_buses' => Icons.directions_bus_outlined,
+      'tempo_travellers' || 'force_urbania' => Icons.airport_shuttle_outlined,
+      'ev_cars' => Icons.electric_car_outlined,
+      _ => vehicleGroups.containsKey(key) || key == 'VEHICLE'
+          ? Icons.directions_car_outlined
+          : Icons.inventory_2_outlined,
+    };
+
 class RentalItemCard extends StatelessWidget {
-  const RentalItemCard({super.key, required this.item});
-
-  final Map<String, dynamic> item;
-
-  String get _rateLabel {
-    final package = RentalPackages.fromItem(item);
-    if (package.rates.isNotEmpty) {
-      final first = package.rates.entries.first;
-      return '${RentalPackages.money(first.value)} · ${package.label(first.key)}';
-    }
-    final daily = item['dailyRate'];
-    if (daily != null) {
-      return '₹${num.tryParse('$daily')?.round() ?? daily}/day';
-    }
-    final hourly = item['hourlyRate'];
-    return '₹${num.tryParse('$hourly')?.round() ?? hourly}/hr';
-  }
+  const RentalItemCard(this.listing, {super.key, this.inStore = false});
+  final bool inStore;
+  final RentalListing listing;
 
   @override
   Widget build(BuildContext context) {
-    final photos = rentalImageUrls(item);
-    final imageUrl =
-        photos.isEmpty ? null : resolveProfileImageUrl(photos.first);
-    return GxPressable(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(
-            builder: (_) =>
-                RentalItemDetailScreen(itemId: item['id'].toString())),
-      ),
-      child: Container(
-        decoration: BoxDecoration(
-          color: context.gx.card,
+    final item = listing.item;
+    final photo = rentalImageUrls(item).firstOrNull;
+    final image = photo == null ? null : resolveProfileImageUrl(photo);
+    final icon = Icon(rentalCategoryIcon(listing.group),
+        size: 30, color: context.gxSuccessInk);
+    return Card(
+      color: context.gx.card,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: context.gx.border, width: 1.5),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Container(
-                width: double.infinity,
-                color: context.gx.card2,
-                child: imageUrl != null && imageUrl.isNotEmpty
-                    ? Image.network(
-                        imageUrl,
-                        fit: BoxFit.cover,
-                        cacheWidth: 400,
-                        errorBuilder: (_, __, ___) => Icon(
-                            Icons.inventory_2_outlined,
-                            color: context.gx.ink.withValues(alpha: 0.24),
-                            size: 36),
-                      )
-                    : Icon(Icons.inventory_2_outlined,
-                        color: context.gx.ink.withValues(alpha: 0.24),
-                        size: 36),
-              ),
+          side: BorderSide(color: context.gx.border)),
+      clipBehavior: Clip.antiAlias,
+      margin: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (details) => RentalItemDetailScreen(
+                  itemId: item['id'].toString(),
+                  onViewProvider: inStore
+                      ? () => Navigator.pop(details)
+                      : () => openRentalProvider(details, item)),
+            )),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+              width: 64,
+              height: 72,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                  color: context.gxSuccessSurface,
+                  borderRadius: BorderRadius.circular(14)),
+              child: image == null || image.isEmpty
+                  ? icon
+                  : Image.network(image,
+                      fit: BoxFit.cover,
+                      cacheWidth: 240,
+                      errorBuilder: (_, __, ___) => icon),
             ),
-            Padding(
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('${item['name'] ?? ''}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: context.gx.ink)),
-                  const SizedBox(height: 3),
+            const SizedBox(width: 12),
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                   Text(
-                      '${rentalCategoryLabel('${item['category']}')} · ${rentalConditionLabel('${item['condition']}')}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      [
+                        listing.category,
+                        if (rentalModes.containsKey(listing.mode))
+                          rentalModes[listing.mode]!
+                      ].join(' · '),
                       style: TextStyle(
                           fontSize: 11,
-                          color: context.gx.ink.withValues(alpha: 0.45))),
-                  const SizedBox(height: 3),
-                  Text(_rateLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                          color: context.gxSuccessInk,
+                          fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  Text(listing.name,
                       style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: GixbeeTheme.accentTeal)),
-                  if (rentalDistanceLabel(item) != null) ...[
-                    const SizedBox(height: 2),
-                    Text(rentalDistanceLabel(item)!,
-                        maxLines: 1,
+                          fontWeight: FontWeight.w800, fontSize: 16)),
+                  if (listing.spec.isNotEmpty)
+                    Text(listing.spec,
+                        maxLines: 3,
                         overflow: TextOverflow.ellipsis,
+                        style:
+                            TextStyle(color: context.gxMutedInk, fontSize: 12)),
+                  const SizedBox(height: 6),
+                  Text(
+                      inStore
+                          ? 'Qty ${item['quantity'] ?? 1} · ${rentalConditionLabel(item['condition'] as String?)}'
+                          : listing.providerName,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 13)),
+                  const SizedBox(height: 6),
+                  Text(
+                      inStore
+                          ? listing.package.summary
+                          : 'From ${RentalPackages.money(listing.price.$1)} · ${listing.price.$2}',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                          color: context.gxSuccessInk)),
+                  if (inStore) ...[
+                    if (rentalDistanceLabel(item) case final String distance)
+                      Text(distance),
+                    const SizedBox(height: 8),
+                    Text('View & book',
                         style: TextStyle(
-                            fontSize: 11,
-                            color: context.gx.ink.withValues(alpha: 0.45))),
+                            fontWeight: FontWeight.w800,
+                            color: context.gxSuccessInk)),
                   ],
-                ],
-              ),
-            ),
-          ],
+                ])),
+            Icon(Icons.chevron_right, size: 20, color: context.gxMutedInk),
+          ]),
         ),
       ),
     );

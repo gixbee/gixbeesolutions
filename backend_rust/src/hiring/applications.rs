@@ -209,7 +209,10 @@ pub(super) async fn my_applications(
     let interests = crate::matching::live_offers::application_history();
     let rows = sqlx::query(&format!(
         r#"SELECT {APPLICATION},a."coverLetter",a."resumeUrl",NULL::text AS decision,NULL::text AS stage,
-                  false AS "contactRequested", NULL::int AS revision
+                  false AS "contactRequested", NULL::int AS revision,
+                  -- Board contact consent is granted only at submission, in the same INSERT.
+                  CASE WHEN a."contactShared" AND a."sharedWith"=j."employerId"
+                       THEN to_jsonb(a."createdAt") END AS "contactSharedAt"
            FROM (
                SELECT DISTINCT ON ("jobPostId") * FROM job_applications
                WHERE "applicantId"=$1 AND job_application_expiry("createdAt") > NOW()
@@ -340,6 +343,9 @@ fn tracker_json(row: &sqlx::postgres::PgRow) -> Value {
             .unwrap_or_else(|| row.get("status")),
     );
     result["candidateStatus"] = json!(status);
+    result["contactSharedAt"] = row
+        .get::<Option<Value>, _>("contactSharedAt")
+        .unwrap_or(Value::Null);
     result["contactRequested"] = json!(
         result["canChat"] == true
             && status != "REJECTED"

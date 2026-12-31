@@ -4,12 +4,18 @@
 .fields, .choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
 .form-label { display: block; margin: 0; min-width: 0; }
 .form-label select { margin-top: 6px; }
-.search-tools, .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.search-tools, .chips, .business-types { display: flex; gap: 8px; flex-wrap: wrap; }
 .search-tools input { min-width: 0; flex: 1 1 240px; }
 summary { color: var(--gx-primary); font-weight: 600; font-size: 14px; }
-.choices { overflow: auto; max-height: 190px; gap: 4px 12px; }
-.choices label { padding: 6px 0; cursor: pointer; font-size: 14px; }
-.choices input { margin-right: 4px; }
+.business-types { margin: 12px 0; }
+.business-types button { border-color: var(--gx-card-border); border-radius: 20px; padding: 6px 14px; }
+.business-types button:hover { border-color: var(--gx-primary); }
+.business-types button[aria-pressed="true"] { color: white; background: var(--gx-primary); }
+.category-groups { max-height: 320px; overflow: auto; }
+.category-groups legend { margin: 8px 0 2px; font-size: 14px; font-weight: 600; }
+.choices { gap: 4px 12px; }
+.choices label { display: flex; gap: 8px; padding: 6px 0; cursor: pointer; font-size: 14px; }
+.choices input { flex-shrink: 0; }
 .chips button { color: var(--gx-primary); background: #edf4f0; overflow-wrap: anywhere; }
 .statuses { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 16px; }
 .gx-stat { padding: 14px 16px; text-align: start; color: var(--gx-text); }

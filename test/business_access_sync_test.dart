@@ -79,7 +79,7 @@ class _Push extends Fake implements NotificationService {
 }
 
 void main() {
-  testWidgets('offer taps focus Jobs even if token registration is pending',
+  testWidgets('offer and invitation taps reach the correct Find a Job tab',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({'gixbee_auth_token': 'test'});
     final token = Completer<String?>();
@@ -97,7 +97,13 @@ void main() {
     final dio = Dio()
       ..interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
         calls.add(o.path);
-        h.resolve(Response(requestOptions: o, data: {'items': [], 'total': 0}));
+        h.resolve(Response(
+          requestOptions: o,
+          data: o.path == '/hiring/my-applications' ||
+                  o.path == '/hiring/match/offers'
+              ? []
+              : {'items': [], 'total': 0},
+        ));
       }));
     await tester.pumpWidget(ProviderScope(
       overrides: [
@@ -147,6 +153,23 @@ void main() {
     await expectOffer('tray');
     push.localTap!({...offer, 'requestId': 'local'});
     await expectOffer('local');
+    const invite = {'type': 'board_invite', 'recipientId': 'user'};
+    push.taps.add(const RemoteMessage(data: {...invite, 'jobId': 'post'}));
+    await tester.pumpAndSettle();
+    final module = find.byType(FindJobModule);
+    final target = tester.widget<FindJobModule>(module);
+    expect(target.initialIndex, 1);
+    expect(target.showInvitations, isTrue);
+    expect(target.focusInvitationJobId, 'post');
+    expect(calls, contains('/hiring/match/offers'));
+    Navigator.of(tester.element(module)).pop();
+    await tester.pumpAndSettle();
+    push.localTap!(invite);
+    await tester.pumpAndSettle();
+    final legacy = tester.widget<FindJobModule>(module);
+    expect(legacy.initialIndex, 1);
+    expect(legacy.showInvitations, isTrue);
+    expect(legacy.focusInvitationJobId, isNull);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -265,6 +288,16 @@ void main() {
     socket.connections.add(true);
     await tester.pumpAndSettle();
     expect(offers.last.requestId, isNull);
+    final refreshes = offers.length;
+    push.messages.add(const RemoteMessage(data: {
+      'type': 'board_invite',
+      'recipientId': 'user',
+      'jobId': 'post'
+    }));
+    await tester.pumpAndSettle();
+    expect(offers, hasLength(refreshes + 1));
+    expect(offers.last.requestId, isNull);
+    expect(find.byType(FindJobModule), findsNothing);
     expect(find.byType(HomeScreen), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     expect(socket.hints.hasListener, isFalse);

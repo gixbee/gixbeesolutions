@@ -25,6 +25,7 @@ class RentalPackages {
         key: (terms['rates'][key] as num).toDouble()
   };
   bool get isVehicle => terms['track'] == 'vehicle';
+  int get initialHours => (item['minHoursToRent'] as int? ?? 1).clamp(3, 8784);
   int? vehicleHours(String mode) => slabs[mode];
   String label(String mode) => mode == 'full_day'
       ? 'Full day (${terms['fullDayHours']} h)'

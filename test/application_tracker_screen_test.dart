@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/jobs/application_tracker_screen.dart';
 import 'package:gixbee/repositories/hiring_repository.dart';
+import 'package:gixbee/repositories/matching_repository.dart';
 import 'package:gixbee/shared/models/job_post.dart';
 import 'package:gixbee/shared/widgets/gx_skeleton.dart';
 
@@ -60,6 +61,7 @@ JobApplication _app(
 Future<void> _open(
   WidgetTester tester,
   Future<List<JobApplication>> Function() load, {
+  MatchingRepository? matching,
   String? focus,
   void Function(String)? withdraw,
   DateTime Function()? now,
@@ -71,7 +73,9 @@ Future<void> _open(
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(ProviderScope(
     overrides: [
-      hiringRepositoryProvider.overrideWithValue(_Hiring(load, withdraw))
+      hiringRepositoryProvider.overrideWithValue(_Hiring(load, withdraw)),
+      if (matching != null)
+        matchingRepositoryProvider.overrideWithValue(matching),
     ],
     child: MaterialApp(
       builder: (context, child) => MediaQuery(
@@ -124,6 +128,175 @@ Future<void> _filter(WidgetTester tester, String label) async {
 void main() {
   final today = DateTime(2026, 12, 28);
   final yesterday = DateUtils.addDaysToDate(today, -1);
+  final sharedAt = DateTime(2026, 12, 28, 16, 39).toUtc().toIso8601String();
+  const banner = 'Contact Number Shared';
+
+  JobApplication contactCard(String id,
+          {bool pending = false,
+          bool shared = false,
+          bool board = false,
+          String? timestamp}) =>
+      JobApplication.fromJson({
+        'id': id,
+        'createdAt': today.toUtc().toIso8601String(),
+        'status': 'APPLIED',
+        'canChat': true,
+        'jobChatId': id,
+        'contactRequested': pending,
+        'contactShared': shared,
+        'contactSharedAt': timestamp,
+        'revision': shared ? 4 : 3,
+        'jobPost': {
+          'id': 'job-$id',
+          'title': 'Car Driver',
+          'businessName': 'GreenBuild',
+          'employerId': 'owner',
+          'location': 'Kollam, Kerala',
+          'salaryMin': 15000,
+          'salaryMax': 25000,
+          'salaryPeriod': 'MONTHLY',
+          if (!board) 'requestId': 'request-$id',
+        },
+      });
+
+  final receipt = {
+    'interestId': 'app1',
+    'employerId': 'owner',
+    'revision': 4,
+    'contactShared': true,
+    'contactRequested': false,
+    'contactSharedAt': sharedAt,
+  };
+
+  test('confirmation requires the matching employer, application and grant',
+      () {
+    final pending = contactCard('app1', pending: true);
+    for (final invalid in [
+      {'employerId': 'someone-else'},
+      {'interestId': 'app2'},
+      {'revision': 3},
+      {'contactShared': false},
+      {'contactRequested': true},
+      {'contactDeclined': true},
+      {'contactSharedAt': 'not a date'},
+      {'contactSharedAt': null},
+    ]) {
+      expect(pending.confirmContactShare({...receipt, ...invalid}), isNull);
+    }
+    final shared = pending.confirmContactShare(receipt)!;
+    expect(shared.contactSharedAt, DateTime.parse(sharedAt));
+    expect(shared.contactRequested, isFalse);
+    expect(shared.confirmContactShare(receipt), isNull);
+  });
+
+  testWidgets('only a successful grant updates the exact card before reload',
+      (tester) async {
+    final dio = Dio();
+    addTearDown(dio.close);
+    final post = Completer<void>();
+    final reload = Completer<List<JobApplication>>();
+    final calls = <RequestOptions>[];
+    dio.interceptors
+        .add(InterceptorsWrapper(onRequest: (options, handler) async {
+      calls.add(options);
+      await post.future;
+      handler.resolve(
+          Response(requestOptions: options, statusCode: 200, data: receipt));
+    }));
+    var reads = 0;
+    final pending = contactCard('app1', pending: true);
+    final other = contactCard('app2');
+    final saved = [
+      contactCard('app1', shared: true, timestamp: sharedAt),
+      other
+    ];
+    await _open(tester, () async {
+      if (++reads == 1) return [pending, other];
+      return reload.future;
+    }, matching: MatchingRepository(dio), height: 1150);
+    await tester.pumpAndSettle();
+    expect(find.text(banner), findsNothing);
+    await _tap(tester, 'Share My Contact Number');
+    final confirm = find.widgetWithText(FilledButton, 'Confirm & Share');
+    final repeat = tester.widget<FilledButton>(confirm).onPressed!;
+    await tester.tap(confirm);
+    // Simulate a second activation queued before the closing animation.
+    repeat();
+    await tester.pumpAndSettle();
+    expect(calls.single.path,
+        '/hiring/match/interests/app1/progress/share-contact');
+    expect(calls.single.data, {'revision': 3});
+    expect(find.text(banner), findsNothing);
+    post.complete();
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    final first = find.byKey(const ValueKey('app1'));
+    final label = find.descendant(of: first, matching: find.text(banner));
+    expect(label, findsOneWidget);
+    expect(find.text(banner), findsOneWidget);
+    expect(find.text('Dec 28, 4:39 PM'), findsOneWidget);
+    expect(find.text('Share My Contact Number'), findsNothing);
+    expect(find.text('Under Review'), findsNWidgets(2));
+    expect(
+        tester.getTopLeft(label).dy,
+        greaterThan(
+            tester.getBottomLeft(find.text('Kollam, Kerala').first).dy));
+    expect(tester.getBottomLeft(label).dy,
+        lessThan(tester.getTopLeft(find.text('Open Chat').first).dy));
+    reload.complete(saved);
+    await tester.pumpAndSettle();
+    _expectCounts(tester, 2, 0);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _open(tester, () async => saved);
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Recent (2)');
+    expect(find.text(banner), findsOneWidget);
+    expect(find.text('Dec 28, 4:39 PM'), findsOneWidget);
+    expect(calls, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  },
+      variant:
+          TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets('a failed share keeps the request pending with no banner',
+      (tester) async {
+    final dio = Dio();
+    addTearDown(dio.close);
+    dio.interceptors.add(InterceptorsWrapper(
+        onRequest: (options, handler) =>
+            handler.reject(DioException(requestOptions: options))));
+    await _open(tester, () async => [contactCard('app1', pending: true)],
+        matching: MatchingRepository(dio));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Share My Contact Number');
+    await _tap(tester, 'Confirm & Share');
+    expect(find.text(banner), findsNothing);
+    expect(find.text('Share My Contact Number'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('board shares wrap on narrow cards and private rows stay hidden',
+      (tester) async {
+    await _open(
+        tester,
+        () async => [
+              contactCard('board',
+                  shared: true, timestamp: sharedAt, board: true),
+              contactCard('declined', timestamp: sharedAt),
+              contactCard('legacy', shared: true),
+            ],
+        width: 320,
+        height: 1900,
+        scale: 1.4);
+    await tester.pumpAndSettle();
+    expect(find.text('Open Chat'), findsNWidgets(3));
+    expect(find.text(banner), findsOneWidget);
+    expect(find.text('Dec 28, 4:39 PM'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   test('legacy invitation stages resolve without changing employer statuses',
       () {

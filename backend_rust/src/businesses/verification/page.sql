@@ -1,5 +1,6 @@
 , totals AS (
     SELECT count(*) FILTER (WHERE $9::text IS NULL OR status::text = $9) AS total,
+           count(*) AS "ALL",
            count(*) FILTER (WHERE status = 'PENDING') AS "PENDING",
            count(*) FILTER (WHERE status = 'NEEDS_CHANGES') AS "NEEDS_CHANGES",
            count(*) FILTER (WHERE status = 'VERIFIED') AS "VERIFIED",
@@ -7,7 +8,7 @@
     FROM matching
 ), page AS (
     SELECT id FROM matching WHERE $9 IS NULL OR status::text = $9
-    ORDER BY "createdAt" DESC, id DESC LIMIT $10 OFFSET $11
+    ORDER BY "createdAt" DESC, id DESC LIMIT $11 OFFSET $12
 ), details AS (
     SELECT b.id, b.name, b.type, b.location, b.description, b.status, b."createdAt",
            p.state_name AS "stateName", p.district_name AS "districtName", p.city_name AS "cityName",
@@ -25,7 +26,7 @@
            ), '[]'::jsonb) AS categories
     FROM page JOIN businesses b ON b.id = page.id
     LEFT JOIN users u ON u.id = b."ownerId"
-    LEFT JOIN verification_city_places city ON b."locationId" IS NULL AND city.city_id = b."cityId"
+    LEFT JOIN legacy_cities city ON b."locationId" IS NULL AND city.city_id = b."cityId"
     LEFT JOIN verification_places p ON p.place_id = coalesce(b."locationId", city.place_id)
     LEFT JOIN business_verification_assignments a ON a.business_id = b.id
     LEFT JOIN verification_teams t ON t.id = a.team_id

@@ -283,16 +283,10 @@ class _JobAlertsScreenState extends ConsumerState<JobAlertsScreen>
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-              SliverToBoxAdapter(
+              const SliverToBoxAdapter(
                 child: JobModuleHeader(
                   title: 'Jobs',
                   subtitle: 'Find jobs matching your profiles',
-                  onGoToProfiles: editProfile,
-                  onBell: () async {
-                    final refresh = await openJobInvites(context,
-                        onGoToProfiles: editProfile);
-                    if (mounted && refresh) _load();
-                  },
                 ),
               ),
               SliverToBoxAdapter(

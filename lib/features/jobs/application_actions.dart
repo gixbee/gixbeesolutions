@@ -11,10 +11,12 @@ class ApplicationActions extends StatelessWidget {
     super.key,
     required this.application,
     required this.onRefresh,
+    this.onShared,
     this.promptForContact = false,
   });
 
   final JobApplication application;
+  final ValueChanged<Map<String, dynamic>>? onShared;
   final bool promptForContact;
   final Future<void> Function() onRefresh;
 
@@ -42,6 +44,7 @@ class ApplicationActions extends StatelessWidget {
       interestId: app.id,
       chatId: chatId,
       employer: app.jobPost.businessName,
+      employerId: app.jobPost.employerId,
       revision: app.revision,
       canChat: app.canChat &&
           app.jobPost.requestId != null &&
@@ -87,6 +90,7 @@ class ApplicationActions extends StatelessWidget {
           ShareJobContactButton(
               request: request,
               onRefresh: onRefresh,
+              onShared: onShared,
               promptOnOpen: promptForContact),
         ],
       ],

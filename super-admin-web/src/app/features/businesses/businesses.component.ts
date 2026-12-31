@@ -34,10 +34,11 @@ export class BusinessesComponent implements OnInit {
   stateId = '';
   district: VerificationOption | null = null;
   city: VerificationOption | null = null;
+  businessType = '';
   categoryQuery = '';
   readonly categoryIds = new Set<string>();
   teamId = '';
-  status: AdminBusiness['status'] | '' = 'PENDING';
+  status: AdminBusiness['status'] | '' = '';
   query = '';
 
   businesses: VerificationBusiness[] = [];
@@ -62,10 +63,21 @@ export class BusinessesComponent implements OnInit {
 
   get first() { return (this.page - 1) * this.limit + 1; }
   get last() { return this.first + this.businesses.length - 1; }
-  get allCount() { return this.counts && Object.values(this.counts).reduce((a, b) => a + b, 0); }
-  get categories() {
+  get businessTypeName() {
+    return this.options?.businessTypes.find(type => type.id === this.businessType)?.name;
+  }
+  get categoryGroups() {
+    const options = this.options;
+    if (!options) return [];
     const q = this.categoryQuery.trim().toLowerCase();
-    return this.options?.categories.filter(category => category.name.toLowerCase().includes(q)) ?? [];
+    const types = [...options.businessTypes, { id: null, name: 'Other' }];
+    return types
+      .filter(type => !this.businessType || this.businessType === type.id)
+      .map(type => ({
+        ...type,
+        categories: options.categories.filter(c => c.businessType === type.id && c.name.toLowerCase().includes(q)),
+      }))
+      .filter(group => group.categories.length);
   }
   get selectedCategories() {
     return this.options?.categories.filter(category => this.categoryIds.has(category.id)) ?? [];
@@ -76,6 +88,7 @@ export class BusinessesComponent implements OnInit {
       stateId: this.stateId || undefined,
       districtId: this.district?.id,
       locationId: this.city?.id,
+      businessType: this.businessType || undefined,
       categoryIds: this.categoryIds.size ? [...this.categoryIds] : undefined,
       q: this.query.trim() || undefined,
       status: this.status || undefined,
@@ -112,13 +125,20 @@ export class BusinessesComponent implements OnInit {
     this.load(1);
   }
 
+  changeBusinessType(id: string) {
+    this.businessType = id;
+    this.categoryQuery = '';
+    this.categoryIds.clear();
+    this.load(1);
+  }
+
   toggleCategory(id: string) {
     this.categoryIds.has(id) ? this.categoryIds.delete(id) : this.categoryIds.add(id);
     this.load(1);
   }
 
   reset() {
-    this.query = this.teamId = this.status = this.categoryQuery = '';
+    this.query = this.teamId = this.status = this.businessType = this.categoryQuery = '';
     this.categoryIds.clear();
     this.changeState('');
   }
@@ -168,14 +188,14 @@ export class BusinessesComponent implements OnInit {
   }
 
   get targetCount() {
-    return this.selected.size || (this.stateId || this.categoryIds.size ? this.openCount : 0);
+    return this.selected.size || (this.stateId || this.businessType || this.categoryIds.size ? this.openCount : 0);
   }
 
   get scope() {
     if (this.selected.size) return this.businesses.filter(b => this.selected.has(b.id)).map(b => b.name).join(', ');
     const state = this.options?.states.find(s => s.id === this.stateId)?.name;
     const team = this.teamId === 'unassigned' ? 'Unassigned' : this.options?.teams.find(t => t.id === this.teamId)?.name;
-    return [state, this.district?.name, this.city?.name, ...this.selectedCategories.map(c => c.name),
+    return [state, this.district?.name, this.city?.name, this.businessTypeName, ...this.selectedCategories.map(c => c.name),
       team, this.query.trim() && `“${this.query.trim()}”`].filter(Boolean).join(' · ');
   }
 

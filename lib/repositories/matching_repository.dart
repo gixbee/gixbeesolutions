@@ -234,8 +234,11 @@ class MatchingRepository {
     return Map<String, dynamic>.from(res.data as Map);
   }
 
-  Future<void> updateApplication(String interestId, String action, Map<String, dynamic> body) async {
-    await _dio.post('/hiring/match/interests/$interestId/progress/$action', data: body);
+  Future<Map<String, dynamic>> updateApplication(
+      String interestId, String action, Map<String, dynamic> body) async {
+    final response = await _dio.post(
+        '/hiring/match/interests/$interestId/progress/$action', data: body);
+    return Map<String, dynamic>.from(response.data as Map);
   }
 
   Future<List<Map<String, dynamic>>> pendingPayments() async {

@@ -1412,6 +1412,7 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     let requested = mine().await;
     assert_eq!(requested[0]["contactRequested"], true);
     assert_eq!(requested[0]["contactShared"], false);
+    assert!(requested[0]["contactSharedAt"].is_null());
     assert_eq!(requested[0]["candidateStatus"], "UNDER_REVIEW");
     let retry = ok(&app, &employer, "POST", &request_contact, json!({})).await;
     assert_eq!(retry["revision"], requested[0]["revision"]);
@@ -1443,6 +1444,7 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     )
     .await;
     assert_eq!(mine().await[0]["contactRequested"], false);
+    assert!(mine().await[0]["contactSharedAt"].is_null());
     let renewed = ok(&app, &employer, "POST", &request_contact, json!({})).await;
     assert_eq!(api(&app, &token, "POST", &share, revision).await.0, 409);
     let decision = format!("/hiring/match/interests/{interest}/decision");
@@ -1462,12 +1464,30 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     // Status changed while the candidate was deciding whether to share contact.
     let stale = json!({"revision":renewed["revision"]});
     assert_eq!(api(&app, &token, "POST", &share, stale).await.0, 409);
+    assert!(mine().await[0]["contactSharedAt"].is_null());
     let consent = json!({"revision":shortlisted[0]["revision"]});
-    ok(&app, &token, "POST", &share, consent).await;
+    let confirmed = ok(&app, &token, "POST", &share, consent.clone()).await;
+    let grant = &confirmed["contactSharedAt"];
+    assert!(grant
+        .as_str()
+        .unwrap()
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .is_ok());
+    assert_eq!(api(&app, &token, "POST", &share, consent).await.0, 409);
     let shared = mine().await;
     assert_eq!(shared[0]["contactShared"], true);
-    assert_eq!(shared[0]["contactRequested"], false);
+    assert_eq!(&shared[0]["contactSharedAt"], grant);
+    assert_eq!(shared[0]["revision"], confirmed["revision"]);
     let after = ok(&app, &employer, "GET", &actions, Value::Null).await;
+    let grants = after["progress"]["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["action"] == "share-contact")
+        .collect::<Vec<_>>();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(&grants[0]["at"], grant);
+    assert_eq!(shared[0]["contactRequested"], false);
     assert_eq!(after["contactRequested"], false);
     assert_eq!(after["progress"]["contactRequested"], false);
     assert!(after["candidatePhone"].is_string());
@@ -1547,6 +1567,7 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     assert_eq!(updated[0]["pipelineStage"], "NOT_SELECTED");
     assert_eq!(updated[0]["pipelineStage"], invite["pipelineStage"]);
     assert_eq!(updated[0]["createdAt"], first["createdAt"]);
+    assert_eq!(&updated[0]["contactSharedAt"], grant);
 
     // Accepting an explicit employer invitation uses the same history without
     // creating a board application. The two openings can have identical titles.
@@ -1574,6 +1595,7 @@ async fn interested_offers_follow_the_same_application_history_as_invites() {
     super::offer_restriction::window(&state, candidate, company, "INTERESTED").await;
     assert_eq!(both.as_array().unwrap().len(), 2);
     assert_eq!(both[0]["id"], json!(invite_id));
+    assert!(both[0]["contactSharedAt"].is_null());
     assert_eq!(both[0]["pipelineStage"], "CHATTING");
     assert_eq!(both[1], updated[0]);
     assert!(both[0].get("progress").is_none());

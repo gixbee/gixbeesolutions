@@ -27,6 +27,7 @@ pub(super) struct Filters {
     state_id: Option<String>,
     district_id: Option<String>,
     location_id: Option<String>,
+    business_type: Option<String>,
     #[serde(default, deserialize_with = "categories")]
     category_ids: Vec<String>,
     #[serde(default)]
@@ -37,7 +38,7 @@ pub(super) struct Filters {
 
 impl Filters {
     pub(super) fn scoped(&self) -> bool {
-        self.state_id.is_some() || !self.category_ids.is_empty()
+        self.state_id.is_some() || self.business_type.is_some() || !self.category_ids.is_empty()
     }
 
     pub(super) async fn query<'a>(
@@ -46,6 +47,13 @@ impl Filters {
         sql: &'static str,
         staff: Option<Uuid>,
     ) -> AppResult<QueryScalar<'a, Postgres, Value, PgArguments>> {
+        if self
+            .business_type
+            .as_deref()
+            .is_some_and(|kind| !super::BUSINESS_TYPES.iter().any(|(id, _)| *id == kind))
+        {
+            return Err(AppError::BadRequest("Invalid business type".into()));
+        }
         if !matches!(
             self.status.as_deref(),
             None | Some("PENDING" | "VERIFIED" | "NEEDS_CHANGES" | "REJECTED")
@@ -78,6 +86,7 @@ impl Filters {
             .bind(staff)
             .bind(team)
             .bind(unassigned)
-            .bind(&self.status))
+            .bind(&self.status)
+            .bind(&self.business_type))
     }
 }

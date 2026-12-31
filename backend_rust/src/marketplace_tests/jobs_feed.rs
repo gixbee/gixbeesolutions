@@ -884,6 +884,14 @@ async fn interest_shares_only_the_matching_profile_and_requires_job_specific_con
     assert_eq!(mine.as_array().unwrap().len(), 2);
     assert!(!mine.to_string().contains("9988776655"));
     assert!(!mine.to_string().contains("8877665544"));
+    let shared_at: chrono::DateTime<chrono::Utc> = mine[0]["contactSharedAt"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(json!(shared_at), mine[0]["createdAt"]);
+    assert_eq!(mine[1]["jobPostId"], json!(private));
+    assert!(mine[1]["contactSharedAt"].is_null());
     let job = &mine[0]["jobPost"];
     assert_eq!(job["id"], json!(shared));
     assert_eq!(job["businessName"], "GreenBuild");

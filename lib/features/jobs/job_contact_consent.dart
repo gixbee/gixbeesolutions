@@ -62,6 +62,7 @@ Future<bool> confirmJobContactRequest(
 typedef JobContactRequest = ({
   String interestId,
   String employer,
+  String? employerId,
   int revision,
 });
 
@@ -69,6 +70,7 @@ JobContactRequest? pendingJobContact({
   required String? interestId,
   required String? chatId,
   required String? employer,
+  String? employerId,
   required int? revision,
   required bool canChat,
   required bool requested,
@@ -85,7 +87,12 @@ JobContactRequest? pendingJobContact({
       name.isEmpty) {
     return null;
   }
-  return (interestId: interestId, employer: name, revision: revision);
+  return (
+    interestId: interestId,
+    employer: name,
+    employerId: employerId,
+    revision: revision
+  );
 }
 
 class ShareJobContactButton extends ConsumerStatefulWidget {
@@ -93,10 +100,12 @@ class ShareJobContactButton extends ConsumerStatefulWidget {
     super.key,
     required this.request,
     required this.onRefresh,
+    this.onShared,
     this.promptOnOpen = false,
   });
 
   final JobContactRequest request;
+  final ValueChanged<Map<String, dynamic>>? onShared;
   final bool promptOnOpen;
   final Future<void> Function() onRefresh;
 
@@ -150,13 +159,17 @@ class _ShareJobContactButtonState extends ConsumerState<ShareJobContactButton> {
         return;
       }
       try {
-        await ref.read(matchingRepositoryProvider).updateApplication(
+        final result =
+            await ref.read(matchingRepositoryProvider).updateApplication(
           request.interestId,
           confirmed ? 'share-contact' : 'decline-contact',
           {'revision': request.revision},
         );
         if (!mounted) return;
         _answered = request;
+        if (confirmed && request == widget.request) {
+          widget.onShared?.call(result);
+        }
         showGxSnack(
             context,
             confirmed
@@ -208,6 +221,13 @@ class _ConsentSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A second tap during the sheet's exit animation must not pop the page.
+    void respond(bool? answer) {
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, answer);
+      }
+    }
+
     final ink = context.gx.ink;
     final green = context.gxSuccessInk;
     final style = TextStyle(color: ink, fontSize: 15, height: 1.4);
@@ -234,7 +254,7 @@ class _ConsentSheet extends StatelessWidget {
                         alignment: Alignment.topRight,
                         child: IconButton(
                           tooltip: 'Close',
-                          onPressed: () => Navigator.pop(context),
+                          onPressed: () => respond(null),
                           icon: const Icon(Icons.close_rounded),
                         ),
                       ),
@@ -315,7 +335,7 @@ class _ConsentSheet extends StatelessWidget {
               final stacked = constraints.maxWidth < 304 ||
                   MediaQuery.textScalerOf(context).scale(14) > 17;
               final cancel = OutlinedButton(
-                onPressed: () => Navigator.pop(context),
+                onPressed: () => respond(null),
                 style: OutlinedButton.styleFrom(
                     foregroundColor: green,
                     side: BorderSide(color: green),
@@ -323,7 +343,7 @@ class _ConsentSheet extends StatelessWidget {
                 child: const Text('Cancel'),
               );
               final confirm = FilledButton(
-                onPressed: () => Navigator.pop(context, true),
+                onPressed: () => respond(true),
                 style: FilledButton.styleFrom(
                   backgroundColor: GixbeeTheme.greenAction,
                   foregroundColor: Colors.white,
@@ -350,7 +370,7 @@ class _ConsentSheet extends StatelessWidget {
                     ]);
             }),
             TextButton(
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => respond(false),
               child: const Text('Decline request'),
             ),
           ],

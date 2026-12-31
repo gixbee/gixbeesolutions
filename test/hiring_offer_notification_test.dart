@@ -49,9 +49,11 @@ void main() {
         candidateApplicationTarget(
             {'type': 'hiring_status', 'applicationId': 'legacy'})?.id,
         'legacy');
-    expect(
-        candidateApplicationTarget({'type': 'board_invite', 'jobId': 'post'}),
-        isNull);
+    final invite = NotificationService.localHiringLaunch(
+        'type=board_invite&jobId=post&recipientId=seeker');
+    expect(invite!.data['jobId'], 'post');
+    expect(invite.data['recipientId'], 'seeker');
+    expect(candidateApplicationTarget(invite.data), isNull);
     expect(NotificationService.localHiringLaunch('type=other'), isNull);
     final legacy = candidateApplicationTarget(
         {'type': 'hiring_status', 'requestId': 'not-an-application'});
@@ -63,6 +65,27 @@ void main() {
     TargetPlatform.android,
     TargetPlatform.iOS,
   });
+
+  Future<void> tapInbox(
+      WidgetTester tester, Map<String, dynamic> event, Dio dio,
+      {bool restricted = false}) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        currentUserProvider.overrideWith((_) => User(id: 'seeker', phone: '')),
+        notificationsProvider.overrideWith(
+            (_) async => mergeNotifications([], [event], 'seeker')),
+        userAccessProvider.overrideWith(() => _Access(restricted)),
+        dioProvider.overrideWithValue(dio),
+        journeyTrackerProvider.overrideWithValue(RecordingJourneyTracker()),
+      ],
+      child: const MaterialApp(home: NotificationsScreen()),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(event['title'] as String));
+    await tester.pumpAndSettle();
+  }
+
   for (final kind in [
     'board_application',
     'hiring_status',
@@ -70,7 +93,6 @@ void main() {
   ]) {
     testWidgets('$kind inbox tap opens the matching candidate application',
         (tester) async {
-      FlutterSecureStorage.setMockInitialValues({});
       final isInterest = kind == 'hiring_progress';
       final event = {
         'id': 'notification',
@@ -117,21 +139,7 @@ void main() {
             },
           ]));
         }));
-      await tester.pumpWidget(ProviderScope(
-        overrides: [
-          currentUserProvider
-              .overrideWith((_) => User(id: 'seeker', phone: '')),
-          notificationsProvider.overrideWith(
-              (_) async => mergeNotifications([], [event], 'seeker')),
-          userAccessProvider.overrideWith(() => _Access(false)),
-          dioProvider.overrideWithValue(dio),
-          journeyTrackerProvider.overrideWithValue(RecordingJourneyTracker()),
-        ],
-        child: const MaterialApp(home: NotificationsScreen()),
-      ));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Application update'));
-      await tester.pumpAndSettle();
+      await tapInbox(tester, event, dio);
       expect(calls, ['GET /hiring/my-applications']);
       expect(find.byType(FindJobModule), findsOneWidget);
       final nav = tester.widget<NavigationBar>(find.byType(NavigationBar));
@@ -157,11 +165,90 @@ void main() {
     }, variant: mobile);
   }
 
+  for (final scenario in ['pending', 'applied', 'legacy', 'restricted']) {
+    testWidgets('board invite inbox opens Applications ($scenario)',
+        (tester) async {
+      final applied = scenario == 'applied';
+      final restricted = scenario == 'restricted';
+      final legacy = scenario == 'legacy';
+      final now = DateTime.now().toUtc().toIso8601String();
+      final event = {
+        'id': 'notification',
+        'type': 'board_invite',
+        'title': 'Job invite',
+        'body': 'GreenBuild invited you to apply for Driver',
+        if (!legacy) 'jobId': 'post',
+        'timestamp': now,
+      };
+      final calls = <String>[];
+      final dio = Dio()
+        ..interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
+          calls.add('${o.method} ${o.path}');
+          final data = switch (o.path) {
+            '/hiring/my-applications' => [
+                if (applied)
+                  {
+                    'id': 'board-app',
+                    'jobPost': {
+                      'id': 'post',
+                      'title': 'Driver',
+                      'businessName': 'GreenBuild',
+                    },
+                    'candidateStatus': 'SHORTLISTED',
+                    'createdAt': now,
+                  },
+              ],
+            '/hiring/match/offers' => [
+                for (final id in ['other', 'post'])
+                  {
+                    'id': 'board-$id',
+                    'jobId': id,
+                    'boardInvite': true,
+                    'invited': true,
+                    'open': true,
+                    'jobType': 'Driver',
+                    'businessName': 'GreenBuild',
+                    'notifiedAt': now,
+                  },
+              ],
+            _ => [],
+          };
+          h.resolve(Response(requestOptions: o, data: data));
+        }));
+      await tapInbox(tester, event, dio, restricted: restricted);
+      expect(find.text('Invites'), findsNothing);
+      if (restricted) {
+        expect(find.byType(RestrictedAccessScreen), findsOneWidget);
+        expect(calls, isEmpty);
+      } else {
+        expect(find.byType(ApplicationTrackerScreen), findsOneWidget);
+        final nav = tester.widget<NavigationBar>(find.byType(NavigationBar));
+        expect(nav.selectedIndex, 1);
+        if (applied) {
+          final card = find.byKey(const ValueKey('application-board-app'));
+          expect(find.descendant(of: card, matching: find.text('Shortlisted')),
+              findsOneWidget);
+          expect(find.text('View job'), findsNothing);
+        } else if (legacy) {
+          expect(find.text('View job'), findsWidgets);
+        } else {
+          final card = find.byKey(const ValueKey('invitation-board-post'));
+          final action =
+              find.descendant(of: card, matching: find.text('View job'));
+          expect(tester.element(action),
+              tester.element(find.text('View job').first));
+        }
+        expect(calls, contains('GET /hiring/my-applications'));
+        expect(calls, everyElement(startsWith('GET ')));
+      }
+      await tester.pumpWidget(const SizedBox());
+    }, variant: mobile);
+  }
+
   for (final restricted in [false, true]) {
     testWidgets(
         'offer inbox routes a request through Find a Job (blocked $restricted)',
         (tester) async {
-      FlutterSecureStorage.setMockInitialValues({});
       const event = {
         'id': 'notification',
         'type': 'hiring_offer',
@@ -194,21 +281,7 @@ void main() {
                       'total': 1
                     }));
         }));
-      await tester.pumpWidget(ProviderScope(
-        overrides: [
-          currentUserProvider
-              .overrideWith((_) => User(id: 'seeker', phone: '')),
-          notificationsProvider.overrideWith(
-              (_) async => mergeNotifications([], [event], 'seeker')),
-          userAccessProvider.overrideWith(() => _Access(restricted)),
-          dioProvider.overrideWithValue(dio),
-          journeyTrackerProvider.overrideWithValue(RecordingJourneyTracker()),
-        ],
-        child: const MaterialApp(home: NotificationsScreen()),
-      ));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Car Driver opportunity'));
-      await tester.pumpAndSettle();
+      await tapInbox(tester, event, dio, restricted: restricted);
       final module = find.byType(FindJobModule, skipOffstage: false);
       if (restricted) {
         expect(find.byType(RestrictedAccessScreen), findsOneWidget);

@@ -27,6 +27,8 @@ async fn inbox(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<
                 'type', kind, 'title', title, 'body', body)
                 || CASE WHEN kind='hiring_offer' AND e.id IS NOT NULL
                    THEN jsonb_build_object('requestId', e.payload->'data'->>'requestId')
+                   WHEN kind='board_invite' AND e.id IS NOT NULL
+                   THEN jsonb_build_object('jobId', e."aggregateId")
                    WHEN kind IN ('hiring_status','board_application','hiring_progress')
                    THEN jsonb_strip_nulls(jsonb_build_object('audience', n.audience,
                        'applicationId', CASE WHEN n.audience='candidate' THEN n.application_id END))

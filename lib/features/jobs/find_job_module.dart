@@ -17,13 +17,37 @@ class FindJobModule extends ConsumerStatefulWidget {
   final int initialIndex;
   final String? focusApplicationId;
   final String? focusRequestId;
+  final bool showInvitations;
+  final String? focusInvitationJobId;
 
   const FindJobModule({
     super.key,
     this.initialIndex = 0,
     this.focusApplicationId,
     this.focusRequestId,
+    this.showInvitations = false,
+    this.focusInvitationJobId,
   });
+
+  static Future<void> openInvitations(BuildContext context,
+      {String? jobId}) async {
+    final target = jobId?.trim();
+    final focus = target == null || target.isEmpty ? null : target;
+    final module = context.findAncestorStateOfType<_FindJobModuleState>();
+    if (module != null) {
+      module._showApplication(null,
+          showInvitations: true, invitationJobId: focus);
+      return;
+    }
+    await Navigator.push<void>(
+        context,
+        ModuleRoute.findJob(
+          builder: (_) => FindJobModule(
+              initialIndex: 1,
+              showInvitations: true,
+              focusInvitationJobId: focus),
+        ));
+  }
 
   /// Capture before opening a detail route. The snackbar can outlive that route.
   static ValueChanged<String?> applicationOpener(BuildContext context) {
@@ -50,15 +74,20 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
   late int _currentIndex;
   String? _focusApplicationId;
   String? _focusRequestId;
+  late bool _showInvitations;
+  String? _focusInvitationJobId;
   bool _gateChecked = false;
   int _jobsReload = 0;
   int _applicationVisit = 0;
 
-  void _showApplication(String? id) {
+  void _showApplication(String? id,
+      {bool showInvitations = false, String? invitationJobId}) {
     setState(() {
       _currentIndex = 1;
       _focusRequestId = null;
       _focusApplicationId = id;
+      _showInvitations = showInvitations;
+      _focusInvitationJobId = invitationJobId;
       // A repeat tap must also clear filters and reload the latest status.
       _applicationVisit++;
     });
@@ -70,6 +99,8 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
     ref.read(journeyTrackerProvider).track('find_job', 'entered');
     _currentIndex = widget.initialIndex.clamp(0, 2);
     _focusApplicationId = widget.focusApplicationId;
+    _showInvitations = widget.showInvitations;
+    _focusInvitationJobId = widget.focusInvitationJobId;
     _focusRequestId = widget.focusRequestId;
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeOpenSeekerGate());
   }
@@ -128,7 +159,11 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
   void _goToTab(int i) {
     if (!mounted) return;
     setState(() {
-      if (_currentIndex == 1 && i != 1) _focusApplicationId = null;
+      if (_currentIndex == 1 && i != 1) {
+        _focusApplicationId = null;
+        _focusInvitationJobId = null;
+        _showInvitations = false;
+      }
       if (i != 0) _focusRequestId = null;
       _currentIndex = i.clamp(0, 2);
     });
@@ -149,6 +184,8 @@ class _FindJobModuleState extends ConsumerState<FindJobModule> {
       ApplicationTrackerScreen(
         key: ValueKey(_applicationVisit),
         focusApplicationId: _focusApplicationId,
+        showInvitations: _showInvitations,
+        focusInvitationJobId: _focusInvitationJobId,
         onGoToProfiles: () => _goToTab(2),
       ),
       JobTypesScreen(

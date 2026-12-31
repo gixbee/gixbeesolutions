@@ -19,34 +19,32 @@ use crate::state::AppState;
 
 pub const HOLD_MINUTES: i64 = 10;
 
+/// The existing order API charges whole rupees. Keep any fractional remainder
+/// in the rental balance instead of deducting more than the checkout collects.
 pub fn advance_due(listed: Decimal, percent: Decimal, total: Decimal) -> Decimal {
     if total <= Decimal::ZERO {
         return Decimal::ZERO;
     }
-    let listed = if listed < Decimal::ZERO {
-        Decimal::ZERO
-    } else {
-        listed.round_dp(2)
-    };
+    let listed = listed.round_dp(2);
     if listed > Decimal::ZERO {
-        return listed.min(total);
+        return listed.min(total).trunc();
     }
-    let percent = if percent < Decimal::ZERO {
-        Decimal::ZERO
-    } else {
+    let percent = if percent > Decimal::ZERO {
         percent.min(Decimal::from(100))
-    };
-    if percent > Decimal::ZERO {
-        let cut = (total * percent / Decimal::from(100)).round_dp(2);
-        return cut.max(Decimal::ONE.min(total)).min(total);
-    }
-    let twenty = (total * Decimal::new(2, 1)).round_dp(2);
-    let floor = if twenty < Decimal::ONE {
-        Decimal::ONE.min(total)
     } else {
-        twenty
+        Decimal::from(20)
     };
-    floor.min(total)
+    let amount = (total * percent / Decimal::from(100)).round_dp(2);
+    amount.max(Decimal::ONE).min(total).trunc()
+}
+
+/// Older quotes may include an estimate even when no payment was taken.
+pub(super) fn paid_advance(row: &sqlx::postgres::PgRow) -> Decimal {
+    if row.get::<String, _>("paymentStatus") == "ADVANCE_PAID" {
+        row.get::<Decimal, _>("advanceAmount").trunc()
+    } else {
+        Decimal::ZERO
+    }
 }
 
 pub fn otp() -> String {
@@ -432,9 +430,10 @@ pub async fn settle(
     let total = row
         .try_get::<Decimal, _>("totalPrice")
         .unwrap_or(Decimal::ZERO);
-    let advance = row
-        .try_get::<Decimal, _>("advanceAmount")
-        .unwrap_or(Decimal::ZERO);
+    if row.get::<String, _>("paymentStatus") == "SETTLED" {
+        return Err(AppError::Conflict("This rental is already settled".into()));
+    }
+    let advance = paid_advance(&row);
     let remaining = (total - advance + late + damage)
         .max(Decimal::ZERO)
         .round_dp(2);
@@ -491,6 +490,23 @@ mod tests {
         assert_eq!(
             advance_due(Decimal::ZERO, Decimal::from(10), Decimal::from(1000)),
             Decimal::from(100)
+        );
+    }
+
+    #[test]
+    fn advance_matches_the_amount_submitted_to_checkout() {
+        let total = Decimal::new(99550, 2);
+        assert_eq!(
+            advance_due(Decimal::ZERO, Decimal::ZERO, total),
+            Decimal::from(199)
+        );
+        assert_eq!(
+            advance_due(Decimal::new(10050, 2), Decimal::ZERO, total),
+            Decimal::from(100)
+        );
+        assert_eq!(
+            advance_due(Decimal::ZERO, Decimal::from(10), total),
+            Decimal::from(99)
         );
     }
 

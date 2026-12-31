@@ -14,7 +14,11 @@ const applicationNotificationTypes = {
   'hiring_progress',
   'hiring_status',
 };
-const hiringLaunchTypes = {'hiring_offer', ...applicationNotificationTypes};
+const hiringLaunchTypes = {
+  'hiring_offer',
+  'board_invite',
+  ...applicationNotificationTypes,
+};
 
 /// Inbox records and pushes share the same candidate target. Legacy live
 /// progress messages call the application ID interestId. An employer's

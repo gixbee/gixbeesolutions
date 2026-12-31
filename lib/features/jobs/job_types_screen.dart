@@ -9,9 +9,9 @@ import '../../shared/widgets/gx_empty.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../billing/platform_plans_screen.dart';
+import 'find_job_module.dart';
 import 'hiring_catalog.dart';
 import 'job_matching_details_screen.dart';
-import 'job_module_header.dart';
 import 'job_profile_card.dart';
 import 'job_profile_details_screen.dart';
 import 'job_profile_info.dart';
@@ -279,7 +279,7 @@ class _JobTypesScreenState extends ConsumerState<JobTypesScreen> {
         actions: [
           IconButton(
             tooltip: 'Job invitations',
-            onPressed: () => openJobInvites(context),
+            onPressed: () => FindJobModule.openInvitations(context),
             icon: const Icon(Icons.notifications_none_rounded),
           ),
           PopupMenuButton<_BillingPage>(

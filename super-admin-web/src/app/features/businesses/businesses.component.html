@@ -1,7 +1,7 @@
 <header class="gx-page-heading">
   <div>
     <h1 class="gx-page-title">Business verification</h1>
-    <p class="gx-page-sub">Review registered businesses by location and category.</p>
+    <p class="gx-page-sub">Review registered businesses by location, business type and category.</p>
   </div>
   <button class="btn btn-outline-secondary gx-refresh" [disabled]="loading || saving" (click)="refresh()">
     <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Refresh
@@ -46,20 +46,44 @@
     <button class="btn btn-light" (click)="reset()">Clear filters</button>
   </div>
   <details>
-    <summary>Business categories · {{ categoryIds.size ? categoryIds.size + ' selected' : 'All' }}</summary>
-    <input class="form-control mt-2 mb-2" type="search" [(ngModel)]="categoryQuery"
-      placeholder="Find a category" aria-label="Search business categories">
-    <div class="choices">
-      @for (category of categories; track category.id) {
-        <label>
-          <input class="form-check-input" type="checkbox" [checked]="categoryIds.has(category.id)"
-            (change)="toggleCategory(category.id)">
-          {{ category.name }}
-        </label>
-      } @empty {
-        <span class="form-text">No matching categories</span>
-      }
-    </div>
+    <summary>
+      Business categories
+      @if (businessTypeName) { · {{ businessTypeName }} }
+      @if (categoryIds.size) { · {{ categoryIds.size }} selected }
+      @else if (!businessType) { · All }
+    </summary>
+    @if (options) {
+      <div class="business-types" role="group" aria-label="Business type">
+        <button class="btn btn-sm" [attr.aria-pressed]="!businessType && !categoryIds.size"
+          (click)="changeBusinessType('')">All</button>
+        @for (type of options.businessTypes; track type.id) {
+          <button class="btn btn-sm" [attr.aria-pressed]="businessType === type.id"
+            (click)="changeBusinessType(type.id)">{{ type.name }}</button>
+        }
+      </div>
+      <input class="form-control mb-2" type="search" [(ngModel)]="categoryQuery"
+        placeholder="Find a category" aria-label="Search business categories">
+      <div class="category-groups">
+        @for (group of categoryGroups; track group.id) {
+          <fieldset>
+            <legend [class.visually-hidden]="businessType">{{ group.name }}</legend>
+            <div class="choices">
+              @for (category of group.categories; track category.id) {
+                <label>
+                  <input class="form-check-input" type="checkbox" [value]="category.id"
+                    [checked]="categoryIds.has(category.id)" (change)="toggleCategory(category.id)">
+                  {{ category.name }}
+                </label>
+              }
+            </div>
+          </fieldset>
+        } @empty {
+          <span class="form-text">No matching categories</span>
+        }
+      </div>
+    } @else if (!optionsFailed) {
+      <span class="form-text" role="status">Loading categories.</span>
+    }
   </details>
   @if (categoryIds.size) {
     <div class="chips">
@@ -74,7 +98,7 @@
 <div class="statuses" role="group" aria-label="Business status">
   <button class="gx-stat" [disabled]="saving" [attr.aria-pressed]="!status" (click)="status = ''; load(1)">
     <span class="label">All</span>
-    <strong class="value">{{ (allCount | number) ?? '—' }}</strong>
+    <strong class="value">{{ (counts?.ALL | number) ?? '—' }}</strong>
   </button>
   @for (key of statuses; track key) {
     <button class="gx-stat" [disabled]="saving" [attr.aria-pressed]="status === key" (click)="status = key; load(1)">
@@ -100,7 +124,7 @@
         } @else if (targetCount) {
           All matching open registrations across pages
         } @else {
-          Select registrations or filter by state or category to assign a team.
+          Select registrations or filter by state, business type or category to assign a team.
         }
       </span>
       <button class="btn btn-outline-primary" [disabled]="!targetCount || saving || !options || optionsFailed"

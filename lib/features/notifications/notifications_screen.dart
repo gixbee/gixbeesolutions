@@ -113,6 +113,8 @@ List<AppNotification> mergeNotifications(
       data: switch (event['type']) {
         'hiring_offer' when event['requestId'] is String =>
           {'requestId': event['requestId']},
+        'board_invite' when event['audience'] != 'employer' =>
+          {'jobId': event['jobId'] is String ? event['jobId'] : null},
         _ when application != null => {'applicationId': application.id},
         _ => null,
       },
@@ -495,6 +497,9 @@ class _InboxState extends ConsumerState<_Inbox> {
     final VoidCallback? onTap = switch (notif.type) {
       'hiring_offer' => () =>
           openHiringOffer(context, notif.data?['requestId'] as String?),
+      'board_invite' when notif.data != null =>
+        () => FindJobModule.openInvitations(context,
+            jobId: notif.data!['jobId'] as String?),
       'hiring_status' || 'board_application' || 'hiring_progress'
           when notif.data?.containsKey('applicationId') == true =>
         () => FindJobModule.applicationOpener(context)(
@@ -521,6 +526,7 @@ class _InboxState extends ConsumerState<_Inbox> {
       case 'worker_job_access':
         return Icons.bolt_rounded;
       case 'board_application':
+      case 'board_invite':
       case 'hiring_status':
       case 'hiring_offer':
       case 'hiring_progress':

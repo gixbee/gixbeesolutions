@@ -25,12 +25,12 @@ const vehicleGroups = {
   'force_urbania': 'Force Urbania Vans',
   'tourist_buses': 'Tourist Mini Buses & Coaches',
 };
-const _aliases = {
+const rentalSearchAliases = {
   'power_generators': 'dg genset generator',
-  'cooling_utilities': 'ac air conditioner cooling air coolers',
+  'cooling_utilities': 'ac a/c air conditioner airconditioner cooling air coolers',
   'sound_mike_lighting': 'mic microphone sound mike pa',
-  'pumps_washers': 'water pressure pump dewatering',
-  'construction_tools': 'drill drilling hammer tools',
+  'pumps_washers': 'water pressure pump booster dewatering',
+  'construction_tools': 'drill drilling kit hammer tools',
   'event_furniture_pandal': 'chairs tables furniture tent pandal',
 };
 
@@ -44,7 +44,7 @@ Iterable<RentalTemplate> searchRentalTemplates(String query,
       return false;
     }
     final text =
-        '${t.name} ${t.variant} ${vehicleGroups[t.group] ?? equipmentGroups[t.group]} ${_aliases[t.group] ?? ''}'
+        '${t.name} ${t.variant} ${vehicleGroups[t.group] ?? equipmentGroups[t.group]} ${rentalSearchAliases[t.group] ?? ''}'
             .toLowerCase();
     return words.every(text.contains);
   });

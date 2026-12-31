@@ -19,6 +19,13 @@ use crate::middleware::auth::{require_admin_page, require_super_admin, AuthUser}
 use crate::state::AppState;
 use filters::Filters;
 
+const BUSINESS_TYPES: [(&str, &str); 4] = [
+    ("SERVICE", "Service Business"),
+    ("HIRING", "Hiring Business"),
+    ("RENTAL", "Rental Business"),
+    ("SHOP", "Shop"),
+];
+
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/verification", get(list))
@@ -76,28 +83,13 @@ fn permissions(mut response: Value, user: &AuthUser, staff: Option<Uuid>) -> Jso
 
 async fn options(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
     let staff = reviewer(&user)?;
-    let data = sqlx::query_scalar::<_, Value>(
-        r#"WITH available AS (
-            SELECT DISTINCT team_id FROM verification_active_members
-            WHERE $1::uuid IS NULL OR staff_id = $1
-        )
-        SELECT jsonb_build_object(
-            'states', coalesce((SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name)
-                                  ORDER BY lower(name), id)
-                               FROM hiring_locations WHERE kind = 'STATE' AND "isActive"), '[]'::jsonb),
-            'categories', coalesce((SELECT jsonb_agg(c ORDER BY lower(c.name), c.id)
-                                   FROM business_verification_categories c), '[]'::jsonb),
-            'teams', coalesce((SELECT jsonb_agg(jsonb_build_object(
-                                'id', t.id, 'name', t.name, 'canAssign', a.team_id IS NOT NULL)
-                                ORDER BY lower(t.name), t.id)
-                              FROM verification_teams t LEFT JOIN available a ON a.team_id = t.id
-                              WHERE $1 IS NULL OR a.team_id IS NOT NULL),
-                              '[]'::jsonb)
-        )"#,
-    )
-    .bind(staff)
-    .fetch_one(&state.db)
-    .await?;
+    let mut data = sqlx::query_scalar::<_, Value>(include_str!("options.sql"))
+        .bind(staff)
+        .bind(&crate::events::SERVICES[..])
+        .bind(super::SHOP_CATEGORIES)
+        .fetch_one(&state.db)
+        .await?;
+    data["businessTypes"] = json!(BUSINESS_TYPES.map(|(id, name)| json!({"id":id,"name":name})));
     Ok(permissions(data, &user, staff))
 }
 
@@ -171,7 +163,7 @@ async fn assign(
         }
     } else if !body.filters.scoped() {
         return Err(AppError::BadRequest(
-            "Select a location, category or registrations".into(),
+            "Select a location, business type, category or registrations".into(),
         ));
     }
     let query = body

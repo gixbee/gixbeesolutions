@@ -10,7 +10,8 @@ export interface VerificationOption {
 
 export interface VerificationOptions {
   states: VerificationOption[];
-  categories: VerificationOption[];
+  businessTypes: VerificationOption[];
+  categories: (VerificationOption & { businessType: string | null })[];
   teams: (VerificationOption & { canAssign?: boolean })[];
   canAssign: boolean;
   canManageTeams: boolean;
@@ -28,6 +29,7 @@ export interface VerificationFilters {
   stateId?: string;
   districtId?: string;
   locationId?: string;
+  businessType?: string;
   categoryIds?: string[];
   q?: string;
   status?: AdminBusiness['status'];
@@ -42,7 +44,7 @@ interface Page<T> {
 export interface VerificationPage extends Page<VerificationBusiness> {
   page: number;
   limit: number;
-  counts: Record<AdminBusiness['status'], number>;
+  counts: Record<AdminBusiness['status'] | 'ALL', number>;
   canAssign: boolean;
   canManageTeams: boolean;
 }

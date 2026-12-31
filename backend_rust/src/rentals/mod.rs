@@ -29,6 +29,7 @@ pub fn routes() -> Router<AppState> {
         .merge(calendar::routes())
         .route("/", get(list_items).post(create_item))
         .route("/stores", get(list_stores))
+        .route("/catalog", get(district_catalog))
         .route("/my-items", get(my_items))
         .route("/reservations/my", get(my_reservations))
         .route("/reservations/owner", get(owner_reservations))
@@ -58,6 +59,8 @@ pub fn routes() -> Router<AppState> {
 struct CatalogQuery {
     lat: Option<f64>,
     lng: Option<f64>,
+    #[serde(rename = "districtId")]
+    district_id: Option<String>,
     #[serde(rename = "cityId", default)]
     city_id: Option<Uuid>,
     #[serde(rename = "businessId", default)]
@@ -105,6 +108,36 @@ fn aliased_rental_cols() -> String {
         .join(", ")
 }
 
+// Include future stock for advance requests, but stop advertising it at the
+// end of the provider's final local day on every discovery path.
+const PUBLIC_STOCK: &str = r#"i."isAvailable" AND
+    (i."availableUntil" IS NULL OR i."availableUntil" >= (now() AT TIME ZONE 'Asia/Kolkata')::date)"#;
+
+/// The district picker uses hiring location IDs, not city UUIDs. Return each
+/// listing with its public provider card so discovery needs no per-store calls.
+async fn district_catalog(
+    State(state): State<AppState>,
+    Query(q): Query<CatalogQuery>,
+) -> AppResult<Json<Vec<Value>>> {
+    let district = q
+        .district_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| AppError::BadRequest("Choose a delivery district".into()))?;
+    let (limit, offset) = q.bounds();
+    let rows = sqlx::query_scalar(&format!(
+        include_str!("district_catalog.sql"),
+        stock = PUBLIC_STOCK
+    ))
+    .bind(district)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(rows))
+}
+
 async fn list_items(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -112,7 +145,8 @@ async fn list_items(
 ) -> AppResult<Response> {
     listing::parse_pin(q.lat, q.lng)?;
     let suffix = format!(
-        "items:v3:{:?}:{:?}:{:?}:{:?}:{}:{:?}",
+        "items:v4:{}:{:?}:{:?}:{:?}:{:?}:{}:{:?}",
+        (chrono::Utc::now() + chrono::Duration::minutes(330)).date_naive(),
         q.city_id,
         q.business_id,
         q.lat,
@@ -168,7 +202,7 @@ async fn load_list_items_uncached(state: &AppState, q: &CatalogQuery) -> AppResu
              SELECT i.id, i."createdAt", b.serves, {PICKUP_DISTANCE} AS distance
              FROM rental_items i
              LEFT JOIN stores b ON b.id=i."businessId"
-             WHERE i."isAvailable"
+             WHERE {PUBLIC_STOCK}
                AND (i."businessId" IS NULL OR b.id IS NOT NULL)
                AND ($7::uuid IS NULL OR i."businessId"=$7)
                AND ($7 IS NOT NULL OR b.serves OR
@@ -209,13 +243,13 @@ async fn list_stores(
     let rows = sqlx::query(&format!(
         r#"{RENTAL_COVERAGE}, stock AS (
              SELECT i."businessId", count(*)::int AS count, min({PICKUP_DISTANCE}) AS distance
-             FROM rental_items i WHERE i."isAvailable" AND i."businessId" IS NOT NULL
+             FROM rental_items i WHERE {PUBLIC_STOCK} AND i."businessId" IS NOT NULL
              GROUP BY i."businessId"
            )
            SELECT b.id, b.name, b.location, b."cityId", b.phone, b.status::text AS status,
                   b.rental_profile->>'openingHours' AS hours, b.rental_profile->'photos' AS photos,
-                  s.distance, COALESCE(s.count, 0) AS "itemCount"
-           FROM stores b LEFT JOIN stock s ON s."businessId"=b.id
+                  s.distance, s.count AS "itemCount"
+           FROM stores b JOIN stock s ON s."businessId"=b.id
            WHERE b.serves OR s.distance <= $4::float8
            ORDER BY s.distance NULLS LAST, b."createdAt" DESC, b.id
            LIMIT $5 OFFSET $6"#
@@ -300,7 +334,7 @@ async fn get_item(State(state): State<AppState>, Path(id): Path<String>) -> AppR
     let row = sqlx::query(&format!(
         r#"SELECT {RENTAL_ITEM_COLS} FROM rental_items i WHERE id = $1
            AND (i."businessId" IS NULL OR EXISTS (SELECT 1 FROM businesses b
-           WHERE b.id=i."businessId" AND b.type='RENTAL' AND b.status='VERIFIED'))"#
+           WHERE b.id=i."businessId" AND b.type='RENTAL' AND b.status='VERIFIED' AND b."deletedAt" IS NULL))"#
     ))
     .bind(rid)
     .fetch_optional(&state.db)
@@ -309,7 +343,7 @@ async fn get_item(State(state): State<AppState>, Path(id): Path<String>) -> AppR
 
     let mut item = item_json(&row);
     if let Some(business) = row.get::<Option<Uuid>, _>("businessId") {
-        let vendor: Option<Value> = sqlx::query_scalar(
+        let vendor: Option<Value> = sqlx::query_scalar(&format!(
             r#"SELECT jsonb_build_object('name', b.name, 'phone', b.phone, 'items', COALESCE((
                  SELECT jsonb_agg(a.card ORDER BY a.same_category DESC, a.added DESC, a.id)
                  FROM (
@@ -317,14 +351,12 @@ async fn get_item(State(state): State<AppState>, Path(id): Path<String>) -> AppR
                               'hourlyRate',i."hourlyRate",'dailyRate',i."dailyRate",'rentalTerms',i."rentalTerms") AS card,
                           i.category=$3 AS same_category,i."createdAt" AS added,i.id
                    FROM rental_items i
-                   WHERE i."businessId"=b.id AND i.id<>$2 AND i."isAvailable"
-                     AND (i."availableUntil" IS NULL
-                          OR i."availableUntil">=(NOW() AT TIME ZONE 'Asia/Kolkata')::date)
+                   WHERE i."businessId"=b.id AND i.id<>$2 AND {PUBLIC_STOCK}
                    ORDER BY same_category DESC,added DESC,i.id LIMIT 6
                  ) a
                ),'[]'::jsonb))
-               FROM businesses b WHERE b.id=$1 AND b.type='RENTAL' AND b.status='VERIFIED'"#,
-        )
+               FROM businesses b WHERE b.id=$1 AND b.type='RENTAL' AND b.status='VERIFIED' AND b."deletedAt" IS NULL"#
+        ))
         .bind(business)
         .bind(rid)
         .bind(row.get::<String, _>("category"))
@@ -513,6 +545,8 @@ async fn update_item(
 struct ReserveBody {
     pricingMode: Option<String>,
     nightHalt: Option<bool>,
+    #[serde(default, rename = "licenceConfirmed")]
+    licence_confirmed: bool,
     tripType: Option<String>,
     startTime: String,
     endTime: String,
@@ -593,7 +627,13 @@ async fn create_reservation(
     let terms = item.get::<Value, _>("rentalTerms");
     let night_halt = body.nightHalt.unwrap_or(false);
     let vehicle = terms["track"] == "vehicle";
-    if (night_halt && !vehicle)
+    let self_drive = vehicle && terms["rentalMode"] == "self_drive";
+    if self_drive && !body.licence_confirmed {
+        return Err(AppError::BadRequest(
+            "Confirm that you meet the owner's self-drive licence requirements".into(),
+        ));
+    }
+    if (night_halt && (!vehicle || self_drive))
         || body
             .tripType
             .as_deref()
@@ -657,9 +697,13 @@ async fn create_reservation(
     let percent = item
         .try_get::<rust_decimal::Decimal, _>("advancePercent")
         .unwrap_or(rust_decimal::Decimal::ZERO);
-    let advance = booking::advance_due(listed, percent, total);
+    let advance = if booking::gateway_configured(&state) {
+        booking::advance_due(listed, percent, total)
+    } else {
+        rust_decimal::Decimal::ZERO
+    };
     let remaining = (total - advance).max(rust_decimal::Decimal::ZERO);
-    let pay_now = advance >= rust_decimal::Decimal::ONE && booking::gateway_configured(&state);
+    let pay_now = advance >= rust_decimal::Decimal::ONE;
     let (status, payment_status, hold_expires) = if pay_now {
         (
             "TEMP_HOLD",
@@ -670,6 +714,9 @@ async fn create_reservation(
         ("PENDING_OWNER_CONFIRMATION", "NONE", None)
     };
     let mut breakdown = breakdown;
+    if self_drive {
+        breakdown["licenceConfirmed"] = json!(true);
+    }
     breakdown["advance"] = json!(advance);
     breakdown["remaining"] = json!(remaining);
     breakdown["holdMinutes"] = json!(booking::HOLD_MINUTES);
@@ -721,17 +768,21 @@ async fn create_reservation(
 async fn my_reservations(
     State(state): State<AppState>,
     user: AuthUser,
+    Query(filter): Query<BusinessFilter>,
 ) -> AppResult<Json<Vec<Value>>> {
     let uid = Uuid::parse_str(&user.user_id)?;
     let mut tx = state.db.begin().await?;
     booking::expire_holds(&mut tx).await?;
     tx.commit().await?;
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(
         r#"SELECT r.*,r.status::text AS status,
-            to_jsonb(i) AS item FROM rental_reservations r JOIN rental_items i ON i.id=r."itemId"
-            WHERE r."renterId" = $1 ORDER BY r."createdAt" DESC LIMIT 50"#
-    ))
+            to_jsonb(i) || jsonb_build_object('businessName', b.name) AS item
+            FROM rental_reservations r JOIN rental_items i ON i.id=r."itemId"
+            LEFT JOIN businesses b ON b.id=i."businessId"
+            WHERE r."renterId" = $1 ORDER BY r."createdAt" DESC, r.id DESC LIMIT 50 OFFSET $2"#,
+    )
     .bind(uid)
+    .bind(filter.offset.unwrap_or(0).max(0))
     .fetch_all(&state.db)
     .await?;
     Ok(Json(
@@ -1010,16 +1061,13 @@ async fn update_reservation_status(
         let start = reservation
             .get::<chrono::NaiveDateTime, _>("startTime")
             .and_utc();
-        let advance = reservation
-            .try_get::<rust_decimal::Decimal, _>("advanceAmount")
-            .unwrap_or(rust_decimal::Decimal::ZERO);
+        let advance = booking::paid_advance(&reservation);
         let refund = if owner {
             advance
         } else {
             policy::cancel_refund(&policy, &prior_status, start, chrono::Utc::now(), advance)
         };
-        let automatic_refund = refund > rust_decimal::Decimal::ZERO
-            && reservation.get::<String, _>("paymentStatus") == "ADVANCE_PAID";
+        let automatic_refund = refund > rust_decimal::Decimal::ZERO;
         if let Some(obj) = breakdown.as_object_mut() {
             obj.insert("cancellationRefund".into(), json!(refund));
             obj.insert("cancellationPolicy".into(), json!(policy));
@@ -1233,7 +1281,7 @@ async fn validate_business(
         };
         let business = sqlx::query_scalar::<_, Uuid>(&format!(
             r#"SELECT id FROM businesses WHERE id=$1 AND "ownerId"=$2
-               AND type='RENTAL' AND status='VERIFIED' {lock}"#
+               AND type='RENTAL' AND status='VERIFIED' AND "deletedAt" IS NULL {lock}"#
         ))
         .bind(id)
         .bind(owner)

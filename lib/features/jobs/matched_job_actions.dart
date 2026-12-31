@@ -105,6 +105,9 @@ Future<bool> showJobResponseSheet(
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
+        padding: MediaQuery.sizeOf(context).width < 360
+            ? const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 8)
+            : null,
         content: const Text('Your profile has been shared with the employer.'),
         action: SnackBarAction(
           label: 'View Application',
