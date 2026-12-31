@@ -1,6 +1,6 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-14';
+const SC_BUILD = 'shop-customer-15';
 const SC_FLOW = ['District', 'Browse', 'Offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -27,24 +27,6 @@ function scRenderFlowBar(elId, stepIndex) {
 function scReadDistrict() {
   const d = scEl('scDistrict');
   if (d) state.district = d.value;
-}
-
-function scIdentityNote(short) {
-  const who = scGixbeeCustomer();
-  if (short) {
-    return (
-      '<p class="mut" style="margin:0 16px 10px;font-size:12px">Hi <b>' +
-      scEsc(who.first_name) +
-      '</b> — your coupons stay on your Gixbee account.</p>'
-    );
-  }
-  return (
-    '<div class="note id-note">You are <b>' +
-    scEsc(who.first_name) +
-    '</b> · •••• ' +
-    scEsc(who.phone_last4) +
-    '</div>'
-  );
 }
 
 function scWalletHtml() {
@@ -149,7 +131,6 @@ function scRenderCouponPass() {
   if (title) title.textContent = claim.status === 'claimed' ? 'Show at counter' : 'Coupon';
   const active = claim.status === 'claimed' && claim.service_date === soIstDate(scNow());
   body.innerHTML =
-    scIdentityNote() +
     '<div class="pad">' +
     scCouponTicketCardHtml(claim, store, {
       live: active,
@@ -206,22 +187,11 @@ function scRenderHome() {
       scRenderHome();
     };
   }
-  const hint = scEl('scDistrictHint');
-  if (hint) {
-    hint.textContent =
-      state.district === 'Pathanamthitta'
-        ? '13 category demos · clinics, shops, gyms & more · each with walk-in offers + today’s coupon.'
-        : 'Try Pathanamthitta for the full 13-category demo.';
-  }
   const wallet = scEl('scHomeWallet');
   if (wallet) wallet.innerHTML = '';
   const how = scEl('scHowItWorks');
   if (how) how.innerHTML = scHowItWorksHtml(false);
   scRenderFlowBar('scFlowHome', 0);
-  const scen = scEl('scScenarioPick');
-  if (scen) scen.innerHTML = state.district === 'Pathanamthitta' ? scScenarioPickHtml() : '';
-  const idLine = scEl('scIdentityLine');
-  if (idLine) idLine.innerHTML = scIdentityNote(true);
   const activeBox = scEl('scActiveCoupon');
   const cust = scGixbeeCustomer();
   const active = scCustomerClaims(cust.id).filter(function (r) {
@@ -277,7 +247,7 @@ function scRenderHome() {
   }).join('');
   picks.innerHTML =
     rows ||
-    '<div class="empty">Nothing in this district yet. Try <b>Pathanamthitta</b> for all 13 demos.</div>';
+    '<div class="empty">No offers in this district yet. Try another district.</div>';
 }
 
 function scOpenCategory(slug) {
@@ -697,19 +667,6 @@ function bootShopCustomer() {
     if (claimBatch) {
       scOpenClaimConfirm(claimBatch.dataset.scClaimBatch);
       return;
-    }
-    const scenBtn = e.target.closest('[data-sc-scenario]');
-    if (scenBtn) {
-      state.slug = scenBtn.dataset.scScenario;
-      state.category = state.slug;
-      scRenderShop();
-      scShow('scShop');
-      return;
-    }
-    if (e.target.closest('#scResetDemoBtn')) {
-      scResetAllShopDemos();
-      scRenderHome();
-      scToast('Demo data reloaded — fresh offers & coupons');
     }
   });
   document.addEventListener('visibilitychange', function () {

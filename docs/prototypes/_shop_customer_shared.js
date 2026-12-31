@@ -228,67 +228,6 @@ function scResetAllShopDemos() {
   scEnsureMarketStores();
 }
 
-/** Guided E2E paths — each shop has different listing offers vs today’s coupon. */
-const SC_DEMO_SCENARIOS = [
-  {
-    slug: 'opticals',
-    title: 'Almost gone — claim fast',
-    story: 'Walk-in: BOGO frames. Today’s coupon: same BOGO but only 2 of 10 left.',
-    badge: 'hot',
-  },
-  {
-    slug: 'jewellery',
-    title: 'Different coupon vs listings',
-    story: 'Listings: 0% making on chains. Coupon today: ₹750 off ₹30,000+ (1 left).',
-    badge: 'hot',
-  },
-  {
-    slug: 'furniture',
-    title: 'Sold out today',
-    story: 'Walk-in delivery offer still shown. Coupon batch: 0 of 6 — try another listing.',
-    badge: 'out',
-  },
-  {
-    slug: 'dental_clinics',
-    title: 'Free consult + paid coupon',
-    story: 'Free OP consultation (info). Coupon: ₹300 off scaling — claim then show GX- code.',
-    badge: 'ok',
-  },
-  {
-    slug: 'labs_diagnostics',
-    title: 'Plenty left',
-    story: 'Panel offer listed. Coupon: cashback batch — 20 of 25 still available.',
-    badge: 'ok',
-  },
-];
-
-function scScenarioPickHtml() {
-  return (
-    '<p class="section-head" style="padding-top:4px">Try real demo scenarios</p>' +
-    '<p class="mut pad" style="margin-top:-6px">Each place has <b>walk-in offers</b> (no code) and a separate <b>today’s coupon</b> (claim → GX- code).</p>' +
-    SC_DEMO_SCENARIOS.map(function (s) {
-      const cat = soCategory(s.slug);
-      return (
-        '<button type="button" class="scenario-card ' +
-        s.badge +
-        '" data-sc-scenario="' +
-        scEsc(s.slug) +
-        '"><span class="sc-ico">' +
-        cat.icon +
-        '</span><span class="grow"><b>' +
-        scEsc(s.title) +
-        '</b><small>' +
-        scEsc(cat.label) +
-        '</small><p class="mut" style="margin:6px 0 0;font-size:12px">' +
-        scEsc(s.story) +
-        '</p></span><span class="chev">›</span></button>'
-      );
-    }).join('') +
-    '<p class="mut pad" style="font-size:11px">Pair with owner demo → Coupon Taken → Mark Redeemed.</p>' +
-    '<button type="button" class="btn ghost compact" id="scResetDemoBtn" style="margin:0 16px 8px">Reload demo offers &amp; coupons</button>'
-  );
-}
-
 function scCouponLinkedOfferIds(store) {
   const ids = {};
   scTodayLiveBatchesList(store).forEach(function (b) {

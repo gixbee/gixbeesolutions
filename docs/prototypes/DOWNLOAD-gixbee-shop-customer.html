@@ -251,10 +251,8 @@ body{margin:0;background:linear-gradient(165deg,#ECFDF5 0%,#D1FAE5 38%,#F8FAFC 1
     <p class="mut" id="scDistrictHint" style="margin-top:-6px">Coupons are valid until midnight IST.</p>
   </div>
   <div id="scHomeWallet"></div>
-  <div id="scIdentityLine"></div>
   <div class="pad" id="scHowItWorks"></div>
   <div id="scActiveCoupon"></div>
-  <div id="scScenarioPick"></div>
   <p class="section-head">Browse by category</p>
   <div id="scCategoryPick"></div>
   <div class="pad" style="padding-bottom:16px"><button type="button" class="btn link" id="scBrowseAllBtn">Browse all categories →</button></div>
@@ -1650,67 +1648,6 @@ function scResetAllShopDemos() {
   scEnsureMarketStores();
 }
 
-/** Guided E2E paths — each shop has different listing offers vs today’s coupon. */
-const SC_DEMO_SCENARIOS = [
-  {
-    slug: 'opticals',
-    title: 'Almost gone — claim fast',
-    story: 'Walk-in: BOGO frames. Today’s coupon: same BOGO but only 2 of 10 left.',
-    badge: 'hot',
-  },
-  {
-    slug: 'jewellery',
-    title: 'Different coupon vs listings',
-    story: 'Listings: 0% making on chains. Coupon today: ₹750 off ₹30,000+ (1 left).',
-    badge: 'hot',
-  },
-  {
-    slug: 'furniture',
-    title: 'Sold out today',
-    story: 'Walk-in delivery offer still shown. Coupon batch: 0 of 6 — try another listing.',
-    badge: 'out',
-  },
-  {
-    slug: 'dental_clinics',
-    title: 'Free consult + paid coupon',
-    story: 'Free OP consultation (info). Coupon: ₹300 off scaling — claim then show GX- code.',
-    badge: 'ok',
-  },
-  {
-    slug: 'labs_diagnostics',
-    title: 'Plenty left',
-    story: 'Panel offer listed. Coupon: cashback batch — 20 of 25 still available.',
-    badge: 'ok',
-  },
-];
-
-function scScenarioPickHtml() {
-  return (
-    '<p class="section-head" style="padding-top:4px">Try real demo scenarios</p>' +
-    '<p class="mut pad" style="margin-top:-6px">Each place has <b>walk-in offers</b> (no code) and a separate <b>today’s coupon</b> (claim → GX- code).</p>' +
-    SC_DEMO_SCENARIOS.map(function (s) {
-      const cat = soCategory(s.slug);
-      return (
-        '<button type="button" class="scenario-card ' +
-        s.badge +
-        '" data-sc-scenario="' +
-        scEsc(s.slug) +
-        '"><span class="sc-ico">' +
-        cat.icon +
-        '</span><span class="grow"><b>' +
-        scEsc(s.title) +
-        '</b><small>' +
-        scEsc(cat.label) +
-        '</small><p class="mut" style="margin:6px 0 0;font-size:12px">' +
-        scEsc(s.story) +
-        '</p></span><span class="chev">›</span></button>'
-      );
-    }).join('') +
-    '<p class="mut pad" style="font-size:11px">Pair with owner demo → Coupon Taken → Mark Redeemed.</p>' +
-    '<button type="button" class="btn ghost compact" id="scResetDemoBtn" style="margin:0 16px 8px">Reload demo offers &amp; coupons</button>'
-  );
-}
-
 function scCouponLinkedOfferIds(store) {
   const ids = {};
   scTodayLiveBatchesList(store).forEach(function (b) {
@@ -2429,7 +2366,7 @@ function num(v) {
 }
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-14';
+const SC_BUILD = 'shop-customer-15';
 const SC_FLOW = ['District', 'Browse', 'Offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -2456,24 +2393,6 @@ function scRenderFlowBar(elId, stepIndex) {
 function scReadDistrict() {
   const d = scEl('scDistrict');
   if (d) state.district = d.value;
-}
-
-function scIdentityNote(short) {
-  const who = scGixbeeCustomer();
-  if (short) {
-    return (
-      '<p class="mut" style="margin:0 16px 10px;font-size:12px">Hi <b>' +
-      scEsc(who.first_name) +
-      '</b> — your coupons stay on your Gixbee account.</p>'
-    );
-  }
-  return (
-    '<div class="note id-note">You are <b>' +
-    scEsc(who.first_name) +
-    '</b> · •••• ' +
-    scEsc(who.phone_last4) +
-    '</div>'
-  );
 }
 
 function scWalletHtml() {
@@ -2578,7 +2497,6 @@ function scRenderCouponPass() {
   if (title) title.textContent = claim.status === 'claimed' ? 'Show at counter' : 'Coupon';
   const active = claim.status === 'claimed' && claim.service_date === soIstDate(scNow());
   body.innerHTML =
-    scIdentityNote() +
     '<div class="pad">' +
     scCouponTicketCardHtml(claim, store, {
       live: active,
@@ -2635,22 +2553,11 @@ function scRenderHome() {
       scRenderHome();
     };
   }
-  const hint = scEl('scDistrictHint');
-  if (hint) {
-    hint.textContent =
-      state.district === 'Pathanamthitta'
-        ? '13 category demos · clinics, shops, gyms & more · each with walk-in offers + today’s coupon.'
-        : 'Try Pathanamthitta for the full 13-category demo.';
-  }
   const wallet = scEl('scHomeWallet');
   if (wallet) wallet.innerHTML = '';
   const how = scEl('scHowItWorks');
   if (how) how.innerHTML = scHowItWorksHtml(false);
   scRenderFlowBar('scFlowHome', 0);
-  const scen = scEl('scScenarioPick');
-  if (scen) scen.innerHTML = state.district === 'Pathanamthitta' ? scScenarioPickHtml() : '';
-  const idLine = scEl('scIdentityLine');
-  if (idLine) idLine.innerHTML = scIdentityNote(true);
   const activeBox = scEl('scActiveCoupon');
   const cust = scGixbeeCustomer();
   const active = scCustomerClaims(cust.id).filter(function (r) {
@@ -2706,7 +2613,7 @@ function scRenderHome() {
   }).join('');
   picks.innerHTML =
     rows ||
-    '<div class="empty">Nothing in this district yet. Try <b>Pathanamthitta</b> for all 13 demos.</div>';
+    '<div class="empty">No offers in this district yet. Try another district.</div>';
 }
 
 function scOpenCategory(slug) {
@@ -3126,19 +3033,6 @@ function bootShopCustomer() {
     if (claimBatch) {
       scOpenClaimConfirm(claimBatch.dataset.scClaimBatch);
       return;
-    }
-    const scenBtn = e.target.closest('[data-sc-scenario]');
-    if (scenBtn) {
-      state.slug = scenBtn.dataset.scScenario;
-      state.category = state.slug;
-      scRenderShop();
-      scShow('scShop');
-      return;
-    }
-    if (e.target.closest('#scResetDemoBtn')) {
-      scResetAllShopDemos();
-      scRenderHome();
-      scToast('Demo data reloaded — fresh offers & coupons');
     }
   });
   document.addEventListener('visibilitychange', function () {
