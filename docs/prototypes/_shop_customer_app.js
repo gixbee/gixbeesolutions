@@ -1,6 +1,6 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-12';
+const SC_BUILD = 'shop-customer-13';
 const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -471,9 +471,7 @@ function scRenderShop() {
     photos +
     scShopAddressCardHtml(store) +
     walkInHtml +
-    couponZone +
-    '<p class="section-label">Before you visit</p>' +
-    scShopContextHtml(state.slug);
+    couponZone;
   scSyncLiveStockPanels(state.slug);
 }
 
@@ -519,6 +517,7 @@ function scRenderConfirm() {
     '<div class="card"><b>' +
     scEsc(store.business.name) +
     '</b><p class="mut">One coupon per shop per day · valid until midnight IST.</p></div>';
+  scSyncLiveStockPanels(state.slug);
   if (sticky) {
     sticky.innerHTML =
       '<button type="button" class="btn" id="scConfirmOk">Confirm &amp; get GX- code</button>';
@@ -708,6 +707,7 @@ function bootShopCustomer() {
     if (scEl('scMy') && scEl('scMy').classList.contains('on')) scRenderMy();
   });
   scShow('scHome');
+  scStartRealtimeUi();
 }
 
 function startShopCustomer() {
