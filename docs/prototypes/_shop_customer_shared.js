@@ -59,7 +59,7 @@ const SC_SHOP_CUSTOMER_TIPS = {
 function scShopCustomerTips(slug) {
   return (
     SC_SHOP_CUSTOMER_TIPS[slug] || {
-      line: 'Local shop offer for today only.',
+      line: 'Local offers for today only.',
       counter: 'Show your Gixbee code at the billing counter.',
     }
   );
@@ -245,7 +245,7 @@ const SC_DEMO_SCENARIOS = [
   {
     slug: 'furniture',
     title: 'Sold out today',
-    story: 'Walk-in delivery offer still shown. Coupon batch: 0 of 6 — try another shop.',
+    story: 'Walk-in delivery offer still shown. Coupon batch: 0 of 6 — try another listing.',
     badge: 'out',
   },
   {
@@ -265,7 +265,7 @@ const SC_DEMO_SCENARIOS = [
 function scScenarioPickHtml() {
   return (
     '<p class="section-head" style="padding-top:4px">Try real demo scenarios</p>' +
-    '<p class="mut pad" style="margin-top:-6px">Each shop has <b>shop offers</b> (no code) and a separate <b>today’s coupon</b> (claim → GX- code).</p>' +
+    '<p class="mut pad" style="margin-top:-6px">Each place has <b>walk-in offers</b> (no code) and a separate <b>today’s coupon</b> (claim → GX- code).</p>' +
     SC_DEMO_SCENARIOS.map(function (s) {
       const cat = soCategory(s.slug);
       return (
@@ -285,7 +285,7 @@ function scScenarioPickHtml() {
       );
     }).join('') +
     '<p class="mut pad" style="font-size:11px">Pair with owner demo → Coupon Taken → Mark Redeemed.</p>' +
-    '<button type="button" class="btn ghost compact" id="scResetDemoBtn" style="margin:0 16px 8px">Reload fresh demo shops</button>'
+    '<button type="button" class="btn ghost compact" id="scResetDemoBtn" style="margin:0 16px 8px">Reload demo offers &amp; coupons</button>'
   );
 }
 
@@ -387,7 +387,7 @@ function scHowItWorksHtml(compact) {
   if (compact) {
     return (
       '<div class="two-features compact">' +
-      '<p><b>Walk-in offers</b> — read at shop, no Gixbee code.</p>' +
+      '<p><b>Walk-in offers</b> — mention at billing, no Gixbee code.</p>' +
       '<p><b>Today’s coupon</b> — limited slots · claim · show <b>GX-</b> code.</p></div>'
     );
   }
@@ -396,16 +396,16 @@ function scHowItWorksHtml(compact) {
 
 function scHowItWorksHtmlFull() {
   const steps = [
-    { n: '1', t: 'Pick a shop', d: 'Browse offers or coupons' },
+    { n: '1', t: 'Pick a place', d: 'Clinic, shop, gym, or other category' },
     { n: '2', t: 'Claim coupon', d: 'Today only · saved to your account' },
-    { n: '3', t: 'Visit shop', d: 'Go before midnight IST' },
-    { n: '4', t: 'Show code', d: 'Staff redeems on your bill' },
+    { n: '3', t: 'Visit & redeem', d: 'Go before midnight IST' },
+    { n: '4', t: 'Show GX- code', d: 'Staff applies offer on your bill' },
   ];
   return (
     '<div class="flow-help"><p class="fl" style="margin:0 0 8px">Two ways to save</p>' +
     '<div class="two-features">' +
     '<div class="feat coupon"><span class="feat-tag">1</span><b>Today&apos;s coupon</b><small>Limited daily offer · claim on Gixbee · redeem with your <b>GX-</b> code.</small></div>' +
-    '<div class="feat"><span class="feat-tag">2</span><b>Shop offers</b><small>Listing deals from the shop · show at billing · no coupon code.</small></div></div>' +
+    '<div class="feat"><span class="feat-tag">2</span><b>Walk-in offers</b><small>Listing deals at the place · mention at billing · no coupon code.</small></div></div>' +
     '<p class="fl" style="margin:14px 0 10px">After you claim</p><div class="flow-steps">' +
     steps
       .map(function (s) {
@@ -476,8 +476,12 @@ function scCouponOfferBodyHtml(src, store, opts) {
     scEsc(soDateLabel(scCouponServiceDate(src))) +
     ' until midnight IST</p>';
   if (!src.claim_code) {
+    const slug = opts.slug || (store.business && store.business.category) || '';
+    const v = soVenueTerms(slug);
     h +=
-      '<p class="ticket-meta">One coupon per shop per day · tap Claim to lock this offer to your account</p>';
+      '<p class="ticket-meta">' +
+      scEsc(v.perDay) +
+      ' · tap Claim to lock this offer to your account</p>';
   }
   if (src.exclusion_note) {
     h += '<p class="ticket-excl"><b>Exclusions:</b> ' + scEsc(src.exclusion_note) + '</p>';
@@ -491,21 +495,30 @@ function scCouponRedeemInTicketHtml(claim, slug, previewOnly) {
     return (
       '<div class="ticket-redeem">' +
       '<p class="ticket-redeem-title">How to redeem this coupon</p>' +
-      scRedeemStepsHtml(claim) +
+      scRedeemStepsHtml(claim, slug) +
       (tips
-        ? '<p class="ctx-tip" style="margin:10px 0 0"><b>At the shop:</b> ' + scEsc(tips.counter) + '</p>'
+        ? '<p class="ctx-tip" style="margin:10px 0 0"><b>' +
+          scEsc(soVenueTerms(slug).atVenue) +
+          ':</b> ' +
+          scEsc(tips.counter) +
+          '</p>'
         : '') +
-      '<p class="mut" style="margin:10px 0 0;font-size:11px">Staff confirms in the shop app · tap Refresh on this pass after they redeem.</p>' +
+      '<p class="mut" style="margin:10px 0 0;font-size:11px">Staff confirms in the ' +
+      scEsc(soVenueTerms(slug).ownerApp) +
+      ' · tap Refresh on this pass after they redeem.</p>' +
       '</div>'
     );
   }
   if (previewOnly) {
+    const v = slug ? soVenueTerms(slug) : soVenueTerms('');
     return (
       '<div class="ticket-redeem preview">' +
       '<p class="ticket-redeem-title">How you will redeem</p>' +
       '<ol class="redeem-steps redeem-preview">' +
       '<li><b>Claim</b><span>Save today&apos;s coupon offer to your account</span></li>' +
-      '<li><b>Visit the shop</b><span>Before midnight IST on the valid date</span></li>' +
+      '<li><b>' +
+      scEsc(v.visit) +
+      '</b><span>Before midnight IST on the valid date</span></li>' +
       '<li><b>Show GX- code</b><span>At the billing counter before payment</span></li>' +
       '<li><b>Offer applied</b><span>Staff marks redeemed · you pay the reduced bill</span></li>' +
       '</ol></div>'
@@ -559,8 +572,13 @@ function scCouponBatchBlockHtml(batch, store, slug, activeClaim) {
       scEsc(activeClaim.id) +
       '">Open coupon pass</button>';
   } else if (activeClaim) {
+    const v = soVenueTerms(slug);
     html +=
-      '<p class="mut" style="margin:0 0 10px;font-size:12px">You already have a coupon at this shop today. Only one coupon per shop per day.</p>' +
+      '<p class="mut" style="margin:0 0 10px;font-size:12px">You already have a coupon ' +
+      scEsc(v.hasCoupon) +
+      ' today. ' +
+      scEsc(v.perDay) +
+      '.</p>' +
       scCouponTicketCardHtml(batch, store, {
         slug: slug,
         redeemPreview: true,
@@ -595,6 +613,7 @@ function scCouponBatchBlockHtml(batch, store, slug, activeClaim) {
 function scCouponZoneShopHtml(ctx) {
   const store = ctx.store;
   const slug = ctx.slug || (store.business && store.business.category) || '';
+  const v = soVenueTerms(slug);
   const activeClaim = ctx.activeClaim;
   const paused = (store.batches || []).filter(function (b) {
     return b.service_date === soIstDate(scNow()) && !b.closed_at && b.claiming_paused;
@@ -615,10 +634,14 @@ function scCouponZoneShopHtml(ctx) {
       '">Open coupon pass</button>';
   } else if (!batches.length && !paused.length) {
     inner =
-      '<div class="coupon-ticket empty"><p class="ticket-badge muted">No coupon today</p><p class="mut" style="margin:0">No limited coupon right now. Shop offers above may still apply at the clinic.</p></div>';
+      '<div class="coupon-ticket empty"><p class="ticket-badge muted">No coupon today</p><p class="mut" style="margin:0">No limited coupon right now. ' +
+      scEsc(v.offers) +
+      ' above may still apply.</p></div>';
   } else if (!batches.length && paused.length) {
     inner =
-      '<div class="coupon-ticket empty"><p class="ticket-badge muted">Claiming paused</p><p class="mut" style="margin:0">The shop paused new claims. Try again later today.</p></div>';
+      '<div class="coupon-ticket empty"><p class="ticket-badge muted">Claiming paused</p><p class="mut" style="margin:0">This ' +
+      scEsc(v.sing) +
+      ' paused new claims. Try again later today.</p></div>';
   } else {
     inner = batches
       .map(function (b) {
@@ -629,7 +652,9 @@ function scCouponZoneShopHtml(ctx) {
   return (
     '<div class="coupon-zone" role="region" aria-labelledby="scCouponZoneTitle">' +
     '<p class="zone-kicker" id="scCouponZoneTitle">Today&apos;s coupon offers</p>' +
-    '<p class="zone-lead">Limited daily coupons (claim → GX- code). Separate from shop offers above.</p>' +
+    '<p class="zone-lead">' +
+    scEsc(v.zoneLead) +
+    '</p>' +
     inner +
     '</div>'
   );
@@ -648,6 +673,8 @@ function scShopAddressCardHtml(store) {
 }
 
 function scWalkInOffersSectionHtml(store) {
+  const slug = (store.business && store.business.category) || '';
+  const v = soVenueTerms(slug);
   const today = soIstDate(scNow());
   const linked = scCouponLinkedOfferIds(store);
   const liveOffers = store.offers.filter(function (o) {
@@ -657,8 +684,12 @@ function scWalkInOffersSectionHtml(store) {
     return !linked[o.id];
   });
   let html =
-    '<div class="offer-split" role="separator"><span>Shop offers</span></div>' +
-    '<p class="section-label listing-intro">Listing offers from the shop · mention at billing · <b>no GX- coupon code</b></p>';
+    '<div class="offer-split" role="separator"><span>' +
+    scEsc(v.offers) +
+    '</span></div>' +
+    '<p class="section-label listing-intro">' +
+    scEsc(v.listingIntro) +
+    '</p>';
   if (!walkIn.length) {
     html +=
       '<p class="mut pad">No other walk-in offers today.' +
@@ -671,7 +702,9 @@ function scWalkInOffersSectionHtml(store) {
   html += walkIn
     .map(function (o) {
       return (
-        '<div class="card walk-in-card"><span class="walk-in-tag">Shop offer</span><b>' +
+        '<div class="card walk-in-card"><span class="walk-in-tag">' +
+        scEsc(v.offerTag) +
+        '</span><b>' +
         scEsc(o.title) +
         '</b><p class="rate walk-in-rate">' +
         scEsc(soSummary(o, false)) +
@@ -695,7 +728,9 @@ function scShopContextHtml(slug) {
     scEsc(cat.label) +
     '</b><p class="mut" style="margin:4px 0">' +
     scEsc(tips.line) +
-    '</p><p class="ctx-tip"><b>At the shop:</b> ' +
+    '</p><p class="ctx-tip"><b>' +
+    scEsc(soVenueTerms(slug).atVenue) +
+    ':</b> ' +
     scEsc(tips.counter) +
     '</p><p class="mut" style="font-size:11px;margin:6px 0 0">' +
     scEsc(scExclusionPlain(cat)) +
@@ -893,8 +928,9 @@ function scFormatCountdown(ms) {
   return m + ' min left today';
 }
 
-function scClaimStatusUi(claim, now) {
+function scClaimStatusUi(claim, now, slug) {
   const n = now == null ? scNow() : now;
+  const v = soVenueTerms(slug || '');
   switch (claim.status) {
     case 'claimed':
       if (claim.service_date !== soIstDate(n)) {
@@ -916,14 +952,14 @@ function scClaimStatusUi(claim, now) {
       return {
         label: 'Redeemed',
         hint: claim.resolved_at
-          ? 'Verified by shop · ' + soTime(claim.resolved_at)
+          ? v.verifiedBy + ' · ' + soTime(claim.resolved_at)
           : 'Offer applied successfully.',
         tone: 'done',
         step: 4,
       };
     case 'cancelled':
       return {
-        label: 'Cancelled at shop',
+        label: v.cancelledAt,
         hint: scCancelReasonLabel(claim.cancel_reason) + ' at the billing counter.',
         tone: 'cancel',
         step: 4,
@@ -957,7 +993,8 @@ function scClaimAtShop(slug, batchId) {
       c.batch_id === batchId
     );
   });
-  if (existing.length) return { err: 'You already have an active coupon for this shop today.' };
+  const v = soVenueTerms(slug);
+  if (existing.length) return { err: 'You already have an active coupon for this ' + v.sing + ' today.' };
   const res = soClaimCoupon(store, batchId, customer, now);
   if (!res.ok) return { err: res.error };
   scWriteStore(slug, store);

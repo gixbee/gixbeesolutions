@@ -1,7 +1,7 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-13';
-const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
+const SC_BUILD = 'shop-customer-14';
+const SC_FLOW = ['District', 'Browse', 'Offers', 'Claim', 'Redeem'];
 
 const state = {
   district: 'Pathanamthitta',
@@ -86,16 +86,17 @@ function scOfferTeaser(store) {
   };
 }
 
-function scStatusBadge(claim) {
-  const ui = scClaimStatusUi(claim);
+function scStatusBadge(claim, slug) {
+  const ui = scClaimStatusUi(claim, null, slug);
   return '<span class="status-pill ' + ui.tone + '">' + scEsc(ui.label) + '</span>';
 }
 
-function scRedeemStepsHtml(claim) {
-  const ui = scClaimStatusUi(claim);
+function scRedeemStepsHtml(claim, slug) {
+  const ui = scClaimStatusUi(claim, null, slug);
+  const v = soVenueTerms(slug || '');
   const steps = [
     { t: 'Claimed on Gixbee', d: 'Coupon offer and GX- code saved on your account' },
-    { t: 'Go to the shop', d: 'Today only · before midnight IST' },
+    { t: v.goTo, d: 'Today only · before midnight IST' },
     { t: 'Show GX- code', d: 'Staff checks ' + claim.claim_code + ' at billing' },
     { t: 'Discount applied', d: 'They mark redeemed · you pay the reduced bill' },
   ];
@@ -143,7 +144,7 @@ function scRenderCouponPass() {
     return x.id === c.id;
   });
   const claim = fresh || c;
-  const ui = scClaimStatusUi(claim);
+  const ui = scClaimStatusUi(claim, null, row.slug);
   scRenderFlowBar('scFlowCoupon', 4);
   if (title) title.textContent = claim.status === 'claimed' ? 'Show at counter' : 'Coupon';
   const active = claim.status === 'claimed' && claim.service_date === soIstDate(scNow());
@@ -158,7 +159,7 @@ function scRenderCouponPass() {
     }) +
     '</div>' +
     '<div class="card"><p class="fl">Status</p>' +
-    scStatusBadge(claim) +
+    scStatusBadge(claim, row.slug) +
     (ui.countdown ? '<p class="countdown">' + scEsc(ui.countdown) + '</p>' : '') +
     '<p class="rate" style="margin-top:8px">' +
     scEsc(ui.label) +
@@ -209,7 +210,7 @@ function scRenderHome() {
   if (hint) {
     hint.textContent =
       state.district === 'Pathanamthitta'
-        ? '13 real demo shops · each has walk-in offers + a separate today’s coupon batch.'
+        ? '13 category demos · clinics, shops, gyms & more · each with walk-in offers + today’s coupon.'
         : 'Try Pathanamthitta for the full 13-category demo.';
   }
   const wallet = scEl('scHomeWallet');
@@ -269,11 +270,14 @@ function scRenderHome() {
         : 'No coupon today') +
       '</p><p class="offer-lines"><span class="ol-walk">🏷️ ' +
       t.walkIn +
-      ' walk-in</span></p></span><span class="chev">›</span></button>'
+      ' listing' +
+      (t.walkIn === 1 ? '' : 's') +
+      '</span></p></span><span class="chev">›</span></button>'
     );
   }).join('');
   picks.innerHTML =
-    rows || '<div class="empty">No shops in this district. Try <b>Pathanamthitta</b>.</div>';
+    rows ||
+    '<div class="empty">Nothing in this district yet. Try <b>Pathanamthitta</b> for all 13 demos.</div>';
 }
 
 function scOpenCategory(slug) {
@@ -295,8 +299,7 @@ function scRenderBrowse() {
   const title = scEl('scBrowseTitle');
   const dist = scEl('scBrowseDistrict');
   if (title) {
-    title.textContent =
-      state.category === 'all' ? 'All shops' : soCategory(state.category).label;
+    title.textContent = state.category === 'all' ? 'Browse all' : soCategory(state.category).label;
   }
   if (dist) dist.textContent = '📍 ' + state.district;
   const wallet = scEl('scBrowseWallet');
@@ -318,7 +321,11 @@ function scRenderBrowse() {
     entries.push({ slug: slug, store: store, teaser: scOfferTeaser(store), cat: soCategory(slug) });
   });
   if (!entries.length) {
-    list.innerHTML = '<div class="empty">No shops here. Try <b>Pathanamthitta</b>.</div>';
+    const empty =
+      state.category === 'all'
+        ? 'Nothing listed here. Try <b>Pathanamthitta</b>.'
+        : soVenueTerms(state.category).emptyHere + '. Try <b>Pathanamthitta</b>.';
+    list.innerHTML = '<div class="empty">' + empty + '</div>';
     return;
   }
   list.innerHTML = entries
@@ -432,7 +439,9 @@ function scRenderShop() {
   if (title) title.textContent = store.business.name;
   const stepHint = scEl('scShopStepHint');
   if (stepHint) {
-    stepHint.textContent = 'Shop offers first · today’s coupons below with Claim on each offer';
+    const v = soVenueTerms(state.slug);
+    stepHint.textContent =
+      v.offers + ' first · today’s coupons below · tap Claim on each offer';
   }
   const cust = scGixbeeCustomer();
   const batch = scTodayLiveBatch(store);
@@ -511,12 +520,14 @@ function scRenderConfirm() {
       redeemPreview: true,
       urgency: urgency,
       batchId: batch.id,
-      foot: 'Shop listing offers are not included in this coupon.',
+      foot: soVenueTerms(state.slug).offers + ' are not included in this coupon.',
     }) +
     '</div>' +
     '<div class="card"><b>' +
     scEsc(store.business.name) +
-    '</b><p class="mut">One coupon per shop per day · valid until midnight IST.</p></div>';
+    '</b><p class="mut">' +
+    scEsc(soVenueTerms(state.slug).perDay) +
+    ' · valid until midnight IST.</p></div>';
   scSyncLiveStockPanels(state.slug);
   if (sticky) {
     sticky.innerHTML =
@@ -578,7 +589,7 @@ function scRenderMy() {
   });
   if (!rows.length) {
     body.innerHTML =
-      '<div class="empty">No coupons yet. Open a shop, claim <b>today&apos;s coupon offer</b>, then show your GX- code at the counter.</div>';
+      '<div class="empty">No coupons yet. Pick a clinic or shop, claim <b>today&apos;s coupon</b>, then show your GX- code at the counter.</div>';
     return;
   }
   function card(row) {
@@ -698,7 +709,7 @@ function bootShopCustomer() {
     if (e.target.closest('#scResetDemoBtn')) {
       scResetAllShopDemos();
       scRenderHome();
-      scToast('Demo shops reloaded with fresh offers & coupons');
+      scToast('Demo data reloaded — fresh offers & coupons');
     }
   });
   document.addEventListener('visibilitychange', function () {

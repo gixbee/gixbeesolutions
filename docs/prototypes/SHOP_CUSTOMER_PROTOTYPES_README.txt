@@ -1,4 +1,4 @@
-Gixbee Shop Customer — offers & daily coupon claim (shop-customer-12)
+Gixbee Shop Customer — offers & daily coupon claim (shop-customer-14)
 ====================================================================
 
 PRIMARY DEMO:
@@ -8,7 +8,7 @@ PRIMARY DEMO:
 
 Two features (every shop):
 
-  A — Walk-in offers (listing): shown on the shop page, valid for the date range.
+  A — Walk-in offers (listing): on the business page (clinic / shop / gym by category).
       Customer visits and mentions the offer. No coins, no GX- code.
 
   B — Today’s coupon (limited batch): owner publishes a fixed number for today only.
@@ -27,7 +27,7 @@ Real demo data (Pathanamthitta, market-v6-dental-2coupons):
 
   dental_clinics     | List: Free OP consult only | Coupons: ₹300 scaling (20/25) + ₹200 cleaning (5/15)
   fitness_gym        | List: 10% annual, ₹500 quarterly    | Coupon: quarterly (7/20)
-  labs_diagnostics   | List: Panel ₹1,499, cashback        | Coupon: cashback (20/25)
+  labs_diagnostics   | Diagnostic clinic · panel + cashback  | Coupon: cashback (20/25)
   opticals           | List: BOGO + 20% frames             | Coupon: BOGO (2/10) HOT
   jewellery          | List: 0% making, ₹750 off 30k+      | Coupon: ₹750 off (1/8) HOT
   textiles_boutiques | List: 15% arrivals, ₹400 off        | Coupon: ₹400 off (25/30)
