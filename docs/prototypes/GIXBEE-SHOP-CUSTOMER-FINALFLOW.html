@@ -200,17 +200,45 @@ body{margin:0;background:linear-gradient(165deg,#ECFDF5 0%,#D1FAE5 38%,#F8FAFC 1
 .coupon-row .row-ticket{margin-top:8px;padding:10px 10px 10px 12px;border-radius:12px;border:1px dashed #34D399;background:var(--soft);font-size:12px;font-weight:700;color:var(--accent2);text-align:left;line-height:1.4}
 .coupon-row .row-ticket b{display:block;font-size:13px;margin-bottom:4px;color:var(--ink)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
-.coupon-batch-block{margin:0 0 14px}
 .coupon-batch-block:last-child{margin-bottom:0}
 .ticket-claim{margin-top:12px}
 .ticket-sold{margin:10px 0 0;font-size:12px;font-weight:800;color:var(--bad);text-align:center}
-.urgency.inside-ticket{margin:12px 0 0;padding:12px;border-radius:14px}
-.urgency.inside-ticket .urgency-num{font-size:24px}
+.notch-live{font-size:10px;font-weight:800;color:var(--open);letter-spacing:.02em}
+.live-stock.inside-ticket{margin:14px 0 0;padding:0;border:0;background:transparent}
+.live-stock.inside-ticket .live-stock-inner{padding:14px;border-radius:16px;border:1.5px solid #86EFAC;background:linear-gradient(165deg,#fff 0%,var(--soft) 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
+.live-stock.warn .live-stock-inner{border-color:#6EE7B7;background:linear-gradient(165deg,#fff,#ECFDF5)}
+.live-stock.hot .live-stock-inner{border-color:#059669;background:linear-gradient(165deg,#ECFDF5,#D1FAE5);box-shadow:0 8px 24px rgba(5,150,105,.14),inset 0 1px 0 rgba(255,255,255,.85)}
+.live-stock.out .live-stock-inner{border-color:#FECACA;background:linear-gradient(165deg,#FFF,#FEF2F2)}
+.live-stock-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.live-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:rgba(5,150,105,.12);font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.06em;color:var(--accent2)}
+.live-dot{width:7px;height:7px;border-radius:50%;background:#10B981;box-shadow:0 0 0 3px rgba(16,185,129,.35);animation:livePulse 1.6s ease-in-out infinite}
+.live-stock.out .live-dot{background:#94A3B8;box-shadow:none;animation:none}
+@keyframes livePulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.75;transform:scale(.88)}}
+.live-reset{font-size:10px;font-weight:800;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.live-stock-hero{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:10px}
+.live-stock-main{display:flex;align-items:baseline;gap:4px;line-height:1}
+.live-left-num{font-size:40px;font-weight:900;color:var(--accent2);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.live-left-label{font-size:13px;font-weight:900;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.live-stock-of{font-size:12px;font-weight:800;color:var(--mut);text-align:right;line-height:1.35}
+.live-stock-of strong{font-size:18px;font-weight:900;color:var(--ink);display:block;margin-top:2px}
+.live-track-wrap{margin-bottom:10px}
+.live-track{display:flex;height:10px;border-radius:999px;overflow:hidden;background:#E2E8F0}
+.live-track-taken{background:linear-gradient(90deg,#CBD5E1,#94A3B8);transition:width .45s ease}
+.live-track-left{background:linear-gradient(90deg,#34D399,#059669);transition:width .45s ease}
+.live-stock.hot .live-track-left{background:linear-gradient(90deg,#059669,#047857)}
+.live-stock.out .live-track-left{width:0!important}
+.live-line{margin:0;font-size:15px;font-weight:900;color:var(--ink);line-height:1.3}
+.live-sub{margin:6px 0 0;font-size:11px;font-weight:800;color:var(--accent2);line-height:1.45}
+.live-alert{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:rgba(5,150,105,.1);font-size:11px;font-weight:800;color:#065F46;line-height:1.35}
+.live-meta{margin:8px 0 0;font-size:11px;font-weight:700;color:var(--mut);font-variant-numeric:tabular-nums}
+.coupon-batch-block{margin:0 0 18px;padding:0 0 4px}
+.coupon-ticket{padding:18px 16px 16px}
+.ticket-redeem{margin-top:16px}
 </style>
 </head>
 <body>
 <div class="stage"><div class="phone">
-<div class="notch"><span>9:41</span><span style="font-weight:900;color:var(--accent2)">Gixbee</span><span>LTE</span></div>
+<div class="notch"><span id="scNotchClock">--:--</span><span style="font-weight:900;color:var(--accent2)">Gixbee</span><span class="notch-live">● IST</span></div>
 
 <section class="scr sc-home on" id="scHome">
   <div class="top"><span style="width:40px"></span><h1>Shop offers</h1><button type="button" class="icon-btn" id="scMyBtn" aria-label="My coupons">🎟️</button></div>
@@ -1797,7 +1825,13 @@ function scCouponTicketCardHtml(src, store, opts) {
     (opts.live ? ' live' : '') +
     '">' +
     scCouponOfferBodyHtml(src, store, opts) +
-    (opts.urgency ? scUrgencyBlockHtml(opts.urgency, { insideTicket: true }) : '') +
+    (opts.urgency
+      ? scUrgencyBlockHtml(opts.urgency, {
+          insideTicket: true,
+          batchId: opts.batchId || src.id,
+          slug: slug,
+        })
+      : '') +
     (code
       ? '<p class="ticket-code-label">Your GX- code</p><p class="ticket-code">' + scEsc(code) + '</p>'
       : '') +
@@ -1831,12 +1865,14 @@ function scCouponBatchBlockHtml(batch, store, slug, activeClaim) {
         slug: slug,
         redeemPreview: true,
         urgency: urgency,
+        batchId: batch.id,
       });
   } else if (av.available < 1) {
     html += scCouponTicketCardHtml(batch, store, {
       slug: slug,
       redeemPreview: true,
       urgency: urgency,
+      batchId: batch.id,
       foot: 'All slots claimed for today · new batch tomorrow after midnight IST.',
     });
     html += '<p class="mut ticket-sold">Sold out today</p>';
@@ -1845,6 +1881,7 @@ function scCouponBatchBlockHtml(batch, store, slug, activeClaim) {
       slug: slug,
       redeemPreview: true,
       urgency: urgency,
+      batchId: batch.id,
       foot: 'This offer is locked to your GX- code after you claim.',
     });
     html +=
@@ -1966,11 +2003,85 @@ function scShopContextHtml(slug) {
   );
 }
 
+function scIstMsUntilMidnight(now) {
+  const today = soIstDate(now);
+  const nextMid = soIstMidnight(soAddDays(today, 1));
+  return Math.max(0, nextMid - now);
+}
+
+function scFormatIstCountdown(ms) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const ss = s < 10 ? '0' + s : '' + s;
+  if (h > 0) return 'Resets in ' + h + 'h ' + m + 'm ' + ss + 's';
+  return 'Resets in ' + m + 'm ' + ss + 's';
+}
+
+function scLiveStockMetaLine(urgency) {
+  const taken = urgency.total - urgency.available;
+  if (taken > 0) {
+    return taken + ' already claimed · ' + urgency.available + ' still available';
+  }
+  return urgency.available + ' available · be the first to claim';
+}
+
+function scLiveStockInTicketHtml(urgency, opts) {
+  const taken = urgency.total - urgency.available;
+  const pctLeft = urgency.total ? Math.max(0, Math.round((urgency.available / urgency.total) * 100)) : 0;
+  const pctTaken = urgency.total ? Math.max(0, 100 - pctLeft) : 0;
+  const slug = opts.slug || '';
+  const alert =
+    urgency.level === 'hot' || urgency.level === 'warn' || urgency.level === 'out'
+      ? '<p class="live-alert">' + scEsc(urgency.sub) + '</p>'
+      : '';
+  return (
+    '<div class="live-stock urgency inside-ticket ' +
+    urgency.level +
+    '" role="status" data-sc-live-stock data-batch-id="' +
+    scEsc(opts.batchId) +
+    '" data-shop-slug="' +
+    scEsc(slug) +
+    '"><div class="live-stock-inner">' +
+    '<div class="live-stock-head">' +
+    '<span class="live-pill"><span class="live-dot" aria-hidden="true"></span>Live now</span>' +
+    '<span class="live-reset" data-sc-reset-clock aria-live="polite">' +
+    scEsc(scFormatIstCountdown(scIstMsUntilMidnight(scNow()))) +
+    '</span></div>' +
+    '<div class="live-stock-hero">' +
+    '<div class="live-stock-main"><span class="live-left-num" data-sc-live-left>' +
+    urgency.available +
+    '</span><span class="live-left-label">left</span></div>' +
+    '<div class="live-stock-of">out of <strong data-sc-live-total>' +
+    urgency.total +
+    '</strong> today</div></div>' +
+    '<div class="live-track-wrap" aria-hidden="true"><div class="live-track">' +
+    '<span class="live-track-taken" data-sc-live-taken-bar style="width:' +
+    pctTaken +
+    '%"></span>' +
+    '<span class="live-track-left" data-sc-live-left-bar style="width:' +
+    pctLeft +
+    '%"></span></div></div>' +
+    '<p class="live-line" data-sc-live-line>' +
+    scEsc(urgency.text) +
+    '</p>' +
+    '<p class="live-sub">Limited daily batch · resets at midnight IST</p>' +
+    alert +
+    '<p class="live-meta" data-sc-live-meta>' +
+    scEsc(scLiveStockMetaLine(urgency)) +
+    '</p></div></div>'
+  );
+}
+
 function scUrgencyBlockHtml(urgency, opts) {
   if (!urgency || urgency.level === 'none') return '';
   opts = opts || {};
   const compact = opts.compact;
   const insideTicket = opts.insideTicket;
+  if (insideTicket && opts.batchId) {
+    return scLiveStockInTicketHtml(urgency, opts);
+  }
   const taken = urgency.total - urgency.available;
   const fill = urgency.total ? Math.max(4, Math.round((urgency.available / urgency.total) * 100)) : 0;
   return (
@@ -2159,7 +2270,7 @@ function num(v) {
 }
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-11';
+const SC_BUILD = 'shop-customer-12';
 const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -2512,6 +2623,75 @@ function scRenderBrowse() {
     .join('');
 }
 
+function scUpdateStatusBarClock() {
+  const el = scEl('scNotchClock');
+  if (!el) return;
+  const fmt = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+  el.textContent = fmt.format(new Date(scNow()));
+}
+
+function scTickResetClocks() {
+  const txt = scFormatIstCountdown(scIstMsUntilMidnight(scNow()));
+  document.querySelectorAll('[data-sc-reset-clock]').forEach(function (node) {
+    node.textContent = txt;
+  });
+}
+
+function scSyncLiveStockPanels(slug) {
+  if (!slug) return;
+  const store = scEnsureShopStore(slug);
+  document.querySelectorAll('[data-sc-live-stock]').forEach(function (panel) {
+    const panelSlug = panel.getAttribute('data-shop-slug');
+    if (panelSlug && panelSlug !== slug) return;
+    const batchId = panel.getAttribute('data-batch-id');
+    const batch = (store.batches || []).filter(function (b) {
+      return b.id === batchId;
+    })[0];
+    if (!batch) return;
+    const av = scBatchAvailability(store, batch);
+    const urgency = scCouponUrgency(av.available, av.total);
+    const pctLeft = av.total ? Math.max(0, Math.round((av.available / av.total) * 100)) : 0;
+    const pctTaken = av.total ? Math.max(0, 100 - pctLeft) : 0;
+    panel.className = 'live-stock urgency inside-ticket ' + urgency.level;
+    const left = panel.querySelector('[data-sc-live-left]');
+    const total = panel.querySelector('[data-sc-live-total]');
+    const line = panel.querySelector('[data-sc-live-line]');
+    const meta = panel.querySelector('[data-sc-live-meta]');
+    const takenBar = panel.querySelector('[data-sc-live-taken-bar]');
+    const leftBar = panel.querySelector('[data-sc-live-left-bar]');
+    if (left) left.textContent = String(av.available);
+    if (total) total.textContent = String(av.total);
+    if (line) line.textContent = urgency.text;
+    if (meta) meta.textContent = scLiveStockMetaLine(urgency);
+    if (takenBar) takenBar.style.width = pctTaken + '%';
+    if (leftBar) leftBar.style.width = pctLeft + '%';
+    const alert = panel.querySelector('.live-alert');
+    if (alert && (urgency.level === 'hot' || urgency.level === 'warn' || urgency.level === 'out')) {
+      alert.textContent = urgency.sub;
+    }
+  });
+}
+
+function scStartRealtimeUi() {
+  if (scStartRealtimeUi._on) return;
+  scStartRealtimeUi._on = true;
+  scUpdateStatusBarClock();
+  scTickResetClocks();
+  scStartRealtimeUi._tm = setInterval(function () {
+    scUpdateStatusBarClock();
+    scTickResetClocks();
+    const shopOn = scEl('scShop') && scEl('scShop').classList.contains('on');
+    const confirmOn = scEl('scConfirm') && scEl('scConfirm').classList.contains('on');
+    if ((shopOn || confirmOn) && state.slug) scSyncLiveStockPanels(state.slug);
+  }, 1000);
+}
+
 function scRenderShop() {
   const store = scEnsureShopStore(state.slug);
   const body = scEl('scShopBody');
@@ -2593,11 +2773,15 @@ function scRenderConfirm() {
     return;
   }
   scRenderFlowBar('scFlowConfirm', 3);
+  const av = scBatchAvailability(store, batch);
+  const urgency = scCouponUrgency(av.available, av.total);
   body.innerHTML =
     '<div class="pad">' +
     scCouponTicketCardHtml(batch, store, {
       slug: state.slug,
       redeemPreview: true,
+      urgency: urgency,
+      batchId: batch.id,
       foot: 'Shop listing offers are not included in this coupon.',
     }) +
     '</div>' +

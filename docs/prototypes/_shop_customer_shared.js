@@ -525,7 +525,13 @@ function scCouponTicketCardHtml(src, store, opts) {
     (opts.live ? ' live' : '') +
     '">' +
     scCouponOfferBodyHtml(src, store, opts) +
-    (opts.urgency ? scUrgencyBlockHtml(opts.urgency, { insideTicket: true }) : '') +
+    (opts.urgency
+      ? scUrgencyBlockHtml(opts.urgency, {
+          insideTicket: true,
+          batchId: opts.batchId || src.id,
+          slug: slug,
+        })
+      : '') +
     (code
       ? '<p class="ticket-code-label">Your GX- code</p><p class="ticket-code">' + scEsc(code) + '</p>'
       : '') +
@@ -559,12 +565,14 @@ function scCouponBatchBlockHtml(batch, store, slug, activeClaim) {
         slug: slug,
         redeemPreview: true,
         urgency: urgency,
+        batchId: batch.id,
       });
   } else if (av.available < 1) {
     html += scCouponTicketCardHtml(batch, store, {
       slug: slug,
       redeemPreview: true,
       urgency: urgency,
+      batchId: batch.id,
       foot: 'All slots claimed for today · new batch tomorrow after midnight IST.',
     });
     html += '<p class="mut ticket-sold">Sold out today</p>';
@@ -573,6 +581,7 @@ function scCouponBatchBlockHtml(batch, store, slug, activeClaim) {
       slug: slug,
       redeemPreview: true,
       urgency: urgency,
+      batchId: batch.id,
       foot: 'This offer is locked to your GX- code after you claim.',
     });
     html +=
@@ -694,11 +703,85 @@ function scShopContextHtml(slug) {
   );
 }
 
+function scIstMsUntilMidnight(now) {
+  const today = soIstDate(now);
+  const nextMid = soIstMidnight(soAddDays(today, 1));
+  return Math.max(0, nextMid - now);
+}
+
+function scFormatIstCountdown(ms) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const ss = s < 10 ? '0' + s : '' + s;
+  if (h > 0) return 'Resets in ' + h + 'h ' + m + 'm ' + ss + 's';
+  return 'Resets in ' + m + 'm ' + ss + 's';
+}
+
+function scLiveStockMetaLine(urgency) {
+  const taken = urgency.total - urgency.available;
+  if (taken > 0) {
+    return taken + ' already claimed · ' + urgency.available + ' still available';
+  }
+  return urgency.available + ' available · be the first to claim';
+}
+
+function scLiveStockInTicketHtml(urgency, opts) {
+  const taken = urgency.total - urgency.available;
+  const pctLeft = urgency.total ? Math.max(0, Math.round((urgency.available / urgency.total) * 100)) : 0;
+  const pctTaken = urgency.total ? Math.max(0, 100 - pctLeft) : 0;
+  const slug = opts.slug || '';
+  const alert =
+    urgency.level === 'hot' || urgency.level === 'warn' || urgency.level === 'out'
+      ? '<p class="live-alert">' + scEsc(urgency.sub) + '</p>'
+      : '';
+  return (
+    '<div class="live-stock urgency inside-ticket ' +
+    urgency.level +
+    '" role="status" data-sc-live-stock data-batch-id="' +
+    scEsc(opts.batchId) +
+    '" data-shop-slug="' +
+    scEsc(slug) +
+    '"><div class="live-stock-inner">' +
+    '<div class="live-stock-head">' +
+    '<span class="live-pill"><span class="live-dot" aria-hidden="true"></span>Live now</span>' +
+    '<span class="live-reset" data-sc-reset-clock aria-live="polite">' +
+    scEsc(scFormatIstCountdown(scIstMsUntilMidnight(scNow()))) +
+    '</span></div>' +
+    '<div class="live-stock-hero">' +
+    '<div class="live-stock-main"><span class="live-left-num" data-sc-live-left>' +
+    urgency.available +
+    '</span><span class="live-left-label">left</span></div>' +
+    '<div class="live-stock-of">out of <strong data-sc-live-total>' +
+    urgency.total +
+    '</strong> today</div></div>' +
+    '<div class="live-track-wrap" aria-hidden="true"><div class="live-track">' +
+    '<span class="live-track-taken" data-sc-live-taken-bar style="width:' +
+    pctTaken +
+    '%"></span>' +
+    '<span class="live-track-left" data-sc-live-left-bar style="width:' +
+    pctLeft +
+    '%"></span></div></div>' +
+    '<p class="live-line" data-sc-live-line>' +
+    scEsc(urgency.text) +
+    '</p>' +
+    '<p class="live-sub">Limited daily batch · resets at midnight IST</p>' +
+    alert +
+    '<p class="live-meta" data-sc-live-meta>' +
+    scEsc(scLiveStockMetaLine(urgency)) +
+    '</p></div></div>'
+  );
+}
+
 function scUrgencyBlockHtml(urgency, opts) {
   if (!urgency || urgency.level === 'none') return '';
   opts = opts || {};
   const compact = opts.compact;
   const insideTicket = opts.insideTicket;
+  if (insideTicket && opts.batchId) {
+    return scLiveStockInTicketHtml(urgency, opts);
+  }
   const taken = urgency.total - urgency.available;
   const fill = urgency.total ? Math.max(4, Math.round((urgency.available / urgency.total) * 100)) : 0;
   return (
