@@ -1,6 +1,6 @@
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-10';
+const SC_BUILD = 'shop-customer-11';
 const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -61,7 +61,7 @@ function scWalletHtml() {
 
 function scOfferTeaser(store) {
   const batch = scTodayLiveBatch(store);
-  const walkIn = scWalkInOfferCount(store, batch);
+  const walkIn = scWalkInOfferCount(store);
   if (!batch) {
     return {
       line: 'No coupon today',
@@ -397,7 +397,7 @@ function scRenderShop() {
       ? '<p class="sticky-hint">Coupon ready — use <b>Open coupon pass</b> on your card above.</p>'
       : '';
   }
-  const walkInHtml = scWalkInOffersSectionHtml(store, batch);
+  const walkInHtml = scWalkInOffersSectionHtml(store);
   body.innerHTML =
     photos +
     scShopAddressCardHtml(store) +

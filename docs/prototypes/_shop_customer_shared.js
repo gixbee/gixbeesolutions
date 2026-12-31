@@ -289,20 +289,24 @@ function scScenarioPickHtml() {
   );
 }
 
-function scWalkInOfferCount(store, batch) {
+function scCouponLinkedOfferIds(store) {
+  const ids = {};
+  scTodayLiveBatchesList(store).forEach(function (b) {
+    if (b.offer_id) ids[b.offer_id] = true;
+  });
+  return ids;
+}
+
+function scWalkInOfferCount(store) {
   const today = soIstDate(scNow());
+  const linked = scCouponLinkedOfferIds(store);
   return store.offers.filter(function (o) {
-    return (
-      o.status === 'live' &&
-      soOfferUsableToday(o, today) &&
-      !(batch && batch.offer_id === o.id)
-    );
+    return o.status === 'live' && soOfferUsableToday(o, today) && !linked[o.id];
   }).length;
 }
 
 function scLiveListingCount(store) {
-  const batch = scTodayLiveBatch(store);
-  return scWalkInOfferCount(store, batch);
+  return scWalkInOfferCount(store);
 }
 
 function scAllCategorySlugs() {
@@ -521,6 +525,7 @@ function scCouponTicketCardHtml(src, store, opts) {
     (opts.live ? ' live' : '') +
     '">' +
     scCouponOfferBodyHtml(src, store, opts) +
+    (opts.urgency ? scUrgencyBlockHtml(opts.urgency, { insideTicket: true }) : '') +
     (code
       ? '<p class="ticket-code-label">Your GX- code</p><p class="ticket-code">' + scEsc(code) + '</p>'
       : '') +
@@ -550,21 +555,24 @@ function scCouponBatchBlockHtml(batch, store, slug, activeClaim) {
   } else if (activeClaim) {
     html +=
       '<p class="mut" style="margin:0 0 10px;font-size:12px">You already have a coupon at this shop today. Only one coupon per shop per day.</p>' +
-      scCouponTicketCardHtml(batch, store, { slug: slug, redeemPreview: true });
-  } else if (av.available < 1) {
-    html += urgency ? scUrgencyBlockHtml(urgency) : '';
-    html +=
       scCouponTicketCardHtml(batch, store, {
         slug: slug,
         redeemPreview: true,
-        foot: 'All slots claimed for today · new batch tomorrow after midnight IST.',
-      }) +
-      '<p class="mut ticket-sold">Sold out today</p>';
-  } else {
-    html += urgency ? scUrgencyBlockHtml(urgency) : '';
+        urgency: urgency,
+      });
+  } else if (av.available < 1) {
     html += scCouponTicketCardHtml(batch, store, {
       slug: slug,
       redeemPreview: true,
+      urgency: urgency,
+      foot: 'All slots claimed for today · new batch tomorrow after midnight IST.',
+    });
+    html += '<p class="mut ticket-sold">Sold out today</p>';
+  } else {
+    html += scCouponTicketCardHtml(batch, store, {
+      slug: slug,
+      redeemPreview: true,
+      urgency: urgency,
       foot: 'This offer is locked to your GX- code after you claim.',
     });
     html +=
@@ -630,13 +638,14 @@ function scShopAddressCardHtml(store) {
   );
 }
 
-function scWalkInOffersSectionHtml(store, batch) {
+function scWalkInOffersSectionHtml(store) {
   const today = soIstDate(scNow());
+  const linked = scCouponLinkedOfferIds(store);
   const liveOffers = store.offers.filter(function (o) {
     return o.status === 'live' && soOfferUsableToday(o, today);
   });
   const walkIn = liveOffers.filter(function (o) {
-    return !(batch && batch.offer_id === o.id);
+    return !linked[o.id];
   });
   let html =
     '<div class="offer-split" role="separator"><span>Shop offers</span></div>' +
@@ -644,8 +653,8 @@ function scWalkInOffersSectionHtml(store, batch) {
   if (!walkIn.length) {
     html +=
       '<p class="mut pad">No other walk-in offers today.' +
-      (batch && batch.offer_id
-        ? ' Today&apos;s coupon deal is in the section below.'
+      (Object.keys(linked).length
+        ? ' Today&apos;s coupon deals are in the section below.'
         : '') +
       '</p>';
     return html;
@@ -687,28 +696,31 @@ function scShopContextHtml(slug) {
 
 function scUrgencyBlockHtml(urgency, opts) {
   if (!urgency || urgency.level === 'none') return '';
-  const compact = opts && opts.compact;
+  opts = opts || {};
+  const compact = opts.compact;
+  const insideTicket = opts.insideTicket;
   const taken = urgency.total - urgency.available;
   const fill = urgency.total ? Math.max(4, Math.round((urgency.available / urgency.total) * 100)) : 0;
   return (
     '<div class="urgency ' +
     urgency.level +
     (compact ? ' compact' : '') +
+    (insideTicket ? ' inside-ticket' : '') +
     '" role="status"><div class="urgency-top"><span class="urgency-num"><b>' +
     urgency.available +
     '</b><small>left</small></span><span class="urgency-of">out of <b>' +
     urgency.total +
     '</b> today</span></div>' +
-    (compact
-      ? ''
-      : '<div class="urgency-track" aria-hidden="true"><span style="width:' +
+    (!compact || insideTicket
+      ? '<div class="urgency-track" aria-hidden="true"><span style="width:' +
         fill +
-        '%"></span></div>') +
+        '%"></span></div>'
+      : '') +
     '<p class="urgency-line">' +
     scEsc(urgency.text) +
     '</p>' +
-    (compact ? '' : '<p class="urgency-sub">' + scEsc(urgency.sub) + '</p>') +
-    (taken > 0 && !compact
+    (compact && !insideTicket ? '' : '<p class="urgency-sub">' + scEsc(urgency.sub) + '</p>') +
+    (taken > 0 && (!compact || insideTicket)
       ? '<p class="urgency-meta">' +
         taken +
         ' already claimed · ' +

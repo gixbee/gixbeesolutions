@@ -1,4 +1,4 @@
-Gixbee Shop Customer — offers & daily coupon claim (shop-customer-9)
+Gixbee Shop Customer — offers & daily coupon claim (shop-customer-11)
 ====================================================================
 
 PRIMARY DEMO:
@@ -12,7 +12,7 @@ Two features (every shop):
       Customer visits and mentions the offer. No coins, no GX- code.
 
   B — Today’s coupon (limited batch): owner publishes a fixed number for today only.
-      Customer pays 2 coins, gets a personal GX- code. Only claimers can redeem that batch.
+      Customer claims, gets a personal GX- code. Scarcity (e.g. 20 left / 25) shows inside each coupon ticket.
 
 Production flow:
 
@@ -21,11 +21,11 @@ Production flow:
     · Shop listing offers (never duplicate the coupon offer)
   → Confirm claim (wallet check) → Success → Coupon pass → Owner redeems
 
-Real demo data (Pathanamthitta, market-v5-real):
+Real demo data (Pathanamthitta, market-v6-dental-2coupons):
 
   Each of 13 categories has DIFFERENT listing offers vs today’s coupon where noted below.
 
-  dental_clinics     | List: Free OP consult, ₹300 scaling | Coupon: scaling (3/12 left)
+  dental_clinics     | List: Free OP consult only | Coupons: ₹300 scaling (20/25) + ₹200 cleaning (5/15)
   fitness_gym        | List: 10% annual, ₹500 quarterly    | Coupon: quarterly (7/20)
   labs_diagnostics   | List: Panel ₹1,499, cashback        | Coupon: cashback (20/25)
   opticals           | List: BOGO + 20% frames             | Coupon: BOGO (2/10) HOT

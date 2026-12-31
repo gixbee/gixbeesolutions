@@ -1,6 +1,6 @@
 /** Realistic demo market: listing offers vs today’s limited coupon batch (per category). */
 
-const SO_MARKET_SEED_PROFILE = 'market-v5-real';
+const SO_MARKET_SEED_PROFILE = 'market-v6-dental-2coupons';
 
 const SO_MARKET_BY_SLUG = {
   dental_clinics: {
@@ -21,6 +21,13 @@ const SO_MARKET_BY_SLUG = {
         min_spend_inr: 1200,
       },
       {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹200 off teeth cleaning',
+        reward_value: 200,
+        min_spend_inr: 600,
+      },
+      {
         status: 'paused',
         scenario_type: 'cashback',
         title: 'Weekend hygiene cashback',
@@ -28,7 +35,10 @@ const SO_MARKET_BY_SLUG = {
         min_spend_inr: 800,
       },
     ],
-    coupon: { offerIndex: 1, total_count: 12, today_claims: 9, redeem_indices: [1, 3, 5] },
+    coupons: [
+      { offerIndex: 1, total_count: 25, today_claims: 5, redeem_indices: [1, 3] },
+      { offerIndex: 2, total_count: 15, today_claims: 10, redeem_indices: [0, 2, 4] },
+    ],
   },
   fitness_gym: {
     address: 'College Road, Thiruvalla, Pathanamthitta 689101',
@@ -312,54 +322,70 @@ function soApplyMarketDemo(store, slug, now) {
     soSaveOffer(store, owner, draft, o.status || 'live', now);
   });
 
-  const cSpec = spec.coupon;
-  const couponOffer = store.offers[cSpec.offerIndex];
-  if (!couponOffer) return;
+  const couponSpecs =
+    spec.coupons && spec.coupons.length
+      ? spec.coupons
+      : spec.coupon
+        ? [spec.coupon]
+        : [];
+  if (!couponSpecs.length) {
+    store.seed_profile = SO_MARKET_SEED_PROFILE;
+    return;
+  }
 
-  const yStart = soIstMidnight(yesterday);
-  const yTotal = cSpec.total_count || 20;
-  const yBatch = soCreateBatch(
-    store,
-    owner,
-    {
-      offer_id: couponOffer.id,
-      total_count: yTotal,
-      repeat_title: cSpec.coupon_title || '',
-    },
-    yStart + 8 * 3600000
-  ).batch;
-  [0, 1, 2, 3].forEach(function (i) {
-    const at = yStart + (9 + i) * 3600000;
-    const cl = soClaimCoupon(store, yBatch.id, soSampleCustomer(store.sample_index++), at).claim;
-    if (i === 0) soResolveClaim(store, owner, cl.id, 'redeemed', null, at + 1800000);
-    if (i === 1) soResolveClaim(store, 'op_1', cl.id, 'cancelled', 'product_not_liked', at + 1800000);
-  });
+  const firstSpec = couponSpecs[0];
+  const firstOffer = store.offers[firstSpec.offerIndex];
+  if (firstOffer) {
+    const yStart = soIstMidnight(yesterday);
+    const yTotal = firstSpec.total_count || 20;
+    const yBatch = soCreateBatch(
+      store,
+      owner,
+      {
+        offer_id: firstOffer.id,
+        total_count: yTotal,
+        repeat_title: firstSpec.coupon_title || '',
+      },
+      yStart + 8 * 3600000
+    ).batch;
+    [0, 1, 2, 3].forEach(function (i) {
+      const at = yStart + (9 + i) * 3600000;
+      const cl = soClaimCoupon(store, yBatch.id, soSampleCustomer(store.sample_index++), at).claim;
+      if (i === 0) soResolveClaim(store, owner, cl.id, 'redeemed', null, at + 1800000);
+      if (i === 1) soResolveClaim(store, 'op_1', cl.id, 'cancelled', 'product_not_liked', at + 1800000);
+    });
+  }
   soCloseEndedDays(store, now);
 
   const start = soIstMidnight(today);
   const span = Math.max(1000, now - start);
-  const tBatch = soCreateBatch(
-    store,
-    owner,
-    {
-      offer_id: couponOffer.id,
-      total_count: cSpec.total_count,
-      repeat_title: cSpec.coupon_title || '',
-    },
-    start + Math.floor(span * 0.04)
-  ).batch;
-  if (cSpec.coupon_title) tBatch.offer_title = cSpec.coupon_title;
+  couponSpecs.forEach(function (cSpec, idx) {
+    const couponOffer = store.offers[cSpec.offerIndex];
+    if (!couponOffer) return;
 
-  const n = cSpec.today_claims || 0;
-  const redeems = cSpec.redeem_indices || [];
-  for (let i = 0; i < n; i++) {
-    const at = start + Math.floor(span * (0.07 + i * 0.055));
-    const res = soClaimCoupon(store, tBatch.id, soSampleCustomer(store.sample_index++), at);
-    if (!res.ok) break;
-    const cl = res.claim;
-    if (redeems.indexOf(i) >= 0) {
-      soResolveClaim(store, i % 2 ? 'op_1' : owner, cl.id, 'redeemed', null, Math.min(now, at + 1200));
+    const tBatch = soCreateBatch(
+      store,
+      owner,
+      {
+        offer_id: couponOffer.id,
+        total_count: cSpec.total_count,
+        repeat_title: cSpec.coupon_title || '',
+      },
+      start + Math.floor(span * (0.04 + idx * 0.04))
+    ).batch;
+    if (cSpec.coupon_title) tBatch.offer_title = cSpec.coupon_title;
+
+    const n = cSpec.today_claims || 0;
+    const redeems = cSpec.redeem_indices || [];
+    for (let i = 0; i < n; i++) {
+      const at = start + Math.floor(span * (0.07 + idx * 0.03 + i * 0.055));
+      const res = soClaimCoupon(store, tBatch.id, soSampleCustomer(store.sample_index++), at);
+      if (!res.ok) break;
+      const cl = res.claim;
+      if (redeems.indexOf(i) >= 0) {
+        soResolveClaim(store, i % 2 ? 'op_1' : owner, cl.id, 'redeemed', null, Math.min(now, at + 1200));
+      }
     }
-  }
+  });
   store.seed_profile = SO_MARKET_SEED_PROFILE;
 }

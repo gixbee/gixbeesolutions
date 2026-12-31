@@ -204,6 +204,8 @@ body{margin:0;background:linear-gradient(165deg,#ECFDF5 0%,#D1FAE5 38%,#F8FAFC 1
 .coupon-batch-block:last-child{margin-bottom:0}
 .ticket-claim{margin-top:12px}
 .ticket-sold{margin:10px 0 0;font-size:12px;font-weight:800;color:var(--bad);text-align:center}
+.urgency.inside-ticket{margin:12px 0 0;padding:12px;border-radius:14px}
+.urgency.inside-ticket .urgency-num{font-size:24px}
 </style>
 </head>
 <body>
@@ -325,7 +327,7 @@ function soScenario(id) {
 
 /** Realistic demo market: listing offers vs today’s limited coupon batch (per category). */
 
-const SO_MARKET_SEED_PROFILE = 'market-v5-real';
+const SO_MARKET_SEED_PROFILE = 'market-v6-dental-2coupons';
 
 const SO_MARKET_BY_SLUG = {
   dental_clinics: {
@@ -346,6 +348,13 @@ const SO_MARKET_BY_SLUG = {
         min_spend_inr: 1200,
       },
       {
+        status: 'live',
+        scenario_type: 'flat_amount',
+        title: '₹200 off teeth cleaning',
+        reward_value: 200,
+        min_spend_inr: 600,
+      },
+      {
         status: 'paused',
         scenario_type: 'cashback',
         title: 'Weekend hygiene cashback',
@@ -353,7 +362,10 @@ const SO_MARKET_BY_SLUG = {
         min_spend_inr: 800,
       },
     ],
-    coupon: { offerIndex: 1, total_count: 12, today_claims: 9, redeem_indices: [1, 3, 5] },
+    coupons: [
+      { offerIndex: 1, total_count: 25, today_claims: 5, redeem_indices: [1, 3] },
+      { offerIndex: 2, total_count: 15, today_claims: 10, redeem_indices: [0, 2, 4] },
+    ],
   },
   fitness_gym: {
     address: 'College Road, Thiruvalla, Pathanamthitta 689101',
@@ -637,55 +649,71 @@ function soApplyMarketDemo(store, slug, now) {
     soSaveOffer(store, owner, draft, o.status || 'live', now);
   });
 
-  const cSpec = spec.coupon;
-  const couponOffer = store.offers[cSpec.offerIndex];
-  if (!couponOffer) return;
+  const couponSpecs =
+    spec.coupons && spec.coupons.length
+      ? spec.coupons
+      : spec.coupon
+        ? [spec.coupon]
+        : [];
+  if (!couponSpecs.length) {
+    store.seed_profile = SO_MARKET_SEED_PROFILE;
+    return;
+  }
 
-  const yStart = soIstMidnight(yesterday);
-  const yTotal = cSpec.total_count || 20;
-  const yBatch = soCreateBatch(
-    store,
-    owner,
-    {
-      offer_id: couponOffer.id,
-      total_count: yTotal,
-      repeat_title: cSpec.coupon_title || '',
-    },
-    yStart + 8 * 3600000
-  ).batch;
-  [0, 1, 2, 3].forEach(function (i) {
-    const at = yStart + (9 + i) * 3600000;
-    const cl = soClaimCoupon(store, yBatch.id, soSampleCustomer(store.sample_index++), at).claim;
-    if (i === 0) soResolveClaim(store, owner, cl.id, 'redeemed', null, at + 1800000);
-    if (i === 1) soResolveClaim(store, 'op_1', cl.id, 'cancelled', 'product_not_liked', at + 1800000);
-  });
+  const firstSpec = couponSpecs[0];
+  const firstOffer = store.offers[firstSpec.offerIndex];
+  if (firstOffer) {
+    const yStart = soIstMidnight(yesterday);
+    const yTotal = firstSpec.total_count || 20;
+    const yBatch = soCreateBatch(
+      store,
+      owner,
+      {
+        offer_id: firstOffer.id,
+        total_count: yTotal,
+        repeat_title: firstSpec.coupon_title || '',
+      },
+      yStart + 8 * 3600000
+    ).batch;
+    [0, 1, 2, 3].forEach(function (i) {
+      const at = yStart + (9 + i) * 3600000;
+      const cl = soClaimCoupon(store, yBatch.id, soSampleCustomer(store.sample_index++), at).claim;
+      if (i === 0) soResolveClaim(store, owner, cl.id, 'redeemed', null, at + 1800000);
+      if (i === 1) soResolveClaim(store, 'op_1', cl.id, 'cancelled', 'product_not_liked', at + 1800000);
+    });
+  }
   soCloseEndedDays(store, now);
 
   const start = soIstMidnight(today);
   const span = Math.max(1000, now - start);
-  const tBatch = soCreateBatch(
-    store,
-    owner,
-    {
-      offer_id: couponOffer.id,
-      total_count: cSpec.total_count,
-      repeat_title: cSpec.coupon_title || '',
-    },
-    start + Math.floor(span * 0.04)
-  ).batch;
-  if (cSpec.coupon_title) tBatch.offer_title = cSpec.coupon_title;
+  couponSpecs.forEach(function (cSpec, idx) {
+    const couponOffer = store.offers[cSpec.offerIndex];
+    if (!couponOffer) return;
 
-  const n = cSpec.today_claims || 0;
-  const redeems = cSpec.redeem_indices || [];
-  for (let i = 0; i < n; i++) {
-    const at = start + Math.floor(span * (0.07 + i * 0.055));
-    const res = soClaimCoupon(store, tBatch.id, soSampleCustomer(store.sample_index++), at);
-    if (!res.ok) break;
-    const cl = res.claim;
-    if (redeems.indexOf(i) >= 0) {
-      soResolveClaim(store, i % 2 ? 'op_1' : owner, cl.id, 'redeemed', null, Math.min(now, at + 1200));
+    const tBatch = soCreateBatch(
+      store,
+      owner,
+      {
+        offer_id: couponOffer.id,
+        total_count: cSpec.total_count,
+        repeat_title: cSpec.coupon_title || '',
+      },
+      start + Math.floor(span * (0.04 + idx * 0.04))
+    ).batch;
+    if (cSpec.coupon_title) tBatch.offer_title = cSpec.coupon_title;
+
+    const n = cSpec.today_claims || 0;
+    const redeems = cSpec.redeem_indices || [];
+    for (let i = 0; i < n; i++) {
+      const at = start + Math.floor(span * (0.07 + idx * 0.03 + i * 0.055));
+      const res = soClaimCoupon(store, tBatch.id, soSampleCustomer(store.sample_index++), at);
+      if (!res.ok) break;
+      const cl = res.claim;
+      if (redeems.indexOf(i) >= 0) {
+        soResolveClaim(store, i % 2 ? 'op_1' : owner, cl.id, 'redeemed', null, Math.min(now, at + 1200));
+      }
     }
-  }
+  });
   store.seed_profile = SO_MARKET_SEED_PROFILE;
 }
 /** Business rules for the shared shop owner flow. No DOM access here. */
@@ -1533,20 +1561,24 @@ function scScenarioPickHtml() {
   );
 }
 
-function scWalkInOfferCount(store, batch) {
+function scCouponLinkedOfferIds(store) {
+  const ids = {};
+  scTodayLiveBatchesList(store).forEach(function (b) {
+    if (b.offer_id) ids[b.offer_id] = true;
+  });
+  return ids;
+}
+
+function scWalkInOfferCount(store) {
   const today = soIstDate(scNow());
+  const linked = scCouponLinkedOfferIds(store);
   return store.offers.filter(function (o) {
-    return (
-      o.status === 'live' &&
-      soOfferUsableToday(o, today) &&
-      !(batch && batch.offer_id === o.id)
-    );
+    return o.status === 'live' && soOfferUsableToday(o, today) && !linked[o.id];
   }).length;
 }
 
 function scLiveListingCount(store) {
-  const batch = scTodayLiveBatch(store);
-  return scWalkInOfferCount(store, batch);
+  return scWalkInOfferCount(store);
 }
 
 function scAllCategorySlugs() {
@@ -1765,6 +1797,7 @@ function scCouponTicketCardHtml(src, store, opts) {
     (opts.live ? ' live' : '') +
     '">' +
     scCouponOfferBodyHtml(src, store, opts) +
+    (opts.urgency ? scUrgencyBlockHtml(opts.urgency, { insideTicket: true }) : '') +
     (code
       ? '<p class="ticket-code-label">Your GX- code</p><p class="ticket-code">' + scEsc(code) + '</p>'
       : '') +
@@ -1794,21 +1827,24 @@ function scCouponBatchBlockHtml(batch, store, slug, activeClaim) {
   } else if (activeClaim) {
     html +=
       '<p class="mut" style="margin:0 0 10px;font-size:12px">You already have a coupon at this shop today. Only one coupon per shop per day.</p>' +
-      scCouponTicketCardHtml(batch, store, { slug: slug, redeemPreview: true });
-  } else if (av.available < 1) {
-    html += urgency ? scUrgencyBlockHtml(urgency) : '';
-    html +=
       scCouponTicketCardHtml(batch, store, {
         slug: slug,
         redeemPreview: true,
-        foot: 'All slots claimed for today · new batch tomorrow after midnight IST.',
-      }) +
-      '<p class="mut ticket-sold">Sold out today</p>';
-  } else {
-    html += urgency ? scUrgencyBlockHtml(urgency) : '';
+        urgency: urgency,
+      });
+  } else if (av.available < 1) {
     html += scCouponTicketCardHtml(batch, store, {
       slug: slug,
       redeemPreview: true,
+      urgency: urgency,
+      foot: 'All slots claimed for today · new batch tomorrow after midnight IST.',
+    });
+    html += '<p class="mut ticket-sold">Sold out today</p>';
+  } else {
+    html += scCouponTicketCardHtml(batch, store, {
+      slug: slug,
+      redeemPreview: true,
+      urgency: urgency,
       foot: 'This offer is locked to your GX- code after you claim.',
     });
     html +=
@@ -1874,13 +1910,14 @@ function scShopAddressCardHtml(store) {
   );
 }
 
-function scWalkInOffersSectionHtml(store, batch) {
+function scWalkInOffersSectionHtml(store) {
   const today = soIstDate(scNow());
+  const linked = scCouponLinkedOfferIds(store);
   const liveOffers = store.offers.filter(function (o) {
     return o.status === 'live' && soOfferUsableToday(o, today);
   });
   const walkIn = liveOffers.filter(function (o) {
-    return !(batch && batch.offer_id === o.id);
+    return !linked[o.id];
   });
   let html =
     '<div class="offer-split" role="separator"><span>Shop offers</span></div>' +
@@ -1888,8 +1925,8 @@ function scWalkInOffersSectionHtml(store, batch) {
   if (!walkIn.length) {
     html +=
       '<p class="mut pad">No other walk-in offers today.' +
-      (batch && batch.offer_id
-        ? ' Today&apos;s coupon deal is in the section below.'
+      (Object.keys(linked).length
+        ? ' Today&apos;s coupon deals are in the section below.'
         : '') +
       '</p>';
     return html;
@@ -1931,28 +1968,31 @@ function scShopContextHtml(slug) {
 
 function scUrgencyBlockHtml(urgency, opts) {
   if (!urgency || urgency.level === 'none') return '';
-  const compact = opts && opts.compact;
+  opts = opts || {};
+  const compact = opts.compact;
+  const insideTicket = opts.insideTicket;
   const taken = urgency.total - urgency.available;
   const fill = urgency.total ? Math.max(4, Math.round((urgency.available / urgency.total) * 100)) : 0;
   return (
     '<div class="urgency ' +
     urgency.level +
     (compact ? ' compact' : '') +
+    (insideTicket ? ' inside-ticket' : '') +
     '" role="status"><div class="urgency-top"><span class="urgency-num"><b>' +
     urgency.available +
     '</b><small>left</small></span><span class="urgency-of">out of <b>' +
     urgency.total +
     '</b> today</span></div>' +
-    (compact
-      ? ''
-      : '<div class="urgency-track" aria-hidden="true"><span style="width:' +
+    (!compact || insideTicket
+      ? '<div class="urgency-track" aria-hidden="true"><span style="width:' +
         fill +
-        '%"></span></div>') +
+        '%"></span></div>'
+      : '') +
     '<p class="urgency-line">' +
     scEsc(urgency.text) +
     '</p>' +
-    (compact ? '' : '<p class="urgency-sub">' + scEsc(urgency.sub) + '</p>') +
-    (taken > 0 && !compact
+    (compact && !insideTicket ? '' : '<p class="urgency-sub">' + scEsc(urgency.sub) + '</p>') +
+    (taken > 0 && (!compact || insideTicket)
       ? '<p class="urgency-meta">' +
         taken +
         ' already claimed · ' +
@@ -2119,7 +2159,7 @@ function num(v) {
 }
 /** Gixbee shop customer — offers, claim, redeem pass (shared owner store). */
 
-const SC_BUILD = 'shop-customer-10';
+const SC_BUILD = 'shop-customer-11';
 const SC_FLOW = ['District', 'Pick shop', 'Coupon & offers', 'Claim', 'Redeem'];
 
 const state = {
@@ -2180,7 +2220,7 @@ function scWalletHtml() {
 
 function scOfferTeaser(store) {
   const batch = scTodayLiveBatch(store);
-  const walkIn = scWalkInOfferCount(store, batch);
+  const walkIn = scWalkInOfferCount(store);
   if (!batch) {
     return {
       line: 'No coupon today',
@@ -2516,7 +2556,7 @@ function scRenderShop() {
       ? '<p class="sticky-hint">Coupon ready — use <b>Open coupon pass</b> on your card above.</p>'
       : '';
   }
-  const walkInHtml = scWalkInOffersSectionHtml(store, batch);
+  const walkInHtml = scWalkInOffersSectionHtml(store);
   body.innerHTML =
     photos +
     scShopAddressCardHtml(store) +
