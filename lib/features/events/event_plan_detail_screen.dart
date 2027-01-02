@@ -3,6 +3,7 @@ import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import '../../repositories/events_repository.dart';
 import '../../shared/models/business.dart';
 import '../../shared/widgets/gx_button.dart';
@@ -122,7 +123,7 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
         MaterialPageRoute(
             builder: (_) => BusinessWorkspace(
                   enabled: widget.business != null,
-                  builder: (_) => _CancellationForm(
+                  builder: (_) => EventCancellationForm(
                     total: num.tryParse('${quote['amount']}') ?? 0,
                   ),
                 )));
@@ -350,7 +351,8 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
         (plan?['services'] as List? ?? []).map((s) => s.toString()).toList();
     final request = plan?['serviceRequest'] as Map?;
     final makeupDay = makeupRequestDate(request);
-    final declined = plan?['makeupDeclined'] == true;
+    final declined = plan?['makeupDeclined'] == true ||
+        plan?['photographyDeclined'] == true;
     final deadline = plan?[makeupDay == null ? 'startTime' : 'endTime'];
     final discussion = plan?['photographyDiscussion'] as Map?;
     final active = plan != null &&
@@ -374,6 +376,14 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
     final hallStart = hallEnquiry?['proposedStartAt'];
     final hallEnd = hallEnquiry?['proposedEndAt'];
     final hallName = hallEnquiry?['hallName'];
+    final reschedule = request?['rescheduleRequest'];
+    final requestedDay = active &&
+            plan['isCustomer'] == false &&
+            request?['kind'] == 'HALL' &&
+            reschedule is Map &&
+            quotes.any((q) => q['serviceType'] == 'HALL' && q['status'] == 'CONFIRMED')
+        ? DateFormat('yyyy-MM-dd', 'en_US').tryParseStrict('${reschedule['date']}')
+        : null;
     return Scaffold(
       appBar: AppBar(
           title: Text(plan?['eventType']?.toString() ?? 'Event'),
@@ -437,6 +447,25 @@ class _EventPlanDetailScreenState extends ConsumerState<EventPlanDetailScreen> {
                   Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text('${plan['notes']}')),
+                if (requestedDay != null)
+                  Container(
+                    margin: const EdgeInsets.only(top: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: businessAccent(context).withValues(alpha: .09),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Icon(Icons.event_repeat_outlined, color: businessAccent(context), size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('Pending date change · ${DateFormat('d MMM yyyy', 'en_US').format(requestedDay)}',
+                            style: const TextStyle(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 4),
+                        const Text('The current booking is still active. Contact the customer to discuss the requested date.'),
+                      ])),
+                    ]),
+                  ),
                 if (!customer && plan['customerContact'] is Map) ...[
                   const SizedBox(height: 12),
                   SelectableText(
@@ -632,14 +661,14 @@ class _QuoteFormState extends State<_QuoteForm> {
       );
 }
 
-class _CancellationForm extends StatefulWidget {
-  const _CancellationForm({required this.total});
+class EventCancellationForm extends StatefulWidget {
+  const EventCancellationForm({super.key, required this.total});
   final num total;
   @override
-  State<_CancellationForm> createState() => _CancellationFormState();
+  State<EventCancellationForm> createState() => _CancellationFormState();
 }
 
-class _CancellationFormState extends State<_CancellationForm> {
+class _CancellationFormState extends State<EventCancellationForm> {
   final _key = GlobalKey<FormState>();
   final _reason = TextEditingController();
   final _refund = TextEditingController(text: '0');

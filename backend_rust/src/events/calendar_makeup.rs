@@ -91,7 +91,7 @@ async fn month(
     let owner = access(&mut conn, business, actor, false).await?;
     let staff = staff(&mut conn, business, owner).await?;
     let range = (ist_day(first)?.0, ist_day(next)?.0);
-    let rows = schedule(&mut conn, business, "MAKEUP", Some(range)).await?;
+    let rows = schedule(&mut conn, business, "MAKEUP", Some(range), false).await?;
     let days: Vec<Value> = sqlx::query_scalar(
         r#"SELECT jsonb_build_object('date',day,'status',status,'note',note) FROM event_makeup_days
            WHERE "businessId"=$1 AND day >= $2 AND day < $3"#,
@@ -225,7 +225,7 @@ async fn save(
         let full: bool = sqlx::query_scalar(
             r#"SELECT EXISTS (SELECT 1 FROM event_makeup_days
                WHERE "businessId"=$1 AND day=$2 AND status='FULL')
-               OR (SELECT count(*) FROM event_vendor_calendar WHERE "businessId"=$1
+               OR (SELECT count(DISTINCT COALESCE(details->>'bookingId',id::text)) FROM event_active_vendor_calendar WHERE "businessId"=$1
                    AND title<>'Unavailable' AND "cancelledAt" IS NULL AND "startAt"<$4 AND "endAt">$3)
                 + (SELECT count(*) FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
                    WHERE q."businessId"=$1 AND q."serviceType"='MAKEUP'

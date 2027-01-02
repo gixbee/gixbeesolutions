@@ -9,7 +9,7 @@ import '../../shared/widgets/gx_text_field.dart';
 import '../../theme.dart';
 import 'offer_categories.dart';
 
-/// Gym, clinic, and shop lists opened from Plan an Event and Today's Offers.
+/// Gym, clinic, and shop lists opened from Plan an Event and Offers Near You.
 /// Only verified shop businesses from the API are listed.
 class ShopDirectoryScreen extends ConsumerWidget {
   const ShopDirectoryScreen({super.key, required this.category});
@@ -81,7 +81,7 @@ class _PlaceList extends StatelessWidget {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => _PlaceDetail(
+                builder: (_) => ShopEnquiryScreen(
                   category: category,
                   place: place,
                 ),
@@ -94,17 +94,18 @@ class _PlaceList extends StatelessWidget {
   }
 }
 
-class _PlaceDetail extends ConsumerStatefulWidget {
-  const _PlaceDetail({required this.category, required this.place});
+class ShopEnquiryScreen extends ConsumerStatefulWidget {
+  const ShopEnquiryScreen(
+      {super.key, required this.category, required this.place});
 
   final OfferCategory category;
   final Map<String, dynamic> place;
 
   @override
-  ConsumerState<_PlaceDetail> createState() => _PlaceDetailState();
+  ConsumerState<ShopEnquiryScreen> createState() => _ShopEnquiryScreenState();
 }
 
-class _PlaceDetailState extends ConsumerState<_PlaceDetail> {
+class _ShopEnquiryScreenState extends ConsumerState<ShopEnquiryScreen> {
   final _message = TextEditingController();
   String? _package;
   bool _sending = false;

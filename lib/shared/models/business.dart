@@ -32,6 +32,7 @@ class Business {
   List<String> get rentalPhotos => _parseStringList(rentalProfile['photos']);
   Set<String> get rentalAreaIds => _parseStringList(rentalProfile['serviceAreaIds']).toSet();
   final String? phone;
+  final String? openingHours;
   final String? address;
   final String? coverImageUrl;
   final String? documentUrl;
@@ -83,6 +84,7 @@ class Business {
     this.specialty,
     this.rentalProfile = const {},
     this.phone,
+    this.openingHours,
     this.address,
     this.coverImageUrl,
     this.documentUrl,
@@ -114,6 +116,7 @@ class Business {
           ? Map<String, dynamic>.from(json['rentalProfile'] as Map)
           : const {},
       phone: json['phone'],
+      openingHours: json['openingHours'],
       // Backend persists free-text as `location`; create payload still uses
       // `address`. Prefer address when present, else map location for reads.
       address: json['address'] ?? json['location'],
@@ -145,6 +148,8 @@ class Business {
       'specialty': specialty,
       if (type == 'RENTAL' && rentalProfile.isNotEmpty) 'rentalProfile': rentalProfile,
       'phone': phone,
+      if (type == 'SHOP' && openingHours?.isNotEmpty == true)
+        'openingHours': openingHours,
       'address': address,
       'documentUrl': documentUrl,
       if (serviceType != null) 'serviceType': serviceType,

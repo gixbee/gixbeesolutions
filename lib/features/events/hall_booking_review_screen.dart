@@ -1,12 +1,17 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:uuid/uuid.dart';
 import 'package:intl/intl.dart';
-import 'event_hold_screen.dart';
-import 'event_plans_screen.dart';
+import 'package:uuid/uuid.dart';
 
+import '../../repositories/auth_repository.dart';
 import '../../repositories/events_repository.dart';
 import 'event_plan_create_screen.dart';
+import 'hall_bookings_screen.dart';
+import 'hall_customer_flow_screen.dart';
+import 'hall_customer_model.dart';
+import 'hall_customer_ui.dart';
 
 /// Hall customer review from the reference HTML: shows the exact selected slot,
 /// price and advance terms before an enquiry is submitted. No payment occurs here.
@@ -19,6 +24,7 @@ class HallBookingReviewScreen extends ConsumerStatefulWidget {
     required this.eventDate,
     required this.guests,
     this.slot,
+    this.fromResults = false,
   });
 
   final Map<String, dynamic> hall;
@@ -26,326 +32,446 @@ class HallBookingReviewScreen extends ConsumerStatefulWidget {
   final String eventType;
   final DateTime eventDate;
   final int guests;
-  final Map<String,dynamic>? slot;
+  final Map<String, dynamic>? slot;
+  final bool fromResults;
 
   @override
   ConsumerState<HallBookingReviewScreen> createState() =>
       _HallBookingReviewScreenState();
 }
 
-class _HallBookingReviewScreenState extends ConsumerState<HallBookingReviewScreen> {
-  static const _navy = Color(0xFF1B2559);
-  static const _green = Color(0xFF12B76A);
-  String _money(num value) => '₹${NumberFormat.decimalPattern('en_IN').format(value)}';
-  bool _acknowledged = false;
-  bool _sending = false;
+class _HallBookingReviewScreenState
+    extends ConsumerState<HallBookingReviewScreen> {
   final _requestId = const Uuid().v4();
-  final _area = TextEditingController();
-  final _notes = TextEditingController();
-
-  @override
-  void initState(){
-    super.initState();
-    _area.text=widget.selection.address??widget.hall['location']?.toString()??'';
-    _notes.text=widget.selection.requirements??'';
-  }
-
-  @override
-  void dispose(){
-    _area.dispose();
-    _notes.dispose();
-    super.dispose();
-  }
+  late final _notes =
+      TextEditingController(text: widget.selection.requirements);
+  late final _area = TextEditingController(
+      text: widget.selection.address ?? widget.hall['location']?.toString());
+  late final bool _needsArea = _area.text.trim().isEmpty;
+  bool _sending = false;
+  bool _acknowledged = false;
+  bool _stale = false;
 
   Map get _package => widget.hall['package'] as Map? ?? const {};
   Map get _payment => _package['payment'] as Map? ?? const {};
   int get _rent =>
       (widget.selection.request['expectedEstimate'] as num?)?.round() ?? 0;
   int get _advance {
-    final raw = _payment['advanceType'] == 'percent'
-        ? (_rent * (((_payment['advancePct'] as num?) ?? 0) / 100)).round()
-        : ((_payment['advanceFixed'] as num?) ?? 0).round();
-    return raw.clamp(0, _rent).toInt();
+    final raw = ['percent', 'pct'].contains(_payment['advanceType'])
+        ? _rent * (_payment['advancePct'] as num? ?? 0) / 100
+        : _payment['advanceFixed'] as num? ?? 0;
+    return raw.round().clamp(0, _rent);
   }
 
-  String get _slotLabel {
-    final label = widget.selection.summary.split('\n').first;
-    return label.isEmpty ? 'Hall slot' : label;
+  @override
+  void dispose() {
+    _area.dispose();
+    _notes.dispose();
+    super.dispose();
   }
 
-  Widget _card(String heading, Widget body, {IconData? icon}) => Card(
-        margin: const EdgeInsets.only(bottom: 12),
-        child: Padding(
-          padding: const EdgeInsets.all(15),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              if (icon != null) ...[
-                Icon(icon, size: 18, color: _navy),
-                const SizedBox(width: 7)
-              ],
-              Expanded(child:Text(heading,
-                  softWrap:true,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w800, fontSize: 15, color: _navy))),
-            ]),
-            const SizedBox(height: 10),
-            body,
-          ]),
-        ),
-      );
-
-  Widget _policy(String key, String title) {
-    final rules =
-        (_package[key] as List? ?? const []).whereType<Map>().toList();
-    if (rules.isEmpty) return const SizedBox.shrink();
-    return ExpansionTile(
-      tilePadding: EdgeInsets.zero,
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-      children: [
-        for (final row in rules)
-          ListTile(
-            dense: true,
-            title: Text(
-                '${row['minDaysBeforeEvent'] ?? 0}–${row['maxDaysBeforeEvent'] ?? 'more'} days before event'),
-            subtitle: Text(
-                '${row['deductionPercent'] ?? 0}% deduction of ${_package['deductionBasis'] == 'TOTAL_QUOTE' ? 'the total quote' : 'the advance'}'),
-          ),
-      ],
-    );
+  bool _stillAvailable(Map<String, dynamic> fresh) {
+    final selected = widget.selection;
+    if (fresh['businessId'] != selected.businessId ||
+        fresh['hallId'] != selected.request['hallId'] ||
+        (fresh['cityId'] != null && fresh['cityId'] != selected.cityId) ||
+        HallCustomerModel.eligibilityIssue(fresh,
+                date: widget.eventDate,
+                guests: widget.guests,
+                event: widget.eventType) !=
+            null) {
+      return false;
+    }
+    // Compare the terms actually presented, ignoring unrelated catalogue edits.
+    final latest = fresh['package'] as Map? ?? const {};
+    for (final field in const [
+      'payment',
+      'prices',
+      'deductionBasis',
+      'cancelRules',
+      'rescheduleRules',
+      'cancelPolicyNote',
+      'reschedulePolicyNote'
+    ]) {
+      if (jsonEncode(_package[field]) != jsonEncode(latest[field])) {
+        return false;
+      }
+    }
+    return HallCustomerModel.availableSlots(fresh).any((row) =>
+        row['slotId'] == selected.request['slotId'] &&
+        row['withAc'] == selected.request['withAc'] &&
+        row['price'] == _rent &&
+        DateTime.parse(row['start']).isAtSameMomentAs(selected.start!) &&
+        DateTime.parse(row['end']).isAtSameMomentAs(selected.end!) &&
+        (widget.slot == null ||
+            !['acHours', 'acUsage', 'acTiming', 'acFrom', 'acTo']
+                .any((key) => row[key] != widget.slot![key])));
   }
 
-  Future<void> _continue() async {
-    if (!_acknowledged || _sending || _rent < 0) return;
-    final from=widget.selection.start, to=widget.selection.end;
-    final venue=_area.text.trim();
-    if(from==null || to==null || !from.isAfter(DateTime.now()) ||
-       !to.isAfter(from) ||
-       to.difference(from)>const Duration(days:14) ||
-       venue.isEmpty || venue.length>2000 ||
-       _notes.text.length>5000) {
+  Future<void> _send() async {
+    if (_sending || _stale) return;
+    final from = widget.selection.start, to = widget.selection.end;
+    final venue = _area.text.trim();
+    if (from == null ||
+        to == null ||
+        !from.isAfter(DateTime.now()) ||
+        !to.isAfter(from) ||
+        to.difference(from) > const Duration(days: 14) ||
+        venue.isEmpty ||
+        venue.length > 2000 ||
+        _notes.text.length > 5000) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content:Text('Choose a future slot, valid venue and request notes.')));
+          content:
+              Text('Choose a future slot, valid venue and request notes.')));
       return;
     }
-    setState(()=>_sending=true);
+    setState(() => _sending = true);
     try {
-      final response=await ref.read(eventsRepositoryProvider).create({
-        'clientRequestId':_requestId,
-        'targetBusinessId':widget.selection.businessId,
-        'cityId':widget.selection.cityId,
-        'eventType':widget.eventType,
-        'guestCount':widget.guests,
-        'location':venue,
-        'notes':_notes.text.trim(),
-        'startTime':from.toUtc().toIso8601String(),
-        'endTime':to.toUtc().toIso8601String(),
-        'services':const ['HALL'],
-        'serviceRequest':widget.selection.request,
+      final repo = ref.read(eventsRepositoryProvider);
+      final fresh = await repo.hallDetails(
+          widget.selection.request['hallId'] as String,
+          DateFormat('yyyy-MM-dd', 'en_US').format(widget.eventDate));
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!_stillAvailable(fresh)) {
+        setState(() => _stale = true);
+        return;
+      }
+      final response = await repo.create({
+        'clientRequestId': _requestId,
+        'targetBusinessId': widget.selection.businessId,
+        'cityId': widget.selection.cityId,
+        'eventType': widget.eventType,
+        'guestCount': widget.guests,
+        'location': venue,
+        'notes': _notes.text.trim(),
+        'startTime': from.toUtc().toIso8601String(),
+        'endTime': to.toUtc().toIso8601String(),
+        'services': const ['HALL'],
+        'serviceRequest': widget.selection.request,
       });
-      if(!mounted)return;
-      final id=response['id'] as String;
-      Navigator.of(context).pushReplacement<void,void>(
-        MaterialPageRoute(builder:(_)=>_HallRequestSentScreen(planId:id)));
-    } catch(e) {
-      if(mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content:Text(eventError(e))));
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final success = MaterialPageRoute<void>(
+          builder: (_) => _HallRequestSentScreen(
+              planId: response['id'] as String,
+              hall: widget.hall,
+              date: widget.eventDate,
+              fromResults: widget.fromResults,
+              event: widget.eventType));
+      final nav = Navigator.of(context);
+      if (widget.fromResults) {
+        nav.pushAndRemoveUntil(
+            success, (r) => r.settings.name == '/halls/results' || r.isFirst);
+      } else {
+        nav.pushReplacement(success);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(eventError(e))));
       }
     } finally {
-      if(mounted)setState(()=>_sending=false);
+      if (mounted) setState(() => _sending = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final hallName = widget.hall['hallName']?.toString() ?? 'Hall';
-    final business = widget.hall['businessName']?.toString() ?? '';
-    final dueDays = (_payment['fullDueDays'] as num?)?.toInt() ?? 0;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Booking Details')),
-      body: SafeArea(
-          child: Column(children: [
-        Expanded(
-            child: ListView(padding: const EdgeInsets.all(16), children: [
-          _card(
-              'Selected venue',
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(hallName,
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w800)),
-                if (business.isNotEmpty) Text(business),
-                Text(widget.hall['location']?.toString() ?? ''),
-                const SizedBox(height: 8),
-                Text(_slotLabel),
-              ]),
-              icon: Icons.apartment),
-          _card(
-              'Event Details',
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Event: ${widget.eventType}'),
-                Text('Guests: ${widget.guests}'),
-                if (widget.selection.start != null)
-                  Text(
-                      'From: ${eventDate(widget.selection.start!.toIso8601String())}'),
-                if (widget.selection.end != null)
-                  Text(
-                      'To: ${eventDate(widget.selection.end!.toIso8601String())}'),
-                Text(widget.selection.request['withAc'] == true
-                    ? 'With AC'
-                    : 'Without AC'),
-              ]),
-              icon: Icons.event_available),
-          _card(
-              'Hall Charge',
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(_money(_rent),
-                    style: const TextStyle(
-                        color: _navy,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 23)),
-                if(widget.slot?['basePrice'] is num &&
-                    (widget.slot!['basePrice'] as num)>_rent)
-                  Text(_money(widget.slot!['basePrice'] as num),
-                    style:const TextStyle(
-                      color:Colors.blueGrey,
-                      decoration:TextDecoration.lineThrough)),
-                if(widget.slot?['discountPercent'] is num &&
-                    (widget.slot!['discountPercent'] as num)>0)
-                  Text('${widget.slot!['discountPercent']}% OFF',
-                    style:const TextStyle(color:_green,
-                      fontWeight:FontWeight.w800)),
-                const SizedBox(height: 5),
-                const Text(
-                    'Slot rent according to the current hall listing. Review the quote before confirming.'),
-              ]),
-              icon: Icons.currency_rupee),
-          _card(
-              'Advance payment — paid directly to hall',
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(_money(_advance),
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 20,
-                        color: Color(0xFFB91C1C))),
-                const SizedBox(height: 5),
-                const Text(
-                    'Gixbee does not collect this payment. The owner must accept your request and issue a quote first.'),
-                Text('Remaining balance: ${_money(_rent - _advance)}'),
-                if (dueDays > 0)
-                  Text('Full payment due $dueDays days before the event.'),
-              ]),
-              icon: Icons.payments_outlined),
-          _card(
-              'Booking and cancellation policies',
-              Column(children: [
-                _policy('cancelRules', 'Cancellation Policy'),
-                _policy('rescheduleRules', 'Rescheduling Policy'),
-              ]),
-              icon: Icons.policy_outlined),
-          _card('Venue / Area',
-            Column(children:[
-              TextField(controller:_area,maxLength:2000,
-                maxLines:2,decoration:const InputDecoration(
-                  labelText:'Event venue / area *',
-                  border:OutlineInputBorder())),
-              const SizedBox(height:9),
-              TextField(controller:_notes,maxLength:5000,maxLines:3,
-                decoration:const InputDecoration(
-                  labelText:'Additional booking requests',
-                  border:OutlineInputBorder())),
-            ]),icon:Icons.location_on_outlined),
-          _card(
-              'How booking works',
-              const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('1. Send a request to the hall owner'),
-                    SizedBox(height: 6),
-                    Text('2. Owner reviews availability and sends a quote'),
-                    SizedBox(height: 6),
-                    Text(
-                        '3. Accept the quote and arrange advance payment directly'),
-                    SizedBox(height: 6),
-                    Text('4. Both parties acknowledge payment and completion'),
-                  ]),
-              icon: Icons.timeline),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _acknowledged,
-            onChanged: (value) =>
-                setState(() => _acknowledged = value ?? false),
-            controlAffinity: ListTileControlAffinity.leading,
-            title: const Text(
-                'I understand this sends a booking request, not a confirmed reservation.'),
-            subtitle: const Text(
-                'Availability and final terms are confirmed by the hall owner.'),
+    final user = ref.watch(currentUserProvider).asData?.value;
+    final slot = widget.slot ??
+        {
+          'start': widget.selection.start?.toIso8601String(),
+          'end': widget.selection.end?.toIso8601String(),
+          'withAc': widget.selection.request['withAc'],
+        };
+    final ac = slot['withAc'] == true;
+    final dueDays = _payment['fullDueDays'] as int?;
+    final base = slot['basePrice'] as num? ?? _rent;
+    final label = slot['label']?.toString() ?? '';
+    void back() => Navigator.maybePop(context);
+    return PopScope(
+        canPop: !_sending,
+        child: HallPage(
+          title: 'Review booking',
+          footer: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (!_stale && _advance > 0)
+              CheckboxListTile(
+                title: Text(
+                    'I understand the ${hallMoney(_advance)} advance is payable directly to the hall after confirmation.',
+                    style: const TextStyle(fontSize: 13)),
+                value: _acknowledged,
+                controlAffinity: ListTileControlAffinity.leading,
+                onChanged: _sending
+                    ? null
+                    : (value) => setState(() => _acknowledged = value == true),
+              ),
+            HallFooter(
+              label: _sending
+                  ? 'Sending…'
+                  : _stale
+                      ? 'Review available packages'
+                      : 'Send booking request',
+              onPressed: _sending || (!_acknowledged && _advance > 0 && !_stale)
+                  ? null
+                  : _stale
+                      ? back
+                      : _send,
+              summary: _stale
+                  ? const Text(
+                      'The slot, price or terms changed. Choose your package again.',
+                      style: TextStyle(color: Color(0xFFA23A14)))
+                  : null,
+            )
+          ]),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(15, 18, 15, 24),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            children: [
+              const HallSteps(3),
+              const SizedBox(height: 18),
+              HallPanel(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                    HallVenueMini(widget.hall),
+                    const Divider(height: 24),
+                    Row(children: [
+                      const Expanded(child: _Heading('Event details')),
+                      TextButton(
+                          onPressed: _sending ? null : back,
+                          child: const Text('Change')),
+                    ]),
+                    HallFact('Event', widget.eventType),
+                    HallFact(
+                        'Date',
+                        DateFormat('EEE, d MMM yyyy', 'en_US')
+                            .format(widget.eventDate)),
+                    HallFact(
+                        label.isEmpty ? 'Time' : label, hallSlotTime(slot)),
+                    HallFact('Guests', '${widget.guests}'),
+                    HallFact('Package', hallOptionName(widget.hall, ac)),
+                    if (ac && widget.slot != null)
+                      Text(hallAcSummary(slot),
+                          style:
+                              const TextStyle(color: hallGreen, fontSize: 13)),
+                    if (_needsArea)
+                      TextField(
+                          controller: _area,
+                          maxLength: 2000,
+                          enabled: !_sending,
+                          decoration: const InputDecoration(
+                              labelText: 'Event venue / area')),
+                  ])),
+              const SizedBox(height: 12),
+              HallPanel(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                    const _Heading('Price & payment'),
+                    const SizedBox(height: 8),
+                    if (base > _rent) ...[
+                      HallFact('Original price', hallMoney(base)),
+                      HallFact(
+                          (slot['discountPercent'] ?? 0) > 0
+                              ? 'Discount (${slot['discountPercent']}%)'
+                              : 'Discount',
+                          '−${hallMoney(base - _rent)}'),
+                    ],
+                    HallFact('Hall rent · GST incl.', hallMoney(_rent)),
+                    const Divider(),
+                    HallFact(
+                        _payment['advanceType'] == 'percent'
+                            ? 'Advance (${_payment['advancePct']}%)'
+                            : 'Advance to hall',
+                        hallMoney(_advance)),
+                    HallFact('Remaining balance', hallMoney(_rent - _advance)),
+                    if (dueDays != null && _advance < _rent)
+                      Text(
+                          dueDays == 0
+                              ? 'Balance due on the event date.'
+                              : 'Balance due $dueDays days before the event.',
+                          style:
+                              const TextStyle(color: hallMuted, fontSize: 13)),
+                  ])),
+              const SizedBox(height: 12),
+              HallPanel(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                    HallFact(
+                        'Optional extra hour', hallExtraHour(_package, ac)),
+                    const Text(
+                        'Extra time needs hall approval. Catering and decoration are separate unless agreed with the hall.',
+                        style: TextStyle(color: hallMuted, fontSize: 13)),
+                  ])),
+              const SizedBox(height: 12),
+              for (final reschedule in [false, true]) ...[
+                HallPolicyPanel(
+                    package: _package,
+                    reschedule: reschedule,
+                    rent: _rent,
+                    advance: _advance),
+                const SizedBox(height: 10),
+              ],
+              HallPanel(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                    const _Heading('Your contact'),
+                    if (user != null) ...[
+                      if (user.name?.trim().isNotEmpty == true)
+                        HallFact('Name', user.name!),
+                      HallFact('Phone', user.phone),
+                    ] else
+                      const Text(
+                          'Your registered account will be used for this request.'),
+                    const SizedBox(height: 8),
+                    TextField(
+                        controller: _notes,
+                        enabled: !_sending,
+                        maxLength: 5000,
+                        minLines: 1,
+                        maxLines: 4,
+                        decoration: const InputDecoration(
+                            labelText: 'Note for the hall (optional)',
+                            counterText: '')),
+                  ])),
+              const SizedBox(height: 12),
+              const HallPanel(
+                  color: hallTint,
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 7,
+                      children: [
+                        _Heading('What happens next?'),
+                        Text(
+                            'Sending a request does not reserve the slot. Review the hall’s quote in Bookings before confirming. No payment is taken now.'),
+                      ])),
+            ],
           ),
-        ])),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                    backgroundColor: _green,
-                    padding: const EdgeInsets.symmetric(vertical: 15)),
-                onPressed: _acknowledged && _rent >= 0 && !_sending ?
-                    _continue : null,
-                icon: const Icon(Icons.send_outlined),
-                label: Text(_sending?'Sending request...':'Request to Book'),
-              )),
-        ),
-      ])),
-    );
+        ));
+  }
+}
+
+class _Heading extends StatelessWidget {
+  const _Heading(this.title);
+  final String title;
+  @override
+  Widget build(BuildContext context) =>
+      Text(title, style: Theme.of(context).textTheme.titleMedium);
+}
+
+/// Uses the live package during review and the saved terms after sending.
+class HallPolicyPanel extends StatelessWidget {
+  const HallPolicyPanel(
+      {super.key,
+      required this.package,
+      required this.reschedule,
+      required this.rent,
+      required this.advance});
+  final Map package;
+  final bool reschedule;
+  final int rent, advance;
+
+  @override
+  Widget build(BuildContext context) {
+    final key = reschedule ? 'reschedule' : 'cancel';
+    final rows = (package['${key}Rules'] as List? ?? const []).whereType<Map>();
+    final note = package['${key}PolicyNote']?.toString().trim() ?? '';
+    final total = package['deductionBasis'] == 'TOTAL_QUOTE';
+    final basis = total ? rent : advance;
+    return HallPanel(
+        padding: EdgeInsets.zero,
+        child: ExpansionTile(
+          shape: const Border(),
+          collapsedShape: const Border(),
+          leading: Icon(
+              reschedule ? Icons.event_repeat : Icons.event_busy_outlined,
+              color: hallGreen),
+          title: _Heading(
+              reschedule ? 'Rescheduling policy' : 'Cancellation policy'),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (rows.isNotEmpty) ...[
+              Text(
+                  'Deductions use the ${total ? 'total quote' : 'advance'} of ${hallMoney(basis)}.'),
+              for (final row in rows)
+                if (row['deductionPercent'] is num)
+                  HallFact(_range(row),
+                      '${row['deductionPercent']}% · ${hallMoney((basis * (row['deductionPercent'] as num) / 100).round())}'),
+            ],
+            if (note.isNotEmpty) Text(note),
+            if (rows.isEmpty && note.isEmpty)
+              const Text('Confirm these terms with the hall before booking.'),
+          ],
+        ));
+  }
+
+  String _range(Map row) {
+    final min = row['minDaysBeforeEvent'] ?? 0, max = row['maxDaysBeforeEvent'];
+    if (min == 0 && max == 0) return 'Event day';
+    return '${max == null ? '$min+' : min == max ? '$min' : '$min–$max'} days before';
   }
 }
 
 class _HallRequestSentScreen extends StatelessWidget {
-  const _HallRequestSentScreen({required this.planId});
-  final String planId;
+  const _HallRequestSentScreen(
+      {required this.planId,
+      required this.hall,
+      required this.date,
+      required this.fromResults,
+      required this.event});
+  final String planId, event;
+  final Map<String, dynamic> hall;
+  final DateTime date;
+  final bool fromResults;
 
   @override
-  Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:const Text('Request Sent')),
-    body:SafeArea(child:ListView(
-      padding:const EdgeInsets.all(20),children:[
-        const SizedBox(height:28),
-        const Icon(Icons.check_circle_rounded,size:70,
-          color:Color(0xFF12B76A)),
-        const SizedBox(height:14),
-        const Text('Your Hall Request Has Been Sent!',
-          textAlign:TextAlign.center,
-          style:TextStyle(color:Color(0xFF1B2559),
-            fontSize:21,fontWeight:FontWeight.w900)),
-        const SizedBox(height:10),
-        const Text('The owner will review the slot and may issue a quote. '
-          'No hall is booked or paid for yet.',
-          textAlign:TextAlign.center,
-          style:TextStyle(color:Colors.blueGrey)),
-        const SizedBox(height:20),
-        for(final (done,title,subtitle) in const [
-          (true,'Request submitted','Hall owner notified'),
-          (false,'Owner review','Waiting for acceptance and hall assignment'),
-          (false,'Quote & advance','Confirm terms and pay the venue directly'),
-          (false,'Booking confirmed','Confirmed only after required acknowledgements'),
-        ])
-          ListTile(
-            leading:Icon(done?Icons.check_circle:Icons.circle_outlined,
-              color:done?const Color(0xFF12B76A):Colors.blueGrey),
-            title:Text(title),subtitle:Text(subtitle)),
-        const SizedBox(height:18),
-        FilledButton(
-          onPressed:()=>Navigator.pushReplacement(context,
-            MaterialPageRoute<void>(builder:(_)=>
-              EventHoldScreen(planId:planId, title:'Hall request'))),
-          child:const Text('View Request Details')),
-        const SizedBox(height:8),
-        OutlinedButton(
-          onPressed:()=>Navigator.pushReplacement(context,
-            MaterialPageRoute<void>(builder:(_)=>
-              const EventPlansScreen(interestService:'HALL'))),
-          child:const Text('My Events')),
-      ])),
-  );
+  Widget build(BuildContext context) => HallPage(
+        title: 'Request sent',
+        body: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 26),
+            children: [
+              const CircleAvatar(
+                  radius: 36,
+                  backgroundColor: hallTint,
+                  child: Icon(Icons.check_rounded, size: 42, color: hallGreen)),
+              const SizedBox(height: 16),
+              Text('Booking request sent',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              const Center(child: HallBadge('Awaiting owner response')),
+              const SizedBox(height: 20),
+              HallPanel(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                    HallVenueMini(hall),
+                    const Divider(height: 24),
+                    HallFact('Event', event),
+                    HallFact('Date',
+                        DateFormat('EEE, d MMM yyyy', 'en_US').format(date)),
+                    const SizedBox(height: 10),
+                    SelectableText('Request ID\n$planId',
+                        style: const TextStyle(color: hallMuted, fontSize: 13)),
+                  ])),
+              const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20),
+                  child: Text(
+                      'Your booking is pending. Review the hall’s quote in Bookings before confirming.',
+                      textAlign: TextAlign.center)),
+              FilledButton(
+                  onPressed: () => Navigator.pushReplacement(
+                      context,
+                      MaterialPageRoute<void>(
+                          builder: (_) =>
+                              HallBookingDetailsScreen(planId: planId))),
+                  child: const Text('Track this request')),
+              if (fromResults)
+                TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Back to search results')),
+            ]),
+      );
 }

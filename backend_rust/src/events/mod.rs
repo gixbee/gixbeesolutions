@@ -38,12 +38,51 @@ pub(crate) const ENQUIRY_DEADLINE: &str = r#"CASE
 
 // A named studio is the sole recipient. A decline on a broadcast must
 // never close the request for a different studio or a different service.
-const MAKEUP_DECLINE: &str = r#"CASE
+const STUDIO_DECLINE: &str = r#"CASE
+    WHEN p."targetBusinessId" IS NOT NULL AND p.services='["PHOTOGRAPHY"]'::jsonb
+    THEN jsonb_build_object('photographyDeclined', EXISTS (
+      SELECT FROM event_photography_declines d
+      WHERE d."planId"=p.id AND d."businessId"=p."targetBusinessId"
+    ))
     WHEN p."targetBusinessId" IS NOT NULL AND p.services='["MAKEUP"]'::jsonb
     THEN jsonb_build_object('makeupDeclined', EXISTS (
       SELECT FROM event_makeup_declines d
       WHERE d."planId"=p.id AND d."businessId"=p."targetBusinessId"
     )) ELSE '{}'::jsonb END"#;
+
+// One customer-only snapshot per targeted hall request. Keep the last quote
+// after cancellation clears activeQuoteId, and never expose payment references.
+const CUSTOMER_HALL: &str = r#"CASE WHEN p."serviceRequest"->>'kind' = 'HALL' THEN
+    COALESCE((SELECT jsonb_build_object(
+        'hallStatus', e.status,
+        'hallQuote', CASE WHEN q.id IS NOT NULL THEN jsonb_build_object(
+            'id', q.id, 'status', q.status, 'amount', q.amount,
+            'customerPaidAt', q."customerPaidAt", 'vendorReceivedAt', q."vendorReceivedAt",
+            'cancellationRequestedByMe', q."cancellationRequestedBy"=p."customerId",
+            'expiresAt', q."expiresAt", 'expired', q.status='OFFERED' AND q."expiresAt"<=NOW()
+        ) END,
+        'hallAdvance', CASE WHEN m.id IS NOT NULL THEN jsonb_build_object(
+            'id', m.id, 'amount', m.amount, 'dueAt', m."dueAt", 'completedAt', m."completedAt",
+            'customerAcknowledgedAt', m."customerAcknowledgedAt",
+            'reportStatus', r.status, 'reportedAt', r."reportedAt",
+            'disputed', EXISTS (SELECT FROM event_quote_disputes d
+                                WHERE d."milestoneId"=m.id AND d.status='OPEN')
+        ) END)
+      FROM hall_enquiries e
+      LEFT JOIN LATERAL (
+          SELECT id, status, amount, "expiresAt", "customerPaidAt", "vendorReceivedAt",
+                 "cancellationRequestedBy" FROM event_quotes
+          WHERE "planId"=p.id AND "businessId"=e."businessId" AND "serviceType"='HALL'
+          ORDER BY revision DESC, "createdAt" DESC LIMIT 1
+      ) q ON TRUE
+      LEFT JOIN event_quote_milestones m
+        ON m."quoteId"=q.id AND m.kind='PAYMENT' AND m."position"=1
+      LEFT JOIN LATERAL (
+          SELECT status, "reportedAt" FROM event_payment_reports
+          WHERE "quoteId"=q.id AND "milestoneId"=m.id ORDER BY version DESC LIMIT 1
+      ) r ON TRUE
+      WHERE e."eventPlanId"=p.id AND e."businessId"=p."targetBusinessId"
+    ), '{}'::jsonb) ELSE '{}'::jsonb END"#;
 
 pub const SERVICES: [&str; 8] = [
     "HALL",
@@ -361,9 +400,12 @@ async fn create_plan(
         return detail(State(state), user, Path(previous.to_string())).await;
     }
     let vendors = sqlx::query(
-        r#"SELECT DISTINCT "ownerId" FROM businesses WHERE type='SERVICE' AND status='VERIFIED'
+        r#"SELECT DISTINCT "ownerId" FROM businesses b WHERE type='SERVICE' AND status='VERIFIED'
         AND "ownerId"<>$1 AND ($2::uuid IS NULL OR "cityId"=$2 OR id=$4)
         AND ("serviceType"::text=ANY($3) OR "eventServices" ?| $3)
+        AND NOT ($3::text[]=ARRAY['PHOTOGRAPHY'] AND EXISTS (
+             SELECT FROM event_service_catalogues c WHERE c."businessId"=b.id
+             AND c."serviceType"='PHOTOGRAPHY' AND c.catalogue->'listingActive'='false'::jsonb))
         AND ($4::uuid IS NULL OR id=$4) LIMIT 200"#,
     )
     .bind(uid)
@@ -392,7 +434,7 @@ async fn create_plan(
 }
 
 async fn my_plans(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Value>>> {
-    let rows=sqlx::query(&format!(r#"SELECT to_jsonb(p) || {MAKEUP_DECLINE} || jsonb_build_object('confirmedServices',
+    let rows=sqlx::query(&format!(r#"SELECT to_jsonb(p) || {STUDIO_DECLINE} || {CUSTOMER_HALL} || jsonb_build_object('confirmedServices',
         (SELECT count(*) FROM event_quotes q WHERE q."planId"=p.id AND q.status IN ('CONFIRMED','COMPLETED')),
         'completedServices',(SELECT count(*) FROM event_quotes q WHERE q."planId"=p.id AND q.status='COMPLETED'),
         'offeredServices',(SELECT count(*) FROM event_quotes q WHERE q."planId"=p.id
@@ -406,6 +448,8 @@ async fn my_plans(State(state): State<AppState>, user: AuthUser) -> AppResult<Js
 #[serde(rename_all = "camelCase")]
 struct VendorQuery {
     business_id: Uuid,
+    #[serde(default)]
+    studio: bool,
 }
 
 async fn vendor_inbox(
@@ -443,19 +487,35 @@ async fn vendor_inbox(
         services.push(service);
     }
     let vendor_visible = vendor_quote_visible_sql();
-    let rows = sqlx::query(&format!(r#"SELECT to_jsonb(p) || jsonb_build_object('bookingStatus',
+    // Preserve the generic inbox page size. The studio uses the complete
+    // photography register for calendar links, outstanding balances and counts.
+    if q.studio && (status != "VERIFIED" || !services.iter().any(|s| s == "PHOTOGRAPHY")) {
+        return Err(AppError::Forbidden("Verified photography studio required".into()));
+    }
+    let photo_details = if q.studio {
+        include_str!("photography_inbox.sql")
+    } else {
+        "'{}'::jsonb"
+    };
+    let rows = sqlx::query(&format!(r#"SELECT to_jsonb(p) || {photo_details} || jsonb_build_object('bookingStatus',
         (SELECT q.status::text FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=$2 AND {vendor_visible}
          AND q.status IN ('CONFIRMED','COMPLETED','CANCEL_REQUESTED')
          ORDER BY q."updatedAt" DESC LIMIT 1)) AS data
         FROM event_plans p JOIN businesses b ON b.id=$2 AND b."ownerId"=$1 WHERE p."customerId"<>$1
+        AND (NOT $5 OR p.services ? 'PHOTOGRAPHY')
         AND (p."targetBusinessId" IS NULL OR p."targetBusinessId"=$2)
         AND NOT (p.services='["MAKEUP"]'::jsonb AND EXISTS (
           SELECT FROM event_makeup_declines d WHERE d."planId"=p.id AND d."businessId"=$2))
         AND (EXISTS(SELECT 1 FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=$2 AND {vendor_visible})
+        OR ($5 AND EXISTS(SELECT FROM event_photography_declines d WHERE d."planId"=p.id AND d."businessId"=$2))
         OR (b.status='VERIFIED' AND p."cancelledAt" IS NULL AND {ENQUIRY_DEADLINE}>NOW()
+          AND NOT (p.services='["PHOTOGRAPHY"]'::jsonb AND p."targetBusinessId" IS NULL AND EXISTS (
+             SELECT FROM event_service_catalogues c WHERE c."businessId"=b.id
+             AND c."serviceType"='PHOTOGRAPHY' AND c.catalogue->'listingActive'='false'::jsonb))
           AND (p."cityId" IS NULL OR p."cityId"=$3 OR p."targetBusinessId"=$2) AND p.services ?| $4))
-        ORDER BY p."startTime" DESC LIMIT 100"#))
-        .bind(uid).bind(q.business_id).bind(business.get::<Option<Uuid>,_>("cityId")).bind(services).fetch_all(&state.db).await?;
+        ORDER BY p."startTime" DESC,p.id LIMIT $6"#))
+        .bind(uid).bind(q.business_id).bind(business.get::<Option<Uuid>,_>("cityId")).bind(services)
+        .bind(q.studio).bind((!q.studio).then_some(100_i64)).fetch_all(&state.db).await?;
     Ok(Json(
         rows.iter()
             .map(|r| {
@@ -483,7 +543,9 @@ async fn detail(
     let uid = Uuid::parse_str(&user.user_id)?;
     let id = Uuid::parse_str(&id)?;
     let vendor_visible = vendor_quote_visible_sql();
-    let row=sqlx::query(&format!(r#"SELECT to_jsonb(p) || {MAKEUP_DECLINE} AS data FROM event_plans p WHERE p.id=$1 AND (p."customerId"=$2
+    let row=sqlx::query(&format!(r#"SELECT to_jsonb(p) || {STUDIO_DECLINE} ||
+        CASE WHEN p."customerId"=$2 THEN {CUSTOMER_HALL} ELSE '{{}}'::jsonb END AS data
+        FROM event_plans p WHERE p.id=$1 AND (p."customerId"=$2
         OR EXISTS(SELECT 1 FROM businesses b WHERE b."ownerId"=$2 AND b.type='SERVICE'
             AND (p."targetBusinessId" IS NULL OR p."targetBusinessId"=b.id)
             AND (EXISTS(SELECT 1 FROM event_quotes q WHERE q."planId"=p.id AND q."businessId"=b.id AND {vendor_visible})

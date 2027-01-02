@@ -136,6 +136,55 @@ void main() {
     });
   }
 
+  testWidgets('Plan an Event offers direct hall search and grouped services',
+      (tester) async {
+    await _pump(tester, const BookServicesSplitScreen(),
+        size: const Size(428, 900), scale: 1);
+    expect(find.text('Plan an Event'), findsOneWidget);
+    expect(find.text('Bookings'), findsOneWidget);
+    expect(find.text('Find a hall').hitTestable(), findsOneWidget);
+    expect(find.text('Review my event'), findsNothing);
+    expect(tester.getTopLeft(find.text('Catering')).dy,
+        tester.getTopLeft(find.text('Photography')).dy);
+    expect(tester.getTopLeft(find.text('Decoration')).dy,
+        tester.getTopLeft(find.text('Makeup & Beauty')).dy);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Service previews and the planner stay reachable on small phones',
+      (tester) async {
+    await _pump(tester, const BookServicesSplitScreen(), dark: true);
+    expect(find.byTooltip('Bookings'), findsOneWidget);
+    Future<void> open(String label) async {
+      await tester.scrollUntilVisible(find.text(label), 160,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    for (final name in [
+      'Catering',
+      'Photography',
+      'Decoration',
+      'Makeup & Beauty',
+      'Event equipment',
+      'Event transport'
+    ]) {
+      await open(name);
+      await tester.scrollUntilVisible(find.text('Services planned'), 140,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.text('Services planned'), findsOneWidget, reason: name);
+      await tester.tap(find.text('Back to event services'));
+      await tester.pumpAndSettle();
+      expect(find.text('Plan an Event'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: name);
+    }
+    await open('Plan multiple services');
+    expect(find.text('Review my event'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'Catering shortcut preselects the service and guest controls stay usable',
       (tester) async {

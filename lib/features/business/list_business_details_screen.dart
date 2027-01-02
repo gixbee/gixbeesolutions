@@ -1,4 +1,3 @@
-import '../../shared/widgets/module_route.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -14,12 +13,12 @@ import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../booking/location_pin_screen.dart';
+import '../home/offer_categories.dart';
 import '../profile/addresses/address_place_picker.dart';
 import 'business_listing_page.dart';
 import 'business_registration_tracking.dart';
 import 'hiring_listing.dart' show hiringReviewNote;
 import 'list_business_type_screen.dart';
-import 'shop_owner_dashboard.dart';
 
 /// Collects the listing details required for the selected business type.
 class ListBusinessDetailsScreen extends ConsumerStatefulWidget {
@@ -51,6 +50,7 @@ class _ListBusinessDetailsScreenState
   final _nameCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
+  final _hoursCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
 
   // Dynamic field for specific type requirements
@@ -137,6 +137,7 @@ class _ListBusinessDetailsScreenState
     _nameCtrl.dispose();
     _descCtrl.dispose();
     _phoneCtrl.dispose();
+    _hoursCtrl.dispose();
     _addressCtrl.dispose();
     _specialtyCtrl.dispose();
     super.dispose();
@@ -161,6 +162,23 @@ class _ListBusinessDetailsScreenState
       return;
     }
     final phoneDigits = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+    if (widget.type == BusinessType.shop && existing == null) {
+      final name = _nameCtrl.text.trim();
+      if (name.length < 3 || name.length > 80) {
+        showGxSnack(
+            context, 'Enter a business name between 3 and 80 characters.');
+        return;
+      }
+      if (!RegExp(r'^(?:91)?[6-9]\d{9}$').hasMatch(phoneDigits)) {
+        showGxSnack(context, 'Enter a valid 10-digit Indian mobile number.');
+        return;
+      }
+      if (place?.id == null) {
+        showGxSnack(context,
+            'Choose a listed town so your shop appears in district offers.');
+        return;
+      }
+    }
     if (_nameCtrl.text.trim().isEmpty || _addressCtrl.text.trim().isEmpty) {
       showGxSnack(context, 'Please fill all required fields');
       return;
@@ -247,6 +265,8 @@ class _ListBusinessDetailsScreenState
             : _track?.name ?? _specialtyCtrl.text,
         rentalProfile: _track != null ? {'documentType': _proofType} : const {},
         phone: phone,
+        openingHours:
+            widget.type == BusinessType.shop ? _hoursCtrl.text.trim() : null,
         address: address,
         documentUrl: _docUrl,
         serviceType: category?.serviceType,
@@ -263,13 +283,14 @@ class _ListBusinessDetailsScreenState
             : null,
       );
 
-      final created =
-          await _journey.submit(() => repository.registerBusiness(business));
+      await _journey.submit(() => repository.registerBusiness(business));
 
       if (!mounted) return;
-      await _showSuccessSheet(
-        shop: widget.type == BusinessType.shop ? created : null,
-      );
+      if (widget.type == BusinessType.shop) {
+        Navigator.of(context).pop(true);
+        return;
+      }
+      await _showSuccessSheet();
     } catch (e) {
       if (!mounted) return;
       String msg = 'Could not save the business. Please try again.';
@@ -285,7 +306,7 @@ class _ListBusinessDetailsScreenState
     }
   }
 
-  Future<void> _showSuccessSheet({Business? shop}) async {
+  Future<void> _showSuccessSheet() async {
     await showGxSheet<void>(
       context,
       child: BusinessWorkspace(
@@ -310,8 +331,7 @@ class _ListBusinessDetailsScreenState
               ),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: Text(
-                    shop == null ? 'View my businesses' : 'View shop dashboard',
+                child: const Text('View my businesses',
                     textAlign: TextAlign.center),
               ),
             ],
@@ -320,15 +340,6 @@ class _ListBusinessDetailsScreenState
       ),
     );
     if (!mounted) return;
-    if (shop != null) {
-      ref.invalidate(myBusinessesProvider);
-      Navigator.pushReplacement(
-        context,
-        ModuleRoute.business(
-            builder: (_) => ShopOwnerDashboard(business: shop)),
-      );
-      return;
-    }
     // Signal success to the type picker. It may itself be the entry route.
     final navigator = Navigator.of(context);
     if (widget.serviceCategory != null && navigator.canPop()) navigator.pop();
@@ -340,6 +351,7 @@ class _ListBusinessDetailsScreenState
     final type = widget.type;
     final pin = _pin;
     final shop = type == BusinessType.shop;
+    final registeringShop = shop && widget.existing == null;
     final category = widget.serviceCategory;
     final existing = widget.existing;
     final track = _track;
@@ -348,7 +360,7 @@ class _ListBusinessDetailsScreenState
       title: existing == null ? 'Business Details' : 'Correct business details',
       useSurfaceBackground: category != null,
       step: existing != null
-          ? (type == BusinessType.rental ? type.title : 'Hall service')
+          ? (shop || type == BusinessType.rental ? type.title : 'Hall service')
           : shop || track != null
               ? 'Step 3 of 3'
               : 'Step 2 of 2',
@@ -377,7 +389,7 @@ class _ListBusinessDetailsScreenState
               title: track?.label ??
                   category?.label ??
                   (shop && widget.shopCategory != null
-                      ? 'Shop · ${widget.shopCategory}'
+                      ? 'Shop · ${shopCategoryLabel(widget.shopCategory!)}'
                       : type.title),
               subtitle: 'Fields marked * are required.',
             ),
@@ -402,7 +414,14 @@ class _ListBusinessDetailsScreenState
                 controller: _nameCtrl,
                 label: 'Business / Company Name *',
                 icon: Icons.business_rounded,
-                hint: category == null ? null : 'e.g. ${category.nameExample}',
+                inputFormatters: registeringShop
+                    ? [LengthLimitingTextInputFormatter(80)]
+                    : null,
+                hint: registeringShop
+                    ? 'Enter registered business name'
+                    : category == null
+                        ? null
+                        : 'e.g. ${category.nameExample}',
                 help: category == null
                     ? null
                     : 'Enter the business name customers will see on Gixbee. Your GST or legal name is used only for verification.',
@@ -413,9 +432,14 @@ class _ListBusinessDetailsScreenState
                     track == null ? 'Brief Description' : 'Brief Description *',
                 icon: Icons.info_outline,
                 maxLines: 3,
-                hint: category == null
-                    ? null
-                    : 'Tell us about your business, services and facilities.',
+                inputFormatters: registeringShop
+                    ? [LengthLimitingTextInputFormatter(300)]
+                    : null,
+                hint: registeringShop
+                    ? 'Tell customers about your business'
+                    : category == null
+                        ? null
+                        : 'Tell us about your business, services and facilities.',
               ),
               if (!shop && type != BusinessType.rental)
                 _field(
@@ -438,6 +462,7 @@ class _ListBusinessDetailsScreenState
               _field(
                 controller: _phoneCtrl,
                 label: 'Business Phone Number *',
+                hint: registeringShop ? '+91 98765 43210' : null,
                 icon: Icons.phone_outlined,
                 keyboardType: TextInputType.phone,
                 inputFormatters: [
@@ -448,6 +473,10 @@ class _ListBusinessDetailsScreenState
               _field(
                 controller: _addressCtrl,
                 label: 'Headquarters / Main Address *',
+                hint: registeringShop ? 'Street and locality' : null,
+                inputFormatters: registeringShop
+                    ? [LengthLimitingTextInputFormatter(300)]
+                    : null,
                 icon: Icons.location_on_outlined,
                 maxLines: 4,
                 readOnly: pin != null || existing?.pinLat != null,
@@ -468,6 +497,11 @@ class _ListBusinessDetailsScreenState
                   }),
                 ),
               if (existing == null || _changeLocation) ...[
+                if (registeringShop) ...[
+                  const _FieldLabel('District *', emphasize: false),
+                  const Text(
+                      'Choose your town to set the district for Offers Near You.'),
+                ],
                 AddressPlacePicker(
                   pin: pin,
                   lockToPin: true,
@@ -482,7 +516,16 @@ class _ListBusinessDetailsScreenState
                     _addressCtrl.text = pin.address;
                   }),
                 ),
-                if (pin == null)
+                if (registeringShop && pin != null)
+                  TextButton.icon(
+                    onPressed: () => setState(() {
+                      _pin = null;
+                      _place = null;
+                    }),
+                    icon: const Icon(Icons.search),
+                    label: const Text('Choose a listed town instead'),
+                  ),
+                if (pin == null && !registeringShop)
                   Text(
                     existing?.pinLat != null
                         ? 'Confirm the new headquarters on the map.'
@@ -490,6 +533,14 @@ class _ListBusinessDetailsScreenState
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
               ],
+              if (registeringShop)
+                _field(
+                  controller: _hoursCtrl,
+                  label: 'Opening hours (optional)',
+                  hint: 'e.g. Mon–Sat, 9 AM – 6 PM',
+                  icon: Icons.schedule_outlined,
+                  inputFormatters: [LengthLimitingTextInputFormatter(80)],
+                ),
             ],
           ),
           _FormSection(

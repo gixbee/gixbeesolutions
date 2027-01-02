@@ -87,6 +87,7 @@ async fn discover(
            FROM covered c JOIN businesses b ON b.id=c.id
            CROSS JOIN (SELECT $3::date AS day) requested
            WHERE ($1 <> 'DECORATION' OR b."ownerId" <> $4)
+           AND ($1 <> 'PHOTOGRAPHY' OR c.catalogue->'listingActive' IS DISTINCT FROM 'false'::jsonb)
            AND ($5::uuid IS NULL OR b.id = $5)
            AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.catalogue->'items') item
                          WHERE item->'active' IS DISTINCT FROM 'false'::jsonb
@@ -310,6 +311,10 @@ fn validate_catalogue(catalogue: &Value, service: &str) -> AppResult<()> {
         ));
     }
     if items.len() > 150
+        || (service == "PHOTOGRAPHY"
+            && catalogue
+                .get("listingActive")
+                .is_some_and(|v| !v.is_boolean()))
         || photos.len() > 24
         || catalogue
             .get("serviceCityIds")
@@ -744,6 +749,7 @@ pub(super) async fn selection(
     let catalogue: Value = sqlx::query_scalar(concat!(
         r#"SELECT c.catalogue FROM event_service_catalogues c CROSS JOIN (SELECT $3::date AS day) requested
            WHERE c."businessId"=$1 AND c."serviceType"=$2
+             AND ($2 <> 'PHOTOGRAPHY' OR c.catalogue->'listingActive' IS DISTINCT FROM 'false'::jsonb)
              AND ($3::date IS NULL OR "#,
         include_str!("vendor_available.sql"),
         ")",
@@ -932,26 +938,27 @@ pub(super) async fn check_daily_limit(
     .fetch_optional(&mut *conn)
     .await?
     .flatten();
-    if let Some(limit) = limit {
+    if let Some(limit) = limit.or_else(|| (service == "PHOTOGRAPHY").then_some(1)) {
         let full: bool = sqlx::query_scalar(
             r#"SELECT EXISTS (
                   SELECT 1 FROM generate_series($4::date::timestamp,$5::date::timestamp,interval '1 day') day
                   JOIN (
                     SELECT COALESCE(q."intervalStart",p."startTime") AS starts,
-                           COALESCE(q."intervalEnd",p."endTime") AS ends
+                           COALESCE(q."intervalEnd",p."endTime") AS ends, q.id::text AS booking
                     FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
                     WHERE q."businessId"=$1 AND q."serviceType"=$2 AND q."planId"<>$3
                       AND q.status IN ('CONFIRMED','CANCEL_REQUESTED','COMPLETED') AND p."cancelledAt" IS NULL
                     UNION ALL
-                    SELECT "startAt","endAt" FROM event_vendor_calendar
+                    SELECT "startAt","endAt",COALESCE(details->>'bookingId',id::text)
+                    FROM event_active_vendor_calendar
                     WHERE "businessId"=$1 AND "cancelledAt" IS NULL
                   ) occupied ON (occupied.starts AT TIME ZONE 'Asia/Kolkata')<day+interval '1 day'
                     AND (occupied.ends AT TIME ZONE 'Asia/Kolkata')>day
-                  GROUP BY day HAVING count(*) >= $6
+                  GROUP BY day HAVING count(DISTINCT booking) >= $6
                 )"#,
         )
         .bind(business).bind(service).bind(plan).bind(india_day(start))
-        .bind(india_day(end - chrono::Duration::milliseconds(1))).bind(limit)
+        .bind(india_day(end - chrono::Duration::microseconds(1))).bind(limit)
         .fetch_one(&mut *conn).await?;
         if full {
             return Err(AppError::Conflict(

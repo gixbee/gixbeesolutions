@@ -7,6 +7,8 @@ void main() {
     expect(matchesOfferCategory('Jewellery', '💍 Jewellery'), isTrue);
     expect(matchesOfferCategory('Medical', '💍 Jewellery'), isFalse);
     expect(matchesOfferCategory('Fitness', '🏋 Fitness'), isFalse);
-    expect(offerCategories.where((c) => c.isDirectory).length, 9);
+    expect(offerCategories.where((c) => c.isDirectory).length, 10);
+    expect(offerCategoryByChip('🏥 Hospitals')?.id, 'Hospitals');
+    expect(shopCategory('Hospitals').kind, 'clinic');
   });
 }

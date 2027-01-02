@@ -2,9 +2,10 @@
 pub mod audit;
 pub mod availability;
 mod customer;
+mod offline;
 mod policy;
 mod saved;
-pub(crate) use customer::requested_slot;
+pub(crate) use customer::{check_reschedule, requested_slot};
 
 use axum::{
     extract::{Path, Query, State},
@@ -36,6 +37,20 @@ pub fn public_routes() -> Router<AppState> {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/{business_id}/hall-activity", get(offline::activity))
+        .route("/{business_id}/offline-bookings", get(offline::list))
+        .route(
+            "/{business_id}/halls/{hall_id}/offline-bookings",
+            post(offline::create),
+        )
+        .route(
+            "/{business_id}/halls/{hall_id}/offline-bookings/{id}",
+            put(offline::update),
+        )
+        .route(
+            "/{business_id}/halls/{hall_id}/offline-bookings/{id}/cancel",
+            post(offline::cancel),
+        )
         .route("/{business_id}/venue", get(get_venue).patch(patch_venue))
         .route("/{business_id}/halls", get(list_halls).post(create_hall))
         .route(
@@ -294,7 +309,10 @@ async fn list_halls(
     // Evaluate verification, ownership and assignments in one snapshot. An
     // approved owner can start with an empty venue, an operator cannot.
     let rows = sqlx::query(&format!(
-        r#"SELECT b.status::text AS status, b."ownerId" = $2 AS owner, to_jsonb(h) AS data
+        r#"SELECT b.status::text AS status, b."ownerId" = $2 AS owner,
+           CASE WHEN h.id IS NOT NULL THEN to_jsonb(h) || jsonb_build_object(
+              'capacity', p.package->'capacity', 'slotOffers', p.package->'slotOffers'
+           ) END AS data
            FROM businesses b
            LEFT JOIN business_halls h ON h."businessId" = b.id AND h."archivedAt" IS NULL
              AND b.status = 'VERIFIED'
@@ -302,6 +320,7 @@ async fn list_halls(
                  SELECT 1 FROM business_hall_operators o WHERE o."hallId" = h.id AND o."userId" = $2
                    AND EXISTS (SELECT 1 FROM service_operator_seats($1) WHERE user_id = $2)
              ))
+           LEFT JOIN business_hall_package_revisions p ON p.id = h."packageRevisionId"
            WHERE b.id = $1 AND b."deletedAt" IS NULL AND {OFFERS_HALL}
            ORDER BY h."hallNumber""#,
     ))
@@ -328,6 +347,8 @@ struct CreateHall {
     space_type: String,
     #[serde(default = "default_true")]
     use_hall_name: bool,
+    #[serde(default)]
+    expand_venue: bool,
 }
 fn default_indoor() -> String {
     "indoor".into()
@@ -370,10 +391,33 @@ async fn create_hall(
     .bind(business_id)
     .fetch_one(&mut *tx)
     .await?;
-    if count >= planned as i64 {
+    if body.expand_venue && count >= planned as i64 && count < 20 {
+        sqlx::query(
+            r#"UPDATE business_hall_venue SET "plannedHallCount"=$2, "updatedAt"=NOW()
+               WHERE "businessId"=$1"#,
+        )
+        .bind(business_id)
+        .bind(count as i32 + 1)
+        .execute(&mut *tx)
+        .await?;
+    } else if count >= planned as i64 {
         return Err(AppError::Conflict(format!(
             "All {planned} halls are added. Increase plannedHallCount (edit parking/setup) to add more"
         )));
+    }
+    if body.expand_venue
+        && sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS (SELECT 1 FROM business_halls
+           WHERE "businessId"=$1 AND "archivedAt" IS NULL AND lower(btrim(name))=lower($2))"#,
+        )
+        .bind(business_id)
+        .bind(name)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(AppError::Conflict(
+            "A hall with this name already exists".into(),
+        ));
     }
     let next_num: i32 = sqlx::query_scalar(
         r#"SELECT COALESCE(MAX("hallNumber"), 0) + 1 FROM business_halls WHERE "businessId" = $1"#,
@@ -512,8 +556,10 @@ async fn archive_hall(
     let active: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(
             SELECT 1 FROM hall_reservations
-            WHERE "hallId" = $1 AND status IN ('HELD','CONFIRMED')
-              AND (status = 'CONFIRMED' OR "expiresAt" > NOW())
+            WHERE "hallId" = $1
+            UNION ALL SELECT 1 FROM hall_enquiries WHERE "assignedHallId" = $1
+            UNION ALL SELECT 1 FROM event_plans WHERE "serviceRequest"->>'hallId' = $1::uuid::text
+            UNION ALL SELECT 1 FROM hall_calendar_blocks c JOIN hall_offline_bookings o ON o.id=c.id WHERE c."hallId"=$1
         )"#,
     )
     .bind(hall_id)
@@ -521,7 +567,8 @@ async fn archive_hall(
     .await?;
     if active {
         return Err(AppError::Conflict(
-            "Cancel or release active reservations before archiving this hall".into(),
+            "This hall has booking activity. Pause the listing to keep its history available."
+                .into(),
         ));
     }
     sqlx::query(
@@ -1009,7 +1056,8 @@ async fn get_calendar(
             .unwrap_or_else(|| "Asia/Kolkata".into());
 
     let blocks = sqlx::query(
-        r#"SELECT to_jsonb(b) AS data FROM hall_calendar_blocks b
+        r#"SELECT to_jsonb(b) || jsonb_build_object('offlineBookingId', o.id) AS data
+           FROM hall_calendar_blocks b LEFT JOIN hall_offline_bookings o ON o.id=b.id
            WHERE b."businessId" = $1
              AND (b."hallId" = $2 OR b."hallId" IS NULL)
              AND b."startAt" < $4 AND b."endAt" > $3
@@ -1182,7 +1230,8 @@ async fn release_block(
         r#"UPDATE hall_calendar_blocks
            SET "releasedAt" = NOW(), "releasedBy" = $2
            WHERE id = $1 AND "releasedAt" IS NULL AND "businessId" = $3
-                 AND "hallId" IS NOT DISTINCT FROM $4"#,
+                 AND "hallId" IS NOT DISTINCT FROM $4
+                 AND NOT EXISTS (SELECT FROM hall_offline_bookings WHERE id=$1)"#,
     )
     .bind(block_id)
     .bind(uid)
@@ -1448,6 +1497,7 @@ fn parse_ts(value: &str) -> AppResult<DateTime<Utc>> {
 #[serde(rename_all = "camelCase")]
 struct DiscoverQuery {
     city_id: Option<Uuid>,
+    district_id: Option<String>,
     day: Option<NaiveDate>,
 }
 
@@ -1490,6 +1540,19 @@ async fn discover_halls(
              AND h."listingActive" = true
              AND h."packageSaved" = true
              AND ($1::uuid IS NULL OR b."cityId" = $1)
+             AND ($5::text IS NULL OR EXISTS (
+                 SELECT FROM hiring_locations d
+                 LEFT JOIN cities c ON b."locationId" IS NULL AND c.id=b."cityId" AND c."isActive"
+                 LEFT JOIN verification_city_places city ON city.city_id=c.id
+                 LEFT JOIN hiring_locations p ON p.id=coalesce(b."locationId",city.place_id)
+                     AND p.kind='PLACE' AND p."isActive"
+                 WHERE d.id=$5 AND d.kind='DISTRICT' AND d."isActive"
+                   AND (p."districtId"=d.id OR (
+                       city.place_id IS NULL AND lower(btrim(c.name))=lower(d.name)
+                       AND lower(d."stateName")=CASE lower(btrim(c.state))
+                           WHEN 'keralam' THEN 'kerala' ELSE lower(btrim(c.state)) END
+                   ))
+             ))
            ORDER BY COALESCE((SELECT MAX(CASE g.tier WHEN 'PRO' THEN 2 ELSE 1 END)
                     FROM platform_plan_grants g WHERE g.user_id=b."ownerId"
                       AND g.family='SERVICE' AND g.valid_until>NOW()),0) DESC,
@@ -1500,6 +1563,7 @@ async fn discover_halls(
         .bind(q.day)
         .bind(PAGE_SIZE as i64)
         .bind(offset)
+        .bind(q.district_id.as_deref())
         .fetch_all(&state.db)
         .await?;
         let Some(day) = q.day else {

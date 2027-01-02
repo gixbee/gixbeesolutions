@@ -1,3 +1,5 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gixbee/repositories/auth_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gixbee/features/events/catering_package_wizard_screen.dart';
@@ -46,28 +48,31 @@ void main() {
 
   testWidgets('Hall customer review requires advance acknowledgement',
       (tester) async {
-    await tester.pumpWidget(_host(HallBookingReviewScreen(
-      hall: {
-        'hallName': 'Lake View',
-        'package': {
-          'payment': {'advanceType': 'percent', 'advancePct': 30},
-          'cancellation': const [],
-          'postponement': const [],
-        },
-      },
-      selection: EventServiceSelection(
-        businessId: 'b1',
-        cityId: 'c1',
-        summary: 'Lake View · Morning · With AC\n₹50000',
-        request: {'expectedEstimate': 50000, 'hallId': 'h1'},
-      ),
-      eventType: 'Wedding',
-      eventDate: DateTime.utc(2027, 1, 10),
-      guests: 200,
-    )));
-    expect(find.text('Booking Details'), findsOneWidget);
+    await tester.pumpWidget(ProviderScope(
+        overrides: [currentUserProvider.overrideWith((_) async => null)],
+        child: _host(HallBookingReviewScreen(
+          hall: {
+            'hallName': 'Lake View',
+            'package': {
+              'payment': {'advanceType': 'percent', 'advancePct': 30},
+              'cancellation': const [],
+              'postponement': const [],
+            },
+          },
+          selection: EventServiceSelection(
+            businessId: 'b1',
+            cityId: 'c1',
+            summary: 'Lake View · Morning · With AC\n₹50000',
+            request: {'expectedEstimate': 50000, 'hallId': 'h1'},
+          ),
+          eventType: 'Wedding',
+          eventDate: DateTime.utc(2027, 1, 10),
+          guests: 200,
+        ))));
+    await tester.pumpAndSettle();
+    expect(find.text('Review booking'), findsOneWidget);
     expect(find.textContaining('₹15,000'), findsWidgets);
-    expect(find.text('Request to Book'), findsOneWidget);
+    expect(find.text('Send booking request'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
         isNull);
   });

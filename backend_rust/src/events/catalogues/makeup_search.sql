@@ -48,7 +48,7 @@ WHERE b."ownerId"<>$4 AND ($5::uuid IS NULL OR b.id=$5) AND menu.items IS NOT NU
   -- which conflict with a day-only makeup enquiry at submission time.
   AND ($3::date IS NULL OR (
       NOT EXISTS (
-          SELECT FROM event_vendor_calendar e WHERE e."businessId"=b.id
+          SELECT FROM event_active_vendor_calendar e WHERE e."businessId"=b.id
             AND e."cancelledAt" IS NULL AND e.details->>'service' IS DISTINCT FROM 'MAKEUP'
             AND e."startAt" < ((requested.day + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
             AND e."endAt" > (requested.day::timestamp AT TIME ZONE 'Asia/Kolkata')

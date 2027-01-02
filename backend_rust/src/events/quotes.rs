@@ -148,6 +148,14 @@ pub(super) async fn offer(
         ));
     }
 
+    if input.service_type == "PHOTOGRAPHY" {
+        let declined: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS (SELECT FROM event_photography_declines WHERE "planId"=$1 AND "businessId"=$2)"#,
+        ).bind(plan_id).bind(input.business_id).fetch_one(&mut *tx).await?;
+        if declined {
+            return Err(AppError::Conflict("This request was declined".into()));
+        }
+    }
     if input.service_type == "MAKEUP" {
         let declined: bool = sqlx::query_scalar(
             r#"SELECT EXISTS (SELECT FROM event_makeup_declines WHERE "planId"=$1 AND "businessId"=$2)"#,
@@ -577,7 +585,13 @@ pub(super) async fn action(
         ));
     }
 
-    if ["accept", "request-cancel", "accept-cancel", "reject-cancel"].contains(&action.as_str()) {
+    let hall_change = matches!(
+        action.as_str(),
+        "request-reschedule" | "withdraw-reschedule" | "withdraw-cancel"
+    );
+    if hall_change
+        || ["accept", "request-cancel", "accept-cancel", "reject-cancel"].contains(&action.as_str())
+    {
         let revision = body
             .get("updatedAt")
             .and_then(Value::as_str)
@@ -586,6 +600,31 @@ pub(super) async fn action(
         if revision != Some(quote.get::<DateTime<Utc>, _>("updatedAt")) {
             return Err(AppError::Conflict(
                 "This quote has changed. Refresh and review its current price and terms".into(),
+            ));
+        }
+    }
+
+    let request: Option<Value> = plan.get("serviceRequest");
+    let request = request.as_ref().unwrap_or(&Value::Null);
+    let pending_date = !request["rescheduleRequest"].is_null();
+    if hall_change {
+        if !is_customer || is_vendor {
+            return Err(AppError::Forbidden(
+                "Only the booking customer can make this change".into(),
+            ));
+        }
+        if service_type != "HALL"
+            || request["kind"] != "HALL"
+            || hall_id.is_none()
+            || request["hallId"] != json!(hall_id)
+            || plan.get::<Option<Uuid>, _>("targetBusinessId") != Some(business_id)
+            || plan
+                .get::<Option<DateTime<Utc>>, _>("cancelledAt")
+                .is_some()
+            || plan.get::<DateTime<Utc>, _>("startTime") <= Utc::now()
+        {
+            return Err(AppError::Conflict(
+                "This change requires an upcoming hall booking".into(),
             ));
         }
     }
@@ -849,7 +888,80 @@ pub(super) async fn action(
                 .await?;
             }
         }
+        "request-reschedule" | "withdraw-reschedule" => {
+            let withdraw = action == "withdraw-reschedule";
+            if status != "CONFIRMED" || pending_date != withdraw {
+                return Err(AppError::Conflict(
+                    "Booking or requested date has changed. Refresh the booking".into(),
+                ));
+            }
+            if withdraw {
+                sqlx::query(r#"UPDATE event_plans SET "serviceRequest"="serviceRequest" - 'rescheduleRequest',
+                               "updatedAt"=NOW() WHERE id=$1"#)
+                    .bind(plan_id)
+                    .execute(&mut *tx)
+                    .await?;
+            } else {
+                let day = body["requestedDate"]
+                    .as_str()
+                    .filter(|s| s.len() == 10)
+                    .and_then(|s| {
+                        s.parse::<chrono::NaiveDate>()
+                            .ok()
+                            .filter(|d| d.to_string() == s)
+                    })
+                    .ok_or_else(|| {
+                        AppError::BadRequest("Choose a date in YYYY-MM-DD format".into())
+                    })?;
+                crate::halls::check_reschedule(
+                    &mut tx,
+                    &plan,
+                    business_id,
+                    hall_id.unwrap(),
+                    request,
+                    day,
+                )
+                .await?;
+                sqlx::query(
+                    r#"UPDATE event_plans
+                    SET "serviceRequest"=jsonb_set("serviceRequest",'{rescheduleRequest}',
+                        jsonb_build_object('date',$2::date,'requestedAt',NOW())), "updatedAt"=NOW()
+                    WHERE id=$1"#,
+                )
+                .bind(plan_id)
+                .bind(day)
+                .execute(&mut *tx)
+                .await?;
+            }
+            // Invalidate stale review/withdraw actions without changing the contract.
+            sqlx::query(r#"UPDATE event_quotes SET "updatedAt"=NOW() WHERE id=$1"#)
+                .bind(quote_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        "withdraw-cancel" => {
+            if status != "CANCEL_REQUESTED"
+                || quote.get::<Option<Uuid>, _>("cancellationRequestedBy") != Some(uid)
+            {
+                return Err(AppError::Conflict(
+                    "There is no cancellation request of yours to withdraw".into(),
+                ));
+            }
+            sqlx::query(
+                r#"UPDATE event_quotes SET status='CONFIRMED', "cancellationRequestedBy"=NULL,
+                "cancellationReason"=NULL, "cancellationRefund"=0, "updatedAt"=NOW() WHERE id=$1"#,
+            )
+            .bind(quote_id)
+            .execute(&mut *tx)
+            .await?;
+        }
         "request-cancel" => {
+            if pending_date && plan.get::<DateTime<Utc>, _>("startTime") > Utc::now() {
+                return Err(AppError::Conflict(
+                    "A date change is pending. The customer must withdraw it before cancellation"
+                        .into(),
+                ));
+            }
             if status != "CONFIRMED" {
                 return Err(AppError::Conflict(
                     "Only a confirmed service can request cancellation".into(),
@@ -958,7 +1070,12 @@ pub(super) async fn action(
         plan_id,
         if is_customer { vendor } else { customer },
         "Event booking update",
-        "A participant updated your event booking. Open the event to review its status.",
+        match action.as_str() {
+            "request-reschedule" => "Your customer requested a new hall date. Open the event to review it. The original reservation remains in place.",
+            "withdraw-reschedule" => "Your customer withdrew the hall date change. The original reservation remains in place.",
+            "withdraw-cancel" => "Your customer withdrew the cancellation request. The hall booking remains confirmed.",
+            _ => "A participant updated your event booking. Open the event to review its status.",
+        },
         json!({"type":"event_update","planId":plan_id}),
     )
     .await?;

@@ -77,6 +77,26 @@ pub(super) async fn claim(
     .bind(customer)
     .execute(&mut *tx)
     .await?;
+    // Different batches can be claimed concurrently. Check across the whole
+    // shop after acquiring the customer's debit lock, in a fresh snapshot.
+    let already_claimed: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS (
+            SELECT FROM shop_offer_claims c JOIN shop_offers o ON o.id=c."offerId"
+            WHERE c."customerId"=$1 AND o."businessId"=$2
+              AND c."claimedAt">=shop_day_start() AND c."cancelledAt" IS NULL
+              AND (c."redeemedAt" IS NOT NULL OR
+                   (o."isActive" AND (o."endsAt" IS NULL OR o."endsAt">statement_timestamp())))
+        )"#,
+    )
+    .bind(customer)
+    .bind(shop)
+    .fetch_one(&mut *tx)
+    .await?;
+    if already_claimed {
+        return Err(AppError::Conflict(
+            "You already have a coupon for this business today".into(),
+        ));
+    }
     let limit = sqlx::query_scalar::<_, i32>(
         r#"SELECT LEAST(o."claimLimit",p.coupons_per_batch)
            FROM shop_live_offers($1) o JOIN businesses b ON b.id=o."businessId"
@@ -156,7 +176,9 @@ async fn history(
     // Public client and shop counter see the same status, expiry and snapshot.
     // Return only a first name and four digits to an authorised shop.
     let rows = sqlx::query(&format!(r#"
-        SELECT c.*, o."endsAt", b.name AS business_name, o.title, o.discount,
+        SELECT c.*, o."endsAt", b.id AS shop_id, b.name AS business_name, o.title, o.discount,
+               b.status='VERIFIED' AND b."deletedAt" IS NULL AS listed,
+               b.location, b.phone, b.shop_opening_hours,
                o.terms, o.scenario_type, ({ACTIVE}) AS available,
                COALESCE(o.service_date,(c."claimedAt" AT TIME ZONE 'Asia/Kolkata')::date)::text AS service_date,
                split_part(trim(u.name),' ',1) AS first_name,
@@ -209,6 +231,24 @@ async fn history(
             "coinsCharged":row.get::<i32,_>("coins_charged"),
             "coinsRefunded":row.get::<i32,_>("coins_refunded"),
         });
+        if customer.is_some() {
+            item["businessId"] = json!(row.get::<Uuid, _>("shop_id"));
+            item["resolvedAt"] = if cancelled.is_null() {
+                redeemed
+            } else {
+                cancelled
+            };
+            item["terms"] = if snapshot == json!({}) {
+                terms.unwrap_or_default()
+            } else {
+                snapshot
+            };
+            if row.get::<bool, _>("listed") {
+                item["location"] = json!(row.get::<&str, _>("location"));
+                item["phone"] = json!(row.get::<Option<&str>, _>("phone"));
+                item["openingHours"] = json!(row.get::<Option<&str>, _>("shop_opening_hours"));
+            }
+        }
         if shop.is_some() {
             item["customerName"] = json!(row.get::<Option<&str>, _>("first_name"));
             item["phoneLast4"] = json!(row.get::<Option<&str>, _>("last4"));

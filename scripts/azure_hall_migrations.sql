@@ -110,6 +110,15 @@ CREATE INDEX IF NOT EXISTS hall_calendar_blocks_hall_range
   ON hall_calendar_blocks ("hallId", "startAt", "endAt")
   WHERE "releasedAt" IS NULL AND "hallId" IS NOT NULL;
 
+-- Customer contact and financial information never belong in calendar notes.
+-- The matching block is the only source of occupancy for an offline booking.
+CREATE TABLE IF NOT EXISTS hall_offline_bookings (
+  id uuid PRIMARY KEY REFERENCES hall_calendar_blocks(id) ON DELETE CASCADE,
+  details jsonb NOT NULL,
+  "cancelReason" text,
+  "updatedAt" timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
 CREATE OR REPLACE FUNCTION hall_calendar_blocks_biz_check()
 RETURNS trigger AS $$
 BEGIN

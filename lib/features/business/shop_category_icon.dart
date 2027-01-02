@@ -3,19 +3,63 @@ import 'dart:math' show pi;
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
-/// Presentation only. The registration list and IDs come from offerCategories.
+/// Presentation only. The registration picker uses the outlined variant.
 class ShopCategoryIcon extends StatelessWidget {
   const ShopCategoryIcon(
-      {super.key, required this.category, required this.color});
+      {super.key, required this.category, required this.color})
+      : _outlined = false;
+
+  const ShopCategoryIcon.outlined(
+      {super.key, required this.category, required this.color})
+      : _outlined = true;
 
   final String category;
   final Color color;
+  final bool _outlined;
+
+  static const _outlineIcons = {
+    'Labs': Icons.science_outlined,
+    'Opticals': CupertinoIcons.eyeglasses,
+    'Jewellery': Icons.diamond_outlined,
+    'Study Abroad': Icons.school_outlined,
+    'Tailoring': Icons.content_cut_rounded,
+    'Medical': Icons.medical_services_outlined,
+    'Hardware': Icons.construction_outlined,
+    'Furniture': Icons.chair_outlined,
+    'Paint': Icons.format_paint_outlined,
+    'Auto': Icons.directions_car_outlined,
+  };
+
+  static final _outlineShapes = {
+    'Hospitals': Path()
+      ..addRRect(RRect.fromRectAndRadius(
+          const Rect.fromLTWH(2, 2, 20, 20), const Radius.circular(2)))
+      ..addRect(const Rect.fromLTWH(6, 6, 3, 4))
+      ..addRect(const Rect.fromLTWH(15, 6, 3, 4))
+      ..addRect(const Rect.fromLTWH(10, 17, 4, 5))
+      ..moveTo(6, 13)
+      ..lineTo(9, 13)
+      ..moveTo(15, 13)
+      ..lineTo(18, 13),
+    'Fitness': Path()
+      ..moveTo(1, 10)
+      ..lineTo(1, 14)
+      ..moveTo(5, 6)
+      ..lineTo(5, 18)
+      ..moveTo(5, 12)
+      ..lineTo(19, 12)
+      ..moveTo(19, 6)
+      ..lineTo(19, 18)
+      ..moveTo(23, 10)
+      ..lineTo(23, 14),
+  };
 
   static const _icons = {
     'Electronics': Icons.phone_android_rounded,
     'Furniture': Icons.weekend_rounded,
     'Opticals': CupertinoIcons.eyeglasses,
     'Medical': Icons.medical_services_rounded,
+    'Hospitals': Icons.local_hospital_outlined,
     'Paint': Icons.palette_rounded,
     'Hardware': Icons.construction_rounded,
     'Study Abroad': Icons.school_rounded,
@@ -79,6 +123,10 @@ class ShopCategoryIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (_outlined) {
+      final icon = _outlineIcons[category];
+      if (icon != null) return Icon(icon, color: color, size: 26);
+    }
     if (category == 'Beauty') {
       return Center(
         child: SizedBox(
@@ -98,22 +146,25 @@ class ShopCategoryIcon extends StatelessWidget {
         ),
       );
     }
-    if (category == 'Fitness') {
+    if (category == 'Fitness' && !_outlined) {
       return Transform.rotate(
         angle: -pi / 4,
         child: Icon(Icons.fitness_center_rounded, color: color, size: 32),
       );
     }
-    final shape = _shapes[category];
+    final shape = _outlined
+        ? _outlineShapes[category] ?? _shapes[category]
+        : _shapes[category];
     if (shape == null) {
       return Icon(_icons[category] ?? Icons.storefront_rounded,
           color: color, size: 30);
     }
     return Center(
       child: CustomPaint(
-        size: const Size.square(30),
+        size: Size.square(_outlined ? 24 : 30),
         painter: _ShopSymbol(shape, color,
-            outline: category == 'Jewellery' || category == 'Dental'),
+            outline:
+                _outlined || category == 'Jewellery' || category == 'Dental'),
       ),
     );
   }

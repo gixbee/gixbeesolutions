@@ -288,6 +288,42 @@ void main() {
     expect(find.text('Select'), findsNothing);
   });
 
+  for (final (width, scale) in [
+    (320.0, 1.0),
+    (320.0, 1.45),
+    (390.0, 1.0),
+    (430.0, 1.0),
+  ]) {
+    testWidgets(
+        'chat and contact share a centered row at $width (scale $scale)',
+        (tester) async {
+      api.rows.add(_candidate('A'));
+      await open(tester, size: Size(width, 890), scale: scale);
+      await tester.scrollUntilVisible(find.text('Request Contact'), 250);
+      await tester.pumpAndSettle();
+
+      Rect checkButton(String label) {
+        final button = find.widgetWithText(OutlinedButton, label);
+        final bounds = tester.getRect(button);
+        final icon = tester
+            .getRect(find.descendant(of: button, matching: find.byType(Icon)));
+        final text = tester.getRect(find.text(label));
+        expect(icon.center.dy, closeTo(bounds.center.dy, .01));
+        expect(text.center.dy, closeTo(bounds.center.dy, .01));
+        expect((icon.left + text.right) / 2, closeTo(bounds.center.dx, .01));
+        expect(text.height, lessThanOrEqualTo(bounds.height));
+        return bounds;
+      }
+
+      final chatButton = checkButton('Open Chat');
+      final contactButton = checkButton('Request Contact');
+      expect(chatButton.size, contactButton.size);
+      expect(chatButton.top, contactButton.top);
+      expect(contactButton.left - chatButton.right, closeTo(6, .01));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('opening chat alone leaves No Chat Yet and phone private',
       (tester) async {
     api.rows.add(_candidate('A'));

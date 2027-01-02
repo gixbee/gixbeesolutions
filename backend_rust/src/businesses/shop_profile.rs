@@ -1,6 +1,54 @@
 //! Keep billing details out of public listings and owner-only writes out of operator routes.
 use super::*;
 
+pub(super) async fn registration(
+    db: &mut sqlx::PgConnection,
+    uid: Uuid,
+    name: &str,
+    phone: Option<&str>,
+    body: &Value,
+) -> AppResult<Option<String>> {
+    let hours = match &body["openingHours"] {
+        Value::String(value) => value.trim(),
+        Value::Null => "",
+        _ => return Err(AppError::BadRequest("Enter valid opening hours".into())),
+    };
+    if !(3..=80).contains(&name.chars().count()) {
+        return Err(AppError::BadRequest(
+            "Enter a business name between 3 and 80 characters".into(),
+        ));
+    }
+    if hours.chars().count() > 80 || hours.chars().any(char::is_control) {
+        return Err(AppError::BadRequest(
+            "Enter opening hours up to 80 characters".into(),
+        ));
+    }
+    let number = phone.unwrap_or_default();
+    let digits = number.strip_prefix("+91").unwrap_or(number);
+    if digits.len() != 10 || !matches!(digits.as_bytes()[0], b'6'..=b'9') {
+        return Err(AppError::BadRequest(
+            "Enter a valid 10-digit Indian mobile number".into(),
+        ));
+    }
+    // Serialize simultaneous submissions and match both local and +91 numbers.
+    crate::plans::lock_account(db, uid).await?;
+    let duplicate: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS(SELECT FROM businesses WHERE "ownerId"=$1 AND type='SHOP'
+           AND "deletedAt" IS NULL AND lower(btrim(name))=lower($2) AND right(phone,10)=$3)"#,
+    )
+    .bind(uid)
+    .bind(name)
+    .bind(digits)
+    .fetch_one(db)
+    .await?;
+    if duplicate {
+        return Err(AppError::Conflict(
+            "A business with this name and phone number is already registered".into(),
+        ));
+    }
+    Ok((!hours.is_empty()).then(|| hours.to_owned()))
+}
+
 async fn profile(db: &mut sqlx::PgConnection, shop: Uuid, owner: bool) -> AppResult<Json<Value>> {
     let result = sqlx::query_scalar::<_, Value>(
         r#"SELECT jsonb_build_object(

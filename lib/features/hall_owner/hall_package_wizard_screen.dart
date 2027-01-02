@@ -14,6 +14,8 @@ import '../../shared/widgets/gx_text_field.dart';
 import 'hall_policy.dart';
 import 'hall_slot_options.dart';
 
+part 'hall_package_slot.dart';
+
 const _eventOptions = [
   'wedding',
   'reception',
@@ -21,6 +23,8 @@ const _eventOptions = [
   'birthday',
   'baptism',
   'anniversary',
+  'corporate',
+  'conference',
   'religious',
 ];
 
@@ -42,24 +46,32 @@ const _facilitiesOutdoor = [
   'Parking',
 ];
 
+enum HallPackageSection { events, venue, pricing, policies }
+
 class HallPackageWizardScreen extends HallAccessScreen {
   const HallPackageWizardScreen({
     super.key,
     required super.business,
     required this.hallId,
+    this.section,
   });
   final String hallId;
+  final HallPackageSection? section;
 
   @override
-  Widget buildVerified(Business current) =>
-      _HallPackageWizard(business: current, hallId: hallId);
+  Widget buildVerified(Business current) => BusinessWorkspace(
+        builder: (_) => _HallPackageWizard(
+            business: current, hallId: hallId, section: section),
+      );
 }
 
 class _HallPackageWizard extends ConsumerStatefulWidget {
   const _HallPackageWizard({
     required this.business,
     required this.hallId,
+    required this.section,
   });
+  final HallPackageSection? section;
   final Business business;
   final String hallId;
 
@@ -68,11 +80,9 @@ class _HallPackageWizard extends ConsumerStatefulWidget {
       _HallPackageWizardScreenState();
 }
 
-class _HallPackageWizardScreenState
-    extends ConsumerState<_HallPackageWizard> {
+class _HallPackageWizardScreenState extends ConsumerState<_HallPackageWizard> {
   int _step = 1;
   bool _saving = false;
-  bool _advancing = false;
   bool _ready = false;
   bool _editing = false;
   String? _loadError;
@@ -92,36 +102,30 @@ class _HallPackageWizardScreenState
   final _dineCtrl = TextEditingController(text: '400');
   final _roomsCtrl = TextEditingController(text: '0');
 
-  bool _morning = true;
-  final _slotOptions = {
-    for (final id in ['morning', 'evening', 'fullday']) id: HallSlotOptions(),
-  };
-  bool _evening = true;
-  bool _fullday = true;
-  final _mFrom = TextEditingController(text: '09:00');
-  final _mTo = TextEditingController(text: '14:00');
-  final _eFrom = TextEditingController(text: '16:00');
-  final _eTo = TextEditingController(text: '22:00');
-  final _fFrom = TextEditingController(text: '09:00');
-  final _fTo = TextEditingController(text: '21:00');
-  final _mNoAc = TextEditingController(text: '55000');
-  final _mAc = TextEditingController(text: '75000');
-  final _eNoAc = TextEditingController(text: '55000');
-  final _eAc = TextEditingController(text: '75000');
-  final _fNoAc = TextEditingController(text: '75000');
-  final _fAc = TextEditingController(text: '90000');
-  final _discounts = {
-    for (final slot in ['morning', 'evening', 'fullday'])
-      slot: (
-        TextEditingController(text: '0'),
-        TextEditingController(text: '0')
-      ),
-  };
+  final _slots = [
+    _Slot('morning', 'Morning', '09:00', '14:00', 55000, 75000),
+    _Slot('evening', 'Evening', '16:00', '22:00', 55000, 75000),
+    _Slot('fullday', 'Full day', '09:00', '21:00', 75000, 90000),
+  ];
+  final _extra = TextEditingController();
+  final _extraAc = TextEditingController();
+  // Shared parking belongs to the venue, never to a package revision.
+  late final _venue =
+      ref.read(hallRepositoryProvider).getVenue(widget.business.id);
+  String? _expanded;
+  bool _rescheduling = false;
+  Map<String, dynamic> _saved = {};
+  String _savedName = '', _savedSpace = '';
+  ({String name, String space, Map<String, dynamic> package})? _beforeEdit;
+  bool get _quick => _editing && widget.section != null;
+  bool get _focused => _quick || _beforeEdit != null;
 
   String _advanceType = 'fixed';
   final _advanceFixed = TextEditingController(text: '20000');
   final _advancePct = TextEditingController(text: '30');
   final _fullDue = TextEditingController(text: '7');
+  final _cancelNote = TextEditingController();
+  final _rescheduleNote = TextEditingController();
   String _deductionBasis = 'ADVANCE';
   List<HallPolicyTier> _cancel = defaultPolicyTiers();
   List<HallPolicyTier> _reschedule = defaultPolicyTiers();
@@ -137,8 +141,10 @@ class _HallPackageWizardScreenState
     super.initState();
     _cancelFields = [for (final tier in _cancel) _TierEditors(tier)];
     _rescheduleFields = [for (final tier in _reschedule) _TierEditors(tier)];
-    ref.listenManual(serviceSubscriptionProvider(widget.business.id), (previous, next) {
-      if (mounted && previous?.value?.current.onlineCalendar == true &&
+    ref.listenManual(serviceSubscriptionProvider(widget.business.id),
+        (previous, next) {
+      if (mounted &&
+          previous?.value?.current.onlineCalendar == true &&
           next.value?.current.onlineCalendar == false) {
         setState(() {
           _bookMonths.text = _savedMonths;
@@ -162,14 +168,27 @@ class _HallPackageWizardScreenState
           .read(hallRepositoryProvider)
           .getHall(widget.business.id, widget.hallId);
       if (!mounted || gen != _hydrateGen) return;
-      _nameCtrl.text = (hall['name'] as String?) ?? '';
-      _spaceType = (hall['spaceType'] as String?) ?? 'indoor';
+      _nameCtrl.text = _savedName = (hall['name'] as String?) ?? '';
+      _spaceType = _savedSpace = (hall['spaceType'] as String?) ?? 'indoor';
       final pkg = hall['package'];
-      if (pkg is Map) _applyPackage(Map<String, dynamic>.from(pkg));
+      _editing =
+          hall['packageSaved'] == true || hall['packageRevisionId'] != null;
+      if (_editing && pkg is! Map) {
+        throw const FormatException('Missing package data');
+      }
+      if (pkg is Map) {
+        _saved = Map<String, dynamic>.from(pkg);
+        _applyPackage(_saved);
+      } else if (_spaceType == 'outdoor') {
+        _facilities
+          ..clear()
+          ..addAll(_facilitiesOutdoor);
+      }
+      _savedMonths = _bookMonths.text;
+      _savedNotice = _minNotice.text;
       setState(() {
         _ready = true;
-        _editing =
-            hall['packageSaved'] == true || hall['packageRevisionId'] != null;
+        if (_quick) _step = widget.section!.index + 1;
         _loadError = null;
       });
     } catch (e) {
@@ -207,32 +226,18 @@ class _HallPackageWizardScreenState
       _setNum(_dineCtrl, capacity['dine']);
       _setNum(_roomsCtrl, capacity['rooms']);
     }
-    final slots = m['slotOffers'];
-    if (slots is List) {
-      _morning = false;
-      _evening = false;
-      _fullday = false;
-      for (final raw in slots) {
-        if (raw is! Map) continue;
-        final slot = Map<String, dynamic>.from(raw);
-        _slotOptions[slot['id']]?.load(slot);
-        final discount = _discounts[slot['id']];
-        if (discount != null) {
-          discount.$1.text = '${slot['discountNoAcPct'] ?? 0}';
-          discount.$2.text = '${slot['discountAcPct'] ?? 0}';
-        }
-        final enabled = slot['enabled'] != false;
-        switch (slot['id']?.toString()) {
-          case 'morning':
-            _morning = enabled;
-            _fillSlot(slot, _mFrom, _mTo, _mNoAc, _mAc);
-          case 'evening':
-            _evening = enabled;
-            _fillSlot(slot, _eFrom, _eTo, _eNoAc, _eAc);
-          case 'fullday':
-            _fullday = enabled;
-            _fillSlot(slot, _fFrom, _fTo, _fNoAc, _fAc);
-        }
+    final prices = m['prices'] as Map?;
+    _setOptionalNum(_extra, prices?['extraNoAc']);
+    _setOptionalNum(_extraAc, prices?['extraAc']);
+    final offers = m['slotOffers'];
+    if (offers is List) {
+      for (final slot in _slots) {
+        final raw = offers
+            .whereType<Map>()
+            .where((o) => o['id'] == slot.id)
+            .firstOrNull;
+        slot.enabled = raw != null && raw['enabled'] != false;
+        if (raw != null) slot.load(Map<String, dynamic>.from(raw));
       }
     }
     final payment = m['payment'];
@@ -243,12 +248,12 @@ class _HallPackageWizardScreenState
       _setOptionalNum(_advancePct, payment['advancePct']);
       _setNum(_fullDue, payment['fullDueDays']);
     }
+    _cancelNote.text = m['cancelPolicyNote']?.toString() ?? '';
+    _rescheduleNote.text = m['reschedulePolicyNote']?.toString() ?? '';
     final basis = m['deductionBasis']?.toString();
     if (basis == 'ADVANCE' || basis == 'TOTAL_QUOTE') _deductionBasis = basis!;
     _setNum(_bookMonths, m['bookWindowMonths']);
     _setNum(_minNotice, m['minNoticeDays']);
-    _savedMonths = _bookMonths.text;
-    _savedNotice = _minNotice.text;
     final cr = m['cancelRules'];
     if (cr is List && cr.isNotEmpty) {
       _cancel = [
@@ -293,43 +298,16 @@ class _HallPackageWizardScreenState
     controller.text = '$value';
   }
 
-  void _fillSlot(
-    Map<String, dynamic> slot,
-    TextEditingController from,
-    TextEditingController to,
-    TextEditingController price,
-    TextEditingController acPrice,
-  ) {
-    if (slot['hallFrom'] != null) from.text = slot['hallFrom'].toString();
-    if (slot['hallTo'] != null) to.text = slot['hallTo'].toString();
-    _setNum(price, slot['priceNoAc']);
-    _setNum(acPrice, slot['priceAc']);
-  }
-
   @override
   void dispose() {
     _nameCtrl.dispose();
     _seatCtrl.dispose();
     _dineCtrl.dispose();
     _roomsCtrl.dispose();
-    _mFrom.dispose();
-    _mTo.dispose();
-    _eFrom.dispose();
-    _eTo.dispose();
-    _fFrom.dispose();
-    _fTo.dispose();
-    _mNoAc.dispose();
-    _mAc.dispose();
-    _eNoAc.dispose();
-    _eAc.dispose();
-    _fNoAc.dispose();
-    _fAc.dispose();
-    for (final options in _slotOptions.values) {
-      options.dispose();
-    }
-    for (final (regular, ac) in _discounts.values) {
-      regular.dispose();
-      ac.dispose();
+    _extra.dispose();
+    _extraAc.dispose();
+    for (final slot in _slots) {
+      slot.dispose();
     }
     for (final field in _cancelFields) {
       field.dispose();
@@ -340,56 +318,28 @@ class _HallPackageWizardScreenState
     _advanceFixed.dispose();
     _advancePct.dispose();
     _fullDue.dispose();
+    _cancelNote.dispose();
+    _rescheduleNote.dispose();
     _bookMonths.dispose();
     _minNotice.dispose();
     super.dispose();
   }
 
   Map<String, dynamic> _buildPackage() {
-    final offerAc = _offersAc;
-    final offers = <Map<String, dynamic>>[];
-    void addSlot(
-      String id,
-      String label,
-      bool enabled,
-      TextEditingController from,
-      TextEditingController to,
-      TextEditingController price,
-      TextEditingController acPrice,
-    ) {
-      final options = _slotOptions[id]!;
-      offers.add({
-        'id': id,
-        'label': label,
-        'hallFrom': from.text.trim(),
-        'hallTo': to.text.trim(),
-        'enabled': enabled,
-        'offerNoAc': options.offerNoAc,
-        'offerAc': offerAc && options.offerAc,
-        'priceNoAc': int.tryParse(price.text.trim()) ?? 0,
-        'priceAc': int.tryParse(acPrice.text.trim()) ?? 0,
-        'discountNoAcEnabled': options.discountNoAc,
-        'discountAcEnabled': options.discountAc,
-        'discountNoAcPct': options.discountNoAc
-            ? int.tryParse(_discounts[id]!.$1.text.trim()) ?? 0
-            : 0,
-        'discountAcPct': options.discountAc
-            ? int.tryParse(_discounts[id]!.$2.text.trim()) ?? 0
-            : 0,
-        'acUsage': options.usage,
-        'acHours': double.tryParse(options.hours.text) ?? 1,
-        'acTiming': options.timing,
-        'acFrom': options.from.text.trim(),
-        'acTo': options.to.text.trim(),
-        if (enabled && offerAc && options.offerAc)
-          ...options.json(from.text, to.text),
-      });
+    final prices =
+        Map<String, dynamic>.from(_saved['prices'] as Map? ?? const {});
+    for (final entry
+        in {'extraNoAc': _extra, if (_offersAc) 'extraAc': _extraAc}.entries) {
+      final amount = int.tryParse(entry.value.text.trim());
+      if (amount == null) {
+        prices.remove(entry.key);
+      } else {
+        prices[entry.key] = amount;
+      }
     }
-
-    addSlot('morning', 'Morning', _morning, _mFrom, _mTo, _mNoAc, _mAc);
-    addSlot('evening', 'Evening', _evening, _eFrom, _eTo, _eNoAc, _eAc);
-    addSlot('fullday', 'Full Day', _fullday, _fFrom, _fTo, _fNoAc, _fAc);
     return {
+      ..._saved,
+      if (prices.isNotEmpty || _saved.containsKey('prices')) 'prices': prices,
       'events': _events.toList(),
       'facilities': _facilities.toList(),
       'catering': {
@@ -403,7 +353,7 @@ class _HallPackageWizardScreenState
         'dine': int.parse(_dineCtrl.text.trim()),
         'rooms': int.parse(_roomsCtrl.text.trim()),
       },
-      'slotOffers': offers,
+      'slotOffers': [for (final slot in _slots) slot.data(_offersAc)],
       'payment': {
         'advanceType': _advanceType,
         'advanceFixed': _advanceType == 'fixed'
@@ -417,8 +367,8 @@ class _HallPackageWizardScreenState
       'deductionBasis': _deductionBasis,
       'cancelRules': _cancel.map((e) => e.toJson()).toList(),
       'rescheduleRules': _reschedule.map((e) => e.toJson()).toList(),
-      'cancelPolicyNote': '',
-      'reschedulePolicyNote': '',
+      'cancelPolicyNote': _cancelNote.text.trim(),
+      'reschedulePolicyNote': _rescheduleNote.text.trim(),
       'bookWindowMonths': int.parse(_bookMonths.text.trim()),
       'minNoticeDays': int.parse(_minNotice.text.trim()),
     };
@@ -439,54 +389,24 @@ class _HallPackageWizardScreenState
       final rooms = _whole(_roomsCtrl.text, 'Private / changing rooms',
           min: 0, max: 10000);
       if (rooms != null) return rooms;
+      if (_quick &&
+          _savedSpace != 'outdoor' &&
+          !_offersAc &&
+          _slots.any((s) => s.enabled && s.offerAc)) {
+        return 'Turn off With AC in Pricing & packages before removing the AC amenity.';
+      }
     }
     if (step == 3) {
-      if (!_morning && !_evening && !_fullday) {
+      if (!_slots.any((slot) => slot.enabled)) {
         return 'Enable at least one slot';
       }
-      String? slot(
-        String id,
-        String label,
-        bool enabled,
-        TextEditingController from,
-        TextEditingController to,
-        TextEditingController price,
-        TextEditingController acPrice,
-      ) {
-        if (!enabled) return null;
-        final start = _clock(from.text, '$label start');
-        if (start != null) return start;
-        final end = _clock(to.text, '$label end');
-        if (end != null) return end;
-        if (_minutes(from.text) >= _minutes(to.text)) {
-          return '$label end time must be after its start time';
+      for (final id in [..._slots.map((s) => s.id), 'extra']) {
+        final problem = _priceError(id);
+        if (problem != null) {
+          if (_step == 3) setState(() => _expanded = id);
+          return problem;
         }
-        final options = _slotOptions[id]!;
-        final optionError = options.validate(from.text, to.text, _offersAc);
-        if (optionError != null) return '$label: $optionError';
-        final rent = options.offerNoAc
-            ? _whole(price.text, '$label price', min: 0, max: 100000000)
-            : null;
-        if (rent != null) return rent;
-        final discount = _discounts[id]!;
-        final discountError = options.offerNoAc && options.discountNoAc
-            ? _whole(discount.$1.text, '$label discount', min: 0, max: 99)
-            : null;
-        if (discountError != null) return discountError;
-        if (_offersAc && options.offerAc) {
-          return _whole(acPrice.text, '$label AC price',
-                  min: 0, max: 100000000) ??
-              (options.discountAc
-                  ? _whole(discount.$2.text, '$label AC discount',
-                      min: 0, max: 99)
-                  : null);
-        }
-        return null;
       }
-
-      return slot('morning', 'Morning', _morning, _mFrom, _mTo, _mNoAc, _mAc) ??
-          slot('evening', 'Evening', _evening, _eFrom, _eTo, _eNoAc, _eAc) ??
-          slot('fullday', 'Full day', _fullday, _fFrom, _fTo, _fNoAc, _fAc);
     }
     if (step == 4) {
       final advance = _advanceType == 'percent'
@@ -511,6 +431,20 @@ class _HallPackageWizardScreenState
           validatePolicyTiers(_reschedule, 'rescheduleRules');
     }
     return null;
+  }
+
+  String? _priceError(String id) {
+    if (id == 'extra') {
+      for (final ctrl in [_extra, if (_offersAc) _extraAc]) {
+        if (ctrl.text.trim().isNotEmpty) {
+          final issue =
+              _whole(ctrl.text, 'Extra charge', min: 0, max: 100000000);
+          if (issue != null) return issue;
+        }
+      }
+      return null;
+    }
+    return _slots.firstWhere((slot) => slot.id == id).error(_offersAc);
   }
 
   String? _readPolicies() {
@@ -539,63 +473,138 @@ class _HallPackageWizardScreenState
     return null;
   }
 
+  void _go(int step) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _step = step;
+      _expanded = null;
+      _rescheduling = false;
+    });
+  }
+
+  void _edit(int step) {
+    _beforeEdit =
+        (name: _nameCtrl.text, space: _spaceType, package: _buildPackage());
+    _go(step);
+  }
+
+  Future<void> _back() async {
+    if (_saving) return;
+    if (_focused) {
+      final discard = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+                title: const Text('Discard changes?'),
+                content: Text(_quick
+                    ? 'Your saved package will stay unchanged.'
+                    : 'Return to review without changes to this section?'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Keep editing')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Discard')),
+                ],
+              ));
+      if (!mounted || discard != true) return;
+      if (_beforeEdit case final draft?) {
+        _nameCtrl.text = draft.name;
+        _spaceType = draft.space;
+        _applyPackage(draft.package);
+        _beforeEdit = null;
+        _go(5);
+        return;
+      }
+    } else if (_step > 1) {
+      _go(_step - 1);
+      return;
+    }
+    Navigator.pop(context);
+  }
+
   Future<void> _next() async {
-    if (_advancing || _saving || !_ready) return;
-    setState(() => _advancing = true);
-    try {
-      final problem = _validateStep(_step);
-      if (problem != null) {
-        if (!mounted) return;
-        showGxSnack(context, problem, type: GxSnackType.error);
-        return;
+    if (_saving || !_ready) return;
+    final problem = _validateStep(_step);
+    if (problem != null) {
+      showGxSnack(context, problem, type: GxSnackType.error);
+      return;
+    }
+    if (_step == 2 && !_offersAc) {
+      for (final slot in _slots) {
+        slot.offerNoAc = true;
       }
-      if (_step == 2) {
-        try {
-          await ref.read(hallRepositoryProvider).patchHall(
-            widget.business.id,
-            widget.hallId,
-            {'name': _nameCtrl.text.trim(), 'spaceType': _spaceType},
-          );
-        } catch (e) {
-          if (!mounted) return;
-          showGxSnack(context, '$e', type: GxSnackType.error);
-          return;
-        }
-        if (!mounted) return;
-      }
-      if (_step < 5) {
-        setState(() => _step++);
-        return;
-      }
+    }
+    if (_beforeEdit != null) {
+      _beforeEdit = null;
+      _go(5);
+    } else if (_quick || _step == 5) {
       await _save();
-    } finally {
-      if (mounted) setState(() => _advancing = false);
+    } else {
+      _go(_step + 1);
     }
   }
 
+  // The endpoint versions the entire package. A focused edit must leave all
+  // unrelated values untouched, including fields from earlier app versions.
+  Map<String, dynamic> _payload() {
+    final draft = _buildPackage();
+    if (!_quick) return draft;
+    final keys = switch (widget.section!) {
+      HallPackageSection.events => const ['events'],
+      HallPackageSection.venue => const ['facilities', 'capacity', 'catering'],
+      HallPackageSection.pricing => const ['slotOffers', 'prices'],
+      HallPackageSection.policies => const [
+          'payment',
+          'deductionBasis',
+          'cancelRules',
+          'rescheduleRules',
+          'cancelPolicyNote',
+          'reschedulePolicyNote',
+          'bookWindowMonths',
+          'minNoticeDays'
+        ],
+    };
+    return {
+      ...draft,
+      ..._saved,
+      for (final key in keys)
+        if (draft.containsKey(key)) key: draft[key]
+    };
+  }
+
   Future<void> _save() async {
-    for (final step in [2, 3, 4]) {
+    for (final step in [1, 2, 3, 4]) {
       final problem = _validateStep(step);
       if (problem != null) {
-        if (!mounted) return;
         showGxSnack(context, problem, type: GxSnackType.error);
         return;
       }
     }
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _saving = true);
     try {
-      await ref.read(hallRepositoryProvider).savePackage(
-            widget.business.id,
-            widget.hallId,
-            _buildPackage(),
-          );
+      final repo = ref.read(hallRepositoryProvider);
+      final name = _nameCtrl.text.trim();
+      final package = _payload();
+      if (name != _savedName || _spaceType != _savedSpace) {
+        await repo.patchHall(widget.business.id, widget.hallId,
+            {'name': name, 'spaceType': _spaceType});
+        if (!mounted) return;
+        _savedName = name;
+        _savedSpace = _spaceType;
+      }
+      await repo.savePackage(widget.business.id, widget.hallId, package);
       if (!mounted) return;
       ref.invalidate(serviceSubscriptionProvider(widget.business.id));
-      showGxSnack(context, _editing ? 'Package updated' : 'Package saved');
+      showGxSnack(context, _editing ? 'Changes saved' : 'Hall setup complete');
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
-      if (await handleServiceRestriction(context, ref, widget.business, e) || !mounted) return;
+      if (await handleServiceRestriction(context, ref, widget.business, e) ||
+          !mounted) {
+        return;
+      }
       showGxSnack(context, '$e', type: GxSnackType.error);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -603,82 +612,98 @@ class _HallPackageWizardScreenState
   }
 
   @override
-  Widget build(BuildContext context) =>
-      BusinessWorkspace(builder: _buildWorkspace);
-
-  Widget _buildWorkspace(BuildContext context) {
-    final busy = _saving || _advancing;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Price & packages'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: busy
-              ? null
-              : () {
-                  if (_step > 1) {
-                    setState(() => _step--);
-                  } else {
-                    Navigator.pop(context);
-                  }
-                },
+  Widget build(BuildContext context) {
+    final title = [
+      'Event types',
+      _quick ? 'Edit hall profile & amenities' : 'Hall details',
+      'Pricing & packages',
+      'Payment & policies',
+      'Review & save'
+    ][_step - 1];
+    final action = _saving
+        ? 'Saving…'
+        : _quick
+            ? 'Save changes'
+            : _beforeEdit != null
+                ? 'Done · review'
+                : switch (_step) {
+                    5 => _editing ? 'Update package' : 'Save hall package',
+                    4 => 'Continue to review',
+                    _ => 'Continue'
+                  };
+    return PopScope(
+      canPop: !_focused && _step == 1 && !_saving,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _back();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(title,
+              maxLines: 2,
+              style:
+                  const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          toolbarHeight: 68,
+          leading: BackButton(onPressed: _saving ? null : _back),
         ),
+        body: _loadError != null
+            ? _loadFailed()
+            : !_ready
+                ? const Center(child: CircularProgressIndicator())
+                : AbsorbPointer(
+                    absorbing: _saving,
+                    child: ListView(
+                      key: ValueKey(_step),
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      children: [
+                        if (!_focused) ...[
+                          Row(children: [
+                            Text('Step $_step of 5',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700)),
+                            const SizedBox(width: 10),
+                            Expanded(
+                                child: Text(
+                                    [
+                                      'Event selection',
+                                      'Venue profile',
+                                      'Slot pricing',
+                                      'Payment terms',
+                                      'Final review'
+                                    ][_step - 1],
+                                    textAlign: TextAlign.end)),
+                          ]),
+                          const SizedBox(height: 8),
+                          LinearProgressIndicator(
+                              value: _step / 5,
+                              borderRadius: BorderRadius.circular(6),
+                              minHeight: 6),
+                          const SizedBox(height: 18),
+                        ] else
+                          Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Text(_nameCtrl.text,
+                                  style:
+                                      Theme.of(context).textTheme.titleMedium)),
+                        switch (_step) {
+                          1 => _step1(),
+                          2 => _step2(),
+                          3 => _step3(),
+                          4 => _step4(),
+                          _ => _step5()
+                        },
+                      ],
+                    )),
+        bottomNavigationBar: !_ready
+            ? null
+            : SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                  child: GxButton(label: action, onTap: _saving ? null : _next),
+                )),
       ),
-      body: _loadError != null
-          ? _loadFailed()
-          : !_ready
-              ? const Center(child: CircularProgressIndicator())
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    BusinessSectionHeading(
-                      icon: Icons.payments_outlined,
-                      title: const [
-                        'Event categories',
-                        'Venue details',
-                        'Pricing & time slots',
-                        'Payment & policies',
-                        'Review package'
-                      ][_step - 1],
-                      subtitle: '${widget.business.name} · Step $_step of 5',
-                    ),
-                    const SizedBox(height: 10),
-                    LinearProgressIndicator(
-                      value: _step / 5,
-                      color: context.gx.accent,
-                      backgroundColor: context.gx.border,
-                      borderRadius: BorderRadius.circular(4),
-                      minHeight: 5,
-                    ),
-                    const SizedBox(height: 24),
-                    if (_step == 1) _step1(),
-                    if (_step == 2) _step2(),
-                    if (_step == 3) _step3(),
-                    if (_step == 4) _step4(),
-                    if (_step == 5) _step5(),
-                    const SizedBox(height: 24),
-                  ],
-                ),
-      bottomNavigationBar: !_ready || _loadError != null
-          ? null
-          : SafeArea(
-              top: false,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                decoration: BoxDecoration(
-                  color: context.gx.bg,
-                  border: Border(top: BorderSide(color: context.gx.border)),
-                ),
-                child: GxButton(
-                  label: _step == 5
-                      ? (_saving
-                          ? (_editing ? 'Updating…' : 'Saving…')
-                          : (_editing ? 'Update Package' : 'Save Package'))
-                      : (_advancing ? 'Please wait…' : 'Continue'),
-                  onTap: busy ? null : _next,
-                ),
-              ),
-            ),
     );
   }
 
@@ -701,170 +726,180 @@ class _HallPackageWizardScreenState
     );
   }
 
-  Widget _chips(Iterable<String> options, Set<String> selected) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final o in options)
-          FilterChip(
-            label: Text(o),
-            selected: selected.contains(o),
-            onSelected: (v) => setState(() {
-              if (v) {
-                selected.add(o);
-              } else {
-                selected.remove(o);
-              }
-            }),
-          ),
-      ],
-    );
-  }
+  String _eventLabel(String id) => switch (id) {
+        'corporate' => 'Corporate event',
+        'religious' => 'Religious function',
+        _ => id.isEmpty ? id : '${id[0].toUpperCase()}${id.substring(1)}',
+      };
 
-  Widget _step1() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Which events do you host?',
-            style: TextStyle(fontWeight: FontWeight.w700)),
+  Widget _step1() => _panel('Which events do you host?', [
+        const Text('Choose all that apply. Select at least one event type.'),
         const SizedBox(height: 12),
-        _chips(_eventOptions, _events),
-      ],
-    );
-  }
+        for (final id in {..._eventOptions, ..._events})
+          Card(
+              elevation: 0,
+              margin: const EdgeInsets.only(bottom: 8),
+              color:
+                  _events.contains(id) ? context.gx.accentSoft : context.gx.bg,
+              child: CheckboxListTile(
+                secondary: Icon(
+                    switch (id) {
+                      'wedding' => Icons.favorite_outline,
+                      'reception' => Icons.local_dining,
+                      'engagement' => Icons.diamond_outlined,
+                      'birthday' => Icons.cake_outlined,
+                      'baptism' => Icons.church_outlined,
+                      'anniversary' => Icons.celebration_outlined,
+                      'corporate' => Icons.business_outlined,
+                      'conference' => Icons.mic_none,
+                      _ => Icons.event_outlined,
+                    },
+                    color: businessAccent(context)),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                title: Text(_eventLabel(id),
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                value: _events.contains(id),
+                onChanged: (value) => setState(() {
+                  if (value == true) {
+                    _events.add(id);
+                  } else {
+                    _events.remove(id);
+                  }
+                }),
+              )),
+      ]);
+
+  Widget _choices(Map<String, String> labels, String selected,
+          ValueChanged<String> choose) =>
+      Wrap(spacing: 8, runSpacing: 4, children: [
+        for (final e in labels.entries)
+          ChoiceChip(
+              label: Text(e.value),
+              selected: e.key == selected,
+              onSelected: (_) => choose(e.key)),
+      ]);
+
+  Widget _number(String label, TextEditingController ctrl) => GxTextField(
+        controller: ctrl,
+        label: label,
+        keyboardType: TextInputType.number,
+        blur: false,
+      );
 
   Widget _step2() {
-    final fac =
+    final options =
         _spaceType == 'outdoor' ? _facilitiesOutdoor : _facilitiesIndoor;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        GxTextField(controller: _nameCtrl, label: 'Space name'),
-        const SizedBox(height: 12),
-        const Text('Venue type', style: TextStyle(fontWeight: FontWeight.w700)),
-        Row(
-          children: [
-            ChoiceChip(
-              label: const Text('Indoor'),
-              selected: _spaceType == 'indoor',
-              onSelected: (_) => setState(() {
-                if (_spaceType == 'indoor') return;
-                _spaceType = 'indoor';
-                _facilities
-                  ..clear()
-                  ..addAll(_facilitiesIndoor);
-              }),
-            ),
-            const SizedBox(width: 8),
-            ChoiceChip(
-              label: const Text('Outdoor'),
-              selected: _spaceType == 'outdoor',
-              onSelected: (_) => setState(() {
-                if (_spaceType == 'outdoor') return;
-                _spaceType = 'outdoor';
-                _facilities
-                  ..clear()
-                  ..addAll(_facilitiesOutdoor);
-              }),
-            ),
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _panel(
+          'Hall profile',
+          [
+            Text(widget.business.name,
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (widget.business.address case final String address)
+              Text(address),
+            const SizedBox(height: 12),
+            GxTextField(
+                controller: _nameCtrl, label: 'Space name', blur: false),
+            const SizedBox(height: 12),
+            _choices(
+                const {'indoor': 'Indoor', 'outdoor': 'Outdoor'},
+                _spaceType,
+                (v) => setState(() {
+                      if (_spaceType == v) return;
+                      _spaceType = v;
+                      if (v == 'outdoor') {
+                        _facilities.remove('AC');
+                      } else {
+                        _facilities.remove('Parking');
+                      }
+                    })),
           ],
-        ),
-        const SizedBox(height: 12),
-        const Text('Facilities', style: TextStyle(fontWeight: FontWeight.w700)),
-        _chips(fac, _facilities),
-        const SizedBox(height: 12),
-        GxTextField(
-            controller: _seatCtrl,
-            label: 'Seating capacity',
-            keyboardType: TextInputType.number),
-        const SizedBox(height: 8),
-        GxTextField(
-            controller: _dineCtrl,
-            label: 'Dining capacity',
-            keyboardType: TextInputType.number),
-        const SizedBox(height: 8),
-        GxTextField(
-            controller: _roomsCtrl,
-            label: 'Private / Changing Rooms',
-            keyboardType: TextInputType.number),
-        const SizedBox(height: 12),
-        _yesNo(
-            'In-house catering', _caterIn, (v) => setState(() => _caterIn = v)),
-        _yesNo('Outside catering allowed', _caterOut,
-            (v) => setState(() => _caterOut = v)),
-        _yesNo(
-            'Decor by hall', _decorHall, (v) => setState(() => _decorHall = v)),
-        _yesNo('Outside decor allowed', _decorOut,
-            (v) => setState(() => _decorOut = v)),
-      ],
-    );
+          icon: Icons.account_balance_outlined),
+      _panel(
+          'Capacity',
+          [
+            Row(
+                spacing: 12,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _number('Seating capacity', _seatCtrl)),
+                  Expanded(child: _number('Dining capacity', _dineCtrl)),
+                ]),
+            const SizedBox(height: 10),
+            _number('Private / changing rooms', _roomsCtrl),
+          ],
+          icon: Icons.groups_outlined),
+      _panel(
+          'Amenities & facilities',
+          [
+            Wrap(spacing: 6, runSpacing: 5, children: [
+              for (final item in {...options, ..._facilities})
+                FilterChip(
+                    label: Text(item),
+                    selected: _facilities.contains(item),
+                    onSelected: (v) => setState(() {
+                          if (v) {
+                            _facilities.add(item);
+                          } else {
+                            _facilities.remove(item);
+                          }
+                        })),
+            ]),
+          ],
+          icon: Icons.checklist),
+      _panel(
+          'Catering & decoration',
+          [
+            const Text('Separate services are outside the hall rent.'),
+            _service('In-house catering', _caterIn, (v) => _caterIn = v),
+            _service(
+                'Outside catering allowed', _caterOut, (v) => _caterOut = v),
+            _service('Decoration by hall', _decorHall, (v) => _decorHall = v),
+            _service(
+                'Outside decoration allowed', _decorOut, (v) => _decorOut = v),
+          ],
+          icon: Icons.restaurant_outlined),
+    ]);
   }
 
-  Widget _yesNo(String label, String value, ValueChanged<String> onChanged) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          Expanded(child: Text(label)),
-          ChoiceChip(
-            label: const Text('Yes'),
-            selected: value == 'yes',
-            onSelected: (_) => onChanged('yes'),
-          ),
-          const SizedBox(width: 6),
-          ChoiceChip(
-            label: const Text('No'),
-            selected: value == 'no',
-            onSelected: (_) => onChanged('no'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _step3() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _slotEditor('morning', 'Morning', _morning, (v) => _morning = v, _mFrom,
-            _mTo, _mNoAc, _mAc),
-        _slotEditor('evening', 'Evening', _evening, (v) => _evening = v, _eFrom,
-            _eTo, _eNoAc, _eAc),
-        _slotEditor('fullday', 'Full day', _fullday, (v) => _fullday = v,
-            _fFrom, _fTo, _fNoAc, _fAc),
-      ],
-    );
-  }
+  Widget _service(String name, String value, ValueChanged<String> onChange) =>
+      SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: Text(name),
+          value: value == 'yes',
+          onChanged: (v) => setState(() => onChange(v ? 'yes' : 'no')));
 
   Widget _panel(String title, List<Widget> children,
       {IconData? icon, Widget? trailing}) {
     final colors = context.gx;
-    return Container(
+    return Card(
       margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: colors.card,
+      elevation: 0,
+      color: colors.card,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: colors.border),
+        side: BorderSide(color: colors.border),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          if (icon != null) ...[
-            Icon(icon, size: 22, color: colors.accent),
-            const SizedBox(width: 10),
-          ],
-          Expanded(
-              child: Text(title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700, color: colors.ink))),
-          if (trailing != null) trailing,
-        ]),
-        if (children.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          ...children,
-        ],
-      ]),
+      child: Padding(
+          padding: const EdgeInsets.all(16),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              if (icon != null) ...[
+                Icon(icon, size: 22, color: businessAccent(context)),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                  child: Text(title,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700, color: colors.ink))),
+              if (trailing != null) trailing,
+            ]),
+            if (children.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              ...children,
+            ],
+          ])),
     );
   }
 
@@ -894,450 +929,511 @@ class _HallPackageWizardScreenState
             .format(value);
   }
 
-  Widget _priceTotal(TextEditingController rent, TextEditingController discount,
-      bool discounted) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([rent, discount]),
-      builder: (context, _) {
-        final base = int.tryParse(rent.text.trim());
-        final pct = discounted ? int.tryParse(discount.text.trim()) : 0;
-        final valid =
-            base != null && base >= 0 && pct != null && pct >= 0 && pct <= 99;
-        final total = valid ? (base * (100 - pct) + 50) ~/ 100 : null;
-        return Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: context.gx.accentSoft,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-            Expanded(
-                child: Column(
+  Widget _step3() =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(_offersAc
+            ? 'Set booking times, rent, discounts and AC usage. Prices include GST.'
+            : 'Set booking times and one GST-inclusive price per slot.'),
+        const SizedBox(height: 12),
+        for (final slot in _slots) _slotCard(slot),
+        _panel(
+            'Extra hours',
+            [
+              const Text('Optional hourly rate beyond the booked slot.'),
+              if (_expanded == 'extra') ...[
+                const SizedBox(height: 12),
+                _number(
+                    _offersAc ? 'Without AC (₹/hr)' : 'Extra hour (₹)', _extra),
+                if (_offersAc) _number('With AC (₹/hr)', _extraAc),
+                const Text(
+                    'Enter 0 for no charge. Leave blank to agree with the customer.'),
+                _done(),
+              ] else ...[
+                _extraSummary(),
+                _editPrice('extra', 'Edit extra charges'),
+              ],
+            ],
+            icon: Icons.more_time),
+      ]);
+
+  Widget _extraSummary() => Column(children: [
+        _labelValue(_offersAc ? 'Without AC / hour' : 'Per extra hour',
+            _extra.text.trim().isEmpty ? 'On request' : _money(_extra.text)),
+        if (_offersAc)
+          _labelValue(
+              'With AC / hour',
+              _extraAc.text.trim().isEmpty
+                  ? 'On request'
+                  : _money(_extraAc.text)),
+      ]);
+
+  void _expand(String? id) {
+    final issue = _expanded == null ? null : _priceError(_expanded!);
+    if (issue != null) {
+      showGxSnack(context, issue, type: GxSnackType.error);
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _expanded = id);
+  }
+
+  Widget _done() => Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: FilledButton(
+          onPressed: () => _expand(null), child: const Text('Done')));
+
+  Widget _editPrice(String id, String label) => OutlinedButton.icon(
+      onPressed: () => _expand(id),
+      iconAlignment: IconAlignment.end,
+      icon: const Icon(Icons.chevron_right),
+      label: Text(label));
+
+  Widget _slotCard(_Slot slot) {
+    final expanded = _expanded == slot.id;
+    return _panel(
+        slot.label,
+        [
+          if (!slot.enabled)
+            const Text('Off · This slot is hidden from customers.')
+          else if (!expanded) ...[
+            _slotSummary(slot),
+            const SizedBox(height: 10),
+            _editPrice(slot.id, 'Edit ${slot.label}'),
+          ] else ...[
+            const Text('Booking time',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            _timeRow(slot.opens, slot.closes),
+            Text(slot.duration > 0
+                ? 'Booking duration · ${_timeSpan(slot.duration)} · IST'
+                : 'Choose an end time after the start.'),
+            _priceEditor(slot, false),
+            if (_offersAc) _priceEditor(slot, true),
+            _done(),
+          ],
+        ],
+        icon: switch (slot.id) {
+          'morning' => Icons.wb_sunny_outlined,
+          'evening' => Icons.nightlight_outlined,
+          _ => Icons.calendar_today_outlined
+        },
+        trailing: Switch.adaptive(
+            value: slot.enabled,
+            onChanged: (v) {
+              setState(() {
+                slot.enabled = v;
+                if (!v && expanded) _expanded = null;
+                if (v && _expanded == null) _expanded = slot.id;
+                if (!_offersAc) slot.offerNoAc = true;
+              });
+            }));
+  }
+
+  Widget _slotSummary(_Slot slot) {
+    final choices = [
+      if (slot.offerNoAc) false,
+      if (_offersAc && slot.offerAc) true
+    ];
+    return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Text(
+              '${slot.opens.text} – ${slot.closes.text} IST · ${_timeSpan(slot.duration)}',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (choices.isEmpty) const Text('Choose at least one price option.'),
+          Row(
+              spacing: 8,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Customer price',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
-                Text(
-                    valid && pct > 0
-                        ? '$pct% off · GST included'
-                        : 'GST included',
-                    style: Theme.of(context).textTheme.bodySmall),
-              ],
-            )),
-            const SizedBox(width: 8),
-            Flexible(
-                child: Text(total == null ? '—' : _money('$total'),
-                    textAlign: TextAlign.end,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        color: context.gx.accent,
-                        fontWeight: FontWeight.w800))),
-          ]),
-        );
-      },
+                for (final ac in choices) Expanded(child: _priceCell(slot, ac)),
+              ]),
+          if (_offersAc && slot.offerAc)
+            Text(slot.acSummary,
+                style: TextStyle(color: businessAccent(context), fontSize: 13)),
+        ]);
+  }
+
+  Widget _priceCell(_Slot slot, bool ac) {
+    final total = slot.customerPrice(ac);
+    final discount = ac ? slot.discountAc : slot.discountNoAc;
+    return Container(
+      decoration: BoxDecoration(
+          color: context.gx.accentSoft,
+          borderRadius: BorderRadius.circular(10)),
+      padding: const EdgeInsets.all(10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+            ac
+                ? 'With AC'
+                : _offersAc
+                    ? 'Without AC'
+                    : 'Slot rent',
+            style: const TextStyle(fontSize: 13)),
+        Text(total == null ? 'Set price' : _money('$total'),
+            style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: businessAccent(context),
+                fontSize: 17)),
+        if (discount) ...[
+          Text(_money((ac ? slot.priceAc : slot.price).text),
+              style: const TextStyle(
+                  fontSize: 12, decoration: TextDecoration.lineThrough)),
+          Text('${(ac ? slot.pctAc : slot.pct).text}% off',
+              style: const TextStyle(fontSize: 12)),
+        ],
+      ]),
     );
   }
 
-  Widget _slotEditor(
-    String id,
-    String title,
-    bool enabled,
-    ValueChanged<bool> onEnabled,
-    TextEditingController from,
-    TextEditingController to,
-    TextEditingController price,
-    TextEditingController acPrice,
-  ) {
-    final options = _slotOptions[id]!;
-    Widget pricing(bool ac) {
-      final controller = ac ? acPrice : price;
-      final discount = ac ? _discounts[id]!.$2 : _discounts[id]!.$1;
-      final offered = ac ? options.offerAc : options.offerNoAc;
-      final discounted = ac ? options.discountAc : options.discountNoAc;
-      return Container(
-        margin: const EdgeInsets.only(top: 12),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: context.gx.bg,
-          border: Border.all(color: context.gx.border),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Icon(ac ? Icons.ac_unit : Icons.meeting_room_outlined,
-                size: 20, color: context.gx.ink.withValues(alpha: 0.65)),
-            const SizedBox(width: 8),
-            Expanded(
-                child: Text(
-                    ac
-                        ? 'With AC'
-                        : _offersAc
-                            ? 'Without AC'
-                            : 'Hall rental',
-                    style: const TextStyle(fontWeight: FontWeight.w700))),
-            Checkbox(
-              value: offered,
-              activeColor: context.gx.accent,
-              onChanged: (value) => setState(() {
-                if (ac) {
-                  options.offerAc = value!;
-                } else {
-                  options.offerNoAc = value!;
-                }
-              }),
-            ),
-          ]),
-          if (offered) ...[
-            const SizedBox(height: 8),
-            GxTextField(
-                controller: controller,
-                blur: false,
-                label: 'Base rent · GST included',
-                prefixIcon: Icons.currency_rupee,
-                keyboardType: TextInputType.number),
-            const SizedBox(height: 8),
-            Material(
-              type: MaterialType.transparency,
-              child: SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Offer a discount'),
-                value: discounted,
-                activeThumbColor: context.gx.accent,
-                onChanged: (value) => setState(() {
-                  if (ac) {
-                    options.discountAc = value;
-                  } else {
-                    options.discountNoAc = value;
-                  }
-                }),
-              ),
-            ),
-            if (discounted) ...[
-              GxTextField(
-                  controller: discount,
-                  blur: false,
-                  label: 'Discount',
-                  suffix: const Text('%'),
-                  keyboardType: TextInputType.number),
-              const SizedBox(height: 12),
-            ],
-            _priceTotal(controller, discount, discounted),
-          ],
-        ]),
-      );
-    }
+  Widget _timeRow(TextEditingController start, TextEditingController end,
+      {_Slot? ac}) {
+    Widget clock(String label, TextEditingController ctrl) => Expanded(
+        child: Builder(
+            builder: (context) => OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          vertical: 10, horizontal: 4)),
+                  onPressed: () async {
+                    final mins = HallSlotOptions.minutes(ctrl.text) ?? 0;
+                    final value = await showTimePicker(
+                        context: context,
+                        helpText: label,
+                        initialTime:
+                            TimeOfDay(hour: mins ~/ 60, minute: mins % 60));
+                    if (!mounted || value == null) return;
+                    setState(() {
+                      ctrl.text =
+                          '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
+                      ac?.calculateHours();
+                    });
+                  },
+                  child: Column(children: [
+                    Text(label),
+                    Text(ctrl.text,
+                        style: const TextStyle(fontWeight: FontWeight.bold))
+                  ]),
+                )));
+    return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Row(spacing: 8, children: [
+          clock(ac == null ? 'From' : 'AC starts', start),
+          clock(ac == null ? 'To' : 'AC ends', end),
+        ]));
+  }
 
-    return _panel(
-        title,
-        enabled
-            ? [
-                Row(children: [
-                  Expanded(
-                      child: GxTextField(
-                          controller: from,
-                          blur: false,
-                          label: 'Hall opens',
-                          prefixIcon: Icons.schedule_outlined,
-                          hint: '09:00')),
-                  const SizedBox(width: 12),
-                  Expanded(
-                      child: GxTextField(
-                          controller: to,
-                          blur: false,
-                          label: 'Hall closes',
-                          prefixIcon: Icons.schedule_outlined,
-                          hint: '14:00')),
-                ]),
-                const SizedBox(height: 4),
-                Text('24-hour time · IST',
-                    style: Theme.of(context).textTheme.bodySmall),
-                pricing(false),
-                if (_offersAc) ...[
-                  pricing(true),
-                  if (options.offerAc) ...[
-                    const SizedBox(height: 20),
-                    const Text('AC availability',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: options.usage,
-                      key: ValueKey('$id-usage-${options.usage}'),
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                          labelText: 'Included AC usage',
-                          border: OutlineInputBorder()),
-                      items: const [
-                        DropdownMenuItem(
-                            value: 'full', child: Text('Entire hall booking')),
-                        DropdownMenuItem(
-                            value: 'partial', child: Text('Limited hours')),
-                      ],
-                      onChanged: (value) =>
-                          setState(() => options.usage = value!),
-                    ),
-                    if (options.usage == 'partial') ...[
-                      const SizedBox(height: 16),
-                      GxTextField(
-                          controller: options.hours,
-                          blur: false,
-                          label: 'Included AC hours',
-                          suffix: const Text('hrs'),
-                          onChanged: (value) {
-                            final duration =
-                                ((HallSlotOptions.minutes(to.text) ?? 0) -
-                                        (HallSlotOptions.minutes(from.text) ??
-                                            0)) /
-                                    60;
-                            if (duration > 0 &&
-                                double.tryParse(value) == duration) {
-                              setState(() => options.usage = 'full');
+  Widget _priceEditor(_Slot slot, bool ac) {
+    final price = ac ? slot.priceAc : slot.price;
+    final discount = ac ? slot.pctAc : slot.pct;
+    final offered = ac ? slot.offerAc : slot.offerNoAc;
+    final discounted = ac ? slot.discountAc : slot.discountNoAc;
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      elevation: 0,
+      color: context.gx.bg,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                if (_offersAc)
+                  SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(ac ? 'With AC' : 'Without AC',
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      value: offered,
+                      onChanged: (v) => setState(() {
+                            if (ac) {
+                              slot.offerAc = v;
+                            } else {
+                              slot.offerNoAc = v;
                             }
-                          },
+                          }))
+                else
+                  const Text('Slot rent'),
+                if (offered) ...[
+                  _number('Rent (₹, GST incl.)', price),
+                  SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Offer a discount'),
+                      value: discounted,
+                      onChanged: (v) => setState(() {
+                            if (ac) {
+                              slot.discountAc = v;
+                            } else {
+                              slot.discountNoAc = v;
+                            }
+                          })),
+                  if (discounted) _number('Discount (%)', discount),
+                  ListenableBuilder(
+                      listenable: Listenable.merge([price, discount]),
+                      builder: (context, _) {
+                        final total = slot.customerPrice(ac);
+                        return _labelValue('Customer pays',
+                            total == null ? '—' : _money('$total'));
+                      }),
+                  if (ac) ...[
+                    const Divider(),
+                    const Text('AC usage included in price',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    for (final entry in const {
+                      'full': 'Entire booking',
+                      'flexible': 'Limited hours · Flexible',
+                      'fixed': 'Limited hours · Fixed schedule',
+                    }.entries)
+                      ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(entry.value),
+                          leading: Icon(entry.key == slot.mode
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off),
+                          selected: entry.key == slot.mode,
+                          onTap: () =>
+                              setState(() => slot.chooseMode(entry.key))),
+                    if (slot.mode == 'fixed')
+                      _timeRow(slot.from, slot.to, ac: slot)
+                    else if (slot.mode == 'flexible') ...[
+                      GxTextField(
+                          controller: slot.hours,
+                          label: 'AC hours included',
+                          blur: false,
                           keyboardType: const TextInputType.numberWithOptions(
                               decimal: true)),
+                      const Text('Agree on AC timing with the customer.'),
                     ],
-                    const SizedBox(height: 16),
-                    DropdownButtonFormField<String>(
-                      initialValue: options.timing,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                          labelText: 'AC operating schedule',
-                          border: OutlineInputBorder()),
-                      items: const [
-                        DropdownMenuItem(
-                            value: 'flexible',
-                            child: Text('Agree timing with customer')),
-                        DropdownMenuItem(
-                            value: 'fixed',
-                            child: Text('Fixed operating hours')),
-                      ],
-                      onChanged: (value) =>
-                          setState(() => options.timing = value!),
-                    ),
-                    if (options.timing == 'fixed') ...[
-                      const SizedBox(height: 16),
-                      Row(children: [
-                        Expanded(
-                            child: GxTextField(
-                                controller: options.from,
-                                blur: false,
-                                label: 'AC starts')),
-                        const SizedBox(width: 12),
-                        Expanded(
-                            child: GxTextField(
-                                controller: options.to,
-                                blur: false,
-                                label: 'AC ends')),
-                      ]),
-                    ],
+                    ListenableBuilder(
+                        listenable: slot.hours,
+                        builder: (_, __) => Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Customer will see',
+                                      style: TextStyle(fontSize: 12)),
+                                  Text(slot.acSummary,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w600)),
+                                ])),
                   ],
                 ],
-              ]
-            : [],
-        icon: switch (id) {
-          'morning' => Icons.wb_sunny_outlined,
-          'evening' => Icons.nights_stay_outlined,
-          _ => Icons.calendar_today_outlined,
-        },
-        trailing: Switch.adaptive(
-            value: enabled,
-            activeThumbColor: context.gx.accent,
-            onChanged: (value) => setState(() => onEnabled(value))));
+              ])),
+    );
   }
 
   Widget _step4() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Advance (terms only — not collected by Gixbee yet)',
-            style: TextStyle(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            ChoiceChip(
-              label: const Text('Fixed ₹'),
-              selected: _advanceType == 'fixed',
-              onSelected: (_) => setState(() => _advanceType = 'fixed'),
-            ),
-            const SizedBox(width: 8),
-            ChoiceChip(
-              label: const Text('Percent'),
-              selected: _advanceType == 'percent',
-              onSelected: (_) => setState(() => _advanceType = 'percent'),
+    final paid = ref.watch(serviceSubscriptionProvider(widget.business.id));
+    final fields = _rescheduling ? _rescheduleFields : _cancelFields;
+    final full = _deductionBasis == 'TOTAL_QUOTE';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _panel(
+          'Advance payment',
+          [
+            const Text(
+                'How much does the customer pay you directly to reserve the hall?'),
+            _choices(const {'fixed': 'Fixed amount', 'percent': 'Percentage'},
+                _advanceType, (v) => setState(() => _advanceType = v)),
+            const SizedBox(height: 10),
+            if (_advanceType == 'fixed')
+              _number('Advance amount (₹)', _advanceFixed)
+            else
+              _number('Percentage of hall rent', _advancePct),
+            const SizedBox(height: 10),
+            _number('Balance due (days before event)', _fullDue),
+            const Text('Enter 0 if due on the event day.'),
+            const SizedBox(height: 14),
+            _example(),
+          ],
+          icon: Icons.payments_outlined),
+      _panel(
+          'Cancellation & rescheduling',
+          [
+            const Text('Deduct a percentage of the selected amount.'),
+            _choices(
+                const {'ADVANCE': 'Advance paid', 'TOTAL_QUOTE': 'Total quote'},
+                _deductionBasis,
+                (v) => setState(() => _deductionBasis = v)),
+            const Divider(height: 24),
+            _choices(
+                const {'cancel': 'Cancellation', 'move': 'Rescheduling'},
+                _rescheduling ? 'move' : 'cancel',
+                (v) => setState(() => _rescheduling = v == 'move')),
+            const SizedBox(height: 10),
+            Text(
+                '${_rescheduling ? 'Rescheduling' : 'Cancellation'} deductions apply to the ${full ? 'total quote' : 'advance paid'}.'),
+            const SizedBox(height: 6),
+            const Text(
+                'Enter consecutive days before the event. Leave the last maximum blank.',
+                style: TextStyle(fontSize: 13)),
+            const SizedBox(height: 12),
+            const Row(spacing: 6, children: [
+              Expanded(child: Text('Min days')),
+              Expanded(child: Text('Max days')),
+              Expanded(child: Text('Deduct %')),
+              SizedBox(width: 44),
+            ]),
+            for (final (i, field) in fields.indexed)
+              Padding(
+                  key: ObjectKey(field),
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(spacing: 6, children: [
+                    for (final (label, ctrl) in [
+                      ('Minimum days', field.min),
+                      ('Maximum days', field.max),
+                      ('Deduction percent', field.pct)
+                    ])
+                      Expanded(
+                          child: Semantics(
+                              label: '$label, rule ${i + 1}',
+                              child: TextField(
+                                controller: ctrl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 7, vertical: 12),
+                                    border: OutlineInputBorder()),
+                              ))),
+                    SizedBox(
+                        width: 44,
+                        child: IconButton(
+                            tooltip: 'Remove rule ${i + 1}',
+                            onPressed: fields.length < 2
+                                ? null
+                                : () => _removeRule(fields, i),
+                            icon: const Icon(Icons.close))),
+                  ])),
+            OutlinedButton.icon(
+                onPressed: () => _addRule(fields),
+                icon: const Icon(Icons.add),
+                label: const Text('Add a rule')),
+            const SizedBox(height: 12),
+            GxTextField(
+                key: ValueKey(_rescheduling),
+                controller: _rescheduling ? _rescheduleNote : _cancelNote,
+                label: 'Extra instructions (optional)',
+                hint: _rescheduling
+                    ? 'New date subject to availability'
+                    : 'Refunds processed within 7 working days',
+                keyboardType: TextInputType.multiline,
+                maxLines: 3,
+                blur: false),
+          ],
+          icon: Icons.event_repeat_outlined),
+      _panel(
+          'Booking window',
+          [
+            paid.when(
+              loading: () => const LinearProgressIndicator(),
+              error: (_, __) => TextButton(
+                  onPressed: () => ref.invalidate(
+                      serviceSubscriptionProvider(widget.business.id)),
+                  child: const Text('Could not load calendar access. Retry')),
+              data: (sub) => sub.current.onlineCalendar
+                  ? Column(spacing: 10, children: [
+                      _number('Book window (months)', _bookMonths),
+                      _number('Min notice (days)', _minNotice)
+                    ])
+                  : ServicePlanNotice(
+                      business: widget.business,
+                      subscription: sub,
+                      feature: ServiceFeature.onlineCalendar),
             ),
           ],
-        ),
-        const SizedBox(height: 8),
-        if (_advanceType == 'fixed')
-          GxTextField(
-              controller: _advanceFixed,
-              label: 'Advance ₹',
-              keyboardType: TextInputType.number)
-        else
-          GxTextField(
-              controller: _advancePct,
-              label: 'Advance %',
-              keyboardType: TextInputType.number),
-        const SizedBox(height: 8),
-        GxTextField(
-            controller: _fullDue,
-            label: 'Full payment due (days before)',
-            keyboardType: TextInputType.number),
-        const SizedBox(height: 12),
-        const Text('Deduction basis',
-            style: TextStyle(fontWeight: FontWeight.w700)),
-        Row(
-          children: [
-            ChoiceChip(
-              label: const Text('Of advance'),
-              selected: _deductionBasis == 'ADVANCE',
-              onSelected: (_) => setState(() => _deductionBasis = 'ADVANCE'),
-            ),
-            const SizedBox(width: 8),
-            ChoiceChip(
-              label: const Text('Of total'),
-              selected: _deductionBasis == 'TOTAL_QUOTE',
-              onSelected: (_) =>
-                  setState(() => _deductionBasis = 'TOTAL_QUOTE'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        _policyEditor('Cancellation policy', _cancelFields),
-        const SizedBox(height: 12),
-        _policyEditor('Reschedule policy', _rescheduleFields),
-        const SizedBox(height: 8),
-        ref.watch(serviceSubscriptionProvider(widget.business.id)).when(
-          loading: () => const LinearProgressIndicator(),
-          error: (_, __) => TextButton(
-            onPressed: () => ref.invalidate(serviceSubscriptionProvider(widget.business.id)),
-            child: const Text('Could not load calendar access. Retry')),
-          data: (sub) => sub.current.onlineCalendar
-              ? Column(children: [
-                  GxTextField(
-                      controller: _bookMonths,
-                      label: 'Book window (months)',
-                      keyboardType: TextInputType.number),
-                  const SizedBox(height: 8),
-                  GxTextField(
-                      controller: _minNotice,
-                      label: 'Min notice (days)',
-                      keyboardType: TextInputType.number),
-                ])
-              : ServicePlanNotice(business: widget.business, subscription: sub,
-                  feature: ServiceFeature.onlineCalendar),
-        ),
-      ],
-    );
+          icon: Icons.calendar_month_outlined),
+    ]);
   }
 
-  Widget _policyEditor(String title, List<_TierEditors> fields) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        const Text(
-            'Leave max days blank on the last tier only. Days must meet with no gaps.'),
-        for (var i = 0; i < fields.length; i++) ...[
-          const SizedBox(height: 8),
-          Text('Tier ${i + 1}'),
-          GxTextField(
-              controller: fields[i].min,
-              label: 'Min days before event',
-              keyboardType: TextInputType.number),
-          const SizedBox(height: 6),
-          GxTextField(
-              controller: fields[i].max,
-              label: 'Max days (blank = no limit)',
-              keyboardType: TextInputType.number),
-          const SizedBox(height: 6),
-          GxTextField(
-              controller: fields[i].pct,
-              label: 'Deduction %',
-              keyboardType: TextInputType.number),
+  void _addRule(List<_TierEditors> fields) {
+    final last = fields.last;
+    final upper = int.tryParse(last.max.text.trim()) ??
+        int.tryParse(last.min.text.trim());
+    if (upper == null) {
+      showGxSnack(context, 'Complete the last rule before adding another one.',
+          type: GxSnackType.error);
+      return;
+    }
+    setState(() {
+      last.max.text = '$upper';
+      fields.add(_TierEditors(HallPolicyTier(
+          minDaysBeforeEvent: upper + 1,
+          maxDaysBeforeEvent: null,
+          deductionPercent: 0)));
+    });
+  }
+
+  void _removeRule(List<_TierEditors> fields, int index) {
+    setState(() {
+      final removed = fields.removeAt(index);
+      if (index == 0) {
+        fields.first.min.text = '0';
+      } else {
+        fields[index - 1].max.text = removed.max.text;
+      }
+      removed.dispose();
+    });
+  }
+
+  Widget _example() {
+    final slot = _slots.where((s) => s.enabled).firstOrNull;
+    if (slot == null) return const SizedBox.shrink();
+    final total = slot.customerPrice(!slot.offerNoAc);
+    if (total == null) return const SizedBox.shrink();
+    final pct = _advanceType == 'percent';
+    final ctrl = pct ? _advancePct : _advanceFixed;
+    return ListenableBuilder(
+        listenable: Listenable.merge([ctrl, _fullDue]),
+        builder: (context, _) {
+          final input =
+              _storedWhole(ctrl.text, min: 0, max: pct ? 100 : 100000000);
+          final days = _storedWhole(_fullDue.text, min: 0, max: 3650);
+          if (input == null || days == null) {
+            return const Text(
+                'Enter valid payment terms to preview the advance.');
+          }
+          final advance =
+              pct ? (total * input + 50) ~/ 100 : input.clamp(0, total);
+          return Container(
+              decoration: BoxDecoration(
+                  color: context.gx.accentSoft,
+                  borderRadius: BorderRadius.circular(12)),
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('Payment example',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    Text('${slot.label} · ${_money('$total')} hall rent'),
+                    _labelValue('Advance to reserve', _money('$advance')),
+                    _labelValue(
+                        'Remaining balance', _money('${total - advance}')),
+                    Text(days == 0
+                        ? 'Balance due on the event day.'
+                        : 'Balance due $days ${days == 1 ? 'day' : 'days'} before the event.'),
+                    if (!pct && input > total)
+                      const Text('The advance is capped at the hall rent.'),
+                  ]));
+        });
+  }
+
+  Widget _reviewSection(String title, int step, List<Widget> children) =>
+      _panel(title, children,
+          trailing: TextButton(
+              key: ValueKey('hall-edit-$step'),
+              onPressed: () => _edit(step),
+              child: const Text('Edit')));
+
+  Widget _policyTable(String title, List<_TierEditors> fields, String note) =>
+      ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Text('${fields.length} rules'),
+        children: [
+          _labelValue('Notice', 'Deduction'),
+          for (final field in fields)
+            _labelValue(_dayRange(field), '${field.pct.text.trim()}%'),
+          if (note.trim().isNotEmpty) Text(note.trim()),
         ],
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            TextButton(
-              onPressed: () => setState(() {
-                final start = fields.isEmpty
-                    ? 0
-                    : (int.tryParse(fields.last.max.text.trim()) ?? -1) + 1;
-                fields.add(_TierEditors(HallPolicyTier(
-                  minDaysBeforeEvent: start < 0 ? 0 : start,
-                  maxDaysBeforeEvent: null,
-                  deductionPercent: 0,
-                )));
-              }),
-              child: const Text('Add tier'),
-            ),
-            if (fields.length > 1)
-              TextButton(
-                onPressed: () => setState(() => fields.removeLast().dispose()),
-                child: const Text('Remove last'),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _reviewSection(String title, int step, List<Widget> children,
-      {IconData? icon}) {
-    return _panel(title, children,
-        icon: icon,
-        trailing: TextButton(
-          onPressed: _saving ? null : () => setState(() => _step = step),
-          child: const Text('Edit'),
-        ));
-  }
-
-  Widget _policyTable(String title, List<_TierEditors> fields) {
-    return _panel(
-        title,
-        [
-          Text(
-          'Deducted from ${_deductionBasis == 'TOTAL_QUOTE' ? 'the booking total' : 'the advance payment'}.',
-              style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 12),
-          Table(
-            columnWidths: const {0: FlexColumnWidth(3), 1: FlexColumnWidth(2)},
-            defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-            border: TableBorder(
-                horizontalInside: BorderSide(color: context.gx.border)),
-            children: [
-              const TableRow(children: [
-                Padding(
-                    padding: EdgeInsets.symmetric(vertical: 10),
-                    child: Text('Before event',
-                        style: TextStyle(fontWeight: FontWeight.w700))),
-                Padding(
-                    padding: EdgeInsets.symmetric(vertical: 10),
-                    child: Text('Deduction',
-                        textAlign: TextAlign.end,
-                        style: TextStyle(fontWeight: FontWeight.w700))),
-              ]),
-              for (final field in fields)
-                TableRow(children: [
-                  Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Text(_dayRange(field))),
-                  Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Text('${field.pct.text.trim()}%',
-                          textAlign: TextAlign.end,
-                          style: const TextStyle(fontWeight: FontWeight.w600))),
-                ]),
-            ],
-          ),
-        ],
-        trailing: TextButton(
-            onPressed: _saving ? null : () => setState(() => _step = 4),
-            child: const Text('Edit')));
-  }
-
+      );
   String _dayRange(_TierEditors field) {
     final min = field.min.text.trim();
     final max = field.max.text.trim();
@@ -1347,135 +1443,114 @@ class _HallPackageWizardScreenState
     return '$min–$max days';
   }
 
-  Widget _reviewSlot(
-    String id,
-    String label,
-    TextEditingController from,
-    TextEditingController to,
-    TextEditingController price,
-    TextEditingController acPrice,
-  ) {
-    final options = _slotOptions[id]!;
-    String total(bool ac) {
-      final raw = ac ? acPrice.text : price.text;
-      final discountOn = ac ? options.discountAc : options.discountNoAc;
-      final controller = ac ? _discounts[id]!.$2 : _discounts[id]!.$1;
-      final base = int.tryParse(raw.trim()) ?? 0;
-      final discount = discountOn
-          ? (int.tryParse(controller.text.trim()) ?? 0).clamp(0, 99)
-          : 0;
-      final result = _money('${(base * (100 - discount) + 50) ~/ 100}');
-      return discount > 0 ? '$result · $discount% off' : result;
-    }
-
-    return _reviewSection(
-        label,
-        3,
-        [
-          Text('${from.text.trim()}–${to.text.trim()} · IST',
-              style: TextStyle(color: context.gx.ink.withValues(alpha: 0.65))),
-          const SizedBox(height: 8),
-          if (options.offerNoAc)
-            _labelValue(_offersAc ? 'Without AC' : 'Hall rental', total(false)),
-          if (_offersAc && options.offerAc) ...[
-            _labelValue('With AC', total(true)),
-            _labelValue(
-                'AC included',
-                options.usage == 'full'
-                    ? 'Entire hall booking'
-                    : '${options.hours.text.trim()} hours'),
-            _labelValue(
-                'AC schedule',
-                options.timing == 'flexible'
-                    ? 'Agreed with customer'
-                    : '${options.from.text.trim()}–${options.to.text.trim()}'),
-          ],
-          const SizedBox(height: 8),
-          Text('Prices include GST',
-              style: Theme.of(context).textTheme.bodySmall),
-        ],
-        icon: Icons.schedule_outlined);
-  }
+  Widget _tags(Iterable<String> labels) =>
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final label in labels)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+                color: context.gx.accentSoft,
+                borderRadius: BorderRadius.circular(16)),
+            child: Text(label,
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          )
+      ]);
 
   Widget _step5() {
-    final advance = _advanceType == 'percent'
-        ? '${_advancePct.text.trim()}% of the quote'
-        : _money(_advanceFixed.text);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _reviewSection(
-            'Venue details',
-            2,
-            [
-              Text(_nameCtrl.text.trim(),
-                  style: Theme.of(context)
-                      .textTheme
-                      .headlineSmall
-                      ?.copyWith(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              _labelValue(
-                  'Space', _spaceType == 'outdoor' ? 'Outdoor' : 'Indoor'),
-              _labelValue('Seating capacity', _seatCtrl.text.trim()),
-              _labelValue('Dining capacity', _dineCtrl.text.trim()),
-              _labelValue('Private / changing rooms', _roomsCtrl.text.trim()),
-              const Divider(height: 24),
-              const Text('Facilities',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 10),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final facility in _facilities)
-                  Chip(
-                      label: Text(facility),
-                      visualDensity: VisualDensity.compact),
-              ]),
-              const SizedBox(height: 8),
+    final enabled = _slots.where((s) => s.enabled);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _panel(
+          _nameCtrl.text.trim(),
+          [
+            Text(
+                '${widget.business.name} · ${_spaceType == 'outdoor' ? 'Outdoor' : 'Indoor'}'),
+            const Text('Review your details. Edit any section before saving.'),
+          ],
+          icon: Icons.check_circle_outline),
+      _reviewSection('Event types', 1, [
+        Text('${_events.length} selected'),
+        const SizedBox(height: 8),
+        _tags(_events.map(_eventLabel)),
+      ]),
+      _reviewSection('Hall details', 2, [
+        Row(spacing: 6, children: [
+          for (final (title, ctrl) in [
+            ('Seating', _seatCtrl),
+            ('Dining', _dineCtrl),
+            ('Rooms', _roomsCtrl)
+          ])
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text(title, style: const TextStyle(fontSize: 13)),
+                  Text(ctrl.text.trim(),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 18)),
+                ])),
+        ]),
+        const SizedBox(height: 12),
+        FutureBuilder<Map<String, dynamic>>(
+          future: _venue,
+          builder: (context, snapshot) {
+            final parking = snapshot.data?['commonParking'];
+            if (parking is! Map) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                  'Shared parking · ${parking['car'] ?? 0} cars · ${parking['bike'] ?? 0} bikes'),
+            );
+          },
+        ),
+        _tags(_facilities),
+        ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Catering & decoration'),
+            children: [
+              const Text('Separate services are outside the hall rent.'),
               _labelValue('In-house catering',
                   _caterIn == 'yes' ? 'Available' : 'Unavailable'),
               _labelValue('Outside catering',
                   _caterOut == 'yes' ? 'Allowed' : 'Unavailable'),
-              _labelValue('Decor by hall',
+              _labelValue('Decoration by hall',
                   _decorHall == 'yes' ? 'Available' : 'Unavailable'),
-              _labelValue('Outside decor',
+              _labelValue('Outside decoration',
                   _decorOut == 'yes' ? 'Allowed' : 'Unavailable'),
-            ],
-            icon: Icons.meeting_room_outlined),
-        _reviewSection(
-            'Events you host',
-            1,
-            [
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final event in _events)
-                  Chip(
-                      label: Text(event.isEmpty
-                          ? event
-                          : '${event[0].toUpperCase()}${event.substring(1)}'),
-                      visualDensity: VisualDensity.compact),
-              ]),
-            ],
-            icon: Icons.celebration_outlined),
-        if (_morning)
-          _reviewSlot('morning', 'Morning', _mFrom, _mTo, _mNoAc, _mAc),
-        if (_evening)
-          _reviewSlot('evening', 'Evening', _eFrom, _eTo, _eNoAc, _eAc),
-        if (_fullday)
-          _reviewSlot('fullday', 'Full day', _fFrom, _fTo, _fNoAc, _fAc),
-        _reviewSection(
-            'Payment & booking',
-            4,
-            [
-              _labelValue('Advance payment', advance),
-              _labelValue(
-                  'Balance due', '${_fullDue.text.trim()} days before event'),
-              _labelValue(
-                  'Booking window', '${_bookMonths.text.trim()} months ahead'),
-              _labelValue('Minimum notice', '${_minNotice.text.trim()} days'),
-            ],
-            icon: Icons.receipt_long_outlined),
-        _policyTable('Cancellation policy', _cancelFields),
-        _policyTable('Rescheduling policy', _rescheduleFields),
-      ],
-    );
+            ]),
+      ]),
+      _reviewSection('Pricing & packages', 3, [
+        Text(
+            'GST included · ${enabled.length} enabled ${enabled.length == 1 ? 'slot' : 'slots'}'),
+        for (final slot in enabled) ...[
+          const Divider(height: 24),
+          Text(slot.label, style: const TextStyle(fontWeight: FontWeight.bold)),
+          _slotSummary(slot),
+        ],
+        const Divider(height: 24),
+        const Text('Extra hours',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        _extraSummary(),
+      ]),
+      _reviewSection('Payment & policies', 4, [
+        _labelValue(
+            'Advance payment',
+            _advanceType == 'percent'
+                ? '${_advancePct.text}% of hall rent'
+                : _money(_advanceFixed.text)),
+        _labelValue(
+            'Balance due',
+            _fullDue.text.trim() == '0'
+                ? 'On the event day'
+                : '${_fullDue.text} days before event'),
+        _labelValue('Booking window', '${_bookMonths.text} months ahead'),
+        _labelValue('Minimum notice', '${_minNotice.text} days'),
+        _labelValue('Deduct from',
+            _deductionBasis == 'TOTAL_QUOTE' ? 'Total quote' : 'Advance paid'),
+        _policyTable('Cancellation', _cancelFields, _cancelNote.text),
+        _policyTable('Rescheduling', _rescheduleFields, _rescheduleNote.text),
+      ]),
+    ]);
   }
 }
 

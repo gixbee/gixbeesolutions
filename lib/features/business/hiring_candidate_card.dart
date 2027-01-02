@@ -276,25 +276,32 @@ class _HiringCandidateCard extends StatelessWidget {
         builder: (context, box) {
           final width =
               box.maxWidth / MediaQuery.textScalerOf(context).scale(1);
-          if (width < 236) {
+          final hasChatAndContact = actions.length == 3;
+          if (!hasChatAndContact && width < 236) {
             return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: actions);
           }
-          final wrap = actions.length == 3 && width < 330;
-          final row = Row(children: [
-            for (var i = 0; i < (wrap ? 2 : actions.length); i++) ...[
-              if (i > 0) const SizedBox(width: 6),
-              Expanded(
-                  flex: actions.length == 3 && i == 1 ? 13 : 10,
-                  child: actions[i]),
+          final wrapProfile = hasChatAndContact && width < 330;
+          final row = Row(
+            spacing: 6,
+            crossAxisAlignment: hasChatAndContact
+                ? CrossAxisAlignment.stretch
+                : CrossAxisAlignment.center,
+            children: [
+              for (final action in wrapProfile ? actions.take(2) : actions)
+                Expanded(child: action),
             ],
-          ]);
-          return wrap
+          );
+          if (!hasChatAndContact) return row;
+
+          // Let the taller label set the height for both buttons.
+          final alignedRow = IntrinsicHeight(child: row);
+          return wrapProfile
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [row, actions.last])
-              : row;
+                  children: [alignedRow, actions.last])
+              : alignedRow;
         },
       );
 }

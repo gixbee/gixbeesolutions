@@ -1,23 +1,39 @@
-import '../../shared/widgets/gx_empty.dart';
-import '../../shared/widgets/gx_network_error.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../repositories/cities_repository.dart';
 import '../../repositories/events_repository.dart';
-import '../../shared/media/profile_photo.dart';
 import '../../shared/widgets/gx_calendar.dart';
-import '../../shared/widgets/gx_city_field.dart';
-import 'event_plans_screen.dart';
-import 'hall_customer_flow_screen.dart';
+import '../../shared/widgets/gx_network_error.dart';
+import 'event_service_art.dart';
+import 'hall_bookings_screen.dart';
+import 'hall_customer_flow_screen.dart' show hallMoney;
 import 'hall_customer_model.dart';
-import 'hall_bookmark.dart';
+import 'hall_customer_results.dart';
+import 'hall_customer_ui.dart';
 import 'saved_halls_screen.dart';
+
+const _events = [
+  'Baptism',
+  'Wedding',
+  'Reception',
+  'Birthday',
+  'Engagement',
+  'Anniversary',
+  'Corporate event',
+  'Conference',
+  'Religious function',
+];
+const _noLimit = 505000;
+const _districtLabel = 'All districts';
 
 class HallCustomerSearchScreen extends ConsumerStatefulWidget {
   const HallCustomerSearchScreen({
-    super.key, required this.eventType, required this.date,
+    super.key,
+    required this.eventType,
+    required this.date,
     required this.guests,
   });
   final String eventType;
@@ -31,291 +47,472 @@ class HallCustomerSearchScreen extends ConsumerStatefulWidget {
 
 class _HallCustomerSearchScreenState
     extends ConsumerState<HallCustomerSearchScreen> {
-  static const _navy=Color(0xFF1B2559);
-  static const _green=Color(0xFF12B76A);
-  final _guests=TextEditingController();
-  final _query=TextEditingController();
-  final _cityCtrl=TextEditingController();
-  String? _cityId;
-  String _event='Wedding';
-  String _ac='any';
-  String _venue='any';
-  int _priceMax=200000;
-  String _sort='price';
-  bool _searched=false;
+  final _guests = TextEditingController();
+  String? _cityId, _districtId;
+  String _location = _districtLabel;
+  String _ac = 'any', _venue = 'any';
+  late String _event;
   late DateTime _day;
-  Future<List<Map<String,dynamic>>>? _results;
+  int? _budget;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    final city=ref.read(currentCityProvider);
-    _cityId=city?.id;
-    if (city!=null) _cityCtrl.text=city.displayName;
-    _guests.text='${widget.guests.clamp(1,100000)}';
-    _day=DateUtils.dateOnly(widget.date);
-    final init=widget.eventType.trim();
-    if (init.isNotEmpty) _event=init;
+    final city = ref.read(currentCityProvider);
+    if (city != null) {
+      _cityId = city.id;
+      _location = city.displayName;
+    }
+    _guests.text = widget.guests.toString();
+    final date = DateUtils.dateOnly(widget.date);
+    final today = HallCustomerModel.today();
+    _day = date.isBefore(today) ? today : date;
+    _event = switch (widget.eventType.trim()) {
+      '' => 'Baptism',
+      'Corporate' => 'Corporate event',
+      'Religious' => 'Religious function',
+      final event => event,
+    };
   }
 
   @override
   void dispose() {
     _guests.dispose();
-    _query.dispose();
-    _cityCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _pickDay() async {
-    final today=DateUtils.dateOnly(DateTime.now());
-    final picked=await showGxCalendar(context,
-      title:'Hall event date', initialDate:_day.isBefore(today)?today:_day,
-      firstDate:today,lastDate:today.add(const Duration(days:730)));
-    if (!mounted||picked==null)return;
-    setState((){_day=picked;_searched=false;});
+  Future<void> _pickLocation() async {
+    final place = await showModalBottomSheet<_Location>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const _HallLocationPicker(),
+    );
+    if (place != null && mounted) {
+      setState(() {
+        _location = place.name;
+        _cityId = place.city;
+        _districtId = place.district;
+      });
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final today = HallCustomerModel.today();
+    final last = DateTime(today.year + 3, today.month, today.day);
+    final date = await showGxCalendar(context,
+        title: 'Event date',
+        firstDate: today,
+        lastDate: last,
+        initialDate:
+            _day.isBefore(today) ? today : (_day.isAfter(last) ? last : _day),
+        accent: hallGreen,
+        accentGradient: const [hallGreen, hallGreen]);
+    if (date != null && mounted) {
+      setState(() {
+        _day = date;
+        _error = null;
+      });
+    }
   }
 
   void _search() {
     FocusManager.instance.primaryFocus?.unfocus();
-    final cities=ref.read(citiesProvider).asData?.value ?? const [];
-    final typed=matchExactCity(cities,_cityCtrl.text);
-    _cityId=typed?.id;
-    final n=int.tryParse(_guests.text.trim());
-    if (_cityId==null||n==null||n<1||n>100000||
-        _day.isBefore(DateUtils.dateOnly(DateTime.now()))) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content:Text(
-          'Choose a city, future date and guest count from 1 to 100,000.')));
+    final guests = int.tryParse(_guests.text.trim());
+    if (guests == null ||
+        guests < 1 ||
+        guests > 10000 ||
+        _day.isBefore(HallCustomerModel.today())) {
+      setState(() => _error = _day.isBefore(HallCustomerModel.today())
+          ? 'Choose today or a future event date.'
+          : 'Enter a valid number of guests (1–10,000).');
       return;
     }
-    setState((){
-      _results = ref.read(eventsRepositoryProvider).discover(
-        'HALL',
-        _cityId!,
-        day: DateFormat('yyyy-MM-dd', 'en').format(_day),
-      );
-      _searched=true;
-    });
+    setState(() => _error = null);
+    Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/halls/results'),
+            builder: (_) => HallCustomerResults(
+                  cityId: _cityId,
+                  districtId: _districtId,
+                  location: _location,
+                  day: _day,
+                  event: _event,
+                  guests: guests,
+                  ac: _ac,
+                  venue: _venue,
+                  maxPrice: _budget,
+                  onDateChanged: (date) {
+                    if (mounted) setState(() => _day = date);
+                  },
+                  onClearFilters: () {
+                    if (mounted) {
+                      setState(() {
+                        _ac = 'any';
+                        _venue = 'any';
+                        _budget = null;
+                      });
+                    }
+                  },
+                )));
   }
 
   @override
-  Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:Text(_searched?'Available Halls':'Find Halls'),
-      actions:[
+  Widget build(BuildContext context) {
+    final narrow = MediaQuery.sizeOf(context).width < 355 ||
+        MediaQuery.textScalerOf(context).scale(14) > 17;
+    final date = _LabelledField('Event date',
+        child: _Picker(
+            label: DateFormat('d MMM yyyy').format(_day),
+            onTap: _pickDate,
+            icon: Icons.calendar_month_outlined));
+    final guests = _LabelledField('Expected guests',
+        child: TextField(
+          controller: _guests,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(5)
+          ],
+          decoration: const InputDecoration(hintText: 'Guests'),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+        ));
+    return HallPage(
+      title: 'Halls & venues',
+      actions: [
         IconButton(
-          tooltip: 'Saved halls',
-          icon: const Icon(Icons.favorite_border),
-          onPressed: () => Navigator.push<void>(
-            context, MaterialPageRoute(builder: (_) => SavedHallsScreen(
-              eventType: _event,
-              date: _day,
-              guests: (int.tryParse(_guests.text.trim()) ?? widget.guests).clamp(1, 100000),
-              acPreference: _ac,
-            )),
-          ),
-        ),
-        TextButton(onPressed:()=>Navigator.push(context,
-        MaterialPageRoute<void>(builder:(_)=>
-          const EventPlansScreen(interestService:'HALL'))),
-        child:const Text('My Events'))]),
-    body:_searched?_resultsBody():_searchForm(),
-  );
-
-  Widget _searchForm() {
-    return ListView(padding:const EdgeInsets.all(16),children:[
-      Card(color:const Color(0xFFECFDF3),child:Padding(
-        padding:const EdgeInsets.all(18),child:Column(
-          crossAxisAlignment:CrossAxisAlignment.start,children:[
-            const Text('Find the perfect Hall',
-              style:TextStyle(color:_navy,fontSize:23,
-                fontWeight:FontWeight.w900)),
-            const SizedBox(height:5),
-            const Text('Weddings, receptions, birthdays, baptisms and more.'),
-          ]))),
-      const SizedBox(height:15),
-      GxCitySelectField(
-        cityId:_cityId,
-        controller:_cityCtrl,
-        onSelected:(c)=>setState(()=>_cityId=c?.id),
-      ),
-      const SizedBox(height:14),
-      DropdownButtonFormField<String>(
-        isExpanded:true,initialValue:const [
-          'Wedding','Reception','Birthday','Baptism','Engagement','Other',
-        ].contains(_event)?_event:'Other',
-        decoration:const InputDecoration(labelText:'Event Type',
-          border:OutlineInputBorder()),
-        items:[
-          for(final s in const ['Wedding','Reception','Birthday','Baptism',
-            'Engagement','Other'])
-            DropdownMenuItem(value:s,child:Text(s)),
-        ],
-        onChanged:(v)=>setState(()=>_event=v??'Other'),
-      ),
-      ListTile(
-        contentPadding:EdgeInsets.zero,
-        title:const Text('Event Date'),
-        subtitle:Text(DateFormat('EEE, d MMM yyyy').format(_day)),
-        trailing:const Icon(Icons.calendar_month_outlined),
-        onTap:_pickDay,
-      ),
-      TextField(controller:_guests,
-        keyboardType:TextInputType.number,
-        decoration:const InputDecoration(
-          labelText:'Number of Guests *',
-          prefixIcon:Icon(Icons.people_alt_outlined),
-          border:OutlineInputBorder()),
-      ),
-      const SizedBox(height:16),
-      const Text('AC Preference',style:TextStyle(
-        fontWeight:FontWeight.w800,color:_navy)),
-      Wrap(spacing:8,runSpacing:5,children:[
-        for(final (key,name) in const [
-          ('any','Any'),('ac','With AC'),('noac','Without AC'),
-        ])
-          ChoiceChip(label:Text(name),selected:_ac==key,
-            onSelected:(_)=>setState(()=>_ac=key)),
+            tooltip: 'Saved halls',
+            color: Colors.white,
+            icon: const Icon(Icons.favorite_border),
+            onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                    builder: (_) => SavedHallsScreen(
+                        eventType: _event,
+                        date: _day,
+                        guests: (int.tryParse(_guests.text) ?? widget.guests)
+                            .clamp(1, 10000),
+                        acPreference: _ac)))),
+        const HallBookingsButton(),
+      ],
+      body: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding:
+              EdgeInsets.fromLTRB(narrow ? 11 : 15, 16, narrow ? 11 : 15, 22),
+          children: [
+            const _SearchBanner(),
+            const SizedBox(height: 14),
+            HallPanel(
+              padding: EdgeInsets.all(narrow ? 12 : 16),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 14,
+                  children: [
+                    _LabelledField('Location',
+                        child: _Picker(label: _location, onTap: _pickLocation)),
+                    _LabelledField('Event type',
+                        child: DropdownButtonFormField<String>(
+                          initialValue: _event,
+                          isExpanded: true,
+                          icon: const Icon(Icons.keyboard_arrow_down_rounded,
+                              color: hallGreen),
+                          items: [
+                            for (final event in {..._events, _event})
+                              DropdownMenuItem(value: event, child: Text(event))
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setState(() => _event = v);
+                          },
+                        )),
+                    if (narrow) ...[date, guests] else
+                      Row(
+                          spacing: 10,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(flex: 6, child: date),
+                            Expanded(flex: 5, child: guests)
+                          ]),
+                    const Divider(height: 1, color: hallBorder),
+                    const Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        children: [
+                          Text('Preferences',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w800, fontSize: 17)),
+                          HallBadge('Optional', muted: true),
+                        ]),
+                    _LabelledField('Venue type',
+                        child: _Options(const {
+                          'any': 'Any',
+                          'indoor': 'Indoor',
+                          'outdoor': 'Outdoor'
+                        }, _venue, (v) => setState(() => _venue = v))),
+                    _LabelledField('AC preference',
+                        child: _Options(const {
+                          'any': 'Any',
+                          'ac': 'With AC',
+                          'noac': 'Without AC'
+                        }, _ac, (v) => setState(() => _ac = v))),
+                    Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                const Text('Maximum hall rent',
+                                    style: _fieldStyle),
+                                Text(
+                                    _budget == null
+                                        ? 'Any budget'
+                                        : 'Up to ${hallMoney(_budget!)}',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: hallGreen,
+                                        fontSize: 13)),
+                              ]),
+                          Slider(
+                              min: 5000,
+                              max: _noLimit.toDouble(),
+                              divisions: 100,
+                              value: (_budget ?? _noLimit).toDouble(),
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 15, horizontal: 9),
+                              semanticFormatterCallback: (v) =>
+                                  v == _noLimit ? 'Any budget' : hallMoney(v),
+                              onChanged: (v) => setState(() => _budget =
+                                  v.round() == _noLimit ? null : v.round())),
+                          Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('₹5,000',
+                                    style: TextStyle(
+                                        color: hallMuted, fontSize: 12)),
+                                TextButton(
+                                    onPressed: () =>
+                                        setState(() => _budget = null),
+                                    child: const Text('No limit')),
+                              ]),
+                          const Text(
+                              'Hall rent including GST. Extra services are separate.',
+                              style: TextStyle(color: hallMuted, fontSize: 12)),
+                        ]),
+                  ]),
+            ),
+            const SizedBox(height: 14),
+            HallPanel(
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  leading: const Icon(Icons.calendar_month_outlined,
+                      color: hallGreen),
+                  title: const Text('My hall bookings',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  subtitle: const Text(
+                      'Requests, payments and confirmed events',
+                      style: TextStyle(color: hallMuted, fontSize: 12)),
+                  trailing: const Text('View',
+                      style: TextStyle(
+                          color: hallGreen, fontWeight: FontWeight.bold)),
+                  onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                          builder: (_) => const HallBookingsScreen())),
+                )),
+          ]),
+      footer: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (_error != null)
+          Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Semantics(
+                  liveRegion: true,
+                  child: Text(_error!,
+                      style: const TextStyle(color: Color(0xFF9B3228))))),
+        HallFooter(label: 'Search halls', onPressed: _search),
       ]),
-      const SizedBox(height:13),
-      const Text('Venue Type',style:TextStyle(
-        fontWeight:FontWeight.w800,color:_navy)),
-      Wrap(spacing:8,children:[
-        for(final (key,name) in const [
-          ('any','Any'),('indoor','Indoor'),('outdoor','Outdoor'),
-        ])
-          ChoiceChip(label:Text(name),selected:_venue==key,
-            onSelected:(_)=>setState(()=>_venue=key)),
-      ]),
-      const SizedBox(height:16),
-      Text('Price per slot: ${_priceMax==200000?'₹2,00,000+':'Up to ${_money(_priceMax)}'}',
-        style:const TextStyle(fontWeight:FontWeight.w800,color:_navy)),
-      Slider(min:0,max:200000,divisions:40,value:_priceMax.toDouble(),
-        onChanged:(v)=>setState(()=>_priceMax=v.round())),
-      const SizedBox(height:14),
-      FilledButton(
-        style:FilledButton.styleFrom(backgroundColor:_green,
-          padding:const EdgeInsets.symmetric(vertical:16)),
-        onPressed:_search,
-        child:const Text('Search Halls'),
-      ),
-    ]);
+    );
   }
+}
 
-  Widget _resultsBody()=>Column(children:[
-    Padding(padding:const EdgeInsets.all(12),child:Column(
-      crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Row(children:[
-          Expanded(child:Text('Halls · $_event · ${DateFormat('d MMM').format(_day)}',
-            style:const TextStyle(fontSize:19,color:_navy,
-              fontWeight:FontWeight.w900))),
-          TextButton(onPressed:()=>setState(()=>_searched=false),
-            child:const Text('Edit filters')),
-        ]),
-        TextField(controller:_query,onChanged:(_)=>setState((){}),
-          decoration:const InputDecoration(
-            labelText:'Search venue or area',
-            prefixIcon:Icon(Icons.search),
-            border:OutlineInputBorder())),
-        Row(children:[
-          const Text('Sort by '),
-          DropdownButton<String>(value:_sort,items:const [
-            DropdownMenuItem(value:'price',child:Text('Lowest price')),
-            DropdownMenuItem(value:'name',child:Text('Hall name')),
-          ],onChanged:(v)=>setState(()=>_sort=v??'price')),
-          const Spacer(),
-          TextButton(onPressed:_search,child:const Text('Refresh')),
-        ]),
-      ])),
-    Expanded(child:FutureBuilder<List<Map<String,dynamic>>>(
-      future:_results,builder:(context,snapshot) {
-        if(snapshot.connectionState!=ConnectionState.done) {
-          return const Center(child:CircularProgressIndicator());
-        }
-        if (snapshot.hasError) {
-          return GxNetworkError(
-          error: snapshot.error,
-          title: 'Hall search unavailable',
-          onRetry: _search,
-        );
-        }
-        final rows=HallCustomerModel.matches(snapshot.data??[],
-          guests:int.tryParse(_guests.text.trim())??0,
-          event:_event,ac:_ac,venue:_venue,
-          maxPrice:_priceMax==200000?100000000:_priceMax,
-          query:_query.text,sort:_sort);
-        if (rows.isEmpty) {
-          return const GxEmptyState(
-          icon: Icons.meeting_room_outlined,
-          title: 'No matching halls',
-          message: 'Try a different date, location, AC preference, or budget.',
-        );
-        }
-        return ListView.builder(
-          padding:const EdgeInsets.fromLTRB(12,0,12,22),
-          itemCount:rows.length+1,
-          itemBuilder:(context,i) {
-            if(i==0) {
-              return Padding(
-              padding:const EdgeInsets.only(bottom:8),
-              child:Text('${rows.length} halls found',
-                style:const TextStyle(color:_navy,
-                  fontWeight:FontWeight.w800)));
-            }
-            final hall=rows[i-1];
-            final capacity=hall['capacity'] as Map? ?? {};
-            final parking=hall['parking'] as Map? ?? {};
-            final price=HallCustomerModel.minimumPrice(hall,ac:_ac)??0;
-            final url=resolveProfileImageUrl(
-              hall['coverImageUrl']?.toString());
-            return Card(margin:const EdgeInsets.only(bottom:12),
-              child:InkWell(onTap:()=>Navigator.of(context).push<void>(
-                  MaterialPageRoute(builder:(_)=>HallCustomerProfileScreen(
-                    hall:hall,cityId:_cityId!,eventType:_event,
-                    date:_day,guests:int.parse(_guests.text.trim()),
-                    acPreference:_ac,
-                  ))),
-                child:Padding(padding:const EdgeInsets.all(12),
-                  child:Column(children:[
-                    Row(children:[
-                      ClipRRect(borderRadius:BorderRadius.circular(9),
-                        child:url==null?Container(width:100,height:98,
-                          color:const Color(0xFFECFDF3),
-                          child:const Icon(Icons.apartment,size:48,color:_green)):
-                          Image.network(url,width:100,height:98,
-                            fit:BoxFit.cover,errorBuilder:(_,__,___)=>
-                              const SizedBox(width:100,height:98,
-                                child:Icon(Icons.apartment,size:42)))),
-                      const SizedBox(width:10),
-                      Expanded(child:Column(
-                        crossAxisAlignment:CrossAxisAlignment.start,children:[
-                          Text('${hall['businessName']??''}',
-                            maxLines:1,overflow:TextOverflow.ellipsis,
-                            style:const TextStyle(color:_navy,
-                              fontWeight:FontWeight.w900)),
-                          Text('${hall['hallName']??'Hall'} · ${hall['spaceType']??'Indoor'}',
-                            maxLines:2,overflow:TextOverflow.ellipsis),
-                          Text('${hall['location']??''}',
-                            maxLines:2,overflow:TextOverflow.ellipsis,
-                            style:const TextStyle(color:Colors.blueGrey)),
-                          const SizedBox(height:6),
-                          Text('From ${_money(price)} · GST included',
-                            style:const TextStyle(color:_green,
-                              fontWeight:FontWeight.w900)),
-                        ])),
-                      HallBookmarkButton(hallId: hall['hallId'] as String),
-                    ]),
-                    const SizedBox(height:10),
-                    Align(alignment:Alignment.centerLeft,
-                      child:Text('Seating ${capacity['seat']??'—'} · '
-                        'Dining ${capacity['dine']??'—'} · '
-                        'Cars ${parking['car']??0}',
-                        style:const TextStyle(color:Colors.blueGrey,
-                          fontSize:12))),
-                  ])),
-              ));
-          });
-      })),
-  ]);
+class _SearchBanner extends StatelessWidget {
+  const _SearchBanner();
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(19),
+        child: ColoredBox(
+            color: const Color(0xFFE2F1E6),
+            child: Stack(children: [
+              Positioned.fill(
+                  child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FractionallySizedBox(
+                          widthFactor: .34,
+                          heightFactor: 1,
+                          child: ShaderMask(
+                              blendMode: BlendMode.dstIn,
+                              shaderCallback: _mask,
+                              child: const EventServiceArt('search'))))),
+              const FractionallySizedBox(
+                  widthFactor: .66,
+                  child: Padding(
+                      padding: EdgeInsets.fromLTRB(17, 20, 8, 20),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 7,
+                          children: [
+                            Text('Find the perfect hall',
+                                style: TextStyle(
+                                    color: Color(0xFF075A32),
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w800,
+                                    height: 1.16,
+                                    letterSpacing: -.55)),
+                            Text('Find available halls for your event.',
+                                style:
+                                    TextStyle(fontSize: 13, color: hallMuted)),
+                          ]))),
+            ])),
+      );
 
-  String _money(int v)=>'₹${NumberFormat.decimalPattern('en_IN').format(v)}';
+  static Shader _mask(Rect rect) => const LinearGradient(
+      colors: [Colors.transparent, Colors.black],
+      stops: [0, .26]).createShader(rect);
+}
+
+const _fieldStyle =
+    TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: hallInk);
+
+class _LabelledField extends StatelessWidget {
+  const _LabelledField(this.label, {required this.child});
+  final String label;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 6,
+      children: [Text(label, style: _fieldStyle), child]);
+}
+
+class _Picker extends StatelessWidget {
+  const _Picker(
+      {required this.label,
+      required this.onTap,
+      this.icon = Icons.keyboard_arrow_down_rounded});
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Semantics(
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: InputDecorator(
+            decoration: const InputDecoration(),
+            child: Row(spacing: 5, children: [
+              Expanded(child: Text(label)),
+              Icon(icon, color: hallGreen, size: 19)
+            ])),
+      ));
+}
+
+class _Options extends StatelessWidget {
+  const _Options(this.choices, this.value, this.onChange);
+  final Map<String, String> choices;
+  final String value;
+  final ValueChanged<String> onChange;
+  @override
+  Widget build(BuildContext context) =>
+      Wrap(spacing: 6, runSpacing: 5, children: [
+        for (final item in choices.entries)
+          ChoiceChip(
+            label: Text(item.value),
+            selected: item.key == value,
+            showCheckmark: false,
+            selectedColor: hallGreen,
+            backgroundColor: Colors.white,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            labelStyle: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: item.key == value ? Colors.white : hallInk),
+            side: BorderSide(color: item.key == value ? hallGreen : hallBorder),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            onSelected: (_) => onChange(item.key),
+          ),
+      ]);
+}
+
+typedef _Location = ({String name, String? district, String? city});
+final _districtsProvider = FutureProvider.autoDispose((ref) async {
+  final data = await ref.watch(eventsRepositoryProvider).serviceGeography();
+  return <_Location>[
+    for (final d in (data['districts'] as List? ?? []).whereType<Map>())
+      if (d['id'] != null && d['name'] != null)
+        (
+          name: [d['name'], d['stateName']].whereType<String>().join(', '),
+          district: d['id'].toString(),
+          city: null
+        ),
+  ]..sort((a, b) => a.name.compareTo(b.name));
+});
+
+class _HallLocationPicker extends ConsumerStatefulWidget {
+  const _HallLocationPicker();
+  @override
+  ConsumerState<_HallLocationPicker> createState() =>
+      _HallLocationPickerState();
+}
+
+class _HallLocationPickerState extends ConsumerState<_HallLocationPicker> {
+  String query = '';
+  @override
+  Widget build(BuildContext context) {
+    final city = ref.watch(currentCityProvider);
+    final districts = ref.watch(_districtsProvider);
+    Widget row(_Location place) => ListTile(
+        title: Text(place.name), onTap: () => Navigator.pop(context, place));
+    return Padding(
+        padding: EdgeInsets.fromLTRB(
+            16, 16, 16, MediaQuery.viewInsetsOf(context).bottom),
+        child: SafeArea(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextField(
+              decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search), hintText: 'Search districts'),
+              onChanged: (s) => setState(() => query = s.trim().toLowerCase())),
+          Expanded(
+              child: districts.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (e, _) => GxNetworkError(
+                error: e,
+                title: 'Districts unavailable',
+                onRetry: () => ref.invalidate(_districtsProvider)),
+            data: (data) {
+              final rows = <_Location>[
+                if (city != null)
+                  (
+                    name: 'Current city · ${city.displayName}',
+                    city: city.id,
+                    district: null
+                  ),
+                (name: _districtLabel, city: null, district: null),
+                ...data,
+              ].where((d) => d.name.toLowerCase().contains(query)).toList();
+              if (rows.isEmpty) {
+                return const Center(child: Text('No matching districts.'));
+              }
+              return ListView.builder(
+                  itemCount: rows.length, itemBuilder: (_, i) => row(rows[i]));
+            },
+          )),
+        ])));
+  }
 }

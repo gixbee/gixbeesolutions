@@ -132,10 +132,40 @@ async fn list_business_enquiries(
              'hallName', h.name,
              'requestedHallId', p."serviceRequest"->>'hallId',
              'requestedHallName', p."serviceRequest"->>'hallName',
+             'serviceRequest', CASE WHEN p."serviceRequest"->>'kind'='HALL'
+               AND p."targetBusinessId"=e."businessId" THEN jsonb_build_object(
+                 'slot', p."serviceRequest"->'slot',
+                 'withAc', p."serviceRequest"->'withAc',
+                 'spaceType', p."serviceRequest"->'spaceType',
+                 'acHours', p."serviceRequest"->'acHours',
+                 'estimate', p."serviceRequest"->'estimate',
+                 'payment', p."serviceRequest"->'payment',
+                 'rescheduleRequest', p."serviceRequest"->'rescheduleRequest'
+               ) END,
+             'quoteStatus', CASE WHEN q.status='OFFERED' AND q."expiresAt"<=NOW()
+                                    THEN 'EXPIRED' ELSE q.status END,
+             'quoteAmount', q.amount,
+             'quoteExpiresAt', q."expiresAt",
+             'customerRequestedCancel', q.status='CANCEL_REQUESTED' AND q."cancellationRequestedBy"=p."customerId",
+             'advanceAmount', m.amount,
+             'advanceDueAt', m."dueAt",
+             'advanceReportedAt', COALESCE(r."reportedAt",m."customerAcknowledgedAt"),
+             'advanceConfirmedAt', m."completedAt",
+             'customerName', u.name,
+             'customerPhone', u."phoneNumber",
              'venueTimezone', COALESCE(v.timezone, 'Asia/Kolkata')
            ) AS data
            FROM hall_enquiries e
            JOIN event_plans p ON p.id = e."eventPlanId"
+           LEFT JOIN event_quotes q ON q.id=e."activeQuoteId" AND q."planId"=p.id
+               AND q."businessId"=e."businessId" AND q."serviceType"='HALL'
+           LEFT JOIN users u ON u.id=p."customerId"
+               AND q.status IN ('CONFIRMED','COMPLETED','CANCEL_REQUESTED','CANCELLED')
+           LEFT JOIN event_quote_milestones m ON m."quoteId"=q.id AND m.kind='PAYMENT' AND m."position"=1
+           LEFT JOIN LATERAL (
+               SELECT CASE WHEN status='REPORTED' THEN "reportedAt" END AS "reportedAt"
+               FROM event_payment_reports WHERE "milestoneId"=m.id ORDER BY version DESC LIMIT 1
+           ) r ON TRUE
            LEFT JOIN business_halls h ON h.id = e."assignedHallId"
            LEFT JOIN business_hall_venue v ON v."businessId" = e."businessId"
            WHERE e."businessId" = $1

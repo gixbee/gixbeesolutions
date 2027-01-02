@@ -1,12 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
+import 'photography_editor_frame.dart';
 import 'photography_owner_pricing.dart';
 
 /// Photography owner's ten-step package wizard from the HTML reference.
 /// Structured details are retained in catalogue JSON; customer selection and
 /// final quote still use the existing Rust API and the base package price.
 class PhotographyPackageWizardScreen extends StatefulWidget {
-  const PhotographyPackageWizardScreen({super.key, this.package, this.onSave});
+  const PhotographyPackageWizardScreen({
+    super.key,
+    this.package,
+    this.onSave,
+    this.section,
+  }) : assert(
+          section == null || (package != null && section >= 0 && section < 9),
+        );
+  final int? section;
   final Map<String, dynamic>? package;
   final Future<bool> Function(Map<String, dynamic> item)? onSave;
 
@@ -17,8 +26,7 @@ class PhotographyPackageWizardScreen extends StatefulWidget {
 
 class _PhotographyPackageWizardScreenState
     extends State<PhotographyPackageWizardScreen> {
-  static const _blue = Color(0xFF1B2559);
-  static const _green = Color(0xFF12B76A);
+  static const _ink = Color(0xFF164D2C);
   static const _steps = [
     'Package basics',
     'Select functions',
@@ -31,6 +39,39 @@ class _PhotographyPackageWizardScreenState
     'Customer requirements',
     'Review & publish',
   ];
+  static const _sectionFields = [
+    [
+      'name',
+      'description',
+      'packageLevel',
+      'listPrice',
+      'discountPct',
+      'price',
+      'equipmentNote',
+      'qualityNote',
+    ],
+    ['functions', 'functionCoverage'],
+    ['ceremonies'],
+    [
+      'coverageNotes',
+      'photographerTeam',
+      'videographerTeam',
+      'extraHourPrice',
+      'functionCoverage',
+    ],
+    ['inclusions', 'includes', 'deliverableDetails', 'deliveryTimelines'],
+    ['extras', 'extraPrices'],
+    ['delivery', 'deliveryTimelines'],
+    [
+      'paymentSplit',
+      'paymentStages',
+      'cancelRules',
+      'rescheduleRules',
+      'policy',
+    ],
+    ['customerRequirements'],
+  ];
+  late final String _id = widget.package?['id'] ?? const Uuid().v4();
   final _name = TextEditingController();
   final _description = TextEditingController();
   final _price = TextEditingController();
@@ -59,9 +100,14 @@ class _PhotographyPackageWizardScreenState
   final _extras = <String>{};
   final _extraPrices = <String, TextEditingController>{};
   static const _policyRanges = [
-    '30 days or more', '15–29 days', '7–14 days',
-    '3–6 days', 'Less than 1 day',
+    '30 days or more',
+    '15–29 days',
+    '7–14 days',
+    '1–6 days',
+    'Less than 1 day',
   ];
+  final _cancelLabels = <String>[];
+  final _rescheduleLabels = <String>[];
   final _cancelRates = <TextEditingController>[];
   final _rescheduleRates = <TextEditingController>[];
   final _stageNames = <TextEditingController>[];
@@ -73,6 +119,7 @@ class _PhotographyPackageWizardScreenState
   @override
   void initState() {
     super.initState();
+    _step = widget.section ?? 0;
     final item = widget.package ?? {};
     _name.text = item['name']?.toString() ?? '';
     _description.text = item['description']?.toString() ?? '';
@@ -94,46 +141,77 @@ class _PhotographyPackageWizardScreenState
       _level = 'Standard';
     }
     _active = item['active'] != false;
-    _functions
-        .addAll((item['functions'] as List? ?? const []).whereType<String>());
-    _ceremonies
-        .addAll((item['ceremonies'] as List? ?? const []).whereType<String>());
-    _inclusions
-        .addAll((item['inclusions'] as List? ?? const []).whereType<String>());
+    _functions.addAll(
+      (item['functions'] as List? ?? const []).whereType<String>(),
+    );
+    _ceremonies.addAll(
+      (item['ceremonies'] as List? ?? const []).whereType<String>(),
+    );
+    _inclusions.addAll(
+      (item['inclusions'] as List? ?? const []).whereType<String>(),
+    );
     _extras.addAll((item['extras'] as List? ?? const []).whereType<String>());
     final prices = item['extraPrices'] as Map? ?? {};
     for (final name in _extras) {
       _extraPrices[name] = TextEditingController(
-        text: (prices[name] ?? 0).toString());
+        text: (prices[name] ?? 0).toString(),
+      );
     }
-    final cancels = (item['cancelRules'] as List? ?? const []).whereType<Map>().toList();
-    final reschedules = (item['rescheduleRules'] as List? ?? const []).whereType<Map>().toList();
+    final cancels =
+        (item['cancelRules'] as List? ?? const []).whereType<Map>().toList();
+    final reschedules = (item['rescheduleRules'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
     for (var i = 0; i < _policyRanges.length; i++) {
-      _cancelRates.add(TextEditingController(text:
-          (i < cancels.length ? cancels[i]['deductionPercent'] :
-            [10, 25, 50, 75, 100][i]).toString()));
-      _rescheduleRates.add(TextEditingController(text:
-          (i < reschedules.length ? reschedules[i]['deductionPercent'] :
-            [0, 10, 25, 50, 100][i]).toString()));
+      _cancelLabels.add(
+        i < cancels.length
+            ? cancels[i]['label'] ?? _policyRanges[i]
+            : _policyRanges[i],
+      );
+      _rescheduleLabels.add(
+        i < reschedules.length
+            ? reschedules[i]['label'] ?? _policyRanges[i]
+            : _policyRanges[i],
+      );
+      _cancelRates.add(
+        TextEditingController(
+          text: (i < cancels.length
+                  ? cancels[i]['deductionPercent']
+                  : [10, 25, 50, 75, 100][i])
+              .toString(),
+        ),
+      );
+      _rescheduleRates.add(
+        TextEditingController(
+          text: (i < reschedules.length
+                  ? reschedules[i]['deductionPercent']
+                  : [0, 10, 25, 50, 100][i])
+              .toString(),
+        ),
+      );
     }
     final coverage = item['functionCoverage'] as Map? ?? {};
     for (final entry in coverage.entries) {
       if (entry.value is! Map) continue;
       final value = entry.value as Map;
       _functionDurations[entry.key.toString()] = TextEditingController(
-          text: value['duration']?.toString() ?? '');
-      _functionSides[entry.key.toString()] = value['side']?.toString() ?? 'Both';
+        text: value['duration']?.toString() ?? '',
+      );
+      _functionSides[entry.key.toString()] =
+          value['side']?.toString() ?? 'Both';
     }
     final details = item['deliverableDetails'] as Map? ?? {};
     final deadlines = item['deliveryTimelines'] as Map? ?? {};
     for (final name in _inclusions) {
       final d = details[name] as Map? ?? {};
       _deliverableQty[name] = TextEditingController(
-        text: (d['quantity'] ?? 1).toString());
+        text: (d['quantity'] ?? 1).toString(),
+      );
       _deliverableFormat[name] = d['format']?.toString() ?? 'JPG';
       final timeline = deadlines[name] as Map? ?? {};
       _deliveryDays[name] = TextEditingController(
-        text: timeline['days']?.toString() ?? '15');
+        text: timeline['days']?.toString() ?? '15',
+      );
     }
     final stages =
         (item['paymentSplit'] as List? ?? const []).whereType<Map>().toList();
@@ -144,8 +222,10 @@ class _PhotographyPackageWizardScreenState
       _addStage('Final payment', '10');
     } else {
       for (final stage in stages) {
-        _addStage(stage['label']?.toString() ?? '',
-            stage['percent']?.toString() ?? '');
+        _addStage(
+          stage['label']?.toString() ?? '',
+          stage['percent']?.toString() ?? '',
+        );
       }
     }
   }
@@ -194,6 +274,15 @@ class _PhotographyPackageWizardScreenState
   void _warn(String s) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
+  bool get _needsCeremony => _functions.any(
+        const {
+          'Wedding',
+          'Wedding & Reception',
+          'Reception',
+          'Engagement',
+        }.contains,
+      );
+
   bool _validStep() {
     switch (_step) {
       case 0:
@@ -201,8 +290,8 @@ class _PhotographyPackageWizardScreenState
             _name.text.trim().length > 150 ||
             (int.tryParse(_price.text) ?? 0) < 1 ||
             (int.tryParse(_price.text) ?? 0) > 10000000 ||
-            _offerPrice == null || _description.text.trim().isEmpty) {
-          _warn('Enter a package name, short description and valid price/discount.');
+            (_offerPrice ?? 0) < 1) {
+          _warn('Enter a package name and valid price and discount.');
           return false;
         }
         return _description.text.trim().length <= 3000;
@@ -213,23 +302,34 @@ class _PhotographyPackageWizardScreenState
         }
         return true;
       case 2:
-        if (_functions.any((f) => const ['Wedding', 'Reception', 'Engagement'].contains(f)) && _ceremonies.isEmpty) {
+        if (_needsCeremony && _ceremonies.isEmpty) {
           _warn('Select at least one ceremony type.');
           return false;
         }
         return true;
-      case 4:
-        if (_inclusions.isEmpty) {
-          _warn('Select at least one deliverable.');
+      case 3:
+        final extra = int.tryParse(_extraHour.text.trim());
+        if (_extraHour.text.trim().isNotEmpty &&
+            (extra == null || extra < 0 || extra > 10000000)) {
+          _warn('Enter a valid extra hour charge.');
           return false;
         }
         return true;
+      case 4:
       case 6:
+        if (_step == 4 && _inclusions.isEmpty) {
+          _warn('Select at least one deliverable.');
+          return false;
+        }
         for (final name in _inclusions) {
           final value = int.tryParse(_deliveryDays[name]?.text ?? '15');
           final qty = int.tryParse(_deliverableQty[name]?.text ?? '1');
-          if (value == null || value < 0 || value > 730 ||
-              qty == null || qty < 1 || qty > 100000) {
+          if (value == null ||
+              value < 0 ||
+              value > 730 ||
+              qty == null ||
+              qty < 1 ||
+              qty > 100000) {
             _warn('Check deliverable quantity and delivery days.');
             return false;
           }
@@ -247,8 +347,13 @@ class _PhotographyPackageWizardScreenState
       case 7:
         if (_stageNames.isEmpty ||
             _stageNames.length > 6 ||
-            _stageNames.any((c) => c.text.trim().isEmpty)) {
-          _warn('Enter the payment stage names.');
+            _stageNames.any((c) => c.text.trim().isEmpty) ||
+            _stageNames
+                    .map((c) => c.text.trim().toLowerCase())
+                    .toSet()
+                    .length !=
+                _stageNames.length) {
+          _warn('Use a different name for each payment stage.');
           return false;
         }
         final numbers = _stageValues.map((v) => int.tryParse(v.text)).toList();
@@ -283,7 +388,9 @@ class _PhotographyPackageWizardScreenState
     if (_saving) return;
     // Do not close the wizard until the canonical Rust catalogue write succeeds.
     final oldStep = _step;
-    for (final step in [0, 1, 2, 4, 5, 6, 7]) {
+    for (final step in widget.section == null
+        ? [0, 1, 2, 3, 4, 5, 6, 7]
+        : [widget.section!]) {
       _step = step;
       if (!_validStep()) {
         setState(() => _step = step);
@@ -293,19 +400,22 @@ class _PhotographyPackageWizardScreenState
     _step = oldStep;
     final payment = [
       for (var i = 0; i < _stageNames.length; i++)
-        {'label': _stageNames[i].text.trim(),
-          'percent': int.parse(_stageValues[i].text.trim())},
+        {
+          'label': _stageNames[i].text.trim(),
+          'percent': int.tryParse(_stageValues[i].text.trim()),
+        },
     ];
-    final item = <String, dynamic>{
+    final fields = <String, dynamic>{
       ...?widget.package,
-      'id': widget.package?['id'] ?? const Uuid().v4(),
+      'id': _id,
       'kind': 'PACKAGE',
-      'active': draft ? false : _active,
+      'active': !draft && _active,
+      'ownerStatus': !draft && _active ? 'active' : 'draft',
       'name': _name.text.trim(),
       'category': 'Wedding & related functions',
       'description': _description.text.trim(),
-      'listPrice': int.parse(_price.text.trim()),
-      'discountPct': _discountEnabled ? int.parse(_discount.text.trim()) : 0,
+      'listPrice': int.tryParse(_price.text.trim()),
+      'discountPct': _discountEnabled ? int.tryParse(_discount.text.trim()) : 0,
       'price': _offerPrice,
       'equipmentNote': _equipment.text.trim(),
       'qualityNote': _quality.text.trim(),
@@ -345,22 +455,34 @@ class _PhotographyPackageWizardScreenState
       },
       'cancelRules': [
         for (var i = 0; i < _policyRanges.length; i++)
-          {'label': _policyRanges[i],
-            'deductionPercent': int.parse(_cancelRates[i].text)},
+          {
+            'label': _cancelLabels[i],
+            'deductionPercent': int.tryParse(_cancelRates[i].text),
+          },
       ],
       'rescheduleRules': [
         for (var i = 0; i < _policyRanges.length; i++)
-          {'label': _policyRanges[i],
-            'deductionPercent': int.parse(_rescheduleRates[i].text)},
+          {
+            'label': _rescheduleLabels[i],
+            'deductionPercent': int.tryParse(_rescheduleRates[i].text),
+          },
       ],
       'delivery': _delivery.text.trim(),
       'paymentSplit': payment,
-      'paymentStages': payment.map((s) =>
-          '${s['label']}: ${s['percent']}%').join(' | '),
+      'paymentStages':
+          payment.map((s) => '${s['label']}: ${s['percent']}%').join(' | '),
       'policy': _policy.text.trim(),
       'customerRequirements': _requirements.text.trim(),
     };
-    final validation = PhotographyOwnerPrice.validate(item);
+    // A section edit must not replace unedited metadata or publish a hidden offering.
+    final item = widget.section == null
+        ? fields
+        : <String, dynamic>{
+            ...widget.package!,
+            for (final key in _sectionFields[widget.section!]) key: fields[key],
+          };
+    final validation =
+        widget.section == null ? PhotographyOwnerPrice.validate(item) : null;
     if (validation != null) {
       _warn(validation);
       return;
@@ -379,21 +501,29 @@ class _PhotographyPackageWizardScreenState
       if (saved) {
         Navigator.pop(context);
       } else {
-        setState(() => _saveError =
-            'Package could not be saved. Check the catalogue and retry.');
+        setState(
+          () => _saveError =
+              'Package could not be saved. Check the catalogue and retry.',
+        );
       }
     } catch (_) {
       if (mounted) {
-        setState(() => _saveError =
-            'Unable to contact the API. Your changes are still here.');
+        setState(
+          () => _saveError =
+              'Unable to save. Your changes are still here. Please try again.',
+        );
       }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
-  Widget _text(String label, TextEditingController ctrl,
-          {int lines = 1, TextInputType? keyboardType}) =>
+  Widget _text(
+    String label,
+    TextEditingController ctrl, {
+    int lines = 1,
+    TextInputType? keyboardType,
+  }) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 14),
         child: TextField(
@@ -403,133 +533,265 @@ class _PhotographyPackageWizardScreenState
           maxLines: lines,
           keyboardType: keyboardType,
           decoration: InputDecoration(
-              labelText: label,
-              border: const OutlineInputBorder(),
-              alignLabelWithHint: lines > 1),
+            labelText: label,
+            border: const OutlineInputBorder(),
+            alignLabelWithHint: lines > 1,
+          ),
         ),
       );
 
-  Widget _picks(String title, Iterable<String> names, Set<String> selected) =>
-      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title,
+  Future<void> _custom(
+    String label,
+    Iterable<String> choices,
+    Set<String> selected,
+  ) async {
+    var value = '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('Add $label'),
+        content: TextField(
+          autofocus: true,
+          maxLength: 50,
+          decoration: const InputDecoration(labelText: 'Name'),
+          onChanged: (text) => value = text.trim(),
+          onSubmitted: (text) => Navigator.pop(dialog, text.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, value),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || result == null || result.isEmpty) return;
+    final existing = {
+      ...choices,
+      ...selected,
+    }.where((e) => e.toLowerCase() == result.toLowerCase()).firstOrNull;
+    setState(() => selected.add(existing ?? result));
+  }
+
+  Widget _picks(
+    String title,
+    Iterable<String> names,
+    Set<String> selected, {
+    String? custom,
+  }) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
             style: const TextStyle(
-                color: _blue, fontSize: 15, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 4, children: [
-          for (final name in names)
-            FilterChip(
-                label: Text(name),
-                selected: selected.contains(name),
-                onSelected: (v) => setState(() {
-                      if (v) {
-                        selected.add(name);
-                      } else {
-                        selected.remove(name);
-                      }
-                    })),
-        ]),
-        const SizedBox(height: 16),
-      ]);
+              color: _ink,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final name in {...names, ...selected})
+                FilterChip(
+                  label: Text(name),
+                  selected: selected.contains(name),
+                  onSelected: selected.length >= 20 && !selected.contains(name)
+                      ? null
+                      : (v) => setState(() {
+                            if (v) {
+                              selected.add(name);
+                            } else {
+                              selected.remove(name);
+                            }
+                          }),
+                ),
+            ],
+          ),
+          if (custom != null && selected.length < 20)
+            TextButton.icon(
+              onPressed: () => _custom(custom, names, selected),
+              icon: const Icon(Icons.add),
+              label: Text('Add $custom'),
+            ),
+          const SizedBox(height: 16),
+        ],
+      );
 
   Widget _stepBody() {
     switch (_step) {
       case 0:
-        return Column(children: [
-          _text('Package name *', _name),
-          _text('Package price including GST (₹) *', _price,
-              keyboardType: TextInputType.number),
-          SwitchListTile(
-            title: const Text('Offer a discount?'),
-            value: _discountEnabled,
-            onChanged: (v) => setState(() => _discountEnabled = v),
-          ),
-          if (_discountEnabled)
-            _text('Discount % (1–90)', _discount,
-              keyboardType: TextInputType.number),
-          Card(
-            color: const Color(0xFFECFDF3),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text('Customer will see: ₹${_offerPrice ?? 0}'
-                  '${_discountEnabled ? ' (was ₹${_price.text})' : ''}',
-                style: const TextStyle(color: _blue,
-                    fontWeight: FontWeight.w900, fontSize: 18)),
-            ),
-          ),
-          _text('Short description *', _description, lines: 3),
-          _text('Equipment & gear (optional)', _equipment, lines: 3),
-          _text('Quality & editing notes (optional)', _quality, lines: 3),
-          const Text('Package level',
-              style: TextStyle(fontWeight: FontWeight.bold)),
-          SegmentedButton<String>(segments: const [
-            ButtonSegment(value: 'Basic', label: Text('Basic')),
-            ButtonSegment(value: 'Standard', label: Text('Standard')),
-            ButtonSegment(value: 'Premium', label: Text('Premium')),
-          ], selected: {
-            _level
-          }, onSelectionChanged: (s) => setState(() => _level = s.first)),
-        ]);
-      case 1:
-        return _picks(
-            'Wedding functions covered',
-            const [
-              'Wedding',
-              'Reception',
-              'Engagement',
-              'Wedding Eve',
-              'Pre-wedding Shoot',
-              'Post-wedding Shoot',
-            ],
-            _functions);
-      case 2:
-        return _picks(
-            'Ceremony types',
-            const [
-              'Hindu',
-              'Christian',
-              'Muslim',
-              'Civil',
-              'Other',
-            ],
-            _ceremonies);
-      case 3:
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Coverage for each selected function',
-            style: TextStyle(color: _blue, fontWeight: FontWeight.w800)),
-          for (final name in _functions.toList()..sort())
-            Card(
-              child: Padding(padding: const EdgeInsets.all(12),
-                child: Column(children: [
-                  Text(name, style: const TextStyle(
-                      fontWeight: FontWeight.w800, color: _blue)),
-                  _text('Duration (e.g. 6 hours)',
-                      _functionDurations.putIfAbsent(name,
-                        () => TextEditingController())),
-                  DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    initialValue: _functionSides[name] ?? 'Both',
-                    decoration: const InputDecoration(
-                        labelText: 'Coverage side'),
-                    items: const [
-                      DropdownMenuItem(value: 'Both', child: Text('Both sides')),
-                      DropdownMenuItem(value: 'Bride', child: Text('Bride side')),
-                      DropdownMenuItem(value: 'Groom', child: Text('Groom side')),
-                    ],
-                    onChanged: (v) =>
-                      setState(() => _functionSides[name] = v ?? 'Both'),
-                  ),
-                ]),
+        return Column(
+          children: [
+            _text('Package name *', _name),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Package level',
+                style: TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
-          _text('Additional coverage notes', _coverage, lines: 4),
-          _text('Photography crew', _photoTeam),
-          _text('Videography crew', _videoTeam),
-          _text('Additional hour price (₹, optional)', _extraHour,
-              keyboardType: TextInputType.number),
-        ]);
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final level in const ['Basic', 'Standard', 'Premium'])
+                  ChoiceChip(
+                    label: Text(level),
+                    showCheckmark: false,
+                    selected: _level == level,
+                    onSelected: (_) => setState(() => _level = level),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _text(
+              'Package price including GST (₹) *',
+              _price,
+              keyboardType: TextInputType.number,
+            ),
+            SwitchListTile(
+              title: const Text('Offer a discount?'),
+              value: _discountEnabled,
+              onChanged: (v) => setState(() => _discountEnabled = v),
+            ),
+            if (_discountEnabled)
+              _text(
+                'Discount % (1–90)',
+                _discount,
+                keyboardType: TextInputType.number,
+              ),
+            Card(
+              color: const Color(0xFFECFDF3),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  'Customer will see: ₹${_offerPrice ?? 0}'
+                  '${_discountEnabled ? ' (was ₹${_price.text})' : ''}',
+                  style: const TextStyle(
+                    color: _ink,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 18,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            _text('Short description (optional)', _description, lines: 3),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Customer showcase (optional)'),
+              children: [
+                _text('Equipment & gear', _equipment, lines: 3),
+                _text('Quality & editing notes', _quality, lines: 3),
+              ],
+            ),
+          ],
+        );
+      case 1:
+        return _picks(
+          'Wedding functions covered',
+          const [
+            'Wedding & Reception',
+            'Reception',
+            'Wedding Eve',
+            'Engagement',
+            'Pre-Wedding Shoot',
+            'Post-Wedding Shoot',
+            'Save-the-Date Shoot',
+          ],
+          _functions,
+          custom: 'function',
+        );
+      case 2:
+        if (!_needsCeremony && _ceremonies.isEmpty) {
+          return const Text(
+            'No ceremony type is needed for these functions. Continue to coverage.',
+          );
+        }
+        return _picks(
+          'Ceremony types',
+          const ['Christian', 'Hindu', 'Muslim', 'Sikh', 'Jain', 'Buddhist'],
+          _ceremonies,
+          custom: 'ceremony type',
+        );
+      case 3:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Coverage for each selected function',
+              style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+            ),
+            for (final name in _functions.toList()..sort())
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    children: [
+                      Text(
+                        name,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: _ink,
+                        ),
+                      ),
+                      _text(
+                        'Duration (e.g. 6 hours)',
+                        _functionDurations.putIfAbsent(
+                          name,
+                          () => TextEditingController(),
+                        ),
+                      ),
+                      DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        initialValue: _functionSides[name] ?? 'Both',
+                        decoration: const InputDecoration(
+                          labelText: 'Coverage side',
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'Both',
+                            child: Text('Both sides'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'Bride',
+                            child: Text('Bride side'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'Groom',
+                            child: Text('Groom side'),
+                          ),
+                        ],
+                        onChanged: (v) =>
+                            setState(() => _functionSides[name] = v ?? 'Both'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            _text('Additional coverage notes', _coverage, lines: 4),
+            _text('Photography crew', _photoTeam),
+            _text('Videography crew', _videoTeam),
+            _text(
+              'Additional hour price (₹, optional)',
+              _extraHour,
+              keyboardType: TextInputType.number,
+            ),
+          ],
+        );
       case 4:
-        return Column(children: [
-          _picks(
+        return Column(
+          children: [
+            _picks(
               'Included deliverables',
               const [
                 'Edited Photos',
@@ -543,38 +805,77 @@ class _PhotographyPackageWizardScreenState
                 'Prints',
                 'Raw Files',
               ],
-              _inclusions),
-          const Text('Deliverable quantity and format',
-            style: TextStyle(color: _blue, fontWeight: FontWeight.w800)),
-          for (final name in _inclusions.toList()..sort())
-            Card(child: Padding(padding: const EdgeInsets.all(10),
-              child: Column(children: [
-                Text(name, style: const TextStyle(fontWeight: FontWeight.w800)),
-                _text('Quantity',
-                    _deliverableQty.putIfAbsent(name,
-                        () => TextEditingController(text: '1')),
-                    keyboardType: TextInputType.number),
-                DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  initialValue: const ['JPG','PNG','MP4','PDF','RAW','Print','Other']
-                      .contains(_deliverableFormat[name])
-                      ? _deliverableFormat[name] : 'JPG',
-                  decoration: const InputDecoration(labelText: 'Format'),
-                  items: [
-                    for (final name in const ['JPG','PNG','MP4','PDF','RAW','Print','Other'])
-                      DropdownMenuItem(value: name, child: Text(name)),
-                  ],
-                  onChanged: (v) =>
-                    setState(() => _deliverableFormat[name] = v ?? 'JPG'),
+              _inclusions,
+              custom: 'deliverable',
+            ),
+            const Text(
+              'Deliverable quantity and format',
+              style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+            ),
+            for (final name in _inclusions.toList()..sort())
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    children: [
+                      Text(
+                        name,
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      _text(
+                        'Quantity',
+                        _deliverableQty.putIfAbsent(
+                          name,
+                          () => TextEditingController(text: '1'),
+                        ),
+                        keyboardType: TextInputType.number,
+                      ),
+                      DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        initialValue: const [
+                          'JPG',
+                          'PNG',
+                          'MP4',
+                          'PDF',
+                          'RAW',
+                          'Print',
+                          'Other',
+                        ].contains(_deliverableFormat[name])
+                            ? _deliverableFormat[name]
+                            : 'JPG',
+                        decoration: const InputDecoration(labelText: 'Format'),
+                        items: [
+                          for (final name in const [
+                            'JPG',
+                            'PNG',
+                            'MP4',
+                            'PDF',
+                            'RAW',
+                            'Print',
+                            'Other',
+                          ])
+                            DropdownMenuItem(value: name, child: Text(name)),
+                        ],
+                        onChanged: (v) => setState(
+                          () => _deliverableFormat[name] = v ?? 'JPG',
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ]),
-            )),
-          _text('Additional album, print and delivery details',
-              _deliverables, lines: 4),
-        ]);
+              ),
+            _text(
+              'Additional album, print and delivery details',
+              _deliverables,
+              lines: 4,
+            ),
+          ],
+        );
       case 5:
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _picks(
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _picks(
               'Optional services (priced separately by vendor quote)',
               const [
                 'Drone / Helicam',
@@ -582,107 +883,167 @@ class _PhotographyPackageWizardScreenState
                 'Extra Photographer',
                 'Extra Videographer',
                 'Photo Booth',
-                'Extra Hour'
+                'Extra Hour',
               ],
-              _extras),
-          for (final name in _extras.toList()..sort())
-            _text('$name — add-on price (₹)',
-              _extraPrices.putIfAbsent(name,
-                () => TextEditingController(text: '0')),
-              keyboardType: TextInputType.number),
-          const Text(
+              _extras,
+              custom: 'extra',
+            ),
+            for (final name in _extras.toList()..sort())
+              _text(
+                '$name — add-on price (₹)',
+                _extraPrices.putIfAbsent(
+                  name,
+                  () => TextEditingController(text: '0'),
+                ),
+                keyboardType: TextInputType.number,
+              ),
+            const Text(
               'Extras are optional, priced separately and not included in the base package.',
-              style: TextStyle(color: Colors.blueGrey)),
-        ]);
+              style: TextStyle(color: Colors.blueGrey),
+            ),
+          ],
+        );
       case 6:
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Set timelines for included deliverables',
-            style: TextStyle(color: _blue, fontWeight: FontWeight.w800)),
-          for (final name in _inclusions.toList()..sort())
-            _text('$name — delivery within (days)',
-              _deliveryDays.putIfAbsent(name,
-                () => TextEditingController(text: '15')),
-              keyboardType: TextInputType.number),
-          _text('Other delivery details', _delivery, lines: 4),
-        ]);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Set timelines for included deliverables',
+              style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+            ),
+            for (final name in _inclusions.toList()..sort())
+              _text(
+                '$name — delivery within (days)',
+                _deliveryDays.putIfAbsent(
+                  name,
+                  () => TextEditingController(text: '15'),
+                ),
+                keyboardType: TextInputType.number,
+              ),
+            _text('Other delivery details', _delivery, lines: 4),
+          ],
+        );
       case 7:
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Payment split (%)',
-              style: TextStyle(fontWeight: FontWeight.w800, color: _blue)),
-          const SizedBox(height: 10),
-          for (var i = 0; i < _stageNames.length; i++)
-            Row(children: [
-              Expanded(flex: 3, child: _text('Stage ${i + 1}', _stageNames[i])),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: _text('%', _stageValues[i],
-                      keyboardType: TextInputType.number)),
-            ]),
-          Row(children: [
-            TextButton.icon(
-                onPressed: _stageNames.length >= 6
-                    ? null
-                    : () => setState(() => _addStage('Final payment', '0')),
-                icon: const Icon(Icons.add),
-                label: const Text('Add stage')),
-            if (_stageNames.length > 1)
-              TextButton(
-                  onPressed: () => setState(() {
-                        final name = _stageNames.removeLast();
-                        final pct = _stageValues.removeLast();
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          name.dispose();
-                          pct.dispose();
-                        });
-                      }),
-                  child: const Text('Remove last')),
-          ]),
-          const SizedBox(height: 12),
-          const SizedBox(height: 12),
-          const Text('Cancellation deductions by notice period (%)',
-            style: TextStyle(fontWeight: FontWeight.w800, color: _blue)),
-          for (var i=0; i<_policyRanges.length; i++)
-            _text(_policyRanges[i], _cancelRates[i],
-                keyboardType: TextInputType.number),
-          const Text('Rescheduling deductions by notice period (%)',
-            style: TextStyle(fontWeight: FontWeight.w800, color: _blue)),
-          for (var i=0; i<_policyRanges.length; i++)
-            _text(_policyRanges[i], _rescheduleRates[i],
-                keyboardType: TextInputType.number),
-          _text('Additional cancellation/rescheduling policy',
-              _policy, lines: 4),
-        ]);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Payment split (%)',
+              style: TextStyle(fontWeight: FontWeight.w800, color: _ink),
+            ),
+            const SizedBox(height: 10),
+            for (var i = 0; i < _stageNames.length; i++)
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: _text('Stage ${i + 1}', _stageNames[i]),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _text(
+                      '%',
+                      _stageValues[i],
+                      keyboardType: TextInputType.number,
+                    ),
+                  ),
+                ],
+              ),
+            Wrap(
+              children: [
+                TextButton.icon(
+                  onPressed: _stageNames.length >= 6
+                      ? null
+                      : () => setState(() => _addStage('Final payment', '0')),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add stage'),
+                ),
+                if (_stageNames.length > 1)
+                  TextButton(
+                    onPressed: () => setState(() {
+                      final name = _stageNames.removeLast();
+                      final pct = _stageValues.removeLast();
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        name.dispose();
+                        pct.dispose();
+                      });
+                    }),
+                    child: const Text('Remove last'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Cancellation deductions by notice period (%)',
+              style: TextStyle(fontWeight: FontWeight.w800, color: _ink),
+            ),
+            for (var i = 0; i < _policyRanges.length; i++)
+              _text(
+                _cancelLabels[i],
+                _cancelRates[i],
+                keyboardType: TextInputType.number,
+              ),
+            const Text(
+              'Rescheduling deductions by notice period (%)',
+              style: TextStyle(fontWeight: FontWeight.w800, color: _ink),
+            ),
+            for (var i = 0; i < _policyRanges.length; i++)
+              _text(
+                _rescheduleLabels[i],
+                _rescheduleRates[i],
+                keyboardType: TextInputType.number,
+              ),
+            _text(
+              'Additional cancellation/rescheduling policy',
+              _policy,
+              lines: 4,
+            ),
+          ],
+        );
       case 8:
-        return Column(children: [
-          _text('Customer requirements and instructions', _requirements,
-              lines: 5),
-          const Text(
-              'These will be included in the package description for owners.'),
-        ]);
+        return Column(
+          children: [
+            _text(
+              'Customer requirements and instructions',
+              _requirements,
+              lines: 5,
+            ),
+            const Text('Tell customers what to provide before the shoot.'),
+          ],
+        );
       default:
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(_name.text.trim(),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _name.text.trim(),
               style: const TextStyle(
-                  fontWeight: FontWeight.w900, fontSize: 20, color: _blue)),
-          Text('$_level · ${eventMoneyShort()}'),
-          const SizedBox(height: 12),
-          Text('Functions: ${_functions.join(', ')}'),
-          Text('Ceremonies: ${_ceremonies.join(', ')}'),
-          Text('Included: ${_inclusions.join(', ')}'),
-          Text('Extras: ${_extras.join(', ')}'),
-          Text('Deliverables: ${_deliverables.text}'),
-          Text('Delivery: ${_delivery.text}'),
-          const SizedBox(height: 12),
-          SwitchListTile(
+                fontWeight: FontWeight.w900,
+                fontSize: 20,
+                color: _ink,
+              ),
+            ),
+            Text('$_level · ${eventMoneyShort()}'),
+            const SizedBox(height: 12),
+            Text('Functions: ${_functions.join(', ')}'),
+            Text('Ceremonies: ${_ceremonies.join(', ')}'),
+            Text('Included: ${_inclusions.join(', ')}'),
+            Text('Extras: ${_extras.join(', ')}'),
+            Text('Deliverables: ${_deliverables.text}'),
+            Text('Delivery: ${_delivery.text}'),
+            const SizedBox(height: 12),
+            SwitchListTile(
               title: const Text('Visible to customers'),
               subtitle: const Text('Turn off to save a private draft.'),
               value: _active,
-              onChanged: (v) => setState(() => _active = v)),
-          const Text(
-              'Saving the package writes catalogue JSON to the Rust API. '
-              'Payment collection and final service delivery are separate flows.',
-              style: TextStyle(color: Colors.blueGrey)),
-        ]);
+              onChanged: (v) => setState(() => _active = v),
+            ),
+            const Text(
+              'Confirm your package details and price before publishing.',
+              style: TextStyle(color: Colors.blueGrey),
+            ),
+          ],
+        );
     }
   }
 
@@ -692,63 +1053,19 @@ class _PhotographyPackageWizardScreenState
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Colors.white,
-        appBar: AppBar(
-          backgroundColor: Colors.white,
-          foregroundColor: _blue,
-          title: const Text('Gixbee | Photography'),
-        ),
-        body: SafeArea(
-            child: Column(children: [
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Column(children: [
-                Text('Step ${_step + 1}/${_steps.length} · ${_steps[_step]}',
-                    style: const TextStyle(
-                        color: _blue, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 10),
-                LinearProgressIndicator(
-                    value: (_step + 1) / _steps.length,
-                    color: _green,
-                    backgroundColor: const Color(0xFFE5E7EB)),
-              ])),
-          Expanded(
-              child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
-                  children: [_stepBody()])),
-          if (_saveError != null)
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(_saveError!, textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.red,
-                    fontWeight: FontWeight.w700))),
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: Row(children: [
-                if (_step > 0) ...[
-                  OutlinedButton(
-                      onPressed: _saving ? null :
-                          () => setState(() => _step--),
-                      child: const Text('Back')),
-                  const SizedBox(width: 10),
-                ],
-                if (_step == _steps.length - 1) ...[
-                  TextButton(
-                    onPressed: _saving ? null : () => _save(draft: true),
-                    child: const Text('Save draft'),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                Expanded(
-                    child: FilledButton(
-                  style: FilledButton.styleFrom(
-                      backgroundColor: _green,
-                      padding: const EdgeInsets.symmetric(vertical: 15)),
-                  onPressed: _saving ? null : _advance,
-                  child: Text(
-                      _step == _steps.length - 1 ? 'Save Package' : 'Next →'),
-                )),
-              ])),
-        ])),
+  Widget build(BuildContext context) => PhotographyEditorFrame(
+        package: true,
+        step: _step,
+        steps: _steps,
+        focused: widget.section != null,
+        saving: _saving,
+        saveError: _saveError,
+        body: _stepBody(),
+        previous: () => setState(() {
+          _step--;
+          _saveError = null;
+        }),
+        next: widget.section == null ? _advance : () => _save(),
+        draft: () => _save(draft: true),
       );
 }

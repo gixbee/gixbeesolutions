@@ -1,18 +1,12 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:carousel_slider/carousel_slider.dart';
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:razorpay_flutter/razorpay_flutter.dart';
-import '../../repositories/matching_repository.dart';
-import '../jobs/pending_payments_screen.dart';
 import '../../theme.dart';
 import '../../repositories/advertisement_repository.dart';
 import '../../repositories/cities_repository.dart'; // currentCityProvider
-import '../../repositories/business_repository.dart';
 import '../../shared/widgets/access_guard.dart';
 import '../../repositories/master_entries_repository.dart';
 import '../../repositories/worker_repository.dart'; // selectedLocationProvider
@@ -24,7 +18,11 @@ import '../booking/book_services_split_screen.dart';
 import '../events/makeup_customer_screen.dart';
 import '../jobs/find_job_module.dart';
 import '../rentals/rentals_catalog_screen.dart';
+import '../../shared/media/profile_photo.dart';
 import 'advertisement_card.dart';
+import 'shop_coupons.dart';
+import 'shop_discovery.dart';
+import 'shop_offers_detail.dart';
 
 void _push(BuildContext context, Widget screen) {
   Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
@@ -160,6 +158,7 @@ class DealEntry {
   final double? lat;
   final double? lng;
   final String? category;
+  final String? businessId;
   final bool requiresClaim;
   final DateTime? endsAt;
 
@@ -176,6 +175,7 @@ class DealEntry {
     this.lat,
     this.lng,
     this.category,
+    this.businessId,
     this.requiresClaim = false,
     this.endsAt,
   });
@@ -230,7 +230,7 @@ class DealEntry {
   }
 }
 
-final _cityDeals = FutureProvider.autoDispose
+final cityDealsProvider = FutureProvider.autoDispose
     .family<List<DealEntry>, String?>((ref, cityId) async {
   final entries = await ref
       .watch(masterEntriesRepositoryProvider)
@@ -238,41 +238,23 @@ final _cityDeals = FutureProvider.autoDispose
   return entries.map((e) => DealEntry.fromMap(e.toMap())).toList();
 });
 
-final _shopDeals = FutureProvider.autoDispose<List<DealEntry>>((ref) async {
-  Timer? timer;
-  var disposed = false;
-  ref.onDispose(() {
-    disposed = true;
-    timer?.cancel();
-  });
-  final posted = await ref.watch(businessRepositoryProvider).shopOffers();
-  // A plan can expire before the offer itself. Refresh the shop portion
-  // of the feed at the first such boundary while the feed is on screen.
-  DateTime? next;
-  final now = DateTime.now();
-  for (final row in posted) {
-    final at = DateTime.tryParse('${row['refreshAt']}');
-    if (at != null && at.isAfter(now) && (next == null || at.isBefore(next))) {
-      next = at;
-    }
-  }
-  if (!disposed && next != null) {
-    timer = Timer(next.difference(now), ref.invalidateSelf);
-  }
-  return [
-    for (final row in posted)
-      DealEntry(
-        id: '${row['id']}',
-        title: '${row['title'] ?? 'Offer'}',
-        code: '${row['code'] ?? ''}',
-        subtitle: row['businessName']?.toString(),
-        discount: row['discount']?.toString(),
-        category: row['category']?.toString(),
-        requiresClaim: row['claimMode'] == 'CLAIM',
-        endsAt: DateTime.tryParse('${row['endsAt'] ?? ''}'),
-      ),
-  ];
-});
+// One Home slide per business. Individual offers and coupon batches live
+// on the shop page, even when several share a title.
+List<DealEntry> _featuredShops(ShopDiscovery discovery) => [
+      for (final shop in discovery.shops)
+        if (shop.walkIns.isNotEmpty || shop.available > 0)
+          DealEntry(
+            id: shop.id,
+            businessId: shop.id,
+            title: shop.name,
+            code: '',
+            description: shop.teaser,
+            category: shop.category,
+            imageUrl: resolveProfileImageUrl((shop.place['photos'] as List?)
+                ?.whereType<String>()
+                .firstOrNull),
+          ),
+    ];
 
 typedef DealsFeed = ({List<DealEntry> items, bool incomplete});
 
@@ -280,13 +262,18 @@ typedef DealsFeed = ({List<DealEntry> items, bool incomplete});
 /// partially loaded category into a claim that there are no offers.
 final dealsProvider = Provider.autoDispose<AsyncValue<DealsFeed>>((ref) {
   final city = ref.watch(currentCityProvider);
-  final cityDeals = ref.watch(_cityDeals(city?.id));
-  final shopDeals = ref.watch(_shopDeals);
+  final cityDeals = ref.watch(offerDistrictProvider) == null
+      ? ref.watch(cityDealsProvider(city?.id))
+      : const AsyncData<List<DealEntry>>([]);
+  final shopDeals = ref.watch(shopDiscoveryProvider).whenData(_featuredShops);
   final sources = [cityDeals, shopDeals];
   if (sources.any((s) => !s.hasValue && !s.hasError)) {
     return const AsyncLoading();
   }
-  final items = [...?cityDeals.value, ...?shopDeals.value];
+  final items = [
+    if (!shopDeals.isReloading) ...?shopDeals.value,
+    ...?cityDeals.value
+  ];
   final failed = sources.where((s) => s.hasError);
   if (failed.isNotEmpty && items.isEmpty) {
     return AsyncError(
@@ -345,7 +332,7 @@ class _OfferStatus extends StatelessWidget {
   }
 }
 
-/// Targeted posters share Today's Offers with the original deal cards.
+/// Targeted posters share Offers Near You with the original deal cards.
 class _OffersCarousel extends StatefulWidget {
   const _OffersCarousel(
       {super.key,
@@ -393,20 +380,26 @@ class _OffersCarouselState extends State<_OffersCarousel> {
     final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
     final hasPosters =
         widget.posters.isNotEmpty || deals.any((d) => d.hasPoster);
-    final breakpoint = hasPosters ? 640 : 370;
+    final shopsOnly =
+        widget.posters.isEmpty && deals.every((d) => d.businessId != null);
+    final breakpoint = hasPosters || shopsOnly ? 640 : 370;
     final columns =
         count == 1 || constraints.maxWidth < breakpoint * scale ? 1 : 2;
     final scrolls = count > columns;
     // Size every slide from the viewport, independently of the active image.
     final viewportWidth = constraints.maxWidth - _padding.horizontal;
     final cardWidth = viewportWidth / columns - 2 * OfferPoster.cardInset;
-    final imageHeight = hasPosters ? cardWidth / OfferPoster.aspectRatio : 88.0;
+    final imageHeight = hasPosters
+        ? cardWidth / (shopsOnly ? 2 : OfferPoster.aspectRatio)
+        : 88.0;
     // Reserve one caption height across the feed, including optional deal badges.
     final hasBadge =
         deals.any((d) => d.hasPoster && d.discount?.isNotEmpty == true);
-    final captionHeight = deals.isEmpty
-        ? 18 + 56 * scale
-        : 28 + 94 * scale + (hasBadge ? 10 + 14 * scale : 0);
+    final captionHeight = shopsOnly
+        ? 24 + 64 * scale
+        : deals.isEmpty
+            ? 18 + 56 * scale
+            : 28 + 94 * scale + (hasBadge ? 10 + 14 * scale : 0);
     final cards = [
       for (final ad in widget.posters)
         AdvertisementCard(
@@ -497,25 +490,36 @@ class _OfferCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: OfferPoster.cardInset),
       child: GxPressable(
-        onTap: () => showGxSheet(
-          context,
-          title: 'Offer details',
-          child: SingleChildScrollView(child: ClaimDealSheet(deal: deal)),
-        ),
+        onTap: () {
+          final id = deal.businessId;
+          if (id != null) {
+            _push(context, ShopOffersDetail(businessId: id));
+            return;
+          }
+          showGxSheet(
+            context,
+            title: 'Offer details',
+            child: SingleChildScrollView(child: ClaimDealSheet(deal: deal)),
+          );
+        },
         child: Material(
           color: context.gx.card,
           clipBehavior: Clip.antiAlias,
           borderOnForeground: false,
           shape: RoundedRectangleBorder(
             side: BorderSide(color: context.gx.border),
-            borderRadius: deal.hasPoster
+            borderRadius: deal.hasPoster && deal.businessId == null
                 ? const BorderRadius.vertical(bottom: Radius.circular(16))
                 : BorderRadius.circular(16),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (deal.hasPoster)
+              if (deal.hasPoster && deal.businessId != null)
+                SizedBox(
+                    height: imageHeight,
+                    child: OfferPoster(url: deal.imageUrl!))
+              else if (deal.hasPoster)
                 OfferPoster(url: deal.imageUrl!)
               else
                 SizedBox(
@@ -536,58 +540,88 @@ class _OfferCard extends StatelessWidget {
                     ],
                   ),
                 ),
-              // ── Text body ──
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (deal.hasPoster && badge != null)
-                        Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: badge),
-                      Text(deal.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: context.gx.ink)),
-                      const SizedBox(height: 3),
-                      Flexible(
-                        fit: deal.hasPoster ? FlexFit.loose : FlexFit.tight,
-                        child: Text(
-                            deal.description ?? deal.subtitle ?? deal.code,
+              if (deal.businessId != null)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 10, 8),
+                    child: Row(children: [
+                      Expanded(
+                          child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(deal.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                  color: context.gx.ink)),
+                          const SizedBox(height: 4),
+                          Text(deal.description!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 13, color: context.gxMutedInk)),
+                        ],
+                      )),
+                      Icon(Icons.chevron_right_rounded,
+                          color: context.gxAccentInk),
+                    ]),
+                  ),
+                )
+              else
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (deal.hasPoster && badge != null)
+                          Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: badge),
+                        Text(deal.title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                                fontSize: 12,
-                                height: 1.35,
-                                color: context.gxMutedInk)),
-                      ),
-                      if (distanceKm != null)
-                        Row(
-                          children: [
-                            Icon(Icons.storefront_rounded,
-                                size: 14, color: context.gxSuccessInk),
-                            const SizedBox(width: 4),
-                            Flexible(
-                                child: Text(
-                                    '${distanceKm!.toStringAsFixed(1)} km away',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: context.gxSuccessInk))),
-                          ],
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: context.gx.ink)),
+                        const SizedBox(height: 3),
+                        Flexible(
+                          fit: deal.hasPoster ? FlexFit.loose : FlexFit.tight,
+                          child: Text(
+                              deal.description ?? deal.subtitle ?? deal.code,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.35,
+                                  color: context.gxMutedInk)),
                         ),
-                    ],
+                        if (distanceKm != null)
+                          Row(
+                            children: [
+                              Icon(Icons.storefront_rounded,
+                                  size: 14, color: context.gxSuccessInk),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                  child: Text(
+                                      '${distanceKm!.toStringAsFixed(1)} km away',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: context.gxSuccessInk))),
+                            ],
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
@@ -661,163 +695,24 @@ class CollegeBanner extends StatelessWidget {
   }
 }
 
-class ClaimDealSheet extends ConsumerStatefulWidget {
+class ClaimDealSheet extends StatelessWidget {
   final DealEntry deal;
   const ClaimDealSheet({super.key, required this.deal});
 
   @override
-  ConsumerState<ClaimDealSheet> createState() => _ClaimDealSheetState();
-}
-
-class _ClaimDealSheetState extends ConsumerState<ClaimDealSheet> {
-  Map<String, dynamic>? _claim;
-  String? _error;
-  bool _loading = false;
-  bool _available = true;
-  int? _balance;
-  Razorpay? _gateway;
-  String? _orderId;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.deal.requiresClaim) _refresh();
-  }
-
-  @override
-  void dispose() {
-    _gateway?.clear();
-    super.dispose();
-  }
-
-  Future<void> _refresh({String? notice}) async {
-    setState(() {
-      _loading = true;
-      _error = notice;
-    });
-    final repo = ref.read(businessRepositoryProvider);
-    try {
-      final (balance, coupons) = await (
-        repo.shopCoinBalance(),
-        repo.shopOfferClaims(),
-      ).wait;
-      if (!mounted) return;
-      final id = widget.deal.id;
-      final claim = coupons.where((c) => c['offerId'] == id).firstOrNull;
-      // Issued coupons remain valid even when new claims have been paused.
-      final available = claim != null ||
-          (await repo.shopOffers(offerId: id))
-              .any((offer) => offer['id'] == id && offer['claimMode'] == 'CLAIM');
-      if (mounted) {
-        setState(() {
-          _balance = balance;
-          _claim = claim;
-          _available = available;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _balance = null;
-          _error = notice ?? 'Could not load your coupon or shop coins. Try again.';
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _paid(PaymentSuccessResponse response) async {
-    if (!mounted) return;
-    String? notice;
-    try {
-      final order = response.orderId;
-      final payment = response.paymentId;
-      if (order == null || order != _orderId || payment == null) {
-        throw StateError('Missing payment reference');
-      }
-      final status = await ref.read(matchingRepositoryProvider)
-          .verifyPayment(order, payment);
-      if (status != 'CREDITED') notice = paymentStateMessage(status);
-    } catch (_) {
-      notice = 'Check Pending payments to confirm this purchase before paying again.';
-    }
-    if (mounted) await _refresh(notice: notice);
-  }
-
-  Future<void> _buyCoins() async {
-    if (_loading) return;
-    // Refresh again just before checkout in case the last coupon sold
-    // or a pending payment was credited while this sheet was open.
-    await _refresh();
-    final balance = _balance;
-    if (!mounted || !_available || _claim != null || balance == null || balance >= 2) return;
-    setState(() => _loading = true);
-    try {
-      final repo = ref.read(businessRepositoryProvider);
-      final order = await repo.createShopCoinOrder();
-      if (!mounted) return;
-      _orderId = order['orderId'] as String?;
-      if (_orderId == null || order['amount'] != 200 ||
-          order['currency'] != 'INR' || order['keyId'] == null) {
-        throw StateError('The shop coin checkout changed.');
-      }
-      _gateway ??= Razorpay()
-        ..on(Razorpay.EVENT_PAYMENT_SUCCESS, _paid)
-        ..on(Razorpay.EVENT_PAYMENT_ERROR, (PaymentFailureResponse _) {
-          if (mounted) _refresh(notice: 'Payment interrupted. Check Pending payments.');
-        })
-        ..on(Razorpay.EVENT_EXTERNAL_WALLET, (_) {
-          if (mounted) _refresh(notice: 'Check Pending payments to confirm this purchase.');
-        });
-      _gateway!.open({
-        'key': order['keyId'],
-        'order_id': _orderId,
-        'amount': order['amount'],
-        'currency': 'INR',
-        'name': 'Gixbee',
-        'description': '2 shop coupon coins',
-      });
-    } catch (_) {
-      if (mounted) await _refresh(notice: 'Could not open checkout. Check Pending payments before trying again.');
-    }
-  }
-
-  Future<void> _claimOffer() async {
-    if (_loading) return;
-    setState(() {
-      _error = null;
-      _loading = true;
-    });
-    try {
-      final claim = await ref
-          .read(businessRepositoryProvider)
-          .claimShopOffer(widget.deal.id);
-      if (mounted) setState(() => _claim = claim);
-    } catch (error) {
-      final body = error is DioException ? error.response?.data : null;
-      if (mounted) {
-        setState(() {
-          _error = body is Map && body['message'] is String
-              ? body['message'] as String
-              : 'Could not claim this offer. Try again.';
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final deal = widget.deal;
-    final claimedCode = _claim?['code'] as String?;
-    final code = deal.requiresClaim ? claimedCode : deal.code;
-    final status = _claim?['status'];
-    final inactive = status != null && status != 'ACTIVE';
-    final endsAt =
-        (DateTime.tryParse('${_claim?['endsAt'] ?? ''}') ?? deal.endsAt)
-            ?.toLocal();
+    if (deal.requiresClaim) {
+      return DailyCouponClaim(embedded: true, offer: {
+        'id': deal.id,
+        'title': deal.title,
+        'discount': deal.discount,
+        'businessName': deal.subtitle,
+        'businessId': deal.businessId,
+        'endsAt': deal.endsAt?.toIso8601String(),
+      });
+    }
+    final code = deal.code;
+    final endsAt = deal.endsAt?.toLocal();
     final dates = MaterialLocalizations.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -830,15 +725,16 @@ class _ClaimDealSheetState extends ConsumerState<ClaimDealSheet> {
         Text(deal.title, textAlign: TextAlign.center),
         if ((deal.discount ?? '').isNotEmpty) ...[
           const SizedBox(height: 8),
-          Text(deal.discount!, textAlign: TextAlign.center,
-              style: TextStyle(color: context.gxAccentInk,
-                  fontWeight: FontWeight.w700)),
+          Text(deal.discount!,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: context.gxAccentInk, fontWeight: FontWeight.w700)),
         ],
         if ((deal.description ?? '').isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(deal.description!, textAlign: TextAlign.center),
         ],
-        if (!inactive && code != null && code.isNotEmpty) ...[
+        if (code.isNotEmpty) ...[
           const SizedBox(height: 16),
           const Text('Show this code at the store',
               textAlign: TextAlign.center),
@@ -846,68 +742,12 @@ class _ClaimDealSheetState extends ConsumerState<ClaimDealSheet> {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.headlineSmall),
         ],
-        if (inactive)
-          Text(
-              switch (status) {
-                'REDEEMED' => 'Coupon redeemed',
-                'CANCELLED' => _claim?['coinsRefunded'] == 2
-                    ? 'Coupon cancelled · 2 shop coins refunded'
-                    : 'Coupon cancelled',
-                _ => 'Coupon expired',
-              },
-              textAlign: TextAlign.center),
-        if (endsAt != null && !inactive && _available)
+        if (endsAt != null)
           Text(
               'Valid until ${dates.formatMediumDate(endsAt)} at ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(endsAt))}',
               textAlign: TextAlign.center),
-        if (_error != null)
-          Text(_error!,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Theme.of(context).colorScheme.error)),
         const SizedBox(height: 16),
-        if (deal.requiresClaim && _claim == null) ...[
-          if (!_available)
-            const Text(
-              'This coupon is no longer available. Your unused coins stay in your balance.',
-              textAlign: TextAlign.center,
-            )
-          else if (_balance != null) ...[
-            Text('Your balance · $_balance shop coins',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: context.gxAccentInk, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            const Text(
-              'A claim costs 2 shop coins (₹2). The shop can cancel at the counter before expiry to return your coins. Unused coupons expire without a refund.',
-              textAlign: TextAlign.center,
-            ),
-            if (_balance! < 2)
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(
-                  'Buying coins does not reserve a coupon. If it sells out, your coins remain available for other shop coupons.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            const SizedBox(height: 12),
-          ],
-          GxButton(
-            label: !_available || _balance == null ? 'Refresh' : _balance! < 2
-                ? 'Buy 2 shop coins · ₹2' : 'Claim for 2 shop coins',
-            loading: _loading,
-            onTap: _loading ? null : !_available || _balance == null ? () => _refresh()
-                : _balance! < 2 ? _buyCoins : _claimOffer,
-          ),
-          TextButton(
-            onPressed: _loading ? null : () async {
-              await Navigator.push(context, MaterialPageRoute(
-                builder: (_) => const PendingPaymentsScreen(),
-              ));
-              if (mounted) await _refresh();
-            },
-            child: const Text('Pending payments'),
-          ),
-        ] else
-          GxButton(label: 'Done', onTap: () => Navigator.pop(context)),
+        GxButton(label: 'Done', onTap: () => Navigator.pop(context)),
       ],
     );
   }

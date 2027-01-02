@@ -70,10 +70,19 @@ class EventsRepository {
     await _dio.post('/events/vendor/makeup/$businessId/requests/$planId/decline');
   }
 
-  Future<List<Map<String, dynamic>>> plans({String? businessId}) async {
+  Future<List<Map<String, dynamic>>> plans({String? businessId}) =>
+      _plans(businessId, studio: false);
+
+  Future<List<Map<String, dynamic>>> studioPlans(String businessId) =>
+      _plans(businessId, studio: true);
+
+  Future<List<Map<String, dynamic>>> _plans(String? businessId,
+      {required bool studio}) async {
     final response = await _dio.get(
       businessId == null ? '/events' : '/events/vendor/inbox',
-      queryParameters: businessId == null ? null : {'businessId': businessId},
+      queryParameters: businessId == null
+          ? null
+          : {'businessId': businessId, if (studio) 'studio': true},
     );
     return (response.data as List)
         .map((v) => Map<String, dynamic>.from(v as Map))
@@ -106,12 +115,13 @@ class EventsRepository {
     int? limit,
     int? offset,
   }) async {
+    if (service == 'HALL') return discoverHalls(cityId: cityId, day: day);
     final response = await _dio.get(
-      service == 'HALL' ? '/halls/discover' : '/events/catalogues',
+      '/events/catalogues',
       queryParameters: {
         'cityId': cityId,
         if (day != null) 'day': day,
-        if (service != 'HALL') 'serviceType': service,
+        'serviceType': service,
         if (vendorId != null) 'vendorId': vendorId,
         if (packageCategory != null) 'packageCategory': packageCategory,
         if (choice != null) 'choice': choice,
@@ -121,6 +131,21 @@ class EventsRepository {
         if (offset != null) 'offset': offset,
       },
     );
+    return (response.data as List)
+        .map((value) => Map<String, dynamic>.from(value as Map))
+        .toList();
+  }
+
+  Future<List<Map<String, dynamic>>> discoverHalls({
+    String? day,
+    String? cityId,
+    String? districtId,
+  }) async {
+    final response = await _dio.get('/halls/discover', queryParameters: {
+      if (cityId != null) 'cityId': cityId,
+      if (districtId != null) 'districtId': districtId,
+      if (day != null) 'day': day,
+    });
     return (response.data as List)
         .map((value) => Map<String, dynamic>.from(value as Map))
         .toList();
@@ -158,6 +183,45 @@ class EventsRepository {
       String businessId, String service) async {
     final response = await _dio.get('/events/catalogues/$businessId/$service');
     return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  /// Each session occupies its own calendar interval. The studio view also
+  /// returns private booking details, history and temporarily reserved times.
+  Future<List<Map<String, dynamic>>> studioCalendar(String businessId) async {
+    final response = await _dio.get(
+      '/events/vendor/calendar/$businessId/overview',
+      queryParameters: {'service': 'PHOTOGRAPHY', 'studio': true},
+    );
+    return (response.data as List)
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> saveStudioBooking(
+    String businessId,
+    Map<String, dynamic> data, {
+    String? id,
+  }) async {
+    final path = '/events/vendor/calendar/$businessId/photography';
+    final response = id == null
+        ? await _dio.post(path, data: data)
+        : await _dio.put('$path/$id', data: data);
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  Future<void> studioBookingAction(
+      String businessId, String id, Map<String, dynamic> data) async {
+    await _dio.post('/events/vendor/calendar/$businessId/photography/$id/action',
+        data: data);
+  }
+
+  Future<void> setStudioBlock(String businessId, Map<String, dynamic> data) async {
+    await _dio.post('/events/vendor/calendar/$businessId/photography/block',
+        data: data);
+  }
+
+  Future<void> declineStudioRequest(String businessId, String planId) async {
+    await _dio.post('/events/vendor/photography/$businessId/requests/$planId/decline');
   }
 
   /// Confirmed photography bookings plus manually entered outside shoots.

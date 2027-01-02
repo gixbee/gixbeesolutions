@@ -29,6 +29,9 @@ class ShopSubscription extends BusinessSubscription<ShopPlan> {
   ShopSubscription.fromJson(Map data)
       : couponsLeft = data['usage']['couponsLeft'] as int? ?? 0,
         pendingClaims = data['usage']['pendingClaims'] as int? ?? 0,
+        redeemedToday = data['usage']['redeemedToday'] as int? ?? 0,
+        walkIns =
+            (data['usage']['walkIns'] ?? data['usage']['liveOffers']) as int,
         liveOffers = data['usage']['liveOffers'] as int,
         dailyBatches = data['usage']['dailyBatches'] as int,
         photos = List<String>.from(data['photos'] as List? ?? const []),
@@ -39,6 +42,8 @@ class ShopSubscription extends BusinessSubscription<ShopPlan> {
   final int liveOffers;
   final int couponsLeft;
   final int pendingClaims;
+  final int redeemedToday;
+  final int walkIns;
   final int dailyBatches;
   final List<String> photos;
   final List<Map<String, dynamic>> yesterdayBatches;

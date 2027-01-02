@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../repositories/business_repository.dart';
 import '../../services/journey_tracker.dart';
 import '../../shared/widgets/business_workspace.dart';
+import '../../shared/widgets/gx_snackbar.dart';
 import '../../shared/widgets/module_route.dart';
 import '../../theme.dart';
 import '../home/offer_categories.dart';
@@ -46,10 +47,14 @@ class _ListBusinessTypeScreenState
       ),
     );
     if (!mounted || created != true) return;
+    if (type == BusinessType.shop) {
+      showGxSnack(context, 'Application submitted · pending verification',
+          type: GxSnackType.success);
+    }
     if (widget.isEntry) {
       ref.invalidate(myBusinessesProvider);
     } else if (Navigator.canPop(context)) {
-      Navigator.pop(context);
+      Navigator.pop(context, type == BusinessType.shop);
     }
   }
 
@@ -112,7 +117,7 @@ enum BusinessType {
   rental(Icons.car_rental_rounded, 'Rental Business',
       'Equipment, events, cars and traveller fleets'),
   shop(Icons.storefront_rounded, 'Shop',
-      'Jewellery, clinics, gyms and local stores');
+      'Jewellery, clinics, hospitals, gyms and local stores');
 
   const BusinessType(this.icon, this.title, this.subtitle);
   final IconData icon;
@@ -309,52 +314,77 @@ class _ServiceCategoryScreenState
   }
 }
 
-class _ShopCategoryScreen extends ConsumerWidget {
+class _ShopCategoryScreen extends ConsumerStatefulWidget {
   const _ShopCategoryScreen();
 
-  void _openCategory(
-      BuildContext context, WidgetRef ref, OfferCategory category) {
+  @override
+  ConsumerState<_ShopCategoryScreen> createState() =>
+      _ShopCategoryScreenState();
+}
+
+class _ShopCategoryScreenState extends ConsumerState<_ShopCategoryScreen> {
+  // Registration order only. Customer offers include other categories.
+  static final _categories = const [
+    'Hospitals',
+    'Dental',
+    'Fitness',
+    'Labs',
+    'Opticals',
+    'Jewellery',
+    'Textiles',
+    'Study Abroad',
+    'Tailoring',
+    'Medical',
+    'Hardware',
+    'Furniture',
+    'Paint',
+    'Auto',
+  ].map(shopCategory).toList(growable: false);
+
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openCategory(OfferCategory category) async {
+    FocusScope.of(context).unfocus();
     ref
         .read(journeyTrackerProvider)
         .track('business', 'category_selected', selection: category.id);
-    Navigator.push(
+    final created = await Navigator.push<bool>(
       context,
-      ModuleRoute.business(
+      ModuleRoute<bool>.business(
         builder: (_) => ListBusinessDetailsScreen(
           type: BusinessType.shop,
           shopCategory: category.id,
         ),
       ),
     );
+    if (mounted && created == true) Navigator.pop(context, true);
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => BusinessWorkspace(
+  Widget build(BuildContext context) => BusinessWorkspace(
         builder: (context) {
-          final compact = MediaQuery.sizeOf(context).width < 360;
-          final inset = compact ? 12.0 : 16.0;
+          final gx = context.gx;
           return Scaffold(
-            backgroundColor: context.gx.card,
+            backgroundColor:
+                context.gxIsLight ? Color.lerp(gx.card, gx.bg, .35) : gx.bg,
             body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const _ShopCategoryHeader(),
                 Expanded(
                   child: SafeArea(
                     top: false,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 680),
-                      child: ListView.separated(
-                        padding: EdgeInsets.fromLTRB(inset, 2, inset, 16),
-                        itemCount: offerCategories.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 6),
-                        itemBuilder: (context, index) {
-                          final category = offerCategories[index];
-                          return _ShopCategoryRow(
-                            label: category.id,
-                            compact: compact,
-                            onTap: () => _openCategory(context, ref, category),
-                          );
-                        },
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 680),
+                        child: _categoryList(context),
                       ),
                     ),
                   ),
@@ -364,74 +394,118 @@ class _ShopCategoryScreen extends ConsumerWidget {
           );
         },
       );
+
+  Widget _categoryList(BuildContext context) {
+    final inset = MediaQuery.sizeOf(context).width < 360 ? 12.0 : 16.0;
+    final green = context.gxIsLight ? _shopGreen : context.gx.accentSoft;
+    return ValueListenableBuilder(
+      valueListenable: _search,
+      builder: (context, value, _) {
+        final query = value.text.trim().toLowerCase();
+        final matches = _categories.where((category) =>
+            shopCategoryLabel(category.id).toLowerCase().contains(query) ||
+            category.id.toLowerCase().contains(query));
+        return ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.fromLTRB(inset, 14, inset, 24),
+          children: [
+            TextField(
+              controller: _search,
+              cursorColor: green,
+              textInputAction: TextInputAction.search,
+              style: Theme.of(context).textTheme.bodyMedium,
+              decoration: InputDecoration(
+                hintText: 'Search categories',
+                hintStyle:
+                    TextStyle(color: context.gxMutedInk.withValues(alpha: .85)),
+                prefixIcon: Icon(Icons.search_rounded, color: green, size: 20),
+                prefixIconConstraints:
+                    const BoxConstraints(minWidth: 36, minHeight: 48),
+                suffixIcon: value.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        icon: const Icon(Icons.close_rounded, size: 20),
+                        onPressed: _search.clear,
+                      ),
+                contentPadding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (matches.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: Text('No matching categories.')),
+              ),
+            for (final category in matches)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 9),
+                child: _ShopCategoryRow(
+                  id: category.id,
+                  color: green,
+                  onTap: () => _openCategory(category),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
 }
+
+const _shopGreen = Color(0xFF2C673E);
 
 class _ShopCategoryHeader extends StatelessWidget {
   const _ShopCategoryHeader();
 
   @override
   Widget build(BuildContext context) {
-    final gx = context.gx;
+    final foreground = context.gx.onAccent;
     final text = Theme.of(context).textTheme;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light
           .copyWith(statusBarColor: Colors.transparent),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF006013), Color(0xFF009510)],
-          ),
-        ),
-        child: CustomPaint(
-          painter: const _ShopHeaderCurve(),
-          child: Column(
-            children: [
-              SafeArea(
-                bottom: false,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 680),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 10, 16, 12),
-                    child: Row(
-                      children: [
-                        BackButton(color: gx.onAccent),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Semantics(
-                                header: true,
-                                child: Text('Shop Category',
-                                    style: text.headlineSmall?.copyWith(
-                                      color: gx.onAccent,
-                                      fontWeight: FontWeight.w800,
-                                    )),
-                              ),
-                              Text('Step 2 of 3',
-                                  style: text.titleMedium?.copyWith(
-                                    color: gx.onAccent,
-                                    fontWeight: FontWeight.w500,
-                                  )),
-                            ],
+      child: Material(
+        color: _shopGreen,
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(18)),
+        child: SafeArea(
+          bottom: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 10, 16, 14),
+                child: Row(
+                  children: [
+                    BackButton(color: foreground),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 3,
+                        children: [
+                          Semantics(
+                            header: true,
+                            child: Text('Shop Category',
+                                style: text.titleLarge?.copyWith(
+                                  fontSize: 21,
+                                  height: 1.2,
+                                  color: foreground,
+                                  fontWeight: FontWeight.w700,
+                                )),
                           ),
-                        ),
-                      ],
+                          Text('Step 2 of 3',
+                              style: text.bodyMedium?.copyWith(
+                                fontSize: 13,
+                                color: foreground.withValues(alpha: .88),
+                              )),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
-              Container(
-                height: 16,
-                decoration: BoxDecoration(
-                  color: gx.card,
-                  borderRadius: const BorderRadius.vertical(
-                      top: Radius.elliptical(20, 16)),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -439,58 +513,25 @@ class _ShopCategoryHeader extends StatelessWidget {
   }
 }
 
-class _ShopHeaderCurve extends CustomPainter {
-  const _ShopHeaderCurve();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    // Keep the bright edge below the step text when the title wraps.
-    final h = size.height.clamp(0.0, 112.0);
-    final curve = Path()
-      ..moveTo(w * .26, h)
-      ..quadraticBezierTo(w * .76, h * .84, w, h * .32);
-    const highlight = LinearGradient(
-      colors: [Color(0xFF86E100), Color(0xFF3FC500)],
-    );
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    canvas.translate(0, size.height - h);
-    canvas.drawPath(
-      curve,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.square
-        ..strokeWidth = 9
-        ..shader = highlight.createShader(curve.getBounds()),
-    );
-    curve.lineTo(w, h);
-    canvas.drawPath(curve, Paint()..color = const Color(0xFF4CC600));
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_ShopHeaderCurve oldDelegate) => false;
-}
-
 class _ShopCategoryRow extends StatelessWidget {
-  const _ShopCategoryRow(
-      {required this.label, required this.compact, required this.onTap});
+  const _ShopCategoryRow({
+    required this.id,
+    required this.color,
+    required this.onTap,
+  });
 
-  final String label;
-  final bool compact;
+  final String id;
+  final Color color;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final gx = context.gx;
-    final green = context.gxIsLight ? const Color(0xFF087714) : gx.accentSoft;
-    final border = Color.alphaBlend(green.withValues(alpha: .2), gx.border);
     return Material(
       color: gx.card,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        side: BorderSide(color: border),
+        side: BorderSide(color: gx.border),
         borderRadius: BorderRadius.circular(14),
       ),
       child: InkWell(
@@ -498,39 +539,28 @@ class _ShopCategoryRow extends StatelessWidget {
         child: Semantics(
           button: true,
           child: Padding(
-            padding:
-                EdgeInsets.symmetric(horizontal: compact ? 7 : 10, vertical: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Row(
               children: [
                 Container(
-                  width: compact ? 42 : 52,
+                  width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color:
-                        context.gxIsLight ? const Color(0xFFE2FBE3) : gx.card2,
-                    borderRadius: BorderRadius.circular(11),
+                    color: gx.card2,
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  child: ShopCategoryIcon(category: label, color: green),
+                  child: ShopCategoryIcon.outlined(category: id, color: color),
                 ),
-                Container(
-                  margin: EdgeInsets.only(
-                      left: compact ? 6 : 8, right: compact ? 9 : 14),
-                  width: 1,
-                  height: 24,
-                  color: border,
-                ),
+                const SizedBox(width: 12),
                 Expanded(
-                  child: Text(label,
+                  child: Text(shopCategoryLabel(id),
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontSize: compact ? 18 : 19,
+                            fontSize: 15,
                             fontWeight: FontWeight.w700,
-                            color: context.gxIsLight
-                                ? const Color(0xFF0A2B16)
-                                : gx.ink,
                           )),
                 ),
-                Icon(Icons.chevron_right_rounded,
-                    color: green, size: compact ? 26 : 30),
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right_rounded, color: color, size: 20),
               ],
             ),
           ),

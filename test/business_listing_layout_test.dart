@@ -11,7 +11,7 @@ import 'package:gixbee/features/business/hiring_business_details_screen.dart';
 import 'package:gixbee/features/business/hiring_business_verification_screen.dart';
 import 'package:gixbee/features/business/list_business_details_screen.dart';
 import 'package:gixbee/features/business/list_business_type_screen.dart';
-import 'package:gixbee/features/home/offer_categories.dart';
+import 'package:gixbee/features/business/shop_category_icon.dart';
 import 'package:gixbee/features/jobs/hiring_master_picker.dart';
 import 'package:gixbee/features/notifications/notifications_screen.dart';
 import 'package:gixbee/features/profile/addresses/address_place_picker.dart';
@@ -128,9 +128,31 @@ Future<RecordingJourneyTracker> _openShopCategories(WidgetTester tester,
   return journey;
 }
 
+// Step 2 has its own display order. Keys are the IDs passed to registration.
+const _shopChoices = {
+  'Hospitals': 'Hospitals',
+  'Dental': 'Dental Clinics',
+  'Fitness': 'Fitness & Gym',
+  'Labs': 'Diagnostic Clinics',
+  'Opticals': 'Opticals',
+  'Jewellery': 'Jewellery',
+  'Textiles': 'Textiles & Boutiques',
+  'Study Abroad': 'Study Abroad',
+  'Tailoring': 'Tailoring',
+  'Medical': 'Medical & Surgical',
+  'Hardware': 'Hardware & Sanitary',
+  'Furniture': 'Furniture',
+  'Paint': 'Paint Shops',
+  'Auto': 'Car & Bike Accessories',
+};
+
+Iterable<String> _shopRowIds(WidgetTester tester) => tester
+    .widgetList<ShopCategoryIcon>(find.byType(ShopCategoryIcon))
+    .map((icon) => icon.category);
+
 Future<void> _tapShopRow(WidgetTester tester, String id,
     {required bool leading}) async {
-  final row = tester.getRect(find.widgetWithText(InkWell, id));
+  final row = tester.getRect(find.widgetWithText(InkWell, _shopChoices[id]!));
   // Both edges must be tappable, including the space outside the label.
   final edge = leading ? row.centerLeft : row.centerRight;
   await tester.tapAt(edge.translate(leading ? 8 : -8, 0));
@@ -155,11 +177,17 @@ void main() {
       expect(find.text('Documents (optional)'), findsNothing);
       for (final option in RentalTrack.values) {
         for (final proof in option.documents) {
-          expect(find.text(proof), option == track ? findsOneWidget : findsNothing);
+          expect(find.text(proof),
+              option == track ? findsOneWidget : findsNothing);
         }
       }
       await _tap(tester, track.documents.last);
-      expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, track.documents.last)).selected, isTrue);
+      expect(
+          tester
+              .widget<ChoiceChip>(
+                  find.widgetWithText(ChoiceChip, track.documents.last))
+              .selected,
+          isTrue);
       expect(tester.takeException(), isNull);
     });
   }
@@ -510,6 +538,8 @@ void main() {
       (tester) async {
     final journey =
         await _openShopCategories(tester, brightness: Brightness.dark);
+    await tester.enterText(find.byType(TextField), 'jew');
+    await tester.pumpAndSettle();
     await _tapShopRow(tester, 'Jewellery', leading: false);
     expect(journey.calls.map((e) => e.selection).whereType<String>(),
         ['SHOP', 'Jewellery']);
@@ -527,15 +557,11 @@ void main() {
   testWidgets('every shop row keeps its order and opens its own details',
       (tester) async {
     final journey = await _openShopCategories(tester, scale: 1);
-    final ids = offerCategories.map((category) => category.id);
+    final ids = _shopChoices.keys;
     // Show the complete list so the order check includes off-screen rows.
-    tester.view.physicalSize = Size(390, 120 + 60.0 * ids.length);
+    tester.view.physicalSize = Size(390, 230 + 80.0 * ids.length);
     await tester.pumpAndSettle();
-    final labels = find.descendant(
-      of: find.byType(ListView),
-      matching: find.byType(Text),
-    );
-    expect(tester.widgetList<Text>(labels).map((label) => label.data), ids);
+    expect(_shopRowIds(tester), ids);
     for (final (index, id) in ids.indexed) {
       await _tapShopRow(tester, id, leading: index.isEven);
       await tester.pageBack();
@@ -547,15 +573,49 @@ void main() {
   });
 
   testWidgets(
+      'shop search filters all display names and recovers from no matches',
+      (tester) async {
+    await _openShopCategories(tester, scale: 1);
+    final search = find.byType(TextField);
+    expect(find.text('Search categories'), findsOneWidget);
+    Future<void> filter(String query, List<String> expected) async {
+      await tester.enterText(search, query);
+      await tester.pumpAndSettle();
+      expect(_shopRowIds(tester), expected, reason: query);
+    }
+
+    for (final choice in _shopChoices.entries) {
+      await filter(choice.value.toUpperCase(), [choice.key]);
+    }
+    await filter('no such shop', []);
+    expect(find.text('No matching categories.'), findsOneWidget);
+    await filter('  CLiNiCs  ', ['Dental', 'Labs']);
+    expect(find.text('No matching categories.'), findsNothing);
+    await _tapShopRow(tester, 'Labs', leading: false);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Diagnostic Clinics'), findsOneWidget);
+    expect(find.text('Hospitals'), findsNothing);
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Search categories'), findsOneWidget);
+    expect(find.text('Hospitals').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'large text on a narrow phone keeps the final shop row and back usable',
       (tester) async {
     await _openShopCategories(tester);
-    final id = offerCategories.last.id;
-    final last = find.text(id);
+    final id = _shopChoices.keys.last;
+    final last = find.text(_shopChoices[id]!);
     expect(last.hitTestable(), findsNothing);
-    await tester.scrollUntilVisible(last, 220);
+    await tester.scrollUntilVisible(last, 220,
+        scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(last.hitTestable(), findsOneWidget);
+    expect(find.text('Shop Category').hitTestable(), findsOneWidget);
+    expect(find.byType(TextField).hitTestable(), findsNothing);
     await _tapShopRow(tester, id, leading: true);
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -563,6 +623,76 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('Add Business'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'registering a shop validates the phone, saves hours and returns to searchable owner cards',
+      (tester) async {
+    final repository = _RegistrationRepository();
+    await _open(tester, const BusinessUnitDashboard(),
+        repository: repository, scale: 1, width: 390);
+    await _tap(tester, 'Shop');
+    await _tap(tester, 'Continue');
+    await tester.enterText(find.byType(TextField), 'hosp');
+    await tester.pumpAndSettle();
+    expect(find.text('Jewellery'), findsNothing);
+    await _tapShopRow(tester, 'Hospitals', leading: true);
+    expect(find.text('Shop · Hospitals'), findsOneWidget);
+
+    Future<void> fill(String label, String value) async {
+      final field = find.descendant(
+          of: find.byWidgetPredicate(
+              (w) => w is Semantics && w.properties.label == label),
+          matching: find.byType(TextField));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, value);
+    }
+
+    await fill('Business / Company Name *', 'Valley Medical Centre');
+    await fill('Headquarters / Main Address *', 'Market Street');
+    await fill('Opening hours (optional)', ' Mon–Sat 9 AM – 6 PM ');
+    await fill('Business Phone Number *', '1234567890');
+    tester
+        .widget<AddressPlacePicker>(find.byType(AddressPlacePicker))
+        .onChanged((id: 'town', label: 'Kochi'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Submit Application');
+    expect(repository.submissions, isEmpty);
+    expect(find.text('Enter a valid 10-digit Indian mobile number.'),
+        findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await fill('Business Phone Number *', '+91 98765 43210');
+    await _tap(tester, 'Submit Application');
+    expect(repository.submissions.single.openingHours, 'Mon–Sat 9 AM – 6 PM');
+    expect(repository.request['hiringProfile'], {'shopCategory': 'Hospitals'});
+    expect(repository.request['address'], 'Market Street, Kochi');
+    expect(repository.request['locationId'], 'town');
+    expect(repository.request['phone'], '+919876543210');
+    expect(find.text('My Businesses (1)'), findsOneWidget);
+    expect(find.text('Pending verification'), findsOneWidget);
+    expect(find.text('Application submitted · awaiting verification.'),
+        findsOneWidget);
+    for (final action in [
+      'Plans',
+      'Operators',
+      'Dashboard',
+      'Deleted businesses'
+    ]) {
+      expect(find.text(action), findsOneWidget);
+    }
+    await tester.pump(const Duration(seconds: 4));
+    final search = find.byType(TextField);
+    await tester.enterText(search, 'Jewellery');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching businesses.'), findsOneWidget);
+    expect(find.text('Valley Medical Centre'), findsNothing);
+    await tester.enterText(search, 'hospitals');
+    await tester.pumpAndSettle();
+    expect(find.text('Valley Medical Centre'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller?.text, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

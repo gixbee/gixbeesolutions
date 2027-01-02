@@ -311,7 +311,9 @@ class PhotographyCustomerDetailScreen extends StatefulWidget {
     super.key,required this.vendor,required this.item,
     required this.cityId,required this.eventType,required this.date,
     required this.guests,required this.location,required this.need,
+    this.preview=false,
   });
+  final bool preview;
   final Map<String,dynamic> vendor,item;
   final String cityId,eventType,location,need;
   final DateTime date;
@@ -367,7 +369,7 @@ class _PhotographyCustomerDetailScreenState
               const SizedBox(height:7),
               PhotographyCustomerOfferPrice(item:item),
               const SizedBox(height:8),
-              Card(color:_photoSoft,child:ListTile(
+              if(!widget.preview) Card(color:_photoSoft,child:ListTile(
                 title:const Text('Event date'),
                 subtitle:Text(DateFormat('EEE, d MMM yyyy').format(_date)),
                 trailing:const Icon(Icons.edit_calendar),
@@ -387,7 +389,7 @@ class _PhotographyCustomerDetailScreenState
               ..._tabContent(),
             ])),
         ])),
-        Padding(padding:const EdgeInsets.fromLTRB(12,8,12,16),
+        if(!widget.preview) Padding(padding:const EdgeInsets.fromLTRB(12,8,12,16),
           child:Row(children:[
             Expanded(child:OutlinedButton(
               onPressed:()=>_interest(true),

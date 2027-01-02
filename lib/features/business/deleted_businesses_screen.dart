@@ -7,7 +7,10 @@ import '../../shared/models/business.dart';
 import '../../shared/utils/api_error_message.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_network_error.dart';
+import '../../shared/widgets/gx_sheet.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../home/offer_categories.dart';
+import 'business_thumbnail.dart';
 
 final deletedBusinessesProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>(
@@ -53,14 +56,26 @@ class _DeletedBusinessesScreenState
     final deleted = DateTime.tryParse(row['deletedAt'] ?? '')?.toLocal();
     final days = row['remainingDays'];
     final kept = row['kept'];
+    final shop = row['type'] == 'SHOP' ? Business.fromJson(row) : null;
+    final category = shop?.shopCategory ?? shop?.specialty;
     return Card(
         child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(row['name'],
-                      style: Theme.of(context).textTheme.titleMedium),
+                  Row(spacing: 10, children: [
+                    if (shop != null)
+                      BusinessThumbnail(
+                        coverImageUrl: shop.coverImageUrl,
+                        shopCategory: category,
+                        size: 44,
+                      ),
+                    Expanded(
+                      child: Text(row['name'],
+                          style: Theme.of(context).textTheme.titleMedium),
+                    ),
+                  ]),
                   if (deleted != null)
                     Text('Deleted ${DateFormat.yMMMd().format(deleted)}'),
                   Text('$days ${days == 1 ? "day" : "days"} left to restore'),
@@ -68,20 +83,63 @@ class _DeletedBusinessesScreenState
                     Text(
                         '${kept["offers"]} offers · ${kept["coupons"]} coupon records · ${kept["refunds"]} refunds kept'),
                   const SizedBox(height: 10),
-                  FilledButton.icon(
-                      onPressed:
-                          _busy || days == 0 ? null : () => _restore(row),
-                      icon: const Icon(Icons.restore),
-                      label: Text(row['type'] == 'SHOP'
-                          ? 'Restore Business'
-                          : 'Restore')),
+                  OverflowBar(
+                    spacing: 8,
+                    overflowSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                          onPressed:
+                              _busy || days == 0 ? null : () => _restore(row),
+                          icon: const Icon(Icons.restore),
+                          label: Text(
+                              shop != null ? 'Restore Business' : 'Restore')),
+                      if (shop != null && kept is Map)
+                        OutlinedButton(
+                          onPressed: () => _history(shop, deleted, kept),
+                          child: const Text('View history'),
+                        ),
+                    ],
+                  ),
                 ])));
+  }
+
+  void _history(Business shop, DateTime? deleted, Map kept) {
+    final category = shop.shopCategory ?? shop.specialty;
+    showGxSheet<void>(
+      context,
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
+          children: [
+            Text('Business history',
+                style: Theme.of(context).textTheme.titleLarge),
+            Text(shop.name, style: Theme.of(context).textTheme.titleMedium),
+            if (category != null) Text(shopCategoryLabel(category)),
+            if (shop.address?.isNotEmpty == true) Text(shop.address!),
+            if (shop.createdAt != null)
+              Text(
+                  'Registered ${DateFormat.yMMMd().format(shop.createdAt!.toLocal())}'),
+            if (deleted != null)
+              Text('Deleted ${DateFormat.yMMMd().add_jm().format(deleted)}'),
+            const Divider(),
+            Text('Offers kept · ${kept["offers"]}'),
+            Text('Coupon records kept · ${kept["coupons"]}'),
+            Text('Refunds kept · ${kept["refunds"]}'),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) => BusinessWorkspace(
       builder: (context) => Scaffold(
-          appBar: AppBar(title: const Text('Deleted business')),
+          appBar: AppBar(title: const Text('Deleted businesses')),
           body: SafeArea(
               child: ref.watch(deletedBusinessesProvider).when(
                   loading: () =>
@@ -111,7 +169,7 @@ class _DeletedBusinessesScreenState
                                       ? 'Your rental items are hidden. Items and booking history are kept. You can restore a business within 30 days.'
                                       : widget.shopOnly
                                           ? 'Deleted shops are hidden from customer search. Photos, offers, coupon history and refund records are kept. You can restore a shop within 30 days.'
-                                          : 'You can restore deleted Shop, Rental and Makeup & Beauty listings within 30 days.'),
+                                          : 'Deleted listings are hidden from customers. You can restore deleted Shop, Rental and Makeup & Beauty listings within 30 days.'),
                                   const SizedBox(height: 12),
                                   for (final row in rows) _row(row),
                                   if (!_busy && current?.status == 'VERIFIED')

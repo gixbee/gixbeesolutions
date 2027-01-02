@@ -1,11 +1,27 @@
+import 'package:intl/intl.dart';
+
 /// Photography catalogue monetary rules shared by owner editor and cards.
 /// Rust validates the resulting price independently on every catalogue save.
 class PhotographyOwnerPrice {
   const PhotographyOwnerPrice._();
 
+  static String status(Map item) {
+    if (item['active'] != false) return 'active';
+    return switch (item['ownerStatus']) {
+      'paused' => 'paused',
+      'archived' => 'archived',
+      _ => 'draft',
+    };
+  }
+
+  static String money(int? price) =>
+      '₹${NumberFormat.decimalPattern('en_IN').format(price ?? 0)}';
+
   static int? discounted(int listPrice, int discountPercent) {
-    if (listPrice < 1 || listPrice > 10000000 ||
-        discountPercent < 0 || discountPercent > 90) {
+    if (listPrice < 1 ||
+        listPrice > 10000000 ||
+        discountPercent < 0 ||
+        discountPercent > 90) {
       return null;
     }
     // Positive integer rupees: round half up, exactly like Rust.
@@ -16,15 +32,19 @@ class PhotographyOwnerPrice {
     final name = (item['name'] ?? '').toString().trim();
     final kind = item['kind'];
     final amount = item['price'];
-    if (name.isEmpty || name.length > 150 ||
+    if (name.isEmpty ||
+        name.length > 150 ||
         (kind != 'PACKAGE' && kind != 'ITEM') ||
-        amount is! int || amount < 1 || amount > 10000000) {
+        amount is! int ||
+        amount < 1 ||
+        amount > 10000000) {
       return 'Enter a name and price between ₹1 and ₹1,00,00,000.';
     }
     final original = item['listPrice'];
     final pct = item['discountPct'];
     if (original != null || pct != null) {
-      if (original is! int || pct is! int ||
+      if (original is! int ||
+          pct is! int ||
           discounted(original, pct) != amount) {
         return 'Check the list price, discount and customer-facing price.';
       }
@@ -40,9 +60,12 @@ class PhotographyOwnerPrice {
         if (row is! Map) return 'Invalid payment stage.';
         final label = (row['label'] ?? '').toString().trim();
         final value = row['percent'];
-        if (label.isEmpty || label.length > 150 ||
+        if (label.isEmpty ||
+            label.length > 150 ||
             !names.add(label.toLowerCase()) ||
-            value is! int || value < 1 || value > 100) {
+            value is! int ||
+            value < 1 ||
+            value > 100) {
           return 'Check payment stage names and percentages.';
         }
         sum += value;
@@ -65,14 +88,18 @@ class PhotographyOwnerPrice {
     final needle = search.trim().toLowerCase();
     return items.where((item) {
       if ((item['kind'] == 'PACKAGE') != packages) return false;
-      if (status == 'live' && item['active'] == false) return false;
-      if (status == 'draft' && item['active'] != false) return false;
-      if (packages && level != 'all' &&
+      final state = PhotographyOwnerPrice.status(item);
+      final requested = status == 'live' ? 'active' : status;
+      if (requested == 'all' ? state == 'archived' : state != requested) {
+        return false;
+      }
+      if (packages &&
+          level != 'all' &&
           item['packageLevel']?.toString() != level) {
         return false;
       }
-      final text = '${item['name'] ?? ''} ${item['category'] ?? ''}'
-          .toLowerCase();
+      final text =
+          '${item['name'] ?? ''} ${item['category'] ?? ''}'.toLowerCase();
       return text.contains(needle);
     }).toList();
   }

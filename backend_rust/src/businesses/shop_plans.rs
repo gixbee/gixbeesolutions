@@ -75,9 +75,14 @@ async fn subscription(
         })
         .collect();
     let counts = sqlx::query(r#"
-        SELECT coalesce(sum(CASE WHEN NOT o.paused THEN greatest(0,least(o."claimLimit",p.coupons_per_batch) - c.used)
+        WITH live AS MATERIALIZED (SELECT * FROM shop_live_offers($1))
+        SELECT (SELECT count(*) FROM live w WHERE w."claimMode"='DISPLAY' AND w.kind<>'PACKAGE'
+                   AND NOT EXISTS (SELECT FROM live batch WHERE batch.source_offer_id=w.id AND NOT batch.paused)) AS walk_ins,
+               (SELECT count(*) FROM shop_offer_claims c JOIN shop_offers b ON b.id=c."offerId"
+                   WHERE b."businessId"=$1 AND c."redeemedAt">=shop_day_start()) AS redeemed,
+               coalesce(sum(CASE WHEN NOT o.paused THEN greatest(0,least(o."claimLimit",p.coupons_per_batch) - c.used)
                             ELSE 0 END),0)::bigint AS remaining, coalesce(sum(c.pending),0)::bigint AS pending
-        FROM shop_live_offers($1) o
+        FROM live o
         JOIN shop_subscription_plans p ON p.code=$2
         CROSS JOIN LATERAL (
             SELECT count(*) AS used, count(*) FILTER (WHERE "redeemedAt" IS NULL) AS pending
@@ -103,6 +108,7 @@ async fn subscription(
         "lastPlan":s.get::<Option<&str>,_>("last_plan"),
         "grantId":owner.then(||s.get::<Option<Uuid>,_>("grant_id")),
         "usage":{"couponsLeft":counts.get::<i64,_>("remaining"),"pendingClaims":counts.get::<i64,_>("pending"),
+            "redeemedToday":counts.get::<i64,_>("redeemed"),"walkIns":counts.get::<i64,_>("walk_ins"),
             "liveOffers":s.get::<i64,_>("live_offers"),"dailyBatches":s.get::<i64,_>("daily_batches"),
             "activeOperators":s.get::<i64,_>("active_operators"),"pendingOperators":s.get::<i64,_>("pending_operators")},
         "plans":plans,"yesterdayBatches":yesterday,"photos":s.get::<Vec<String>,_>("shop_photos")

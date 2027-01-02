@@ -2,17 +2,21 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../repositories/business_repository.dart';
-import '../../shared/media/profile_photo.dart' show resolveProfileImageUrl;
 import '../../shared/models/business.dart';
 import '../../shared/models/shop_subscription.dart';
 import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/module_route.dart';
 import '../../shared/widgets/gx_network_error.dart';
+import '../home/offer_categories.dart';
+import '../home/shop_discovery.dart';
+import '../home/shop_offers_detail.dart';
+import '../profile/support_tickets_screen.dart';
 import 'business_operators_screen.dart';
+import 'business_thumbnail.dart';
 import 'deleted_businesses_screen.dart';
-import 'shop_category_icon.dart';
 import 'shop_gallery_screen.dart';
 import 'shop_offers_screen.dart';
 import 'shop_profile_screen.dart';
@@ -62,6 +66,7 @@ class _ShopOwnerDashboardState extends ConsumerState<ShopOwnerDashboard> {
     final deleted = await Navigator.push<Object?>(
         context, ModuleRoute<Object?>.business(builder: (_) => page));
     if (!mounted) return;
+    ref.invalidate(shopDiscoveryProvider);
     if (mayDelete && deleted == true) {
       ref.invalidate(myBusinessesProvider);
       Navigator.pop(context);
@@ -70,241 +75,396 @@ class _ShopOwnerDashboardState extends ConsumerState<ShopOwnerDashboard> {
     ref.invalidate(_subscription);
   }
 
-  void _hub(int tab) => _open(ShopOffersScreen(
-      business: widget.business,
-      initialTab: tab,
-      isOperator: !_owner,
-      canManageOffers: _manage));
+  void _hub(Business shop, int tab,
+          {bool history = false, bool create = false}) =>
+      _open(ShopOffersScreen(
+        business: shop,
+        initialTab: tab,
+        initialHistory: history,
+        startCreating: create,
+        isOperator: !_owner,
+        canManageOffers: _manage,
+      ));
 
   @override
   Widget build(BuildContext context) => BusinessWorkspace(builder: (context) {
         final plan = ref.watch(_subscription);
+        final current = _owner
+            ? ref.watch(myBusinessesProvider.select((rows) => rows.value
+                ?.where((shop) => shop.id == widget.business.id)
+                .firstOrNull))
+            : null;
         return Scaffold(
-          appBar: AppBar(title: const Text('Dashboard'), actions: [
-            IconButton(
-                tooltip: 'Refresh shop',
-                onPressed:
-                    plan.isLoading ? null : () => ref.invalidate(_subscription),
-                icon: const Icon(Icons.refresh))
-          ]),
-          body: plan.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (error, _) => GxNetworkError(
-                error: error,
-                title: 'Could not load shop access',
-                onRetry: () => ref.invalidate(_subscription)),
-            data: (data) => _body(context, data),
+          appBar: AppBar(centerTitle: true, title: const Text('My business')),
+          body: SafeArea(
+            child: plan.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, _) => GxNetworkError(
+                  error: error,
+                  title: 'Could not load shop access',
+                  onRetry: () => ref.invalidate(_subscription)),
+              data: (data) => _body(context, data, current ?? widget.business),
+            ),
           ),
         );
       });
 
-  Widget _body(BuildContext context, ShopSubscription sub) {
-    final business = widget.business;
+  Widget _body(BuildContext context, ShopSubscription sub, Business business) {
     final colors = Theme.of(context).colorScheme;
-    final category = business.shopCategory ?? 'Shop';
-    final url =
-        sub.photos.isEmpty ? null : resolveProfileImageUrl(sub.photos.first);
-    final actions = <(String, IconData, VoidCallback)>[
-      if (_manage) ('Offers', Icons.local_offer_outlined, () => _hub(0)),
-      ('Daily Coupons', Icons.confirmation_number_outlined, () => _hub(1)),
-      ('Coupon Taken', Icons.fact_check_outlined, () => _hub(2)),
-      (
-        'Photos & Gallery',
-        Icons.collections_outlined,
-        () => _open(ShopGalleryScreen(business: business, isOperator: !_owner))
-      ),
-      if (_owner)
-        (
-          'Operators',
-          Icons.group_outlined,
-          () => _open(BusinessOperatorsScreen(business: business))
-        ),
-      (
-        'Business Profile',
-        Icons.storefront_outlined,
-        () => _open(ShopProfileScreen(business: business, isOperator: !_owner),
-            mayDelete: _owner)
-      ),
-      if (_owner)
-        (
-          'Deleted Business',
-          Icons.restore_from_trash_outlined,
-          () => _open(
-              DeletedBusinessesScreen(shopOnly: true, currentShop: business),
-              mayDelete: true)
-        ),
-      if (_owner) ('Enquiries', Icons.forum_outlined, () => _hub(3)),
-      if (_owner)
-        (
-          'Shop plans',
-          Icons.workspace_premium_outlined,
-          () => _open(ShopSubscriptionScreen(business: business))
-        ),
+    final theme = Theme.of(context).textTheme;
+    final verified = business.status == 'VERIFIED';
+    final category = business.shopCategory ?? business.specialty ?? 'Shop';
+    final today = DateTime.now().toUtc().add(const Duration(minutes: 330));
+    final manage = [
+      if (_manage)
+        _ShopLink(
+            Icons.sell_outlined,
+            'My offers',
+            '${sub.walkIns} active walk-in · ${sub.dailyBatches} daily coupon ${sub.dailyBatches == 1 ? "batch" : "batches"}',
+            () => _hub(business, 0)),
+      _ShopLink(
+          Icons.history,
+          'Coupon history',
+          'View completed and past coupons',
+          () => _hub(business, 2, history: true)),
+      _ShopLink(
+          Icons.settings_outlined,
+          'Business settings',
+          _owner
+              ? 'Profile, team, photos and plans'
+              : 'Profile, photos and help',
+          () =>
+              _open(_ShopSettings(business, owner: _owner), mayDelete: _owner)),
     ];
-    return RefreshIndicator(
-      onRefresh: () => ref.refresh(_subscription.future),
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(bottom: 32),
-        children: [
-          Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.bottomCenter,
-              children: [
-                Container(
-                  margin: const EdgeInsets.only(bottom: 36),
-                  height: 136,
-                  width: double.infinity,
-                  decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                          colors: [Color(0xff0A4936), Color(0xff139655)])),
-                  child: url != null
-                      ? Image.network(url,
-                          fit: BoxFit.cover,
-                          cacheWidth: 1080,
-                          errorBuilder: (_, __, ___) => const _Cover())
-                      : const _Cover(),
-                ),
-                CircleAvatar(
-                    radius: 42,
-                    backgroundColor: colors.surface,
-                    child: CircleAvatar(
-                        radius: 36,
-                        backgroundColor: colors.primaryContainer,
-                        child: ShopCategoryIcon(
-                            category: category, color: colors.primary))),
-              ]),
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Column(children: [
-                Text.rich(
-                    TextSpan(children: [
-                      TextSpan(text: business.name),
-                      if (business.status == 'VERIFIED')
-                        WidgetSpan(
-                            child: Padding(
-                                padding: const EdgeInsets.only(left: 6),
-                                child: Icon(Icons.lock_outline,
-                                    size: 18, color: colors.primary))),
-                    ]),
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleLarge
-                        ?.copyWith(fontWeight: FontWeight.bold)),
-                if ((business.address ?? '').isNotEmpty)
-                  Padding(
-                      padding: const EdgeInsets.only(top: 5),
-                      child:
-                          Text(business.address!, textAlign: TextAlign.center)),
-                Wrap(alignment: WrapAlignment.center, spacing: 6, children: [
-                  Chip(label: Text(category)),
-                  Chip(
-                      label: Text(_owner
-                          ? sub.current.name
-                          : (_manage ? 'Manager' : 'Cashier'))),
-                ]),
-                const SizedBox(height: 10),
-                Card(
-                    margin: EdgeInsets.zero,
-                    child: IntrinsicHeight(
-                        child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                          _metric('Active offers', sub.liveOffers,
-                              _manage ? 0 : null),
-                          const VerticalDivider(
-                              indent: 16, endIndent: 16, width: 1),
-                          _metric("Today's coupons left", sub.couponsLeft, 1),
-                          const VerticalDivider(
-                              indent: 16, endIndent: 16, width: 1),
-                          _metric('Pending Coupon Taken', sub.pendingClaims, 2),
-                        ]))),
-                const SizedBox(height: 24),
-                Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text('Quick actions',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.copyWith(fontWeight: FontWeight.bold))),
-                const SizedBox(height: 10),
-                LayoutBuilder(builder: (context, box) {
-                  final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-                  final cols =
-                      (box.maxWidth / (106 * scale)).floor().clamp(1, 4);
-                  final width = (box.maxWidth - 10 * (cols - 1)) / cols;
-                  return Align(
-                      alignment: Alignment.topLeft,
-                      child: Wrap(spacing: 10, runSpacing: 10, children: [
-                        for (final (label, icon, tap) in actions)
-                          SizedBox(
-                              width: width,
-                              child: Card(
-                                  margin: EdgeInsets.zero,
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                      onTap: tap,
-                                      child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 6, vertical: 14),
-                                          child: Column(children: [
-                                            Badge(
-                                                isLabelVisible:
-                                                    label == 'Coupon Taken' &&
-                                                        sub.pendingClaims > 0,
-                                                label: Text(
-                                                    '${sub.pendingClaims}'),
-                                                child: CircleAvatar(
-                                                    backgroundColor:
-                                                        colors.primaryContainer,
-                                                    child: Icon(icon,
-                                                        color:
-                                                            colors.primary))),
-                                            const SizedBox(height: 8),
-                                            ConstrainedBox(
-                                                constraints: BoxConstraints(
-                                                    minHeight: 36 * scale),
-                                                child: Center(
-                                                    child: Text(label,
-                                                        textAlign:
-                                                            TextAlign.center,
-                                                        style: const TextStyle(
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                            fontSize: 14,
-                                                            height: 1.22)))),
-                                          ]))))),
-                      ]));
-                }),
-              ])),
-        ],
-      ),
-    );
+    return Center(
+        child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: RefreshIndicator(
+              onRefresh: () => ref.refresh(_subscription.future),
+              child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                  children: [
+                    _identity(
+                        context, business, category, sub.photos.firstOrNull),
+                    const SizedBox(height: 16),
+                    if (verified) ...[
+                      OutlinedButton(
+                          onPressed: () =>
+                              _open(ShopOffersDetail.preview(business)),
+                          style: OutlinedButton.styleFrom(
+                              backgroundColor: colors.surface,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 10)),
+                          child: const Row(children: [
+                            Icon(Icons.visibility_outlined, size: 20),
+                            SizedBox(width: 10),
+                            Expanded(
+                                child: Text('Preview My Listing',
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.w700))),
+                            Icon(Icons.chevron_right, size: 20)
+                          ])),
+                    ] else
+                      const Text(
+                          'Offers will appear to customers once your business is verified.'),
+                    const SizedBox(height: 16),
+                    Card(
+                        margin: EdgeInsets.zero,
+                        child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Wrap(
+                                      alignment: WrapAlignment.spaceBetween,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      spacing: 6,
+                                      children: [
+                                        Text('Today',
+                                            style: theme.titleMedium?.copyWith(
+                                                fontWeight: FontWeight.w700)),
+                                        Text(
+                                            '${DateFormat('d MMM yyyy').format(today)} IST',
+                                            style: theme.bodySmall),
+                                      ]),
+                                  const SizedBox(height: 12),
+                                  IntrinsicHeight(
+                                      child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                        _metric(
+                                            context,
+                                            'Coupons left',
+                                            sub.couponsLeft,
+                                            () => _hub(business, 1)),
+                                        const VerticalDivider(width: 1),
+                                        _metric(
+                                            context,
+                                            'To redeem',
+                                            sub.pendingClaims,
+                                            () => _hub(business, 2)),
+                                        const VerticalDivider(width: 1),
+                                        _metric(
+                                            context,
+                                            'Redeemed',
+                                            sub.redeemedToday,
+                                            () => _hub(business, 2,
+                                                history: true)),
+                                      ])),
+                                ]))),
+                    const SizedBox(height: 16),
+                    if (_manage) ...[
+                      _ShopLink(
+                          Icons.add,
+                          'Create offer',
+                          'Walk-in offer or daily coupon',
+                          () => _hub(business, 0, create: true),
+                          primary: true),
+                      const SizedBox(height: 10),
+                    ],
+                    _ShopLink(
+                        Icons.confirmation_number_outlined,
+                        'Redeem coupon',
+                        'Enter the customer’s GX code',
+                        () => _hub(business, 2),
+                        action: true),
+                    const SizedBox(height: 22),
+                    Text('Manage',
+                        style: theme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    _LinkGroup(manage),
+                  ]),
+            )));
   }
 
-  Widget _metric(String label, int value, int? tab) => Expanded(
-      child: InkWell(
-          onTap: tab == null ? null : () => _hub(tab),
-          child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 16),
-              child: Column(children: [
-                Text('$value',
-                    style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        color: Theme.of(context).colorScheme.primary)),
-                Text(label,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w600)),
-              ]))));
+  Widget _identity(
+      BuildContext context, Business shop, String category, String? cover) {
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final label = switch (shop.status) {
+      'VERIFIED' => 'Verified',
+      'REJECTED' => 'Rejected',
+      'NEEDS_CHANGES' => 'Needs changes',
+      _ => 'Pending verification',
+    };
+    return Row(children: [
+      BusinessThumbnail(coverImageUrl: cover, shopCategory: category, size: 54),
+      const SizedBox(width: 12),
+      Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(shop.name,
+            style: text.titleLarge
+                ?.copyWith(fontSize: 19, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 3),
+        Text(shopCategoryLabel(category), style: text.bodyMedium),
+        const SizedBox(height: 5),
+        Wrap(
+            spacing: 6,
+            runSpacing: 5,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                      color: colors.primaryContainer,
+                      borderRadius: BorderRadius.circular(12)),
+                  child: Text(label,
+                      style: text.labelMedium?.copyWith(
+                          color: colors.primary, fontWeight: FontWeight.bold))),
+              if (!_owner)
+                Text(_manage ? 'Manager' : 'Cashier', style: text.labelMedium),
+            ]),
+      ])),
+    ]);
+  }
+
+  Widget _metric(
+          BuildContext context, String label, int value, VoidCallback open) =>
+      Expanded(
+          child: InkWell(
+              onTap: open,
+              child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
+                  child: Column(children: [
+                    Text('$value',
+                        style: TextStyle(
+                            fontSize: 25,
+                            height: 1.2,
+                            fontWeight: FontWeight.w700,
+                            color: businessAccent(context))),
+                    const SizedBox(height: 5),
+                    Text(label,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ]))));
 }
 
-class _Cover extends StatelessWidget {
-  const _Cover();
+class _ShopSettings extends StatelessWidget {
+  const _ShopSettings(this.shop, {required this.owner});
+  final Business shop;
+  final bool owner;
+
   @override
-  Widget build(BuildContext context) => const Align(
-      alignment: Alignment(.78, 0),
-      child: Icon(Icons.storefront_outlined, color: Colors.white24, size: 108));
+  Widget build(BuildContext context) => BusinessWorkspace(builder: (context) {
+        Future<void> open(Widget page, {bool mayDelete = false}) async {
+          final result = await Navigator.of(context).push<Object?>(
+              ModuleRoute<Object?>.business(builder: (_) => page));
+          if (mayDelete && result == true && context.mounted) {
+            Navigator.pop(context, true);
+          }
+        }
+
+        return Scaffold(
+            appBar: AppBar(title: const Text('Business settings')),
+            body: SafeArea(
+                child: Center(
+                    child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 680),
+                        child: ListView(
+                            padding: const EdgeInsets.all(16),
+                            children: [
+                              if (!owner)
+                                const Padding(
+                                    padding: EdgeInsets.only(bottom: 14),
+                                    child: Text(
+                                        'Business settings are managed by the owner.')),
+                              _LinkGroup([
+                                _ShopLink(
+                                    Icons.storefront_outlined,
+                                    'Business profile',
+                                    owner
+                                        ? 'Contact, opening hours and billing'
+                                        : 'Contact and opening hours',
+                                    () => open(
+                                        ShopProfileScreen(
+                                            business: shop, isOperator: !owner),
+                                        mayDelete: owner)),
+                                _ShopLink(
+                                    Icons.collections_outlined,
+                                    'Photos & gallery',
+                                    owner
+                                        ? 'Manage your customer listing'
+                                        : 'View the public gallery',
+                                    () => open(ShopGalleryScreen(
+                                        business: shop, isOperator: !owner))),
+                                if (owner) ...[
+                                  _ShopLink(
+                                      Icons.group_outlined,
+                                      'Operators',
+                                      'Manage team access',
+                                      () => open(BusinessOperatorsScreen(
+                                          business: shop))),
+                                  _ShopLink(
+                                      Icons.workspace_premium_outlined,
+                                      'Shop plans',
+                                      'View, upgrade or renew your plan',
+                                      () => open(ShopSubscriptionScreen(
+                                          business: shop))),
+                                  _ShopLink(
+                                      Icons.forum_outlined,
+                                      'Enquiries',
+                                      'View customer messages and packages',
+                                      () => open(ShopOffersScreen(
+                                          business: shop, initialTab: 3))),
+                                ],
+                                _ShopLink(
+                                    Icons.help_outline,
+                                    'Help & support',
+                                    'Get assistance',
+                                    () => open(const SupportTicketsScreen())),
+                              ]),
+                              if (owner && shop.status == 'VERIFIED') ...[
+                                const SizedBox(height: 18),
+                                DeleteShopButton(business: shop),
+                              ],
+                            ])))));
+      });
+}
+
+class _LinkGroup extends StatelessWidget {
+  const _LinkGroup(this.links);
+  final List<_ShopLink> links;
+  @override
+  Widget build(BuildContext context) => Card(
+      clipBehavior: Clip.antiAlias,
+      margin: EdgeInsets.zero,
+      child: Column(children: [
+        for (final (i, link) in links.indexed) ...[
+          if (i > 0) const Divider(height: 1, indent: 14, endIndent: 14),
+          link,
+        ]
+      ]));
+}
+
+class _ShopLink extends StatelessWidget {
+  const _ShopLink(this.icon, this.title, this.subtitle, this.onTap,
+      {this.primary = false, this.action = false});
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final bool primary;
+  final bool action;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final accent = primary ? Colors.white : colors.primary;
+    final row = InkWell(
+        onTap: onTap,
+        child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(children: [
+              Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                      color: primary
+                          ? Colors.white.withValues(alpha: .15)
+                          : colors.primaryContainer,
+                      borderRadius: BorderRadius.circular(12)),
+                  child: Icon(icon, color: accent)),
+              const SizedBox(width: 12),
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text(title,
+                        style: TextStyle(
+                            color:
+                                primary || action ? accent : colors.onSurface,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 3),
+                    Text(subtitle,
+                        style: TextStyle(
+                            fontSize: 12,
+                            height: 1.4,
+                            color: primary
+                                ? Colors.white
+                                : colors.onSurfaceVariant)),
+                  ])),
+              const SizedBox(width: 6),
+              Icon(
+                  primary || action ? Icons.arrow_forward : Icons.chevron_right,
+                  color: accent,
+                  size: 20)
+            ])));
+    if (!primary && !action) return row;
+    return Material(
+        color: primary ? businessActionGreen : colors.surface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+            side: BorderSide(
+                color: primary ? businessActionGreen : colors.outlineVariant),
+            borderRadius: BorderRadius.circular(16)),
+        child: row);
+  }
 }

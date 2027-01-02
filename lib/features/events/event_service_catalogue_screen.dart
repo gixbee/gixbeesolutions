@@ -14,9 +14,7 @@ import '../business/service_subscription_screen.dart';
 import 'event_service_browser.dart';
 import 'catering_package_wizard_screen.dart';
 import 'catering_food_item_screen.dart';
-import 'photography_package_wizard_screen.dart';
-import 'photography_service_wizard_screen.dart';
-import 'photography_owner_pricing.dart';
+import 'photography_offerings.dart';
 import 'service_areas_flow_screen.dart';
 import 'decoration_entry_screen.dart';
 import 'decoration_hub.dart';
@@ -28,10 +26,14 @@ class EventServiceCatalogueScreen extends ConsumerStatefulWidget {
     required this.business,
     required this.service,
     this.galleryOnly = false,
+    this.photographyPackages,
+    this.photographySettings = false,
   });
   final Business business;
   final String service;
   final bool galleryOnly;
+  final bool? photographyPackages;
+  final bool photographySettings;
 
   @override
   ConsumerState<EventServiceCatalogueScreen> createState() =>
@@ -53,12 +55,12 @@ class _EventServiceCatalogueScreenState
   int _revision = 0;
   bool _loading = true;
   bool _busy = false;
+  bool _listingActive = true;
   bool _hasUnsavedChanges = false;
   String? _error;
   String _menuTab = 'packages';
   String _menuStatus = 'all';
   String _menuSearch = '';
-  String _photoLevel = 'all';
   bool get _catering => widget.service == 'CATERING';
   bool get _photography => widget.service == 'PHOTOGRAPHY';
   bool get _decoration => widget.service == 'DECORATION';
@@ -96,6 +98,7 @@ class _EventServiceCatalogueScreenState
             .whereType<Map>()
             .map((dish) => Map<String, dynamic>.from(dish))
             .toList();
+        _listingActive = catalogue['listingActive'] != false;
         _about.text = catalogue['about']?.toString() ?? '';
         _notice.text = '${catalogue['minNoticeDays'] ?? 0}';
         _advance.text = '${catalogue['maxAdvanceDays'] ?? 730}';
@@ -124,14 +127,23 @@ class _EventServiceCatalogueScreenState
     if (_busy) return false;
     // Preserve the saved calendar settings on Free and after mid-edit expiry.
     // Unrelated catalogue edits must not submit hidden, stale changes.
-    final editable = !widget.galleryOnly &&
-        ref.read(serviceSubscriptionProvider(widget.business.id)).value?.current.onlineCalendar == true;
-    final notice = editable ? int.tryParse(_notice.text.trim()) :
-        _savedCatalogue['minNoticeDays'] as int? ?? 0;
-    final advance = editable ? int.tryParse(_advance.text.trim()) :
-        _savedCatalogue['maxAdvanceDays'] as int? ?? 730;
-    final limit = editable ? int.tryParse(_perDay.text.trim()) :
-        _savedCatalogue['maxBookingsPerDay'] as int? ?? 1;
+    final editable = !_photography &&
+        !widget.galleryOnly &&
+        ref
+                .read(serviceSubscriptionProvider(widget.business.id))
+                .value
+                ?.current
+                .onlineCalendar ==
+            true;
+    final notice = editable
+        ? int.tryParse(_notice.text.trim())
+        : _savedCatalogue['minNoticeDays'] as int? ?? 0;
+    final advance = editable
+        ? int.tryParse(_advance.text.trim())
+        : _savedCatalogue['maxAdvanceDays'] as int? ?? 730;
+    final limit = editable
+        ? int.tryParse(_perDay.text.trim())
+        : _savedCatalogue['maxBookingsPerDay'] as int? ?? 1;
     if (notice == null ||
         notice < 0 ||
         notice > 365 ||
@@ -143,28 +155,38 @@ class _EventServiceCatalogueScreenState
         limit < 1 ||
         limit > 50) {
       showGxSnack(
-          context, 'Check the notice, booking window and daily booking limit.');
+        context,
+        'Check the notice, booking window and daily booking limit.',
+      );
       return false;
     }
     setState(() => _busy = true);
     try {
       final saved = await ref.read(eventsRepositoryProvider).saveCatalogue(
-        widget.business.id,
-        widget.service,
-        _revision,
-        widget.galleryOnly
-            ? {..._savedCatalogue, 'photos': _photos}
-            : {
-                'about': _about.text.trim(),
-                'items': entries ?? _items,
-                'photos': _photos,
-                'minNoticeDays': notice,
-                'maxAdvanceDays': advance,
-                'maxBookingsPerDay': limit,
-                'serviceCityIds': _serviceCities.toList(),
-                'serviceAreaIds': _serviceAreas.toList(),
-              },
-      );
+            widget.business.id,
+            widget.service,
+            _revision,
+            widget.galleryOnly
+                ? {..._savedCatalogue, 'photos': _photos}
+                : _photography
+                    ? {
+                        ..._savedCatalogue,
+                        'listingActive': _listingActive,
+                        'about': _about.text.trim(),
+                        'items': entries ?? _items,
+                        'photos': _photos,
+                      }
+                    : {
+                        'about': _about.text.trim(),
+                        'items': entries ?? _items,
+                        'photos': _photos,
+                        'minNoticeDays': notice,
+                        'maxAdvanceDays': advance,
+                        'maxBookingsPerDay': limit,
+                        'serviceCityIds': _serviceCities.toList(),
+                        'serviceAreaIds': _serviceAreas.toList(),
+                      },
+          );
       if (!mounted) return false;
       final canonical = saved['catalogue'] as Map?;
       ref.invalidate(serviceSubscriptionProvider(widget.business.id));
@@ -173,6 +195,7 @@ class _EventServiceCatalogueScreenState
         _photos = List<String>.from(canonical?['photos'] ?? _photos);
         _savedCatalogue = {
           ..._savedCatalogue,
+          if (_photography) 'listingActive': _listingActive,
           'minNoticeDays': notice,
           'maxAdvanceDays': advance,
           'maxBookingsPerDay': limit,
@@ -189,10 +212,18 @@ class _EventServiceCatalogueScreenState
       showGxSnack(context, 'Catalogue saved');
       return true;
     } catch (error) {
-      if (mounted && await handleServiceRestriction(context, ref, widget.business, error)) return false;
+      if (mounted &&
+          await handleServiceRestriction(
+            context,
+            ref,
+            widget.business,
+            error,
+          )) {
+        return false;
+      }
       // Editors show validation and revision conflicts next to the draft.
       if ((_catering || _decoration) && entries != null) rethrow;
-      if (mounted && entries == null) {
+      if (mounted && (entries == null || _photography)) {
         showGxSnack(context, eventError(error));
       }
       return false;
@@ -202,12 +233,21 @@ class _EventServiceCatalogueScreenState
   }
 
   Future<bool> _savePackage(Map<String, dynamic> updated, int? index) async {
-    if (index != null && updated['kind'] == 'PACKAGE' &&
-        updated['active'] != false && _items[index]['active'] == false &&
-        !await allowServiceFeature(context, ref, widget.business, ServiceFeature.packages)) return false;
+    if (index != null &&
+        updated['kind'] == 'PACKAGE' &&
+        updated['active'] != false &&
+        _items[index]['active'] == false &&
+        !await allowServiceFeature(
+          context,
+          ref,
+          widget.business,
+          ServiceFeature.packages,
+        )) {
+      return false;
+    }
     if (!mounted) return false;
     final candidate = [
-      for (final entry in _items) Map<String, dynamic>.from(entry)
+      for (final entry in _items) Map<String, dynamic>.from(entry),
     ];
     if (index == null) {
       candidate.add(updated);
@@ -226,15 +266,19 @@ class _EventServiceCatalogueScreenState
         context: context,
         builder: (dialog) => AlertDialog(
           title: const Text('Discard unsaved changes?'),
-          content: const Text('Reloading will replace local changes '
-              'with the latest saved catalogue.'),
+          content: const Text(
+            'Reloading will replace local changes '
+            'with the latest saved catalogue.',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialog, false),
-              child: const Text('Keep editing')),
+              child: const Text('Keep editing'),
+            ),
             TextButton(
               onPressed: () => Navigator.pop(dialog, true),
-              child: const Text('Reload saved')),
+              child: const Text('Reload saved'),
+            ),
           ],
         ),
       );
@@ -251,11 +295,20 @@ class _EventServiceCatalogueScreenState
     setState(() => _busy = true);
     try {
       final saved = (_savedCatalogue['photos'] as List? ?? const []).toSet();
-      if (!await allowServiceFeature(context, ref, widget.business,
-          ServiceFeature.photos, delta: _photos.toSet().length - saved.length)) return;
+      if (!await allowServiceFeature(
+        context,
+        ref,
+        widget.business,
+        ServiceFeature.photos,
+        delta: _photos.toSet().length - saved.length,
+      )) {
+        return;
+      }
       if (!mounted) return;
-      final image = await ImagePicker()
-          .pickImage(source: ImageSource.gallery, maxWidth: 1600);
+      final image = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+      );
       if (image == null || !mounted) return;
       final repo = ref.read(businessRepositoryProvider);
       final url = await repo.uploadImage(await image.readAsBytes(), image.name);
@@ -273,17 +326,21 @@ class _EventServiceCatalogueScreenState
   }
 
   Future<void> _edit(int? index, {bool createPackage = false}) async {
-    if (index == null && createPackage &&
-        !await allowServiceFeature(context, ref, widget.business, ServiceFeature.packages)) return;
+    if (index == null &&
+        createPackage &&
+        !await allowServiceFeature(
+          context,
+          ref,
+          widget.business,
+          ServiceFeature.packages,
+        )) {
+      return;
+    }
     if (!mounted) return;
     final original = index == null ? null : _items[index];
     final packageFlow = _catering &&
         (original?['kind'] == 'PACKAGE' || (index == null && createPackage));
     final cateringDishFlow = _catering &&
-        (original?['kind'] == 'ITEM' || (index == null && !createPackage));
-    final photoPackageFlow = _photography &&
-        (original?['kind'] == 'PACKAGE' || (index == null && createPackage));
-    final photoServiceFlow = _photography &&
         (original?['kind'] == 'ITEM' || (index == null && !createPackage));
     final dishes = _items.where((item) => item['kind'] == 'ITEM').toList();
     final updated = await Navigator.of(context).push<Map<String, dynamic>>(
@@ -295,25 +352,15 @@ class _EventServiceCatalogueScreenState
                 onSave: (entry) => _savePackage(entry, index),
               )
             : packageFlow
-            ? CateringPackageWizardScreen(
-                package: original,
-                dishes: dishes,
-                packageDishes: _packageDishes,
-                onSave: (entry) => _savePackage(entry, index),
-              )
-            : cateringDishFlow
-                ? CateringFoodItemScreen(
-                    item: original,
+                ? CateringPackageWizardScreen(
+                    package: original,
+                    dishes: dishes,
+                    packageDishes: _packageDishes,
                     onSave: (entry) => _savePackage(entry, index),
                   )
-            : photoPackageFlow
-                ? PhotographyPackageWizardScreen(
-                  package: original,
-                  onSave: (entry) => _savePackage(entry, index),
-                )
-                : photoServiceFlow
-                    ? PhotographyServiceWizardScreen(
-                        service: original,
+                : cateringDishFlow
+                    ? CateringFoodItemScreen(
+                        item: original,
                         onSave: (entry) => _savePackage(entry, index),
                       )
                     : _CatalogueEntry(
@@ -335,193 +382,23 @@ class _EventServiceCatalogueScreenState
     });
   }
 
-  Future<void> _archivePhoto(int index) async {
-    final item = _items[index];
-    if (item['active'] == false) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Move this listing to Draft?'),
-        content: Text('"${item['name']}" will no longer appear in customer '
-            'searches. Past customer enquiries will retain their price snapshots.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Move to Draft')),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    await _savePackage({...item, 'active': false}, index);
-  }
-
-  Widget _photographyHub() {
-    const navy = Color(0xFF1B2559);
-    const pink = Color(0xFFDB2777);
-    final packagesTab = _menuTab == 'packages';
-    final packages = _items.where((entry) => entry['kind'] == 'PACKAGE').length;
-    final services = _items.where((entry) => entry['kind'] == 'ITEM').length;
-    final matches = PhotographyOwnerPrice.visible(_items,
-      packages: packagesTab,
-      status: _menuStatus,
-      level: _photoLevel,
-      search: _menuSearch);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFFECFDF3),
-          borderRadius: BorderRadius.circular(15)),
-        padding: const EdgeInsets.all(16),
-        child: const Column(crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Gixbee  |  Photography catalogue', style:
-              TextStyle(color: navy, fontWeight: FontWeight.w900, fontSize: 18)),
-            SizedBox(height: 6),
-            Text('Wedding packages and standalone photography services. '
-                'Manage pricing, inclusions and customer visibility.',
-              style: TextStyle(color: Color(0xFF475569))),
-          ]),
-      ),
-      const SizedBox(height: 14),
-      Row(children: [
-        for (final (tab, label, count) in [
-          ('packages', 'Wedding packages', packages),
-          ('services', 'Individual services', services),
-        ])
-          Expanded(child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 3),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: () => setState(() { _menuTab = tab; _photoLevel = 'all'; }),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 6, vertical: 12),
-                decoration: BoxDecoration(
-                  color: _menuTab == tab
-                    ? const Color(0xFFFDF2F8) : Colors.white,
-                  border: Border.all(color: _menuTab == tab
-                    ? pink : const Color(0xFFE5E7EB),
-                    width: _menuTab == tab ? 2 : 1),
-                  borderRadius: BorderRadius.circular(12)),
-                child: Text('$label ($count)', maxLines: 2,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12,
-                    color: _menuTab == tab ? pink : navy)),
-              ),
-            ),
-          )),
-      ]),
-      const SizedBox(height: 14),
-      TextField(
-        onChanged: (value) => setState(() => _menuSearch = value),
-        decoration: InputDecoration(
-          hintText: packagesTab ? 'Search wedding packages...' :
-              'Search individual services...',
-          prefixIcon: const Icon(Icons.search),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12)),
-        ),
-      ),
-      const SizedBox(height: 8),
-      Wrap(spacing: 7, runSpacing: 7, children: [
-        for (final (value, label) in const [
-          ('all', 'All'), ('live', 'Live'), ('draft', 'Draft'),
-        ])
-          ChoiceChip(label: Text(label),
-            selected: _menuStatus == value,
-            onSelected: (_) => setState(() => _menuStatus = value)),
-        if (packagesTab)
-          for (final (value, label) in const [
-            ('Basic', 'Basic'), ('Standard', 'Standard'),
-            ('Premium', 'Premium'),
-          ])
-            ChoiceChip(label: Text(label),
-              selected: _photoLevel == value,
-              onSelected: (_) => setState(() =>
-                _photoLevel = _photoLevel == value ? 'all' : value)),
-      ]),
-      const SizedBox(height: 8),
-      Text('${matches.length} ${packagesTab ? 'packages' : 'individual services'}',
-        style: const TextStyle(color: navy, fontWeight: FontWeight.w800)),
-      if (matches.isEmpty)
-        Padding(padding: const EdgeInsets.all(18),
-          child: Text(packagesTab
-            ? 'No wedding packages match the selected filters.'
-            : 'No individual services match the selected filters.')),
-      for (final entry in _items.indexed)
-        if (matches.any((item) => item['id'] == entry.$2['id']))
-          Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            child: Padding(padding: const EdgeInsets.all(12),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  const Text('📷', style: TextStyle(fontSize: 30)),
-                  const SizedBox(width: 10),
-                  Expanded(child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(entry.$2['name']?.toString() ?? 'Untitled',
-                        style: const TextStyle(
-                          color: navy, fontWeight: FontWeight.w900)),
-                      Text([
-                        packagesTab ? '${entry.$2['packageLevel'] ?? 'Standard'}' :
-                          '${entry.$2['category'] ?? 'Service'}',
-                        entry.$2['active'] == false ? 'Draft' : 'Live',
-                      ].join(' · '),
-                        style: const TextStyle(color: Color(0xFF64748B))),
-                    ]),
-                  ),
-                ]),
-                const SizedBox(height: 6),
-                Wrap(spacing: 9, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  Text('₹${entry.$2['price'] ?? '—'}',
-                    style: const TextStyle(color: navy,
-                      fontWeight: FontWeight.w900, fontSize: 17)),
-                  if ((entry.$2['discountPct'] as num? ?? 0) > 0 &&
-                      entry.$2['listPrice'] is num) ...[
-                    Text('₹${entry.$2['listPrice']}',
-                      style: const TextStyle(color: Colors.blueGrey,
-                        decoration: TextDecoration.lineThrough)),
-                    Text('${entry.$2['discountPct']}% OFF',
-                      style: const TextStyle(color: pink,
-                        fontWeight: FontWeight.w800)),
-                  ],
-                ]),
-                const SizedBox(height: 6),
-                Row(children: [
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : () => _edit(entry.$1),
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    label: const Text('Edit'),
-                  ),
-                  const SizedBox(width: 8),
-                  if (entry.$2['active'] != false)
-                    TextButton.icon(
-                      onPressed: _busy ? null : () => _archivePhoto(entry.$1),
-                      icon: const Icon(Icons.visibility_off_outlined, size: 18),
-                      label: const Text('Move to Draft'),
-                    ),
-                ]),
-              ]),
-            ),
-          ),
-      const SizedBox(height: 8),
-      SizedBox(width: double.infinity,
-        child: FilledButton.icon(
-          style: FilledButton.styleFrom(
-            backgroundColor: packagesTab ? pink : const Color(0xFF2563EB),
-            padding: const EdgeInsets.symmetric(vertical: 15)),
-          onPressed: _busy || _items.length >= 150
-            ? null : () => _edit(null, createPackage: packagesTab),
-          icon: const Icon(Icons.add),
-          label: Text(packagesTab ? 'Add wedding package'
-            : 'Add individual service'),
-        ),
-      ),
-      const SizedBox(height: 18),
-    ]);
+  Future<bool> _saveOffering(Map<String, dynamic> offer) async {
+    if (_busy) return false;
+    final index = _items.indexWhere((item) => item['id'] == offer['id']);
+    // New drafts and paused offerings do not consume an active package.
+    if (index < 0 &&
+        offer['kind'] == 'PACKAGE' &&
+        offer['active'] != false &&
+        !await allowServiceFeature(
+          context,
+          ref,
+          widget.business,
+          ServiceFeature.packages,
+        )) {
+      return false;
+    }
+    if (!mounted) return false;
+    return _savePackage(offer, index < 0 ? null : index);
   }
 
   Future<void> _deleteDecoration(int index) async {
@@ -530,13 +407,19 @@ class _EventServiceCatalogueScreenState
       context: context,
       builder: (dialog) => AlertDialog(
         title: const Text('Delete listing?'),
-        content: Text('Remove "${listing['name']}" from your catalogue? '
-            'This cannot be undone.'),
+        content: Text(
+          'Remove "${listing['name']}" from your catalogue? '
+          'This cannot be undone.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false),
-              child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true),
-              child: const Text('Delete')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Delete'),
+          ),
         ],
       ),
     );
@@ -555,92 +438,136 @@ class _EventServiceCatalogueScreenState
       if (_menuStatus == 'live' && item['active'] == false) return false;
       if (_menuStatus == 'draft' && item['active'] != false) return false;
       return '${item['name'] ?? ''} ${item['category'] ?? ''}'
-          .toLowerCase().contains(_menuSearch.toLowerCase());
+          .toLowerCase()
+          .contains(_menuSearch.toLowerCase());
     }).toList();
     final packages = _items.where((e) => e['kind'] == 'PACKAGE').length;
     final dishes = _items.where((e) => e['kind'] == 'ITEM').length;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('Gixbee  |  Menu & Packages',
-          style: TextStyle(fontSize: 19, color: Color(0xFF1B2559),
-              fontWeight: FontWeight.w900)),
-      const SizedBox(height: 12),
-      SegmentedButton<String>(
-        segments: [
-          ButtonSegment(value: 'packages', label: Text('Packages ($packages)')),
-          ButtonSegment(value: 'food', label: Text('Food Items ($dishes)')),
-        ],
-        selected: {_menuTab},
-        onSelectionChanged: (values) =>
-            setState(() => _menuTab = values.first),
-      ),
-      const SizedBox(height: 12),
-      TextField(
-        onChanged: (value) => setState(() => _menuSearch = value),
-        decoration: InputDecoration(
-          hintText: _menuTab == 'packages'
-              ? 'Search packages...' : 'Search food items...',
-          prefixIcon: const Icon(Icons.search),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      ),
-      Wrap(spacing: 8, children: [
-        for (final (value, label) in const [
-          ('all', 'All'), ('live', 'Live'), ('draft', 'Draft'),
-        ])
-          ChoiceChip(label: Text(label), selected: _menuStatus == value,
-              onSelected: (_) => setState(() => _menuStatus = value)),
-      ]),
-      if (matches.isEmpty)
-        Padding(padding: const EdgeInsets.all(16),
-          child: Text(_menuTab == 'packages'
-              ? 'No packages match these filters.'
-              : 'No food items match these filters.')),
-      for (final entry in matches)
-        Card(
-          margin: const EdgeInsets.only(bottom: 9),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-          child: ListTile(
-            title: Text(entry.$2['name']?.toString() ?? 'Untitled',
-                style: const TextStyle(color: Color(0xFF1B2559),
-                    fontWeight: FontWeight.w900)),
-            subtitle: Text([
-              entry.$2['kind'] == 'PACKAGE'
-                  ? '${entry.$2['packageLevel'] ?? 'Basic'} · ${(entry.$2['dishIds'] as List? ?? const []).length} dishes'
-                  : '${entry.$2['diet'] == 'non_veg' ? 'Non-veg' : 'Veg'} dish',
-              if ((entry.$2['tiers'] as List? ?? const []).isNotEmpty)
-                '${(entry.$2['tiers'] as List).length} price slabs',
-              if (((entry.$2['discountPct'] as num?)?.toInt() ?? 0) > 0)
-                '${entry.$2['discountPct']}% OFF',
-              entry.$2['active'] == false ? 'Draft' : 'Live',
-            ].join(' · ')),
-            trailing: const Icon(Icons.edit_outlined),
-            onTap: () => _edit(entry.$1),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Gixbee  |  Menu & Packages',
+          style: TextStyle(
+            fontSize: 19,
+            color: Color(0xFF1B2559),
+            fontWeight: FontWeight.w900,
           ),
         ),
-      const SizedBox(height: 10),
-      SizedBox(width: double.infinity, child: FilledButton.icon(
-        style: FilledButton.styleFrom(
-          backgroundColor: const Color(0xFF12B76A),
-          padding: const EdgeInsets.symmetric(vertical: 15),
+        const SizedBox(height: 12),
+        SegmentedButton<String>(
+          segments: [
+            ButtonSegment(
+              value: 'packages',
+              label: Text('Packages ($packages)'),
+            ),
+            ButtonSegment(value: 'food', label: Text('Food Items ($dishes)')),
+          ],
+          selected: {_menuTab},
+          onSelectionChanged: (values) =>
+              setState(() => _menuTab = values.first),
         ),
-        onPressed: _items.length >= 150 ? null :
-            () => _edit(null, createPackage: _menuTab == 'packages'),
-        icon: Icon(_menuTab == 'packages'
-            ? Icons.restaurant_menu : Icons.add),
-        label: Text(_menuTab == 'packages'
-            ? 'Create Catering Package' : 'Add Food Item'),
-      )),
-      const SizedBox(height: 16),
-    ]);
+        const SizedBox(height: 12),
+        TextField(
+          onChanged: (value) => setState(() => _menuSearch = value),
+          decoration: InputDecoration(
+            hintText: _menuTab == 'packages'
+                ? 'Search packages...'
+                : 'Search food items...',
+            prefixIcon: const Icon(Icons.search),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final (value, label) in const [
+              ('all', 'All'),
+              ('live', 'Live'),
+              ('draft', 'Draft'),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: _menuStatus == value,
+                onSelected: (_) => setState(() => _menuStatus = value),
+              ),
+          ],
+        ),
+        if (matches.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              _menuTab == 'packages'
+                  ? 'No packages match these filters.'
+                  : 'No food items match these filters.',
+            ),
+          ),
+        for (final entry in matches)
+          Card(
+            margin: const EdgeInsets.only(bottom: 9),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: ListTile(
+              title: Text(
+                entry.$2['name']?.toString() ?? 'Untitled',
+                style: const TextStyle(
+                  color: Color(0xFF1B2559),
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              subtitle: Text(
+                [
+                  entry.$2['kind'] == 'PACKAGE'
+                      ? '${entry.$2['packageLevel'] ?? 'Basic'} · ${(entry.$2['dishIds'] as List? ?? const []).length} dishes'
+                      : '${entry.$2['diet'] == 'non_veg' ? 'Non-veg' : 'Veg'} dish',
+                  if ((entry.$2['tiers'] as List? ?? const []).isNotEmpty)
+                    '${(entry.$2['tiers'] as List).length} price slabs',
+                  if (((entry.$2['discountPct'] as num?)?.toInt() ?? 0) > 0)
+                    '${entry.$2['discountPct']}% OFF',
+                  entry.$2['active'] == false ? 'Draft' : 'Live',
+                ].join(' · '),
+              ),
+              trailing: const Icon(Icons.edit_outlined),
+              onTap: () => _edit(entry.$1),
+            ),
+          ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF12B76A),
+              padding: const EdgeInsets.symmetric(vertical: 15),
+            ),
+            onPressed: _items.length >= 150
+                ? null
+                : () => _edit(null, createPackage: _menuTab == 'packages'),
+            icon: Icon(
+              _menuTab == 'packages' ? Icons.restaurant_menu : Icons.add,
+            ),
+            label: Text(
+              _menuTab == 'packages'
+                  ? 'Create Catering Package'
+                  : 'Add Food Item',
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
   }
 
   Widget _sectionTitle(String title) => Padding(
         padding: const EdgeInsets.only(top: 22, bottom: 10),
-        child: Text(title,
-            style: const TextStyle(
-                fontSize: 16,
-                color: Color(0xFF1B2559),
-                fontWeight: FontWeight.w800)),
+        child: Text(
+          title,
+          style: const TextStyle(
+            fontSize: 16,
+            color: Color(0xFF1B2559),
+            fontWeight: FontWeight.w800,
+          ),
+        ),
       );
 
   Widget _labeledField({
@@ -653,27 +580,33 @@ class _EventServiceCatalogueScreenState
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (label != null) ...[
-          Text(label,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (label != null) ...[
+            Text(
+              label,
               style: const TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF334155),
-                  fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
-        ],
-        TextField(
-          controller: controller,
-          maxLines: maxLines,
-          maxLength: maxLength,
-          keyboardType: keyboardType,
-          onChanged: (_) => setState(() => _hasUnsavedChanges = true),
-          decoration: InputDecoration(
-            hintText: hint,
-            floatingLabelBehavior: FloatingLabelBehavior.never,
+                fontSize: 13,
+                color: Color(0xFF334155),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+          ],
+          TextField(
+            controller: controller,
+            maxLines: maxLines,
+            maxLength: maxLength,
+            keyboardType: keyboardType,
+            onChanged: (_) => setState(() => _hasUnsavedChanges = true),
+            decoration: InputDecoration(
+              hintText: hint,
+              floatingLabelBehavior: FloatingLabelBehavior.never,
+            ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 
@@ -687,7 +620,10 @@ class _EventServiceCatalogueScreenState
               ? 'No service areas selected yet.'
               : '$count service ${count == 1 ? 'area' : 'areas'} selected.',
           style: const TextStyle(
-              fontSize: 13, color: Color(0xFF334155), fontWeight: FontWeight.w600),
+            fontSize: 13,
+            color: Color(0xFF334155),
+            fontWeight: FontWeight.w600,
+          ),
         ),
         const SizedBox(height: 8),
         SizedBox(
@@ -725,160 +661,267 @@ class _EventServiceCatalogueScreenState
   Widget build(BuildContext context) =>
       BusinessWorkspace(builder: _buildWorkspace);
 
-  Widget _buildWorkspace(BuildContext context) => Scaffold(
-        appBar: AppBar(
-            title: Text(widget.galleryOnly ? 'Photos & Gallery'
-                : _catering ? 'Menu & packages'
-                : _decoration ? 'Packages & Services'
-                : 'Photography catalogue'),
-            actions: [
-              IconButton(
-                  tooltip: 'Reload saved catalogue',
-                  onPressed: _busy ? null : _reload,
-                  icon: const Icon(Icons.refresh))
-            ]),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-                ? GxNetworkError(
-                    error: _error, title: 'Catalogue unavailable',
-                    onRetry: _load)
-                : AbsorbPointer(
-                    absorbing: _busy,
-                    child:
-                        ListView(padding: const EdgeInsets.all(16), children: [
-                      if (!widget.galleryOnly) ...[
-                        if (_catering)
-                          _cateringHub()
-                        else if (_decoration)
-                          DecorationHub(
-                            items: _items,
-                            onCreate: (package) => _edit(null, createPackage: package),
-                            onEdit: (index) => _edit(index),
-                            onDelete: _deleteDecoration,
-                          )
-                        else
-                          _photographyHub(),
-                      _sectionTitle('About your business'),
-                      _labeledField(
-                        controller: _about,
-                        hint: 'What customers should know before they book',
-                        maxLines: 4,
-                        maxLength: 3000,
-                      ),
-                      _sectionTitle('Additional service areas'),
-                      _serviceAreasEntry(),
-                      if (_decoration)
-                        ref.watch(citiesProvider).when(
-                            loading: () => const LinearProgressIndicator(),
-                            error: (_, __) => TextButton(
-                                onPressed: () => ref.invalidate(citiesProvider),
-                                child: const Text('Retry service areas')),
-                            data: (cities) => Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    for (final city in cities)
-                                      FilterChip(
-                                        label: Text(city.displayName),
-                                        selected:
-                                            _serviceCities.contains(city.id),
-                                        showCheckmark: false,
-                                        selectedColor: const Color(0xFFD1FAE5),
-                                        labelStyle: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: _serviceCities
-                                                  .contains(city.id)
-                                              ? const Color(0xFF047857)
-                                              : const Color(0xFF334155),
-                                        ),
-                                        side: BorderSide(
-                                          color: _serviceCities
-                                                  .contains(city.id)
-                                              ? const Color(0xFF12B76A)
-                                              : const Color(0xFFE2E8F0),
-                                        ),
-                                        onSelected: (on) => setState(() {
-                                          _hasUnsavedChanges = true;
-                                          if (on &&
-                                              _serviceCities.length < 30) {
-                                            _serviceCities.add(city.id);
-                                          }
-                                          if (!on) {
-                                            _serviceCities.remove(city.id);
-                                          }
-                                        }),
-                                      ),
-                                  ],
-                                ),
+  Widget _buildWorkspace(BuildContext context) {
+    if (_photography &&
+        !widget.galleryOnly &&
+        !widget.photographySettings &&
+        !_loading &&
+        _error == null) {
+      return PhotographyOfferings(
+        business: widget.business,
+        photos: _photos,
+        items: _items,
+        packages: widget.photographyPackages,
+        busy: _busy,
+        onReload: _reload,
+        onSave: _saveOffering,
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          widget.galleryOnly
+              ? 'Photos & Gallery'
+              : _catering
+                  ? 'Menu & packages'
+                  : _decoration
+                      ? 'Packages & Services'
+                      : widget.photographySettings
+                          ? 'About your studio'
+                          : widget.photographyPackages == true
+                              ? 'Wedding packages'
+                              : widget.photographyPackages == false
+                                  ? 'Individual services'
+                                  : 'Photography catalogue',
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Reload saved catalogue',
+            onPressed: _busy ? null : _reload,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? GxNetworkError(
+                  error: _error,
+                  title: 'Catalogue unavailable',
+                  onRetry: _load,
+                )
+              : AbsorbPointer(
+                  absorbing: _busy,
+                  child: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      if (_photography && widget.photographySettings) ...[
+                        Text(
+                          widget.business.name,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        if (widget.business.address?.isNotEmpty == true)
+                          Text(widget.business.address!),
+                        _sectionTitle('About your studio'),
+                        _labeledField(
+                          controller: _about,
+                          hint: 'What customers should know before they book',
+                          maxLines: 6,
+                          maxLength: 3000,
+                        ),
+                        const SizedBox(height: 12),
+                        Card(
+                          child: SwitchListTile(
+                            value: _listingActive,
+                            onChanged: (value) => setState(() {
+                              _listingActive = value;
+                              _hasUnsavedChanges = true;
+                            }),
+                            title: const Text('Show studio in search'),
+                            subtitle: Text(
+                              !_listingActive
+                                  ? 'Your studio is hidden from new customers. Existing bookings stay unchanged.'
+                                  : _items.any((i) => i['active'] != false)
+                                      ? 'Customers can discover your active packages and services.'
+                                      : 'Publish a package or service to appear in search.',
+                            ),
                           ),
-                      _sectionTitle('Booking settings'),
-                      ref.watch(serviceSubscriptionProvider(widget.business.id)).when(
-                        loading: () => const LinearProgressIndicator(),
-                        error: (_, __) => TextButton(
-                            onPressed: () => ref.invalidate(serviceSubscriptionProvider(widget.business.id)),
-                            child: const Text('Could not load calendar access. Retry')),
-                        data: (sub) => sub.current.onlineCalendar
-                            ? Column(children: [
-                                _labeledField(
-                                  label: 'Minimum notice (days)',
-                                  controller: _notice,
-                                  keyboardType: TextInputType.number,
+                        ),
+                        const SizedBox(height: 16),
+                        GxButton(
+                          label: 'Save changes',
+                          onTap: _save,
+                          loading: _busy,
+                        ),
+                      ] else ...[
+                        if (!widget.galleryOnly) ...[
+                          if (_catering)
+                            _cateringHub()
+                          else if (_decoration)
+                            DecorationHub(
+                              items: _items,
+                              onCreate: (package) =>
+                                  _edit(null, createPackage: package),
+                              onEdit: (index) => _edit(index),
+                              onDelete: _deleteDecoration,
+                            ),
+                          _sectionTitle('About your business'),
+                          _labeledField(
+                            controller: _about,
+                            hint: 'What customers should know before they book',
+                            maxLines: 4,
+                            maxLength: 3000,
+                          ),
+                          _sectionTitle('Additional service areas'),
+                          _serviceAreasEntry(),
+                          if (_decoration)
+                            ref.watch(citiesProvider).when(
+                                  loading: () =>
+                                      const LinearProgressIndicator(),
+                                  error: (_, __) => TextButton(
+                                    onPressed: () =>
+                                        ref.invalidate(citiesProvider),
+                                    child: const Text('Retry service areas'),
+                                  ),
+                                  data: (cities) => Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      for (final city in cities)
+                                        FilterChip(
+                                          label: Text(city.displayName),
+                                          selected: _serviceCities.contains(
+                                            city.id,
+                                          ),
+                                          showCheckmark: false,
+                                          selectedColor:
+                                              const Color(0xFFD1FAE5),
+                                          labelStyle: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color:
+                                                _serviceCities.contains(city.id)
+                                                    ? const Color(0xFF047857)
+                                                    : const Color(0xFF334155),
+                                          ),
+                                          side: BorderSide(
+                                            color:
+                                                _serviceCities.contains(city.id)
+                                                    ? const Color(0xFF12B76A)
+                                                    : const Color(0xFFE2E8F0),
+                                          ),
+                                          onSelected: (on) => setState(() {
+                                            _hasUnsavedChanges = true;
+                                            if (on &&
+                                                _serviceCities.length < 30) {
+                                              _serviceCities.add(city.id);
+                                            }
+                                            if (!on) {
+                                              _serviceCities.remove(city.id);
+                                            }
+                                          }),
+                                        ),
+                                    ],
+                                  ),
                                 ),
-                                _labeledField(
-                                  label: 'Advance booking window (days)',
-                                  controller: _advance,
-                                  keyboardType: TextInputType.number,
+                          _sectionTitle('Booking settings'),
+                          ref
+                              .watch(
+                                serviceSubscriptionProvider(widget.business.id),
+                              )
+                              .when(
+                                loading: () => const LinearProgressIndicator(),
+                                error: (_, __) => TextButton(
+                                  onPressed: () => ref.invalidate(
+                                    serviceSubscriptionProvider(
+                                        widget.business.id),
+                                  ),
+                                  child: const Text(
+                                    'Could not load calendar access. Retry',
+                                  ),
                                 ),
-                                _labeledField(
-                                  label: 'Max bookings per day',
-                                  controller: _perDay,
-                                  keyboardType: TextInputType.number,
-                                ),
-                              ])
-                            : ServicePlanNotice(business: widget.business,
-                                subscription: sub, feature: ServiceFeature.onlineCalendar),
-                      ),
-                      ],
-                      _sectionTitle('Gallery'),
-                      Wrap(spacing: 8, runSpacing: 8, children: [
-                        for (final photo in _photos)
-                          if (eventPhoto(photo) case final image?)
-                            Column(mainAxisSize: MainAxisSize.min, children: [
-                              image,
-                              TextButton(
-                                  onPressed: () => setState(() {
+                                data: (sub) => sub.current.onlineCalendar
+                                    ? Column(
+                                        children: [
+                                          _labeledField(
+                                            label: 'Minimum notice (days)',
+                                            controller: _notice,
+                                            keyboardType: TextInputType.number,
+                                          ),
+                                          _labeledField(
+                                            label:
+                                                'Advance booking window (days)',
+                                            controller: _advance,
+                                            keyboardType: TextInputType.number,
+                                          ),
+                                          _labeledField(
+                                            label: 'Max bookings per day',
+                                            controller: _perDay,
+                                            keyboardType: TextInputType.number,
+                                          ),
+                                        ],
+                                      )
+                                    : ServicePlanNotice(
+                                        business: widget.business,
+                                        subscription: sub,
+                                        feature: ServiceFeature.onlineCalendar,
+                                      ),
+                              ),
+                        ],
+                        _sectionTitle('Gallery'),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final photo in _photos)
+                              if (eventPhoto(photo) case final image?)
+                                Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    image,
+                                    TextButton(
+                                      onPressed: () => setState(() {
                                         _photos.remove(photo);
                                         _hasUnsavedChanges = true;
                                       }),
-                                  child: const Text('Remove photo')),
-                            ]),
-                      ]),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: _busy ? null : _photo,
-                          icon: const Icon(Icons.add_a_photo_outlined),
-                          label: const Text('Add photo'),
+                                      child: const Text('Remove photo'),
+                                    ),
+                                  ],
+                                ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      GxButton(
-                          label: _hasUnsavedChanges ? 'Save changes' : 'Save catalogue',
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _busy ? null : _photo,
+                            icon: const Icon(Icons.add_a_photo_outlined),
+                            label: const Text('Add photo'),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        GxButton(
+                          label: _hasUnsavedChanges
+                              ? 'Save changes'
+                              : 'Save catalogue',
                           onTap: _save,
-                          loading: _busy),
-                    ])),
-      );
+                          loading: _busy,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+    );
+  }
 }
 
 class _CatalogueEntry extends StatefulWidget {
-  const _CatalogueEntry(
-      {required this.catering,
-      required this.dishes,
-      this.item,
-      this.initialKind});
+  const _CatalogueEntry({
+    required this.catering,
+    required this.dishes,
+    this.item,
+    this.initialKind,
+  });
   final bool catering;
   final Map<String, dynamic>? item;
   final List<Map<String, dynamic>> dishes;
@@ -895,7 +938,7 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
     'category': 'Event or collection',
     if (widget.catering) ...{
       'diet': 'Diet type',
-      'serveStyle': 'Serving style'
+      'serveStyle': 'Serving style',
     },
     'description': 'Description',
     'includes':
@@ -908,8 +951,9 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
     for (final key in _fields.keys)
       key: TextEditingController(text: widget.item?[key]?.toString() ?? ''),
   };
-  late final _price =
-      TextEditingController(text: widget.item?['price']?.toString() ?? '');
+  late final _price = TextEditingController(
+    text: widget.item?['price']?.toString() ?? '',
+  );
   late final _tiers = <_GuestTier>[
     for (final row
         in (widget.item?['tiers'] as List? ?? const []).whereType<Map>())
@@ -948,7 +992,9 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
       if (tier['minGuests']! <= lastMax ||
           tier['minGuests']! > tier['maxGuests']!) {
         showGxSnack(
-            context, 'Guest ranges must run from low to high without overlap.');
+          context,
+          'Guest ranges must run from low to high without overlap.',
+        );
         return;
       }
       lastMax = tier['maxGuests']!;
@@ -978,12 +1024,15 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
 
   Widget _buildWorkspace(BuildContext context) => Scaffold(
         appBar: AppBar(
-            title: Text(widget.item == null
-                ? 'Add to catalogue'
-                : 'Edit catalogue entry')),
+          title: Text(
+            widget.item == null ? 'Add to catalogue' : 'Edit catalogue entry',
+          ),
+        ),
         body: Form(
-            key: _form,
-            child: ListView(padding: const EdgeInsets.all(16), children: [
+          key: _form,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
               DropdownButtonFormField<String>(
                 initialValue: _kind,
                 decoration: const InputDecoration(labelText: 'Type'),
@@ -991,10 +1040,13 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
                   const DropdownMenuItem(
                       value: 'PACKAGE', child: Text('Package')),
                   DropdownMenuItem(
-                      value: 'ITEM',
-                      child: Text(widget.catering
+                    value: 'ITEM',
+                    child: Text(
+                      widget.catering
                           ? 'Individual dish'
-                          : 'Individual service')),
+                          : 'Individual service',
+                    ),
+                  ),
                 ],
                 onChanged: (value) {
                   if (value != null) setState(() => _kind = value);
@@ -1005,8 +1057,9 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
                     _kind == 'ITEM' &&
                     field.key == 'category')
                   DropdownButtonFormField<String>(
-                    initialValue: CateringMenuGroups.all.any((group) =>
-                            group.id == _controllers['category']!.text)
+                    initialValue: CateringMenuGroups.all.any(
+                      (group) => group.id == _controllers['category']!.text,
+                    )
                         ? _controllers['category']!.text
                         : null,
                     decoration:
@@ -1014,9 +1067,7 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
                     items: [
                       for (final group in CateringMenuGroups.all)
                         DropdownMenuItem(
-                          value: group.id,
-                          child: Text(group.title),
-                        ),
+                            value: group.id, child: Text(group.title)),
                     ],
                     validator: (value) =>
                         value == null ? 'Choose a dish group' : null,
@@ -1035,7 +1086,9 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
                     items: const [
                       DropdownMenuItem(value: 'veg', child: Text('Vegetarian')),
                       DropdownMenuItem(
-                          value: 'non_veg', child: Text('Non-vegetarian')),
+                        value: 'non_veg',
+                        child: Text('Non-vegetarian'),
+                      ),
                     ],
                     onChanged: (value) =>
                         _controllers['diet']!.text = value ?? 'veg',
@@ -1070,22 +1123,26 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
                 ],
                 const Text('Per-plate pricing by guest count'),
                 for (final tier in _tiers)
-                  Row(key: ObjectKey(tier), children: [
-                    for (final (label, controller, max) in [
-                      ('Min guests', tier.min, 100000),
-                      ('Max guests', tier.max, 100000),
-                      ('₹ / plate', tier.price, 10000000),
-                    ])
-                      Expanded(
+                  Row(
+                    key: ObjectKey(tier),
+                    children: [
+                      for (final (label, controller, max) in [
+                        ('Min guests', tier.min, 100000),
+                        ('Max guests', tier.max, 100000),
+                        ('₹ / plate', tier.price, 10000000),
+                      ])
+                        Expanded(
                           child: Padding(
-                              padding: const EdgeInsets.all(4),
-                              child: TextFormField(
-                                controller: controller,
-                                decoration: InputDecoration(labelText: label),
-                                keyboardType: TextInputType.number,
-                                validator: (value) => _number(value, max),
-                              ))),
-                    IconButton(
+                            padding: const EdgeInsets.all(4),
+                            child: TextFormField(
+                              controller: controller,
+                              decoration: InputDecoration(labelText: label),
+                              keyboardType: TextInputType.number,
+                              validator: (value) => _number(value, max),
+                            ),
+                          ),
+                        ),
+                      IconButton(
                         tooltip: 'Remove tier',
                         icon: const Icon(Icons.remove_circle_outline),
                         onPressed: _tiers.length <= 1
@@ -1093,26 +1150,34 @@ class _CatalogueEntryState extends State<_CatalogueEntry> {
                             : () {
                                 setState(() => _tiers.remove(tier));
                                 WidgetsBinding.instance.addPostFrameCallback(
-                                    (_) => tier.dispose());
-                              }),
-                  ]),
+                                  (_) => tier.dispose(),
+                                );
+                              },
+                      ),
+                    ],
+                  ),
                 TextButton(
-                    onPressed: _tiers.length >= 20
-                        ? null
-                        : () => setState(() => _tiers.add(_GuestTier({}))),
-                    child: const Text('Add price tier')),
+                  onPressed: _tiers.length >= 20
+                      ? null
+                      : () => setState(() => _tiers.add(_GuestTier({}))),
+                  child: const Text('Add price tier'),
+                ),
               ] else
                 TextFormField(
-                    controller: _price,
-                    decoration: const InputDecoration(labelText: 'Price (₹)'),
-                    keyboardType: TextInputType.number,
-                    validator: (value) => _number(value, 10000000)),
+                  controller: _price,
+                  decoration: const InputDecoration(labelText: 'Price (₹)'),
+                  keyboardType: TextInputType.number,
+                  validator: (value) => _number(value, 10000000),
+                ),
               SwitchListTile(
-                  title: const Text('Visible to customers'),
-                  value: _active,
-                  onChanged: (value) => setState(() => _active = value)),
+                title: const Text('Visible to customers'),
+                value: _active,
+                onChanged: (value) => setState(() => _active = value),
+              ),
               GxButton(label: 'Review and keep entry', onTap: _finish),
-            ])),
+            ],
+          ),
+        ),
       );
 }
 

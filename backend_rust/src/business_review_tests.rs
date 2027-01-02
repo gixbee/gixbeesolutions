@@ -202,7 +202,7 @@ async fn rental_specialty_round_trips_and_shop_category_is_independent() {
         &owner,
         "POST",
         "/businesses",
-        json!({"name":"Textile Shop","address":"Town","type":"SHOP",
+        json!({"name":"Textile Shop","address":"Town","type":"SHOP","phone":"9876543210",
             "hiringProfile":{"shopCategory":"Textiles"}}),
     )
     .await;

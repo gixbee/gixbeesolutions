@@ -1,148 +1,186 @@
-import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
-import 'hall_access.dart';
-import '../../shared/widgets/gx_button.dart';
+import '../../shared/widgets/business_workspace.dart';
 import '../../shared/widgets/gx_snackbar.dart';
-import '../../shared/widgets/gx_text_field.dart';
+import 'hall_access.dart';
 import 'hall_business_home_screen.dart';
-
-String? _parking(String raw, String label) {
-  final text = raw.trim();
-  if (text.isEmpty) return '$label is required';
-  final value = int.tryParse(text);
-  if (value == null) return '$label must be a whole number';
-  if (value < 0 || value > 10000) {
-    return '$label must be between 0 and 10000';
-  }
-  return null;
-}
+import 'hall_owner_ui.dart';
 
 class HallSetupScreen extends HallAccessScreen {
   const HallSetupScreen({super.key, required super.business});
-
   @override
-  Widget buildVerified(Business current) =>
-      _HallSetup(business: current);
+  Widget buildVerified(Business current) => HallVenueForm(business: current);
 }
 
-class _HallSetup extends ConsumerStatefulWidget {
-  const _HallSetup({required this.business});
+/// Setup and later parking changes write the same venue-wide fields.
+class HallVenueForm extends ConsumerStatefulWidget {
+  const HallVenueForm(
+      {super.key, required this.business, this.venue, this.hallCount = 0});
   final Business business;
-
+  final Map<String, dynamic>? venue;
+  final int hallCount;
   @override
-  ConsumerState<_HallSetup> createState() => _HallSetupScreenState();
+  ConsumerState<HallVenueForm> createState() => _HallVenueFormState();
 }
 
-class _HallSetupScreenState extends ConsumerState<_HallSetup> {
-  final _countCtrl = TextEditingController(text: '1');
-  final _carCtrl = TextEditingController(text: '0');
-  final _bikeCtrl = TextEditingController(text: '0');
+class _HallVenueFormState extends ConsumerState<HallVenueForm> {
+  bool get editing => widget.venue != null;
+  late bool _parking = editing;
   bool _saving = false;
-  bool _showParking = false;
+  final _form = GlobalKey<FormState>();
+  late final _minimum = widget.hallCount > 0 ? widget.hallCount : 1;
+  late final _planned = widget.venue?['plannedHallCount'] as int? ?? 1;
+  late final _maximum = _planned > 20 ? _planned : 20;
+  late final _count = TextEditingController(
+      text: '${_planned < _minimum ? _minimum : _planned}');
+  late final _car = TextEditingController(
+      text: "${widget.venue?['commonParking']?['car'] ?? 0}");
+  late final _bike = TextEditingController(
+      text: "${widget.venue?['commonParking']?['bike'] ?? 0}");
 
   @override
   void dispose() {
-    _countCtrl.dispose();
-    _carCtrl.dispose();
-    _bikeCtrl.dispose();
+    _count.dispose();
+    _car.dispose();
+    _bike.dispose();
     super.dispose();
   }
 
-  Future<void> _save() async {
-    final count = int.tryParse(_countCtrl.text.trim());
-    if (count == null || count < 1 || count > 50) {
-      showGxSnack(context, 'Enter a hall count between 1 and 50',
-          type: GxSnackType.error);
-      return;
-    }
-    final parkingError = _parking(_carCtrl.text, 'Car parking') ??
-        _parking(_bikeCtrl.text, 'Bike parking');
-    if (parkingError != null) {
-      showGxSnack(context, parkingError, type: GxSnackType.error);
+  Future<void> _submit() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    if (!_parking) {
+      setState(() => _parking = true);
       return;
     }
     setState(() => _saving = true);
     try {
-      await ref.read(hallRepositoryProvider).patchVenue(widget.business.id, {
-        'plannedHallCount': count,
+      final venue = await ref
+          .read(hallRepositoryProvider)
+          .patchVenue(widget.business.id, {
+        'plannedHallCount': int.parse(_count.text.trim()),
         'commonParking': {
-          'car': int.parse(_carCtrl.text.trim()),
-          'bike': int.parse(_bikeCtrl.text.trim()),
+          'car': int.parse(_car.text.trim()),
+          'bike': int.parse(_bike.text.trim())
         },
-        'hallSetupComplete': true,
-        'timezone': 'Asia/Kolkata',
+        if (!editing) ...{
+          'hallSetupComplete': true,
+          'timezone': 'Asia/Kolkata'
+        },
       });
       if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => HallBusinessHomeScreen(business: widget.business),
-        ),
-      );
-    } catch (e) {
+      if (editing) {
+        Navigator.pop(context);
+      } else {
+        Navigator.pushReplacement(
+            context,
+            MaterialPageRoute<void>(
+                builder: (_) => HallBusinessHomeScreen(
+                    business: widget.business, initialVenue: venue)));
+      }
+    } catch (_) {
       if (!mounted) return;
-      showGxSnack(context, 'Save failed: $e', type: GxSnackType.error);
-    } finally {
-      if (mounted) setState(() => _saving = false);
+      setState(() => _saving = false);
+      showGxSnack(context,
+          'Could not save the venue. Check your connection and try again.',
+          type: GxSnackType.error);
     }
   }
 
-  @override
-  Widget build(BuildContext context) =>
-      BusinessWorkspace(builder: _buildWorkspace);
+  Widget _number(TextEditingController controller, String title, IconData icon,
+          {int min = 0, int max = 10000}) =>
+      TextFormField(
+          key: ValueKey(title),
+          controller: controller,
+          enabled: !_saving,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(labelText: title, prefixIcon: Icon(icon)),
+          validator: (raw) {
+            final value = int.tryParse(raw?.trim() ?? '');
+            return value != null && value >= min && value <= max
+                ? null
+                : 'Enter a whole number from $min to $max';
+          });
 
-  Widget _buildWorkspace(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Hall venue setup')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Text(
-            widget.business.name,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'How many halls or spaces do you want to list?',
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-          const SizedBox(height: 16),
-          GxTextField(
-            controller: _countCtrl,
-            label: 'Number of halls',
-            keyboardType: TextInputType.number,
-          ),
-          const SizedBox(height: 12),
-          if (!_showParking)
-            GxButton(
-              label: 'Next — parking',
-              onTap: () => setState(() => _showParking = true),
-            )
-          else ...[
-            GxTextField(
-              controller: _carCtrl,
-              label: 'Car parking spots (shared)',
-              keyboardType: TextInputType.number,
-            ),
-            const SizedBox(height: 12),
-            GxTextField(
-              controller: _bikeCtrl,
-              label: 'Bike parking spots (shared)',
-              keyboardType: TextInputType.number,
-            ),
-            const SizedBox(height: 20),
-            GxButton(
-              label: _saving ? 'Saving…' : 'Save and continue',
-              onTap: _saving ? null : _save,
-            ),
-          ],
-        ],
-      ),
-    );
+  @override
+  Widget build(BuildContext context) {
+    final shared = (int.tryParse(_count.text) ?? 1) > 1;
+    final backStep = !editing && _parking;
+    return BusinessWorkspace(
+        builder: (context) => PopScope(
+            canPop: !_saving && !backStep,
+            onPopInvokedWithResult: (pop, _) {
+              if (!pop && backStep && !_saving) {
+                setState(() => _parking = false);
+              }
+            },
+            child: Scaffold(
+              appBar: AppBar(
+                  title: Text(editing ? 'Venue settings' : 'Hall setup')),
+              body: SafeArea(
+                  child: Form(
+                      key: _form,
+                      child: ListView(
+                          padding: const EdgeInsets.all(16),
+                          children: [
+                            HallIdentity(
+                                widget.business.name,
+                                editing
+                                    ? 'Venue-wide settings'
+                                    : 'Step ${_parking ? 2 : 1} of 2'),
+                            const SizedBox(height: 18),
+                            if (!editing) ...[
+                              LinearProgressIndicator(
+                                  value: _parking ? 1 : .5,
+                                  borderRadius: BorderRadius.circular(6)),
+                              const SizedBox(height: 18),
+                            ],
+                            if (!_parking || editing) ...[
+                              OwnerPanel([
+                                const OwnerHeading('Halls at this venue'),
+                                const Text(
+                                    'How many halls or event spaces does this venue have?'),
+                                _number(_count, 'Number of halls',
+                                    Icons.account_balance_outlined,
+                                    min: _minimum, max: _maximum),
+                                Text(editing
+                                    ? 'You already have ${widget.hallCount} halls here.'
+                                    : 'You can add each hall and set its prices after setup.'),
+                              ], gap: 16),
+                              const SizedBox(height: 16),
+                            ],
+                            if (_parking) ...[
+                              OwnerPanel([
+                                OwnerHeading(shared || editing
+                                    ? 'Shared parking'
+                                    : 'Parking'),
+                                const Text(
+                                    'Enter the total parking capacity for the venue. Enter 0 if parking is unavailable.'),
+                                _number(_car, 'Car parking',
+                                    Icons.directions_car_outlined),
+                                _number(_bike, 'Bike parking',
+                                    Icons.two_wheeler_outlined),
+                              ], gap: 16),
+                              const SizedBox(height: 18),
+                            ],
+                            FilledButton(
+                                onPressed: _saving ? null : _submit,
+                                child: Text(_saving
+                                    ? 'Saving…'
+                                    : !_parking
+                                        ? 'Continue'
+                                        : editing
+                                            ? 'Save changes'
+                                            : 'Save venue')),
+                            TextButton(
+                                onPressed: _saving
+                                    ? null
+                                    : () => Navigator.pop(context),
+                                child: const Text('Cancel')),
+                          ]))),
+            )));
   }
 }

@@ -1,503 +1,754 @@
-import '../../shared/widgets/business_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import '../../repositories/hall_repository.dart';
+
 import '../../repositories/business_repository.dart';
-import 'hall_month_grid.dart';
-import 'hall_booking_settings_screen.dart';
-import 'hall_enquiries_inbox_screen.dart';
+import '../../repositories/hall_repository.dart';
 import '../../shared/models/business.dart';
-import 'hall_access.dart';
 import '../../shared/utils/api_error_message.dart';
-import '../../shared/widgets/gx_button.dart';
 import '../../shared/widgets/gx_network_error.dart';
 import '../../shared/widgets/gx_snackbar.dart';
+import '../business/service_subscription_screen.dart';
+import 'hall_access.dart';
+import 'hall_booking_settings_screen.dart';
+import 'hall_enquiries_inbox_screen.dart';
+import 'hall_entry.dart';
+import 'hall_manage_screen.dart';
+import 'hall_offline_booking_screen.dart';
+import 'hall_owner_availability.dart';
 
-const _kolkataOffset = Duration(hours: 5, minutes: 30);
-
-bool _isKolkata(String tz) => tz == 'Asia/Kolkata' || tz == 'Asia/Calcutta';
-
-Duration _venueOffset(String tz) =>
-    _isKolkata(tz) ? _kolkataOffset : Duration.zero;
-
-/// Venue civil clock, stored in calendar fields only.
-DateTime _venueNow(String tz) {
-  final shifted = DateTime.now().toUtc().add(_venueOffset(tz));
-  return DateTime(
-    shifted.year,
-    shifted.month,
-    shifted.day,
-    shifted.hour,
-    shifted.minute,
-    shifted.second,
-  );
-}
-
-/// UTC instant of civil midnight in the venue timezone.
-DateTime _venueMidnightUtc(String tz, int year, int month, [int day = 1]) {
-  return DateTime.utc(year, month, day).subtract(_venueOffset(tz));
-}
-
-/// Interval calendar for a hall. Month bounds and blocks use the venue timezone.
 class HallCalendarScreen extends HallAccessScreen {
   const HallCalendarScreen({
     super.key,
     required super.business,
-    required this.hallId,
+    required String this.hallId,
     this.operatorHallName,
+    this.hallName,
+    this.initialDate,
   });
-  final String hallId;
+
+  const HallCalendarScreen.all({super.key, required super.business})
+      : hallId = null,
+        operatorHallName = null,
+        hallName = null,
+        initialDate = null;
+
+  final String? hallId;
   final String? operatorHallName;
+  final String? hallName;
+  final DateTime? initialDate;
 
   @override
   String? get operatorHallId => operatorHallName == null ? null : hallId;
 
   @override
-  Widget buildVerified(Business current) =>
-      _HallCalendar(business: current, hallId: hallId, operatorHallName: operatorHallName);
+  Widget buildVerified(Business current) {
+    final calendar = _HallCalendar(
+        business: current,
+        hallId: hallId,
+        hallName: operatorHallName ?? hallName,
+        operatorView: operatorHallName != null,
+        initialDate: initialDate);
+    return operatorHallName == null
+        ? ServiceCalendarGate(business: current, child: calendar)
+        : calendar;
+  }
 }
 
 class _HallCalendar extends ConsumerStatefulWidget {
-  const _HallCalendar({
-    required this.business,
-    required this.hallId,
-    this.operatorHallName,
-  });
+  const _HallCalendar(
+      {required this.business,
+      required this.hallId,
+      required this.operatorView,
+      this.hallName,
+      this.initialDate});
   final Business business;
-  final String hallId;
-  final String? operatorHallName;
+  final String? hallId;
+  final String? hallName;
+  final bool operatorView;
+  final DateTime? initialDate;
 
   @override
-  ConsumerState<_HallCalendar> createState() => _HallCalendarScreenState();
+  ConsumerState<_HallCalendar> createState() => _HallCalendarState();
 }
 
-class _HallCalendarScreenState extends ConsumerState<_HallCalendar> {
-  late DateTime _month;
-  Map<String, dynamic>? _data;
+class _HallCalendarState extends ConsumerState<_HallCalendar> {
+  bool get _all => widget.hallId == null;
+  bool get _dayView => widget.initialDate != null;
+  String get _businessId => widget.business.id;
+  late DateTime _selected;
+  List<HallRow> _halls = [];
+  Map<String, HallAvailability> _months = {};
   bool _loading = true;
-  Object? _loadError;
-  String _tz = 'Asia/Kolkata';
-  bool get _operatorView => widget.operatorHallName != null;
-
-  // Venue-wide blocks affect this hall but only the owner may release them.
-  bool _canRelease(Map block) =>
-      !_operatorView || block['hallId'] == widget.hallId;
+  bool _busy = false;
+  Object? _error;
+  int _generation = 0;
+  Duration get _offset => _months.values.firstOrNull?.offset ?? hallIndiaOffset;
+  DateTime get _today => hallCivilDay(DateTime.now(), _offset);
+  List<HallRow> get _saved =>
+      _halls.where((h) => h['packageSaved'] != false).toList();
 
   @override
   void initState() {
     super.initState();
-    ref.listenManual(serviceCalendarRevisionProvider(widget.business.id), (_, __) {
+    _selected = widget.initialDate ?? _today;
+    ref.listenManual(serviceCalendarRevisionProvider(_businessId), (_, __) {
       if (mounted) _load();
     });
-    final now = _venueNow(_tz);
-    _month = DateTime(now.year, now.month);
     _load();
   }
 
-  DateTime get _from => _venueMidnightUtc(_tz, _month.year, _month.month);
-  DateTime get _to => _venueMidnightUtc(_tz, _month.year, _month.month + 1);
-
-  int _generation = 0;
   Future<void> _load() async {
-    final generation = ++_generation;
+    final current = ++_generation;
+    final repo = ref.read(hallRepositoryProvider);
     setState(() {
       _loading = true;
-      _loadError = null;
+      _error = null;
     });
     try {
-      final data = await ref.read(hallRepositoryProvider).getCalendar(
-            widget.business.id,
-            widget.hallId,
-            from: _from,
-            to: _to,
-          );
-      if (!mounted || generation != _generation) return;
-      final tz = (data['venueTimezone'] as String?) ?? 'Asia/Kolkata';
-      if (tz != _tz) {
-        final now = _venueNow(tz);
-        setState(() {
-          _tz = tz;
-          _month = DateTime(now.year, now.month);
-        });
-        await _load();
-        return;
-      }
+      final halls = _all
+          ? await repo.listHalls(_businessId)
+          : <HallRow>[
+              {
+                'id': widget.hallId,
+                'name': widget.hallName ?? widget.business.name
+              }
+            ];
+      if (!mounted || current != _generation) return;
+      final records = await Future.wait(
+          halls.where((h) => h['packageSaved'] != false).map((h) async {
+        final id = h['id'] as String;
+        return MapEntry(
+            id,
+            await HallAvailability.load(repo, _businessId, id, _selected,
+                month: true));
+      }));
+      if (!mounted || current != _generation) return;
       setState(() {
-        _data = data;
+        _halls = halls;
+        _months = Map.fromEntries(records);
         _loading = false;
-        _loadError = null;
       });
-    } catch (e) {
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _data = null;
-        _loading = false;
-        _loadError = e;
-      });
-    }
-  }
-
-  Future<void> _blockDay(DateTime day) async {
-    await _blockDays(day, day);
-  }
-
-  Future<void> _blockDays(DateTime startDay, DateTime endDay) async {
-    var from = startDay;
-    var to = endDay;
-    if (to.isBefore(from)) {
-      final swap = from;
-      from = to;
-      to = swap;
-    }
-    final startUtc = _venueMidnightUtc(_tz, from.year, from.month, from.day);
-    final endUtc =
-        _venueMidnightUtc(_tz, to.year, to.month, to.day).add(const Duration(days: 1));
-    await _createBlock(startUtc, endUtc);
-  }
-
-  (DateTime first, DateTime last, DateTime initial) _pickerBounds() {
-    final today = _venueNow(_tz);
-    final first = DateTime(today.year, today.month, today.day);
-    final last = first.add(const Duration(days: 730));
-    var initial = DateTime(_month.year, _month.month, 1);
-    if (initial.isBefore(first)) initial = first;
-    if (initial.isAfter(last)) initial = last;
-    return (first, last, initial);
-  }
-
-  Future<DateTimeRange?> _pickRange({DateTime? start}) async {
-    final (first, last, initial) = _pickerBounds();
-    final begin = start ?? initial;
-    return showDateRangePicker(
-      context: context,
-      firstDate: first,
-      lastDate: last,
-      initialDateRange: DateTimeRange(start: begin, end: begin),
-      helpText: 'Choose start and end dates',
-      saveText: 'Apply',
-    );
-  }
-
-  Future<void> _chooseBlock(DateTime day) async {
-    try {
-      final data = await ref
-          .read(hallRepositoryProvider)
-          .getPackage(widget.business.id, widget.hallId);
-      if (!mounted) return;
-      final package = data['package'] as Map?;
-      final slots = ((package?['slotOffers'] as List?) ?? [])
-          .whereType<Map>()
-          .where((slot) => slot['enabled'] != false)
-          .toList();
-      final selection = await showDialog<Map>(
-        context: context,
-        builder: (dialogContext) => SimpleDialog(
-          title: const Text('Block availability'),
-          children: [
-            SimpleDialogOption(
-                onPressed: () => Navigator.pop(dialogContext, const {}),
-                child: const Text('This day only')),
-            SimpleDialogOption(
-                onPressed: () =>
-                    Navigator.pop(dialogContext, const {'range': true}),
-                child: const Text('From this date through another date')),
-            for (final slot in slots)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(dialogContext, slot),
-                child: Text(
-                    '${slot['label']} · ${slot['hallFrom']}–${slot['hallTo']}'),
-              ),
-          ],
-        ),
-      );
-      if (!mounted || selection == null) return;
-      if (selection['range'] == true) {
-        final range = await _pickRange(start: day);
-        if (range != null && mounted) {
-          await _blockDays(range.start, range.end);
-        }
-        return;
-      }
-      if (selection.isEmpty) {
-        await _blockDay(day);
-        return;
-      }
-      final midnight = _venueMidnightUtc(_tz, day.year, day.month, day.day);
-      DateTime at(String value) {
-        final parts = value.split(':');
-        return midnight.add(
-            Duration(hours: int.parse(parts[0]), minutes: int.parse(parts[1])));
-      }
-
-      await _createBlock(at(selection['hallFrom'] as String),
-          at(selection['hallTo'] as String));
     } catch (error) {
-      if (!mounted) return;
-      showGxSnack(context, apiErrorMessage(error), type: GxSnackType.error);
-      if (_operatorView) await _load();
+      if (!mounted || current != _generation) return;
+      setState(() {
+        _halls = [];
+        _months = {};
+        _error = error;
+        _loading = false;
+      });
     }
   }
 
-  Future<void> _createBlock(DateTime startUtc, DateTime endUtc) async {
+  Future<void> _open(Widget screen) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    if (mounted) await _load();
+  }
+
+  void _changeDate(DateTime day) {
+    final reload = !DateUtils.isSameMonth(_selected, day);
+    setState(() => _selected = day);
+    if (reload) _load();
+  }
+
+  bool _canRelease(HallRow row) =>
+      row['offlineBookingId'] == null &&
+      (!widget.operatorView || row['hallId'] == widget.hallId);
+
+  Future<void> _write(Future<void> Function(HallRepository repo) action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
-      await ref.read(hallRepositoryProvider).createBlock(
-        widget.business.id,
-        widget.hallId,
-        {
-          'startAt': startUtc.toIso8601String(),
-          'endAt': endUtc.toIso8601String(),
-          'reason': 'offline',
-          'notes': 'Blocked from app',
-        },
-      );
-      if (mounted) await _load();
+      await action(ref.read(hallRepositoryProvider));
     } catch (e) {
-      if (!mounted) return;
-      showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
-      if (_operatorView) await _load();
-    }
-  }
-
-  String _venueStamp(Object? raw) {
-    final parsed = DateTime.tryParse('${raw ?? ''}');
-    if (parsed == null) return '${raw ?? ''}';
-    final kolkata = _isKolkata(_tz);
-    final local = parsed.toUtc().add(_venueOffset(_tz));
-    String two(int n) => n.toString().padLeft(2, '0');
-    final clock =
-        '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
-    return kolkata ? clock : '$clock UTC';
-  }
-
-  Future<void> _release(String blockId) async {
-    try {
-      await ref
-          .read(hallRepositoryProvider)
-          .releaseBlock(widget.business.id, blockId);
-      if (mounted) await _load();
-    } catch (e) {
-      if (!mounted) return;
-      showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
-      if (_operatorView) await _load();
-    }
-  }
-
-  Future<void> _releaseRange(DateTime startDay, DateTime endDay) async {
-    var from = startDay;
-    var to = endDay;
-    if (to.isBefore(from)) {
-      final swap = from;
-      from = to;
-      to = swap;
-    }
-    final startUtc = _venueMidnightUtc(_tz, from.year, from.month, from.day);
-    final endUtc =
-        _venueMidnightUtc(_tz, to.year, to.month, to.day).add(const Duration(days: 1));
-    final blocks = (_data?['blocks'] as List?) ?? [];
-    final ids = blocks
-        .whereType<Map>()
-        .where(_canRelease)
-        .where((b) => b['releasedAt'] == null)
-        .where((b) {
-          final start = DateTime.tryParse('${b['startAt'] ?? ''}')?.toUtc();
-          final end = DateTime.tryParse('${b['endAt'] ?? ''}')?.toUtc();
-          if (start == null || end == null) return false;
-          return start.isBefore(endUtc) && end.isAfter(startUtc);
-        })
-        .map((b) => b['id'] as String?)
-        .whereType<String>()
-        .toList();
-    if (ids.isEmpty) {
-      showGxSnack(context, 'No blocked dates in that range');
-      return;
-    }
-    try {
-      for (final id in ids) {
-        await ref
-            .read(hallRepositoryProvider)
-            .releaseBlock(widget.business.id, id);
-      }
       if (mounted) {
-        showGxSnack(context, 'Released ${ids.length} block(s)');
+        showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
       }
-      if (mounted) await _load();
-    } catch (e) {
-      if (!mounted) return;
-      showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
-      _load();
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        await _load();
+      }
     }
   }
+
+  Future<void> _block(DateTime start, DateTime end) async {
+    var reason = 'temp';
+    var notes = '';
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+            builder: (context, setDialog) => AlertDialog(
+                    title: const Text('Block availability'),
+                    content: SingleChildScrollView(
+                        child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 14,
+                            children: [
+                          Text('${_stamp(start)} – ${_stamp(end)}'),
+                          DropdownButtonFormField<String>(
+                              initialValue: reason,
+                              isExpanded: true,
+                              decoration:
+                                  const InputDecoration(labelText: 'Reason'),
+                              items: const [
+                                DropdownMenuItem(
+                                    value: 'temp',
+                                    child: Text('Temporary block')),
+                                DropdownMenuItem(
+                                    value: 'maintenance',
+                                    child: Text('Maintenance')),
+                                DropdownMenuItem(
+                                    value: 'other', child: Text('Other')),
+                              ],
+                              onChanged: (v) => setDialog(() => reason = v!)),
+                          TextField(
+                              maxLength: 300,
+                              maxLines: 2,
+                              onChanged: (v) => notes = v.trim(),
+                              decoration: const InputDecoration(
+                                  labelText: 'Notes (optional)')),
+                        ])),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('Cancel')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(context, true),
+                          child: const Text('Block')),
+                    ])));
+    if (!mounted || ok != true) return;
+    await _write((repo) async {
+      await repo.createBlock(_businessId, widget.hallId!, {
+        'startAt': start.toIso8601String(),
+        'endAt': end.toIso8601String(),
+        'reason': reason,
+        'notes': notes,
+      });
+    });
+  }
+
+  String _stamp(DateTime instant) =>
+      DateFormat('d MMM yyyy, h:mm a').format(instant.toUtc().add(_offset));
+
+  Future<void> _range({required bool release}) async {
+    final today = _today;
+    final last = DateTime(today.year + 3, today.month, today.day);
+    final first = _selected.isBefore(today) || _selected.isAfter(last)
+        ? today
+        : _selected;
+    final range = await showDateRangePicker(
+        context: context,
+        firstDate: today,
+        lastDate: last,
+        initialDateRange: DateTimeRange(start: first, end: first),
+        saveText: 'Apply');
+    if (range == null || !mounted) return;
+    final start = hallMidnight(range.start, _offset);
+    final end = hallMidnight(range.end, _offset).add(const Duration(days: 1));
+    if (!release) return _block(start, end);
+    final repo = ref.read(hallRepositoryProvider);
+    try {
+      final data = await repo.getCalendar(_businessId, widget.hallId!,
+          from: start, to: end);
+      if (!mounted) return;
+      final matching =
+          HallAvailability(data).blocks.where(_canRelease).toList();
+      if (matching.isEmpty) {
+        showGxSnack(context, 'No manual blocks in that range.');
+        return;
+      }
+      final ok = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+                  title: Text('Release ${matching.length} manual block(s)?'),
+                  content: SingleChildScrollView(
+                      child: Text(
+                          'Each block will be released in full, including any days outside your selection.\n\n${matching.map(_blockText).join('\n\n')}')),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Cancel')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: const Text('Release')),
+                  ]));
+      if (!mounted || ok != true) return;
+      await _write((repo) async {
+        for (final block in matching) {
+          await repo.releaseBlock(_businessId, block['id'] as String);
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        showGxSnack(context, apiErrorMessage(e), type: GxSnackType.error);
+      }
+    }
+  }
+
+  String _blockText(HallRow row) {
+    final start = DateTime.tryParse('${row['startAt']}');
+    final end = DateTime.tryParse('${row['endAt']}');
+    if (start == null || end == null) return '${row['reason'] ?? 'Blocked'}';
+    return '${_stamp(start)} – ${_stamp(end)}';
+  }
+
+  void _requests() => _open(HallEnquiriesInboxScreen(
+      business: widget.business,
+      hallId: widget.hallId,
+      operatorHallName: widget.operatorView ? widget.hallName : null));
+
+  void _offline({String? slotId, String? bookingId}) =>
+      _open(HallOfflineBookingScreen(
+        business: widget.business,
+        hallId: widget.hallId,
+        operatorHallName: widget.operatorView ? widget.hallName : null,
+        initialDate: _selected,
+        initialSlotId: slotId,
+        booking: bookingId == null
+            ? null
+            : {'id': bookingId, 'hallId': widget.hallId},
+      ));
 
   @override
-  Widget build(BuildContext context) =>
-      BusinessWorkspace(builder: _buildWorkspace);
-
-  Widget _buildWorkspace(BuildContext context) {
-    final kolkata = _isKolkata(_tz);
-    final tzLabel = kolkata
-        ? ((_data?['timezoneLabel'] as String?) ??
-            'Times shown in IST (Kolkata)')
-        : 'Times shown in UTC ($_tz)';
-    final blocks = (_data?['blocks'] as List?) ?? [];
-    final reservations = (_data?['reservations'] as List?) ?? [];
-    final activeBlocks = blocks
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .where((b) => b['releasedAt'] == null)
-        .toList();
-    final bookingRows = reservations
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Hall calendar'),
+  Widget build(BuildContext context) => HallCalendarPage(
+        title: _all
+            ? 'All halls calendar'
+            : _dayView
+                ? 'Manage availability'
+                : widget.operatorView
+                    ? 'Hall calendar'
+                    : 'Calendar & Availability',
         actions: [
-          if (!_operatorView)
+          if (!widget.operatorView && (!_all || _saved.length == 1))
             IconButton(
-              tooltip: 'Booking settings',
-              icon: const Icon(Icons.tune),
-              onPressed: () async {
-                await Navigator.of(context).push<void>(MaterialPageRoute(
-                    builder: (_) => HallBookingSettingsScreen(
-                        business: widget.business, hallId: widget.hallId)));
-                if (mounted) await _load();
-              },
-            ),
+                tooltip: 'Booking settings',
+                icon: const Icon(Icons.tune),
+                onPressed: _loading || _error != null
+                    ? null
+                    : () => _open(HallBookingSettingsScreen(
+                        business: widget.business,
+                        hallId: widget.hallId ?? _saved.single['id'] as String,
+                        hallName: widget.hallName ??
+                            (_all ? hallLabel(_saved.single) : null)))),
           IconButton(
-            tooltip: 'Refresh calendar',
-            icon: const Icon(Icons.refresh),
-            onPressed: _loading ? null : _load,
-          ),
+              tooltip: 'Refresh calendar',
+              icon: const Icon(Icons.refresh),
+              onPressed: _loading || _busy ? null : _load),
         ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _loadError != null
-              ? GxNetworkError(error: _loadError,
-                  title: 'Hall calendar unavailable', onRetry: _load)
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                BusinessSectionHeading(
-                  icon: Icons.calendar_month_outlined,
-                  title: widget.operatorHallName ?? widget.business.name,
-                  subtitle: _operatorView
-                      ? widget.business.name
-                      : 'Availability and bookings',
-                ),
-                if (_operatorView)
-                  ListTile(
-                    leading: const Icon(Icons.inbox_outlined),
-                    title: const Text('Assigned booking requests'),
-                    subtitle: const Text('View only'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () async {
-                      await Navigator.push<void>(context, MaterialPageRoute(
-                        builder: (_) => HallEnquiriesInboxScreen(
-                          business: widget.business,
-                          hallId: widget.hallId,
-                          operatorHallName: widget.operatorHallName,
-                        ),
-                      ));
-                      if (mounted) await _load();
-                    },
-                  ),
-                const SizedBox(height: 10),
-                Row(children: [
-                  IconButton(
-                    tooltip: 'Previous month',
-                    icon: const Icon(Icons.chevron_left),
-                    onPressed: () {
-                      setState(() => _month = DateTime(_month.year, _month.month - 1));
-                      _load();
-                    },
-                  ),
-                  Expanded(child: Text(
-                    DateFormat('MMMM yyyy').format(_month),
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800),
-                  )),
-                  IconButton(
-                    tooltip: 'Next month',
-                    icon: const Icon(Icons.chevron_right),
-                    onPressed: () {
-                      setState(() => _month = DateTime(_month.year, _month.month + 1));
-                      _load();
-                    },
-                  ),
-                ]),
-                Text(tzLabel, style: Theme.of(context).textTheme.bodySmall),
-                const SizedBox(height: 12),
-                HallMonthGrid(
-                  month: _month,
-                  venueOffset: _venueOffset(_tz),
-                  blocks: activeBlocks,
-                  reservations: bookingRows,
-                  onSelectDate: _chooseBlock,
-                ),
-                const Divider(height: 32),
-                Text('Active blocks (${activeBlocks.length})',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                ...activeBlocks.map((b) {
-                  return ListTile(
-                    title: Text(
-                        '${_venueStamp(b['startAt'])} → ${_venueStamp(b['endAt'])}'),
-                    subtitle: Text('${b['reason']} · ${b['notes'] ?? ''}'),
-                    trailing: _canRelease(b)
-                        ? TextButton(
-                            onPressed: () => _release(b['id'] as String),
-                            child: const Text('Release'),
-                          )
-                        : const Tooltip(
-                            message: 'Venue block managed by the owner',
-                            child: Icon(Icons.lock_outline),
-                          ),
-                  );
-                }),
-                const SizedBox(height: 12),
-                Text('Reservations (${reservations.length})',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                ...reservations.whereType<Map>().map((r) {
-                  final m = Map<String, dynamic>.from(r);
-                  return ListTile(
-                    title: Text('${m['status']}: ${_venueStamp(m['startAt'])}'),
-                    subtitle: Text('→ ${_venueStamp(m['endAt'])}'),
-                  );
-                }),
-                const SizedBox(height: 16),
-                GxButton(
-                  label: 'Block a date range',
-                  onTap: () async {
-                    final range = await _pickRange();
-                    if (range != null && mounted) {
-                      await _blockDays(range.start, range.end);
-                    }
-                  },
-                ),
-                const SizedBox(height: 8),
-                GxButton(
-                  label: 'Release a date range',
-                  onTap: () async {
-                    final range = await _pickRange();
-                    if (range != null && mounted) {
-                      await _releaseRange(range.start, range.end);
-                    }
-                  },
-                ),
-                const SizedBox(height: 8),
-                GxButton(
-                  label: 'Block today (full day, venue TZ)',
-                  onTap: () {
-                    final today = _venueNow(_tz);
-                    _blockDay(DateTime(today.year, today.month, today.day));
-                  },
-                ),
-              ],
-            ),
-    );
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? GxNetworkError(
+                    error: _error,
+                    title: 'Hall calendar unavailable',
+                    onRetry: _load)
+                : Builder(builder: _body),
+      );
+
+  Widget _body(BuildContext context) {
+    final saved = _saved;
+    final now = DateTime.now().toUtc();
+    final selected = _selected;
+    int openCount(DateTime day) => _months.values
+        .where((m) => m.slots(day, now).any((slot) =>
+            slot.state == HallSlotState.available && slot.start.isAfter(now)))
+        .length;
+    final single = _months[widget.hallId];
+    final slots = single?.slots(selected, now).toList() ?? const <HallSlot>[];
+    final date = DateFormat('EEE, d MMM yyyy').format(selected);
+    final dayStart = hallMidnight(selected, _offset);
+    final dayEnd = dayStart.add(const Duration(days: 1));
+    final count = saved.length;
+    return RefreshIndicator(
+        onRefresh: _load,
+        child: AbsorbPointer(
+            absorbing: _busy,
+            child: ListView(
+                padding: const EdgeInsets.all(14),
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  HallPanel(tint: true, children: [
+                    Text(widget.hallName ?? widget.business.name,
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(fontWeight: FontWeight.bold)),
+                    Text(_all
+                        ? '$count ${count == 1 ? 'hall' : 'halls'} · One calendar'
+                        : '${widget.hallName == null ? 'Availability and bookings' : widget.business.name} · ${_offset == Duration.zero ? 'UTC' : 'IST'}'),
+                  ]),
+                  if (widget.operatorView)
+                    ListTile(
+                        leading: const Icon(Icons.inbox_outlined),
+                        title: const Text('Assigned booking requests'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _requests),
+                  if (_all && _halls.isEmpty) ...[
+                    const SizedBox(height: 14),
+                    HallPanel(children: [
+                      const Text('Add your first hall to manage availability.'),
+                      FilledButton(
+                          onPressed: () =>
+                              _open(HallEntry(business: widget.business)),
+                          child: const Text('Add a hall')),
+                    ]),
+                  ],
+                  if (!_dayView && count > 0) ...[
+                    const SizedBox(height: 12),
+                    _Month(
+                        selected: selected,
+                        today: _today,
+                        onChange: _changeDate,
+                        total: count,
+                        openCount: openCount,
+                        availability: single,
+                        now: now),
+                  ],
+                  if (count > 0) ...[
+                    const SizedBox(height: 10),
+                    if (_dayView)
+                      _Bar(
+                          title: date,
+                          day: true,
+                          onStep: (n) => _changeDate(DateTime(
+                              selected.year, selected.month, selected.day + n)))
+                    else
+                      Row(children: [
+                        Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                              Text(date,
+                                  style: const TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.bold)),
+                              if (_all)
+                                Text(
+                                    '${openCount(selected)} of $count halls have an open slot'),
+                            ])),
+                        OutlinedButton(
+                            onPressed: () => _changeDate(_today),
+                            child: const Text('Today')),
+                      ]),
+                  ],
+                  if (_all)
+                    for (final hall in _halls) ...[
+                      const SizedBox(height: 12),
+                      _overview(hall, now),
+                    ],
+                  if (single != null) ...[
+                    if (slots.isEmpty)
+                      const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16),
+                          child: Text(
+                              'No booking slots enabled. Set them under Pricing & packages.')),
+                    for (final slot in slots) ...[
+                      const SizedBox(height: 10),
+                      _slotCard(slot, now),
+                    ],
+                    // A slot can be disabled or removed after it was booked.
+                    for (final b in single.blocks.where((b) =>
+                        b['offlineBookingId'] != null &&
+                        single.overlaps(b, dayStart, dayEnd) &&
+                        !slots.any((s) => s.record == b)))
+                      ListTile(
+                          leading: const Icon(Icons.event_note),
+                          title: const Text('Offline booking'),
+                          subtitle: Text(_blockText(b)),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () =>
+                              _offline(bookingId: b['offlineBookingId'])),
+                    for (final b in single.blocks.where((b) =>
+                        b['offlineBookingId'] == null &&
+                        (b['startAt'] == null ||
+                            single.overlaps(b, dayStart, dayEnd)))) ...[
+                      const SizedBox(height: 10),
+                      HallPanel(children: [
+                        Text(_blockText(b)),
+                        Text([b['reason'], b['notes']]
+                            .whereType<String>()
+                            .where((value) => value.isNotEmpty)
+                            .join(' · ')),
+                        if (_canRelease(b))
+                          OutlinedButton(
+                              onPressed: () => _write((repo) =>
+                                  repo.releaseBlock(
+                                      _businessId, b['id'] as String)),
+                              child: const Text('Release'))
+                        else
+                          const Tooltip(
+                              message: 'Venue block managed by the owner',
+                              child: Icon(Icons.lock_outline)),
+                      ]),
+                    ],
+                    for (final r in single.reservations
+                        .where((r) => single.overlaps(r, dayStart, dayEnd)))
+                      ListTile(
+                          leading: const Icon(Icons.event_available),
+                          title: Text(r['status'] == 'HELD'
+                              ? 'Awaiting advance'
+                              : 'Confirmed'),
+                          subtitle: Text(_blockText(r)),
+                          onTap: _requests),
+                    if (!selected.isBefore(_today)) ...[
+                      const SizedBox(height: 14),
+                      OutlinedButton.icon(
+                          onPressed: () => _block(dayStart, dayEnd),
+                          icon: const Icon(Icons.block),
+                          label: const Text('Block full day')),
+                    ],
+                    TextButton(
+                        onPressed: () => _range(release: false),
+                        child: const Text('Block a date range')),
+                    TextButton(
+                        onPressed: () => _range(release: true),
+                        child: const Text('Release a date range')),
+                  ],
+                  if (_busy) const LinearProgressIndicator(),
+                ])));
+  }
+
+  Widget _overview(HallRow hall, DateTime now) {
+    final id = hall['id'] as String;
+    final data = _months[id];
+    return HallPanel(children: [
+      Row(children: [
+        Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(hallLabel(hall),
+              style:
+                  const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          Text(data == null
+              ? 'Setup required · No booking slots yet'
+              : [
+                  hall['spaceType'] == 'outdoor' ? 'Outdoor' : 'Indoor',
+                  if (hall['listingActive'] == false) 'Listing paused'
+                ].join(' · ')),
+        ])),
+        Flexible(
+            child: TextButton(
+                onPressed: () => _open(data == null
+                    ? HallManageScreen(business: widget.business, hallId: id)
+                    : HallCalendarScreen(
+                        business: widget.business,
+                        hallId: id,
+                        hallName: hallLabel(hall),
+                        initialDate: _selected)),
+                child: Text(data == null ? 'Finish setup ›' : 'Manage day ›'))),
+      ]),
+      if (data != null)
+        for (final s in data.slots(_selected, now, overview: true))
+          _slotTitle(s),
+    ]);
+  }
+
+  Widget _slotTitle(HallSlot slot) => Row(children: [
+        Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(slot.label, style: const TextStyle(fontWeight: FontWeight.bold)),
+          Text(slot.times(_offset), style: const TextStyle(fontSize: 13)),
+        ])),
+        const SizedBox(width: 8),
+        Flexible(
+            child: DecoratedBox(
+                decoration: BoxDecoration(
+                    color: slot.state.color.withValues(alpha: 0.11),
+                    borderRadius: BorderRadius.circular(18)),
+                child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    child: Text(slot.state.label,
+                        style: TextStyle(
+                            color:
+                                Theme.of(context).brightness == Brightness.dark
+                                    ? null
+                                    : slot.state.color,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12))))),
+      ]);
+
+  Widget _slotCard(HallSlot slot, DateTime now) {
+    final enabled = slot.state == HallSlotState.available;
+    return HallPanel(children: [
+      _slotTitle(slot),
+      if (enabled) ...[
+        Wrap(spacing: 12, runSpacing: 5, children: [
+          for (final type in ['NoAc', 'Ac'])
+            if (slot.offer['offer$type'] != false &&
+                slot.offer['price$type'] is num &&
+                (slot.offer['price$type'] as num) > 0)
+              Text(
+                  '${type == 'NoAc' ? 'Without AC' : 'With AC'} · ${hallRupees(slot.offer['price$type'] as num)}'),
+        ]),
+        FilledButton.icon(
+            onPressed: () => _offline(slotId: slot.id),
+            icon: const Icon(Icons.add),
+            label: const Text('Add offline booking')),
+        OutlinedButton(
+            onPressed: () => _block(slot.start, slot.end),
+            child: const Text('Block slot')),
+      ] else if (slot.state == HallSlotState.offline)
+        OutlinedButton(
+            onPressed: () =>
+                _offline(bookingId: slot.record!['offlineBookingId']),
+            child: const Text('Manage booking'))
+      else if (slot.state == HallSlotState.confirmed ||
+          slot.state == HallSlotState.held)
+        OutlinedButton(
+            onPressed: _requests, child: const Text('Manage booking'))
+      else if (!slot.end.isAfter(now))
+        const Text('Past time · Read only'),
+    ]);
+  }
+}
+
+class _Bar extends StatelessWidget {
+  const _Bar({required this.title, required this.onStep, this.day = false});
+  final String title;
+  final bool day;
+  final ValueChanged<int> onStep;
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        IconButton(
+            tooltip: day ? 'Previous day' : 'Previous month',
+            onPressed: () => onStep(-1),
+            icon: const Icon(Icons.chevron_left)),
+        Expanded(
+            child: Text(title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontWeight: FontWeight.w800, fontSize: 17))),
+        IconButton(
+            tooltip: day ? 'Next day' : 'Next month',
+            onPressed: () => onStep(1),
+            icon: const Icon(Icons.chevron_right)),
+      ]);
+}
+
+class _Month extends StatelessWidget {
+  const _Month(
+      {required this.selected,
+      required this.today,
+      required this.onChange,
+      required this.total,
+      required this.openCount,
+      required this.availability,
+      required this.now});
+  final DateTime selected, today, now;
+  final ValueChanged<DateTime> onChange;
+  final int total;
+  final int Function(DateTime) openCount;
+  final HallAvailability? availability;
+
+  @override
+  Widget build(BuildContext context) {
+    final first = DateTime(selected.year, selected.month);
+    final offset = first.weekday % 7;
+    final days = DateUtils.getDaysInMonth(first.year, first.month);
+    final all = availability == null;
+    const free = Color(0xff117747),
+        some = Color(0xffb97819),
+        none = Color(0xffb42b35);
+    Widget dot(Color color) => Container(
+        width: 6,
+        height: 6,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: color));
+    Widget cell(int day) {
+      if (day < 1 || day > days) return const SizedBox.shrink();
+      final date = DateTime(first.year, first.month, day);
+      final past = date.isBefore(today);
+      final active = DateUtils.isSameDay(date, selected);
+      final count = openCount(date);
+      final states = availability?.slots(date, now).map((s) => s.state).toSet();
+      final colors = all
+          ? [
+              count == 0
+                  ? none
+                  : count == total
+                      ? free
+                      : some
+            ]
+          : states!.isEmpty
+              ? [HallSlotState.past.color]
+              : states.map((s) => s.color);
+      return Semantics(
+          button: true,
+          selected: active,
+          label:
+              '${DateFormat.yMMMMd().format(date)}, $count halls with open slots',
+          child: InkWell(
+              onTap: () => onChange(date),
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      color:
+                          active ? Theme.of(context).colorScheme.primary : null,
+                      border: DateUtils.isSameDay(date, today)
+                          ? Border.all(
+                              color: Theme.of(context).colorScheme.primary)
+                          : null),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 4,
+                      children: [
+                        FittedBox(
+                            child: Text('$day',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: active
+                                        ? Theme.of(context)
+                                            .colorScheme
+                                            .onPrimary
+                                        : past
+                                            ? Colors.grey
+                                            : null))),
+                        Wrap(
+                            spacing: 2,
+                            runSpacing: 2,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              if (past)
+                                dot(Colors.grey)
+                              else
+                                for (final c in colors)
+                                  dot(active ? Colors.white : c),
+                            ]),
+                      ]))));
+    }
+
+    final legend = all
+        ? {'All halls have space': free, 'Some have space': some, 'None': none}
+        : {for (final s in HallSlotState.values) s.label: s.color};
+    return HallPanel(children: [
+      _Bar(
+          title: DateFormat('MMMM yyyy').format(first),
+          onStep: (n) => onChange(DateTime(first.year, first.month + n))),
+      Row(children: [
+        for (final name in 'SMTWTFS'.split(''))
+          Expanded(
+              child: Center(
+                  child: Text(name,
+                      style: const TextStyle(fontWeight: FontWeight.bold))))
+      ]),
+      for (int i = 1 - offset; i <= days; i += 7)
+        Row(children: [
+          for (int j = 0; j < 7; j++) Expanded(child: cell(i + j))
+        ]),
+      Wrap(spacing: 12, runSpacing: 6, children: [
+        for (final entry in legend.entries)
+          Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+            dot(entry.value),
+            Flexible(
+                child: Text(entry.key, style: const TextStyle(fontSize: 12)))
+          ]),
+      ]),
+    ]);
   }
 }

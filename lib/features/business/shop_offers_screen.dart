@@ -16,6 +16,7 @@ import 'shop_subscription_screen.dart';
 part 'shop_offer_terms.dart';
 part 'shop_offer_editor.dart';
 part 'shop_coupon_taken.dart';
+part 'shop_offer_list.dart';
 
 enum _Section { offers, claims, enquiries, operators }
 
@@ -38,10 +39,14 @@ class ShopOffersScreen extends ConsumerStatefulWidget {
       {super.key,
       required this.business,
       this.initialTab = 0,
+      this.initialHistory = false,
+      this.startCreating = false,
       this.isOperator = false,
       this.canManageOffers = true});
   final Business business;
   final int initialTab;
+  final bool initialHistory;
+  final bool startCreating;
   final bool isOperator;
   final bool canManageOffers;
 
@@ -49,36 +54,26 @@ class ShopOffersScreen extends ConsumerStatefulWidget {
   ConsumerState<ShopOffersScreen> createState() => _ShopOffersScreenState();
 }
 
-class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
-    with SingleTickerProviderStateMixin {
+class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen> {
   String get _id => widget.business.id;
   bool get _cashier => widget.isOperator && !widget.canManageOffers;
-  late final TabController _tabs;
   late final AppLifecycleListener _lifecycle;
   late final Timer _poll;
-  String _filter = '';
+  final _search = TextEditingController();
+  _OfferState? _filter;
   bool _busy = false;
-  static const _titles = [
-    'Offers',
-    'Daily Coupons',
-    'Coupon Taken',
-    'Enquiries'
-  ];
-  late final List<int> _visible;
+  late bool _history = widget.initialHistory;
+  late int _pageIndex;
+  bool _started = false;
 
   @override
   void initState() {
     super.initState();
-    _visible = [if (!_cashier) 0, 1, 2, if (!widget.isOperator) 3];
-    _tabs = TabController(
-      vsync: this,
-      length: _visible.length,
-      initialIndex: _visible.indexOf(_visible.contains(widget.initialTab)
-          ? widget.initialTab
-          : _cashier
-              ? 2
-              : 0),
-    );
+    _pageIndex = switch (widget.initialTab) {
+      1 || 2 => widget.initialTab,
+      3 when !widget.isOperator => 3,
+      _ => _cashier ? 2 : 0,
+    };
     _lifecycle = AppLifecycleListener(onResume: _refresh);
     _poll = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!_busy &&
@@ -93,7 +88,7 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
   void dispose() {
     _lifecycle.dispose();
     _poll.cancel();
-    _tabs.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -150,26 +145,47 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
     if (mounted && confirmed == true) await _run(update, success);
   }
 
-  Future<void> _edit(
-      {bool coupon = false,
-      _Record? offer,
-      _Record? source,
-      List<_Record> options = const []}) async {
-    final result =
-        await Navigator.of(context).push(ModuleRoute<String>.business(
+  Future<void> _edit({
+    bool coupon = false,
+    _Record? offer,
+    _Record? source,
+    _Record? repeat,
+    bool linked = false,
+    bool fromDashboard = false,
+  }) async {
+    final result = await Navigator.of(context)
+        .push(ModuleRoute<({bool coupon, String message})>.business(
       builder: (_) => _OfferEditor(
-          business: widget.business,
-          isOperator: widget.isOperator,
-          coupon: coupon,
-          offer: offer,
-          source: source,
-          options: options),
+        business: widget.business,
+        isOperator: widget.isOperator,
+        coupon: coupon,
+        offer: offer,
+        source: source,
+        repeat: repeat,
+        linked: linked,
+      ),
     ));
-    if (!mounted || result == null) return;
-    setState(() => _filter = '');
-    _tabs.animateTo(_visible.indexOf(coupon ? 1 : 0));
+    if (!mounted) return;
+    if (result == null) {
+      if (fromDashboard) Navigator.maybePop(context);
+      return;
+    }
+    _search.clear();
+    setState(() {
+      _filter = null;
+      _pageIndex = result.coupon ? 1 : 0;
+    });
     _refresh();
-    _saved(result);
+    _saved(result.message);
+  }
+
+  void _openComposerOnce(ShopSubscription sub) {
+    if (_started || !widget.startCreating || _cashier || _pageIndex > 1) return;
+    _started = true;
+    if (_pageIndex == 1 && !sub.canPublishBatch) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _edit(coupon: _pageIndex == 1, fromDashboard: true);
+    });
   }
 
   @override
@@ -178,18 +194,17 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
     return BusinessWorkspace(
         builder: (context) => Scaffold(
               appBar: AppBar(
-                title: Text(widget.business.name),
+                title: Text(switch (_pageIndex) {
+                  2 => _history ? 'Coupon history' : 'Redeem coupon',
+                  3 => 'Enquiries',
+                  _ => _cashier ? 'Daily coupons' : 'My offers',
+                }),
                 actions: [
                   IconButton(
                       tooltip: 'Refresh offers and claims',
                       icon: const Icon(Icons.refresh),
                       onPressed: _busy ? null : _refresh),
                 ],
-                bottom: TabBar(
-                    controller: _tabs,
-                    isScrollable: true,
-                    tabAlignment: TabAlignment.start,
-                    tabs: [for (final i in _visible) Tab(text: _titles[i])]),
               ),
               body: sub.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
@@ -197,19 +212,26 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
                     child: TextButton(
                         onPressed: _refresh,
                         child: Text('${apiErrorMessage(error)}\nTry again'))),
-                data: (snapshot) => SafeArea(
+                data: (snapshot) {
+                  _openComposerOnce(snapshot);
+                  return SafeArea(
                     child: Center(
-                        child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 760),
-                            child: Column(children: [
-                              if (_busy || sub.isLoading)
-                                const LinearProgressIndicator(),
-                              Expanded(
-                                  child:
-                                      TabBarView(controller: _tabs, children: [
-                                for (final i in _visible) _page(i, snapshot),
-                              ])),
-                            ])))),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: Column(children: [
+                          if (_busy || sub.isLoading)
+                            const LinearProgressIndicator(),
+                          if (_pageIndex < 2 && !_cashier)
+                            _OfferTabs(
+                                selected: _pageIndex,
+                                onSelect: (i) =>
+                                    setState(() => _pageIndex = i)),
+                          Expanded(child: _page(_pageIndex, snapshot)),
+                        ]),
+                      ),
+                    ),
+                  );
+                },
               ),
             ));
   }
@@ -233,6 +255,9 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
                 0 => _offers(rows, sub),
                 1 => _daily(rows, sub),
                 2 => _CouponTaken(
+                    initialHistory: widget.initialHistory,
+                    onHistoryChanged: (value) =>
+                        setState(() => _history = value),
                     rows: rows,
                     sub: sub,
                     shop: widget.business,
@@ -249,7 +274,11 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
                         (row['coinsCharged'] ?? 0) > 0
                             ? 'Coupon cancelled · ${row['coinsCharged']} coins refunded'
                             : 'Coupon cancelled')),
-                _ => _enquiries(rows, sub),
+                _ => _enquiries(
+                    rows,
+                    sub,
+                    ref.watch(_shopRows((_id, _Section.offers))).value ??
+                        const []),
               },
             );
       });
@@ -257,125 +286,165 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
   Widget _notice(ShopSubscription sub, String message) =>
       _planNotice(widget.business, sub, widget.isOperator, message);
 
-  List<_Record> _sources(List<_Record> rows) => rows
-      .where((row) =>
-          row['claimMode'] != 'CLAIM' &&
-          row['kind'] != 'PACKAGE' &&
-          row['usableToday'] == true)
-      .toList();
-
   Widget _offers(List<_Record> rows, ShopSubscription sub) {
-    final offers = rows
-        .where((row) =>
-            row['claimMode'] != 'CLAIM' &&
-            (_filter.isEmpty || row['status'] == _filter))
-        .toList();
+    final query = _search.text.trim().toLowerCase();
+    final counts = <_OfferState, int>{};
+    final visible = <_Record>[];
+    final linked = <Object>{};
+    final today = _today;
+    var total = 0;
+    for (final row in rows) {
+      if (row['claimMode'] == 'CLAIM') {
+        if (row['serviceDate'] == today &&
+            row['offerId'] != null &&
+            row['status'] != 'ENDED') {
+          linked.add(row['offerId']);
+        }
+        continue;
+      }
+      if (row['kind'] == 'PACKAGE') continue;
+      total++;
+      final status = _offerState(row, today);
+      counts[status] = (counts[status] ?? 0) + 1;
+      if (_filter != null && status != _filter) continue;
+      if (query.isNotEmpty &&
+          ![row['title'], _offerSummary(row), row['terms']?['exclusion_note']]
+              .whereType<String>()
+              .any((text) => text.toLowerCase().contains(query))) {
+        continue;
+      }
+      visible.add(row);
+    }
+    final filtered = _filter != null || query.isNotEmpty;
     return _ShopList(
       name: 'offers',
       header: [
-        Text(
-            '${sub.current.name} · ${sub.liveOffers} / ${sub.current.generalOffers ?? 'Unlimited'} live offers'),
         if (widget.business.status != 'VERIFIED')
           const Text('Offers go live after the shop is verified.'),
         if (sub.fullOffers)
           _notice(sub,
               'Live offer limit reached. Pause an offer to free a place or save a draft.'),
-        _Choices(options: const {
-          '': 'All',
-          'LIVE': 'Live',
-          'PAUSED': 'Paused',
-          'DRAFT': 'Draft',
-          'ENDED': 'Ended'
-        }, value: _filter, select: (value) => setState(() => _filter = value)),
+        _OfferFilters(
+          search: _search,
+          total: total,
+          counts: counts,
+          value: _filter,
+          select: (status) => setState(() => _filter = status),
+        ),
       ],
-      rows: offers,
-      empty: 'No matching offers yet.',
-      item: (row) => _offer(row, rows, sub),
-      label: 'Create Offer',
+      rows: visible,
+      emptyState: _OwnerEmpty(
+        icon: Icons.local_offer_outlined,
+        title: filtered ? 'No matching offers' : 'No walk-in offers yet',
+        message: filtered
+            ? 'Try another search or filter.'
+            : 'Create an offer that customers can use by visiting directly.',
+        reset: !filtered
+            ? null
+            : () {
+                _search.clear();
+                setState(() => _filter = null);
+              },
+      ),
+      item: (row) =>
+          _offer(row, _offerState(row, today), linked.contains(row['id']), sub),
+      label: 'Create offer',
       onCreate: _busy ? null : () => _edit(),
     );
   }
 
-  Widget _offer(_Record row, List<_Record> rows, ShopSubscription sub) {
+  Widget _endButton(_Record row) => TextButton(
+        onPressed: _busy
+            ? null
+            : () => _confirm(
+                  'End offer',
+                  'Remove ${row['title']} from the shop?',
+                  (repo) => repo.endShopOffer(_id, row['id']),
+                  'Offer ended',
+                ),
+        child: const Text('End'),
+      );
+
+  Widget _offer(
+      _Record row, _OfferState state, bool linked, ShopSubscription sub) {
     final id = row['id'] as String;
-    final status = row['status'];
-    final live = status == 'LIVE';
-    final paused = status == 'PAUSED';
-    final package = row['kind'] == 'PACKAGE';
-    final scheduled =
-        live && (row['validFrom'] as String? ?? '').compareTo(_today) > 0;
-    final ended = status == 'ENDED';
-    final valid = row['usableToday'] == true;
-    final code = row['code'] as String? ?? '';
-    final badge = scheduled
-        ? 'Scheduled'
-        : switch (status) {
-            'LIVE' => row['isActive'] == false ? 'Awaiting activation' : 'Live',
-            'PAUSED' => 'Paused',
-            'DRAFT' => 'Draft',
-            _ => 'Ended',
-          };
+    final expired = state == _OfferState.expired;
+    final enabled =
+        state == _OfferState.active || state == _OfferState.scheduled;
+    final canResume = !sub.fullOffers ||
+        (row['validFrom'] as String? ?? '').compareTo(_today) > 0;
     return _ShopCard(children: [
-      _OfferInfo(row: row, badge: badge),
-      if (code.isNotEmpty) Text('Code · $code'),
-      if (package) const Text('Enquiry package'),
-      if (!ended)
-        Wrap(spacing: 8, runSpacing: 6, children: [
-          if (!package && (live || paused))
-            OutlinedButton(
-                onPressed: _busy || paused && sub.fullOffers
+      _StatusRow(
+        label: state.label,
+        live: state == _OfferState.active,
+        warning: state == _OfferState.scheduled,
+        toggle: expired || state == _OfferState.draft
+            ? null
+            : _OwnerSwitch(
+                key: ValueKey('offer-switch-$id'),
+                label: "Offer active: ${row['title']}",
+                value: enabled,
+                onChanged: _busy || (!enabled && !canResume)
                     ? null
-                    : () => _run(
-                        (repo) =>
-                            repo.updateShopOffer(_id, id, {'paused': live}),
-                        live ? 'Offer paused' : 'Offer is live'),
-                child: Text(live ? 'Pause' : 'Go Live')),
-          if (!package)
-            OutlinedButton(
-                onPressed: _busy ? null : () => _edit(offer: row),
-                child: const Text('Edit')),
-          if (!widget.isOperator && row['canEnd'] == true)
-            TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => _confirm(
-                        'End offer',
-                        'Remove ${row['title']} from the shop?',
-                        (repo) => repo.endShopOffer(_id, id),
-                        'Offer ended'),
-                child: const Text('End')),
-          if (!package && valid)
-            FilledButton.tonal(
-                onPressed: _busy
-                    ? null
-                    : () {
-                        if (!sub.canPublishBatch) {
-                          _tabs.animateTo(_visible.indexOf(1));
-                        } else {
-                          _edit(
-                              coupon: true,
-                              source: row,
-                              options: _sources(rows));
-                        }
-                      },
-                child: const Text('Use for Today’s Coupon')),
-        ]),
+                    : (on) => _run(
+                          (repo) =>
+                              repo.updateShopOffer(_id, id, {'paused': !on}),
+                          on ? 'Offer enabled' : 'Offer paused',
+                        ),
+              ),
+      ),
+      _OfferDetails(row),
+      if (linked)
+        const _OfferLine(Icons.confirmation_number_outlined,
+            'Listed as a daily coupon today'),
+      Wrap(spacing: 8, runSpacing: 4, children: [
+        if (!expired || row['canRenew'] != false)
+          OutlinedButton.icon(
+              onPressed: _busy ? null : () => _edit(offer: row, linked: linked),
+              icon: const Icon(Icons.edit_outlined, size: 17),
+              label: Text(expired
+                  ? 'Renew'
+                  : state == _OfferState.draft
+                      ? 'Edit draft'
+                      : 'Edit')),
+        if (linked)
+          OutlinedButton(
+              onPressed: () => setState(() => _pageIndex = 1),
+              child: const Text('Manage coupon'))
+        else if (state == _OfferState.active && row['usableToday'] == true)
+          OutlinedButton(
+              onPressed: _busy
+                  ? null
+                  : () {
+                      if (!sub.canPublishBatch) {
+                        setState(() => _pageIndex = 1);
+                      } else {
+                        _edit(coupon: true, source: row);
+                      }
+                    },
+              child: const Text('Use as daily coupon')),
+        if (!widget.isOperator && !expired && row['canEnd'] == true)
+          _endButton(row),
+      ]),
     ]);
   }
 
   Widget _daily(List<_Record> rows, ShopSubscription sub) {
+    final now = _nowIst;
+    final today = _day(now);
+    final yesterday = _day(now.subtract(const Duration(days: 1)));
     final batches = rows
-        .where((row) =>
-            row['claimMode'] == 'CLAIM' && row['serviceDate'] == _today)
+        .where(
+            (row) => row['claimMode'] == 'CLAIM' && row['serviceDate'] == today)
         .toList();
+    final canCreate = !_cashier && sub.canPublishBatch;
+    final repeated =
+        batches.map((b) => b['repeatFromId']).whereType<String>().toSet();
     return _ShopList(
       name: 'coupons',
       header: [
-        BusinessSectionHeading(
-            icon: Icons.confirmation_number_outlined,
-            title: 'Today · ${_date(_today)}',
-            subtitle:
-                '${sub.dailyBatches} / ${sub.current.dailyBatches} batches. Coupons expire at midnight IST and do not carry over.'),
+        if (widget.business.status != 'VERIFIED')
+          const Text('Offers go live after the shop is verified.'),
         if (sub.needsRenewal && !_cashier)
           _RenewalNotice(
               shop: widget.business, sub: sub, isOperator: widget.isOperator)
@@ -385,66 +454,96 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
               sub.current.dailyBatches == 0
                   ? 'Upgrade to create daily coupons and repeat yesterday’s setup.'
                   : 'Daily batch limit reached. Your allowance resets at midnight IST.'),
+        if (!_cashier &&
+            sub.current.repeatYesterday &&
+            sub.yesterdayBatches.isNotEmpty) ...[
+          Text('Yesterday’s coupons',
+              style: Theme.of(context).textTheme.titleMedium),
+          for (final item in sub.yesterdayBatches)
+            _ShopCard(children: [
+              Text('${item['title']}',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(
+                  "${item['claimLimit'] ?? item['total']} coupons published · ${_date(yesterday)}"),
+              if (repeated.contains(item['id']))
+                const _OfferLine(Icons.check_rounded,
+                    'Repeated today. Manage the new batch below.')
+              else if (canCreate)
+                OutlinedButton.icon(
+                    icon: const Icon(Icons.refresh_rounded),
+                    onPressed:
+                        _busy ? null : () => _edit(coupon: true, repeat: item),
+                    label: const Text('Repeat for today')),
+            ]),
+        ],
+        Text('Today’s coupons', style: Theme.of(context).textTheme.titleMedium),
+        Text('${_date(today)} · expires at midnight IST'),
       ],
       rows: batches,
-      empty: 'No coupons for today yet.',
+      emptyState: const _OwnerEmpty(
+          icon: Icons.confirmation_number_outlined,
+          title: 'No daily coupons yet',
+          message: 'Set a quantity and let customers claim today’s offer.'),
       item: (row) => _batch(row, sub),
-      label: !sub.canPublishBatch || _cashier ? null : 'Create Today’s Coupon',
-      onCreate:
-          _busy ? null : () => _edit(coupon: true, options: _sources(rows)),
+      label: canCreate ? 'Create daily coupon' : null,
+      onCreate: _busy ? null : () => _edit(coupon: true),
     );
   }
 
   Widget _batch(_Record row, ShopSubscription sub) {
     final paused = row['paused'] == true;
     final ended = row['status'] == 'ENDED';
-    final eligible = sub.current.dailyBatches > 0 &&
+    final eligible = !ended &&
+        sub.current.dailyBatches > 0 &&
         row['planEligible'] != false &&
         (paused || (row['status'] == 'LIVE' && row['isActive'] != false));
-    final badge = switch ((ended, eligible, paused, row['available'])) {
-      (true, _, _, _) => 'Closed',
-      (_, false, _, _) => 'Unavailable on this plan',
-      (_, _, true, _) => 'Claiming paused',
-      (_, _, _, 0) => 'All claimed',
-      _ => 'Live',
+    final manage = !_cashier && eligible;
+    final verified = widget.business.status == 'VERIFIED';
+    final badge = switch (true) {
+      _ when ended => 'Closed',
+      _ when !eligible => 'Unavailable on this plan',
+      _ when paused => 'Claiming off',
+      _ when !verified => 'Not visible yet',
+      _ when row['available'] == 0 => 'Sold out',
+      _ => 'Accepting claims',
     };
     return _ShopCard(children: [
-      _OfferInfo(row: row, badge: badge, batch: true),
-      Wrap(spacing: 10, runSpacing: 8, children: [
-        for (final key in [
-          'total',
-          'available',
-          'claimed',
-          'redeemed',
-          'cancelled'
-        ])
-          Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(
-                key == 'available' && (!eligible || ended)
-                    ? '0'
-                    : '${row[key] ?? 0}',
-                style: Theme.of(context).textTheme.titleMedium),
-            Text('${key[0].toUpperCase()}${key.substring(1)}',
-                style: Theme.of(context).textTheme.bodySmall),
-          ]),
-      ]),
-      if (paused && !ended && eligible)
-        const Text(
-            'New claims are paused. Already claimed coupons remain valid until expiry.'),
-      if (!_cashier && !ended && eligible)
-        Wrap(spacing: 8, children: [
-          OutlinedButton(
-              onPressed: _busy ? null : () => _changeTotal(row, sub),
-              child: const Text('Change total')),
-          OutlinedButton(
-              onPressed: _busy
-                  ? null
-                  : () => _run(
-                      (repo) => repo
-                          .updateShopOffer(_id, row['id'], {'paused': !paused}),
-                      paused ? 'Claiming resumed' : 'Claiming paused'),
-              child: Text(paused ? 'Resume claiming' : 'Pause claiming')),
-        ]),
+      _StatusRow(
+        label: badge,
+        live: badge == 'Accepting claims',
+        warning: badge == 'Sold out',
+        toggle: !manage
+            ? null
+            : _OwnerSwitch(
+                key: ValueKey("batch-switch-${row['id']}"),
+                value: !paused,
+                label: "Accept claims for ${row['title']}",
+                onChanged: _busy
+                    ? null
+                    : (on) => _run(
+                          (repo) => repo
+                              .updateShopOffer(_id, row['id'], {'paused': !on}),
+                          on ? 'Claiming resumed' : 'Claiming paused',
+                        ),
+              ),
+      ),
+      _OfferDetails(row, batch: true),
+      _BatchStock(row,
+          eligible: eligible,
+          onChange: !manage || _busy ? null : () => _changeTotal(row, sub)),
+      ExpansionTile(
+        key: PageStorageKey('coupon-details-${row['id']}'),
+        tilePadding: EdgeInsets.zero,
+        dense: true,
+        title: const Text('Coupon details'),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(row['terms']?['exclusion_note'] as String? ??
+              'No additional conditions.'),
+          const Text(
+              'Turning off claiming does not cancel existing customer coupons.'),
+        ],
+      ),
     ]);
   }
 
@@ -488,7 +587,9 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
         'Coupon total updated');
   }
 
-  Widget _enquiries(List<_Record> rows, ShopSubscription sub) => _ShopList(
+  Widget _enquiries(
+          List<_Record> rows, ShopSubscription sub, List<_Record> offers) =>
+      _ShopList(
         name: 'enquiries',
         rows: rows,
         empty: 'No enquiries yet.',
@@ -496,6 +597,14 @@ class _ShopOffersScreenState extends ConsumerState<ShopOffersScreen>
           if (sub.fullOffers)
             _notice(
                 sub, 'Enquiry packages also count towards your live offers.'),
+          for (final row in offers)
+            if (row['kind'] == 'PACKAGE' && row['status'] != 'ENDED')
+              _ShopCard(children: [
+                Text('Enquiry package',
+                    style: Theme.of(context).textTheme.labelMedium),
+                _OfferDetails(row),
+                if (row['canEnd'] == true) _endButton(row),
+              ]),
         ],
         item: (row) => Card(
             child: ListTile(
@@ -585,15 +694,17 @@ class _ShopList extends StatelessWidget {
   const _ShopList(
       {required this.name,
       required this.rows,
-      required this.empty,
       required this.item,
+      this.empty = '',
       this.header = const [],
+      this.emptyState,
       this.label,
       this.onCreate});
   final String name;
   final List<_Record> rows;
   final List<Widget> header;
   final String empty;
+  final Widget? emptyState;
   final Widget Function(_Record) item;
   final String? label;
   final VoidCallback? onCreate;
@@ -621,9 +732,10 @@ class _ShopList extends StatelessWidget {
                           ]);
                     }
                     if (rows.isEmpty) {
-                      return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 32),
-                          child: Text(empty, textAlign: TextAlign.center));
+                      return emptyState ??
+                          Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 32),
+                              child: Text(empty, textAlign: TextAlign.center));
                     }
                     return item(rows[i - 1]);
                   })),
@@ -658,7 +770,10 @@ class _ShopCard extends StatelessWidget {
 
 class _Choices extends StatelessWidget {
   const _Choices(
-      {required this.options, required this.value, required this.select});
+      {super.key,
+      required this.options,
+      required this.value,
+      required this.select});
   final Map<String, String> options;
   final String value;
   final ValueChanged<String> select;
@@ -677,41 +792,6 @@ class _Choices extends StatelessWidget {
     return options.containsKey('')
         ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: chips)
         : chips;
-  }
-}
-
-class _OfferInfo extends StatelessWidget {
-  const _OfferInfo({required this.row, this.badge, this.batch = false});
-  final _Record row;
-  final String? badge;
-  final bool batch;
-
-  @override
-  Widget build(BuildContext context) {
-    final type = _Reward.parse(row['scenarioType']);
-    final summary = _offerSummary(row);
-    final note = row['terms']?['exclusion_note'] as String? ?? '';
-    final end = DateTime.tryParse('${row['endsAt']}')?.toUtc().add(_ist);
-    final validity = batch
-        ? 'Valid until ${end == null || end.hour == 0 && end.minute == 0 ? 'midnight' : DateFormat('h:mm a').format(end)} IST'
-        : row['kind'] == 'FLASH' && end != null
-            ? 'Flash · ${DateFormat('d MMM, h:mm a').format(end)} IST'
-            : _validity(row['validFrom'], row['validUntil']);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Wrap(spacing: 8, runSpacing: 4, children: [
-        if (type != null) _Badge(type.short),
-        if (badge != null) _Badge(badge!),
-      ]),
-      const SizedBox(height: 8),
-      Text('${row['title']}', style: Theme.of(context).textTheme.titleMedium),
-      if (summary.isNotEmpty && summary != row['title'])
-        Text(summary,
-            style: TextStyle(
-                fontWeight: FontWeight.w700, color: businessAccent(context))),
-      if (note.isNotEmpty) Text(note),
-      const SizedBox(height: 6),
-      Text(validity, style: Theme.of(context).textTheme.bodySmall),
-    ]);
   }
 }
 

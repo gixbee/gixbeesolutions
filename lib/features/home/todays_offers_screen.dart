@@ -1,366 +1,459 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../repositories/business_repository.dart';
+
 import '../../repositories/cities_repository.dart';
-import '../../theme.dart';
-import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_sheet.dart';
+import '../../theme.dart';
+import '../business/shop_category_icon.dart';
 import 'home_sections.dart';
 import 'offer_categories.dart';
-import 'shop_directory_screen.dart';
+import 'shop_coupons.dart';
+import 'shop_discovery.dart';
+import 'shop_offers_detail.dart';
+
+part 'shop_browser.dart';
+
+const _offersRoute = '/offers-near-you';
+
+void openNearbyOffers(BuildContext context) {
+  Navigator.of(context).push(MaterialPageRoute(
+    settings: const RouteSettings(name: _offersRoute),
+    builder: (_) => const TodaysOffersScreen(),
+  ));
+}
+
+// A featured Home card can bypass the category browser entirely.
+void backToNearbyOffers(BuildContext context) {
+  final navigator = Navigator.of(context);
+  var found = false;
+  navigator.popUntil((route) {
+    found = route.settings.name == _offersRoute;
+    return found || route.isFirst;
+  });
+  if (!found) openNearbyOffers(navigator.context);
+}
+
+void _open(BuildContext context, Widget screen) {
+  Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+}
 
 class TodaysOffersScreen extends ConsumerStatefulWidget {
   const TodaysOffersScreen({super.key, this.initialCategory});
 
-  /// Chip id such as `Jewellery`, or `All`.
+  // Plan an Event can enter directly on a particular business category.
   final String? initialCategory;
 
   @override
-  ConsumerState<TodaysOffersScreen> createState() => _TodaysOffersScreenState();
+  ConsumerState<TodaysOffersScreen> createState() => _OffersState();
 }
 
-class _TodaysOffersScreenState extends ConsumerState<TodaysOffersScreen> {
-  late String _selectedTab;
-
-  List<String> get _tabs =>
-      ['All', ...offerCategories.map((category) => category.chip)];
+class _OffersState extends ConsumerState<TodaysOffersScreen> {
+  final _search = TextEditingController();
+  String _query = '';
 
   @override
-  void initState() {
-    super.initState();
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _browse([String? category]) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _open(
+        context,
+        _ShopBrowser(
+            category: category, query: category == null ? '' : _query));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final initial = widget.initialCategory;
-    OfferCategory? match;
     if (initial != null && initial != 'All') {
-      for (final category in offerCategories) {
-        if (category.id == initial || category.chip == initial) {
-          match = category;
-          break;
-        }
+      return _ShopBrowser(
+          category: shopCategory(initial).id, showDistrictPicker: true);
+    }
+
+    final discovery = ref.watch(shopDiscoveryProvider);
+    final data = discovery.isReloading ? null : discovery.value;
+    final grouped = <String, List<NearbyShop>>{};
+    if (data != null) {
+      for (final shop in data.shops.where((s) => _matches(s, _query))) {
+        (grouped[shop.category] ??= []).add(shop);
       }
     }
-    _selectedTab = match?.chip ?? 'All';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dealsAsync = ref.watch(dealsProvider);
-    
+    final groups = grouped.keys.toList()
+      ..sort((a, b) => shopCategoryLabel(a).compareTo(shopCategoryLabel(b)));
     return Scaffold(
       backgroundColor: context.gx.bg,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Header
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              child: Row(
-                children: [
-                  IconButton(
-                    icon: Icon(Icons.arrow_back_rounded, color: context.gx.ink),
-                    onPressed: () => Navigator.pop(context),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Text(
-                      "Today's Offers",
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        color: context.gx.ink,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'My coupons',
-                    icon: const Icon(Icons.confirmation_number_outlined),
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const _MyCouponsScreen()),
-                    ),
-                  ),
-                  Flexible(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: context.gx.card2,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: context.gx.border),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.location_on_rounded, size: 14, color: context.gx.accentSoft),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              ref.watch(currentCityProvider)?.name ?? 'All cities',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12, color: context.gx.ink),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: context.gx.ink.withValues(alpha: 0.54)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            
-            // Tabs
-            SizedBox(
-              height: 40,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: _tabs.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final tab = _tabs[index];
-                  final isSelected = tab == _selectedTab;
-                  return GxPressable(
-                    onTap: () {
-                      final category = offerCategoryByChip(tab);
-                      if (category != null && category.isDirectory) {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                ShopDirectoryScreen(category: category),
-                          ),
-                        );
-                        return;
-                      }
-                      setState(() => _selectedTab = tab);
-                    },
-                    child: Container(
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      decoration: BoxDecoration(
-                        color: isSelected ? Colors.white : context.gx.card2,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: isSelected ? Colors.white : context.gx.border,
-                        ),
-                      ),
-                      child: Text(
-                        tab,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                          color: isSelected ? Colors.black : context.gx.ink,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            
-            const SizedBox(height: 16),
-            
-            // List
-            Expanded(
-              child: dealsAsync.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, __) => const Center(child: Text('Failed to load offers')),
-                data: (feed) {
-                  final visible = feed.items
-                      .where((deal) =>
-                          matchesOfferCategory(deal.category, _selectedTab))
-                      .toList();
-                  if (visible.isEmpty) {
-                    return Center(
-                      child: Text(feed.incomplete
-                          ? 'Could not load all offers in this category'
-                          : 'No offers in this category'),
-                    );
-                  }
-                  return ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                    itemCount: visible.length + (feed.incomplete ? 1 : 0),
-                    separatorBuilder: (_, __) => const SizedBox(height: 16),
-                    itemBuilder: (context, index) {
-                      if (feed.incomplete && index == 0) {
-                        return const Text('Some offers could not be loaded.');
-                      }
-                      final deal = visible[index - (feed.incomplete ? 1 : 0)];
-                      return _OfferListItem(deal: deal);
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _OfferListItem extends StatelessWidget {
-  final DealEntry deal;
-  const _OfferListItem({required this.deal});
-
-  @override
-  Widget build(BuildContext context) {
-    return GxPressable(
-      onTap: () {
-        showGxSheet(
-          context,
-          title: 'Offer details',
-          child: SingleChildScrollView(child: ClaimDealSheet(deal: deal)),
-        );
-      },
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: context.gx.card2,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: context.gx.border),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 50,
-              height: 50,
-              decoration: BoxDecoration(
-                color: context.gx.accentSoft.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(Icons.local_offer_rounded, color: context.gx.accentSoft, size: 24),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    deal.subtitle ?? 'Gixbee Partner',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: context.gx.ink),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    deal.title,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: GixbeeTheme.accentGold),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF22C55E).withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Text('Verified', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF22C55E))),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-final _myCouponsProvider = FutureProvider.autoDispose((ref) {
-  return ref.watch(businessRepositoryProvider).shopOfferClaims();
-});
-
-final _shopCoinsProvider = FutureProvider.autoDispose((ref) {
-  return ref.watch(businessRepositoryProvider).shopCoinBalance();
-});
-
-class _MyCouponsScreen extends ConsumerWidget {
-  const _MyCouponsScreen();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final coupons = ref.watch(_myCouponsProvider);
-    return Scaffold(
       appBar: AppBar(
-        title: const Text('My coupons'),
+        title: const Text('Offers Near You'),
         actions: [
-          if (ref.watch(_shopCoinsProvider).value case final int balance)
-            Text('$balance shop coins',
-                style: TextStyle(color: context.gxAccentInk, fontWeight: FontWeight.bold)),
           IconButton(
-            tooltip: 'Refresh coupons and balance',
-            icon: const Icon(Icons.refresh),
-            onPressed: () {
-              ref.invalidate(_shopCoinsProvider);
-              ref.invalidate(_myCouponsProvider);
-            },
+            tooltip: 'My coupons',
+            icon: const Icon(Icons.confirmation_number_outlined),
+            onPressed: () => _open(context, const MyCouponsScreen()),
           ),
         ],
       ),
-      body: coupons.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, __) => Center(
-          child: TextButton(
-            onPressed: () => ref.invalidate(_myCouponsProvider),
-            child: const Text('Could not load coupons. Try again'),
-          ),
-        ),
-        data: (items) => items.isEmpty
-            ? const Center(child: Text('No coupons claimed yet'))
-            : RefreshIndicator(
-                onRefresh: () {
-                  ref.invalidate(_shopCoinsProvider);
-                  return ref.refresh(_myCouponsProvider.future);
-                },
-                child: ListView.builder(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  itemCount: items.length,
-                  itemBuilder: (context, index) {
-                    final coupon = items[index];
-                    final status = switch (coupon['status']) {
-                      'REDEEMED' => 'Redeemed',
-                      'CANCELLED' => 'Cancelled',
-                      'EXPIRED' => 'Expired',
-                      _ => 'Active',
-                    };
-                    final refunded = coupon['coinsRefunded'] as int? ?? 0;
-                    return Card(
-                      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: ListTile(
-                        title: Text('${coupon['offerTitle']}'),
-                        subtitle: Column(
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: () => reloadShopCustomer(ref),
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                    color: context.gxSuccessSurface,
+                    borderRadius: BorderRadius.circular(16)),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+                child: Row(children: [
+                  _TileIcon(
+                      child: Icon(Icons.local_offer_outlined,
+                          color: context.gxAccentInk, size: 26)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                      child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('${coupon['businessName']} · $status'),
-                            if (coupon['serviceDate'] != null)
-                              Text('${coupon['serviceDate']} · IST'),
-                            if (coupon['offerSummary'] case final String summary)
-                              Text(summary),
-                            if (coupon['exclusionNote'] case final String terms)
-                              Text(terms),
-                            if (status == 'Active')
-                              SelectableText('${coupon['code']}',
-                                style: TextStyle(color: context.gxAccentInk,
-                                    fontWeight: FontWeight.bold)),
-                            if (refunded > 0)
-                              Text('$refunded shop coins refunded',
-                                  style: TextStyle(color: context.gxAccentInk)),
-                          ],
+                        Text('Local Offers & Coupons',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 18,
+                                color: context.gxAccentInk)),
+                        const SizedBox(height: 4),
+                        Text(
+                            'Discover offers from nearby shops, clinics, hospitals, gyms and more.',
+                            style:
+                                TextStyle(fontSize: 13, color: context.gx.ink)),
+                      ])),
+                ]),
+              ),
+              const SizedBox(height: 14),
+              _OfferLocation(data: data),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _search,
+                textInputAction: TextInputAction.search,
+                onChanged: (text) =>
+                    setState(() => _query = text.trim().toLowerCase()),
+                decoration: InputDecoration(
+                  hintText: 'Search categories or businesses',
+                  hintStyle: TextStyle(fontSize: 14, color: context.gxMutedInk),
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: () {
+                            _search.clear();
+                            setState(() => _query = '');
+                          },
+                          icon: const Icon(Icons.clear_rounded),
                         ),
-                      ),
-                    );
-                  },
                 ),
               ),
+              const SizedBox(height: 12),
+              Row(children: [
+                Icon(Icons.schedule_rounded,
+                    size: 16, color: context.gxWarningInk),
+                const SizedBox(width: 7),
+                Expanded(
+                    child: Text('Daily coupons expire at midnight IST.',
+                        style: TextStyle(
+                            color: context.gxWarningInk,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600))),
+              ]),
+              const ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: EdgeInsets.only(bottom: 12),
+                leading: Icon(Icons.info_outline, size: 19),
+                title: Text('How offers & coupons work',
+                    style:
+                        TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                children: [
+                  Text(
+                      'Walk-in offers: Visit directly and mention the offer before payment.\n\nDaily coupons: Claim for 2 coins, visit today and show the GX code at billing. Staff applies the benefit and confirms redemption.'),
+                ],
+              ),
+              const _ActiveCoupons(),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                children: [
+                  const Text('Browse by category',
+                      style:
+                          TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                  TextButton(
+                    onPressed: data == null ? null : () => _browse(),
+                    style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        foregroundColor: context.gxAccentInk),
+                    child: const Text('View all businesses'),
+                  ),
+                ],
+              ),
+              if (discovery.hasError)
+                const _DiscoveryError()
+              else if (data == null)
+                const LinearProgressIndicator()
+              else if (groups.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  child: Text(
+                      _query.isNotEmpty
+                          ? 'No matching categories or businesses.'
+                          : data.districtId == null
+                              ? 'Choose a district to see local offers.'
+                              : 'No offers in this district yet. Choose another district.',
+                      textAlign: TextAlign.center),
+                )
+              else ...[
+                Text(
+                    '${groups.length} ${groups.length == 1 ? "category" : "categories"}',
+                    style: TextStyle(color: context.gxMutedInk, fontSize: 13)),
+                const SizedBox(height: 10),
+                LayoutBuilder(builder: (context, box) {
+                  final columns = ((box.maxWidth + 10) /
+                          (144 * MediaQuery.textScalerOf(context).scale(1)))
+                      .floor()
+                      .clamp(1, 4);
+                  final width = (box.maxWidth - 10 * (columns - 1)) / columns;
+                  return Wrap(spacing: 10, runSpacing: 10, children: [
+                    for (final category in groups)
+                      SizedBox(
+                          width: width,
+                          child: _CategoryCard(
+                            category: category,
+                            shops: grouped[category]!,
+                            onTap: () => _browse(category),
+                          )),
+                  ]);
+                }),
+              ],
+              _PartnerOffers(query: _query),
+            ],
+          ),
+        ),
       ),
     );
+  }
+}
+
+class _DiscoveryError extends ConsumerWidget {
+  const _DiscoveryError();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Column(children: [
+        const Text('Could not load nearby businesses.'),
+        TextButton.icon(
+            onPressed: () => ref.invalidate(shopDiscoveryProvider),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Try again')),
+      ]);
+}
+
+class _OfferLocation extends ConsumerWidget {
+  const _OfferLocation({required this.data});
+  final ShopDiscovery? data;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final coins = ref.watch(shopCoinsProvider);
+    final district = data?.district;
+    final manual = ref.watch(offerDistrictProvider) != null;
+    final districtButton = OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: context.gx.ink,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      onPressed: data == null
+          ? null
+          : () async {
+              final choice = await showModalBottomSheet<String>(
+                context: context,
+                isScrollControlled: true,
+                useSafeArea: true,
+                builder: (_) => _DistrictPicker(data: data!, manual: manual),
+              );
+              if (context.mounted && choice != null) {
+                ref.read(offerDistrictProvider.notifier).state =
+                    choice.isEmpty ? null : choice;
+              }
+            },
+      child: Row(children: [
+        Icon(Icons.place_outlined, size: 18, color: context.gxAccentInk),
+        const SizedBox(width: 5),
+        Expanded(child: Text(district?['name'] ?? 'Choose district')),
+        const Icon(Icons.expand_more_rounded),
+      ]),
+    );
+    final wallet = TextButton.icon(
+      style: TextButton.styleFrom(
+          backgroundColor: context.gxSuccessSurface,
+          foregroundColor: context.gxAccentInk),
+      onPressed: () => _open(context, const MyCouponsScreen()),
+      icon: const Icon(Icons.toll_outlined, size: 18),
+      label: Text(coins.hasValue
+          ? '${coins.value} coins'
+          : coins.hasError
+              ? 'My coupons'
+              : '… coins'),
+    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('Your district',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 4),
+      LayoutBuilder(
+          builder: (context, box) =>
+              box.maxWidth < 285 * MediaQuery.textScalerOf(context).scale(1)
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [districtButton, wallet])
+                  : Row(children: [
+                      Expanded(child: districtButton),
+                      const SizedBox(width: 10),
+                      wallet
+                    ])),
+    ]);
+  }
+}
+
+class _DistrictPicker extends StatefulWidget {
+  const _DistrictPicker({required this.data, required this.manual});
+  final ShopDiscovery data;
+  final bool manual;
+
+  @override
+  State<_DistrictPicker> createState() => _DistrictPickerState();
+}
+
+class _DistrictPickerState extends State<_DistrictPicker> {
+  String query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final districts = widget.data.districts
+        .where((row) =>
+            "${row['name']} ${row['stateName']}".toLowerCase().contains(query))
+        .toList();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          16, 12, 16, MediaQuery.viewInsetsOf(context).bottom),
+      child: FractionallySizedBox(
+          heightFactor: .85,
+          child: SafeArea(
+              child: Column(children: [
+            Row(children: [
+              const Expanded(
+                  child: Text('Choose district',
+                      style: TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.w800))),
+              const CloseButton(),
+            ]),
+            TextField(
+              decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search), hintText: 'Search districts'),
+              onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
+            ),
+            Expanded(
+                child: ListView.builder(
+              itemCount: districts.length + 1,
+              itemBuilder: (context, i) {
+                if (i == 0) {
+                  return Column(children: [
+                    ListTile(
+                      leading: const Icon(Icons.my_location_rounded),
+                      title: const Text('Use Home location'),
+                      selected: !widget.manual,
+                      onTap: () => Navigator.pop(context, ''),
+                    ),
+                    if (districts.isEmpty) const Text('No districts found.'),
+                  ]);
+                }
+                final district = districts[i - 1];
+                final selected = district['id'] == widget.data.districtId;
+                return ListTile(
+                  selected: selected,
+                  title: Text(district['name']),
+                  subtitle: Text(district['stateName'] ?? ''),
+                  trailing: selected ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.pop(context, district['id']),
+                );
+              },
+            )),
+          ]))),
+    );
+  }
+}
+
+class _ActiveCoupons extends ConsumerWidget {
+  const _ActiveCoupons();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final coupons = ref.watch(customerCouponsProvider);
+    final active = coupons.value?.where(isActiveCoupon).toList() ?? [];
+    if (coupons.hasError) {
+      return TextButton(
+          onPressed: () => ref.invalidate(customerCouponsProvider),
+          child: const Text('Could not load your coupons. Retry'));
+    }
+    if (active.isEmpty) return const SizedBox.shrink();
+    final first = active.first;
+    return ListTile(
+      tileColor: context.gxSuccessSurface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      leading:
+          Icon(Icons.confirmation_number_outlined, color: context.gxAccentInk),
+      title: Text(
+          '${active.length} active coupon${active.length == 1 ? "" : "s"}'),
+      subtitle: Text("Open ${first['businessName']} pass"),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _open(context, CouponPassScreen(claimId: first['id'])),
+    );
+  }
+}
+
+// Admin promo codes are separate from a shop's daily coupon inventory.
+class _PartnerOffers extends ConsumerWidget {
+  const _PartnerOffers({this.category, required this.query});
+  final String? category;
+  final String query;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(offerDistrictProvider) != null) {
+      return const SizedBox.shrink();
+    }
+    final city = ref.watch(currentCityProvider);
+    final feed = ref.watch(cityDealsProvider(city?.id));
+    final items = feed.value?.where((deal) =>
+        (category == null || matchesOfferCategory(deal.category, category!)) &&
+        '${deal.title} ${deal.category ?? ''} ${deal.description ?? ''}'
+            .toLowerCase()
+            .contains(query));
+    if (items == null || items.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 16),
+      const Text('Partner offers',
+          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+      for (final deal in items)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.local_offer_outlined, color: context.gxAccentInk),
+          title: Text(deal.title),
+          subtitle: Text(deal.description ?? deal.subtitle ?? deal.code),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => showGxSheet(context,
+              title: 'Offer details',
+              child: SingleChildScrollView(child: ClaimDealSheet(deal: deal))),
+        ),
+    ]);
   }
 }

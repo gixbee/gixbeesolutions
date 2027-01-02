@@ -19,6 +19,7 @@ final _shop = Business(
     id: 'unit',
     ownerId: 'owner',
     name: 'Market',
+    locationId: 'registered-town',
     status: 'VERIFIED',
     type: 'SHOP');
 
@@ -102,7 +103,9 @@ Map<String, dynamic> _catalogue(String plan, {int batches = 0, int live = 0}) {
 
 Future<List<RequestOptions>> _open(
     WidgetTester tester, Widget screen, Map<String, dynamic> data,
-    {double width = 320, List<Map<String, dynamic>> offers = const []}) async {
+    {double width = 320,
+    String claimStatus = 'ACTIVE',
+    List<Map<String, dynamic>> offers = const []}) async {
   await tester.binding.setSurfaceSize(Size(width, 850));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final requests = <RequestOptions>[];
@@ -112,6 +115,18 @@ Future<List<RequestOptions>> _open(
     final result = switch (options.path) {
       '/businesses/unit/subscription' => data,
       '/businesses/unit/offers' => offers,
+      '/businesses/shop-discovery' => {
+          'shops': [
+            {
+              'id': 'unit',
+              'name': 'Market',
+              'category': 'Jewellery',
+              'location': 'Registered address',
+              'isOwner': true,
+              'offers': offers
+            }
+          ]
+        },
       '/businesses/unit/offer-claims' => [
           {
             'id': 'claim',
@@ -127,7 +142,9 @@ Future<List<RequestOptions>> _open(
             'phoneLast4': '1234',
             'coinsCharged': 2,
             'scenarioType': 'flat_percent',
-            'status': 'ACTIVE'
+            'status': claimStatus,
+            if (claimStatus == 'REDEEMED')
+              'redeemedAt': DateTime.now().toUtc().toIso8601String(),
           }
         ],
       '/businesses/unit/operator-summary' => [
@@ -157,23 +174,131 @@ Future<void> _tap(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _selectType(WidgetTester tester, String label) async {
+  await tester.tap(find.byKey(const ValueKey('offer-type')));
+  await tester.pumpAndSettle();
+  await _tap(tester, label);
+}
+
 void main() {
+  testWidgets(
+      'pending listing explains verification and cannot open a customer preview',
+      (tester) async {
+    final pending = Business(
+        id: 'unit',
+        name: 'Pending shop',
+        ownerId: 'owner',
+        type: 'SHOP',
+        status: 'PENDING');
+    await _open(
+        tester, ShopOwnerDashboard(business: pending), _catalogue('FREE'));
+    expect(find.text('Pending verification'), findsOneWidget);
+    expect(
+        find.textContaining('once your business is verified'), findsOneWidget);
+    expect(find.text('Preview My Listing'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'counter lookup identifies a redeemed code and cannot redeem it again',
+      (tester) async {
+    final calls = await _open(tester,
+        ShopOffersScreen(business: _shop, initialTab: 2), _catalogue('STARTER'),
+        claimStatus: 'REDEEMED');
+    expect(find.text('ABCD'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'abcd');
+    await tester.pumpAndSettle();
+    expect(find.text('ABCD'), findsOneWidget);
+    expect(find.text('Redeemed'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Redeem coupon'), findsNothing);
+    expect(find.text('Cancel'), findsNothing);
+    expect(calls.every((r) => r.method == 'GET'), isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'listing preview uses the registered shop, hides customer actions and returns to the dashboard',
+      (tester) async {
+    final calls = await _open(
+        tester, ShopOwnerDashboard(business: _shop), _catalogue('PRO'),
+        offers: [
+          {
+            'id': 'discount',
+            'claimMode': 'DISPLAY',
+            'title': 'Anniversary',
+            'discount': 'Flat 5% off'
+          },
+          {
+            'id': 'batch',
+            'claimMode': 'CLAIM',
+            'title': 'Morning deal',
+            'discount': 'Flat 10% off',
+            'available': 4,
+            'total': 10
+          }
+        ]);
+    await _tap(tester, 'Preview My Listing');
+    expect(find.text('Listing preview'), findsOneWidget);
+    expect(find.text('Registered address'), findsOneWidget);
+    expect(find.text('Anniversary'), findsOneWidget);
+    expect(find.text('Send enquiry'), findsNothing);
+    final request = calls.singleWhere((r) => r.path.endsWith('shop-discovery'));
+    expect(request.queryParameters,
+        {'businessId': 'unit', 'locationId': 'registered-town'});
+    await _tap(tester, 'Daily coupons (1)');
+    expect(find.text('Morning deal'), findsOneWidget);
+    expect(find.textContaining('Claim coupon'), findsNothing);
+    expect(calls.any((r) => r.path.endsWith('offer-claims')), isFalse);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('My business'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'dashboard starts the editor directly and dismissal returns without publishing',
+      (tester) async {
+    final calls = await _open(
+        tester, ShopOwnerDashboard(business: _shop), _catalogue('STARTER'));
+    await _tap(tester, 'Create offer');
+    expect(find.text('Walk-in offer'), findsOneWidget);
+    expect(find.text('Daily coupon'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('My business'), findsOneWidget);
+    expect(calls.every((r) => r.method == 'GET'), isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final width in [320.0, 768.0, 1200.0]) {
     testWidgets('shop dashboard shows live data and opens claims at $width',
         (tester) async {
       final data = _catalogue('STARTER', live: 2, batches: 1);
       data['usage']['couponsLeft'] = 17;
       data['usage']['pendingClaims'] = 3;
+      data['usage']['redeemedToday'] = 6;
+      data['usage']['walkIns'] = 1;
       final calls = await _open(
           tester, ShopOwnerDashboard(business: _shop), data,
           width: width);
-      expect(find.text('Dashboard'), findsOneWidget);
+      expect(find.text('My business'), findsOneWidget);
+      expect(find.text('Preview My Listing'), findsOneWidget);
+      expect(find.text('6'), findsOneWidget);
       expect(find.text('17'), findsOneWidget);
       expect(find.text('3'), findsWidgets);
+      expect(find.text('Create offer'), findsOneWidget);
+      expect(
+          find.text('1 active walk-in · 1 daily coupon batch'), findsOneWidget);
+      await _tap(tester, 'Business settings');
       expect(find.text('Operators'), findsOneWidget);
-      expect(find.text('Deleted Business'), findsOneWidget);
+      expect(find.text('Shop plans'), findsOneWidget);
+      expect(find.text('Photos & gallery'), findsOneWidget);
+      expect(find.text('Delete Business'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await _tap(tester, 'Coupon Taken');
+      await _tap(tester, 'Redeem coupon');
       expect(find.byType(ShopOffersScreen), findsOneWidget);
       expect(
           calls.any((r) => r.path == '/businesses/unit/offer-claims'), isTrue);
@@ -188,12 +313,12 @@ void main() {
           tester,
           ShopOwnerDashboard(business: _shop, operatorRole: role),
           _catalogue('PRO'));
-      expect(find.text('Offers'),
+      expect(find.text('My offers'),
           role == 'MANAGER' ? findsOneWidget : findsNothing);
       expect(find.text('Operators'), findsNothing);
       expect(find.text('Shop plans'), findsNothing);
       expect(find.text('Deleted Business'), findsNothing);
-      await _tap(tester, 'Coupon Taken');
+      await _tap(tester, 'Redeem coupon');
       final screen =
           tester.widget<ShopOffersScreen>(find.byType(ShopOffersScreen));
       expect(screen.initialTab, 2);
@@ -255,13 +380,20 @@ void main() {
         await _open(tester, ShopOffersScreen(business: _shop), data);
     expect(find.text('Upgrade to Starter'), findsOneWidget);
     expect(find.text('Publish'), findsNothing);
-    await _tap(tester, 'Daily Coupons');
+    await _tap(tester, 'Daily coupons');
     expect(find.text('Upgrade to Starter'), findsOneWidget);
-    expect(find.text('Create Today’s Coupon'), findsNothing);
-    await _tap(tester, 'Coupon Taken');
+    expect(find.text('Create daily coupon'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    final history = await _open(
+        tester,
+        ShopOffersScreen(business: _shop, initialTab: 2, initialHistory: true),
+        data);
+    expect(find.text('Coupon history'), findsOneWidget);
     expect(find.text('Lunch'), findsOneWidget);
+    expect(history.every((r) => r.method == 'GET'), isTrue);
+    expect(find.text('Redeem coupon'), findsNothing);
     expect(find.text('Mark Redeemed'), findsNothing);
-    expect(find.text('Cancel Coupon'), findsNothing);
+    expect(find.text('Cancel'), findsNothing);
     expect(requests.every((r) => r.method == 'GET'), isTrue);
     await tester.pumpWidget(const SizedBox());
   });
@@ -281,7 +413,7 @@ void main() {
     final requests = await _open(
         tester, ShopOffersScreen(business: _shop, initialTab: 1), data);
     expect(find.text('Renew Starter'), findsOneWidget);
-    expect(find.text('Create Today’s Coupon'), findsNothing);
+    expect(find.text('Create daily coupon'), findsNothing);
     await _tap(tester, 'Renew Starter');
     expect(find.text('Renew Starter · ${shopPrice(19900)}'), findsOneWidget);
     expect(requests.every((r) => r.method == 'GET'), isTrue);
@@ -325,9 +457,8 @@ void main() {
       (tester) async {
     final requests = await _open(
         tester, ShopOffersScreen(business: _shop), _catalogue('STARTER'));
-    await _tap(tester, 'Daily Coupons');
-    await _tap(tester, 'Create Today’s Coupon');
-    await _tap(tester, 'Lunch · 12');
+    await _tap(tester, 'Daily coupons');
+    await _tap(tester, 'Repeat for today');
     final count = find.byKey(const ValueKey('batch-count'));
     await tester.ensureVisible(count);
     await tester.enterText(count, '21');
@@ -335,7 +466,7 @@ void main() {
     expect(find.text('Upgrade to Pro'), findsOneWidget);
     await tester.enterText(count, '17');
     await tester.pumpAndSettle();
-    await _tap(tester, 'Publish for Today');
+    await _tap(tester, 'Publish coupon');
     final sent = requests.singleWhere((r) => r.method == 'POST');
     expect(sent.path, '/businesses/unit/shop-offers');
     expect(sent.data, {
@@ -361,21 +492,22 @@ void main() {
       (tester) async {
     await _open(tester, ShopOffersScreen(business: _shop),
         _catalogue('STARTER', batches: 1));
-    await _tap(tester, 'Daily Coupons');
+    await _tap(tester, 'Daily coupons');
     expect(find.text('Upgrade to Pro'), findsOneWidget);
-    expect(find.text('Create Today’s Coupon'), findsNothing);
+    expect(find.text('Create daily coupon'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('Pro displays activity per operator and allows coupon actions',
       (tester) async {
-    await _open(tester, ShopOffersScreen(business: _shop), _catalogue('PRO'));
-    await _tap(tester, 'Coupon Taken');
+    await _open(tester, ShopOffersScreen(business: _shop, initialTab: 2),
+        _catalogue('PRO'));
+    await _tap(tester, 'History');
     await _tap(tester, 'Operator-wise summary');
     expect(find.text('Maya'), findsOneWidget);
     expect(find.text('4 redeemed · 2 cancelled'), findsOneWidget);
-    expect(find.text('Mark Redeemed'), findsOneWidget);
-    expect(find.text('Cancel Coupon'), findsOneWidget);
+    expect(find.text('Redeem coupon'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -383,25 +515,26 @@ void main() {
       (tester) async {
     final requests = await _open(
         tester, ShopOffersScreen(business: _shop), _catalogue('FREE', live: 1));
-    await _tap(tester, 'Create Offer');
-    await _tap(tester, 'Flat percentage off');
+    await _tap(tester, 'Create offer');
+    await _selectType(tester, 'Percentage discount (%)');
     final amount = find.byKey(const ValueKey('reward_value'));
     await tester.ensureVisible(amount);
     await tester.enterText(amount, '95');
-    await _tap(tester, 'Next');
+    await tester.pumpAndSettle();
     expect(find.text('Enter a discount between 1% and 90%.'), findsOneWidget);
     await tester.enterText(amount, '15');
-    await _tap(tester, 'Next');
-    await tester.enterText(find.byType(TextFormField).first, 'Weekend savings');
-    await _tap(tester, 'Preview');
+    await _tap(tester, 'Title, dates & conditions');
+    await tester.enterText(
+        find.byKey(const ValueKey('title')), 'Weekend savings');
+    await tester.pumpAndSettle();
     expect(find.text('Flat 15% off'), findsOneWidget);
     expect(
         tester
             .widget<FilledButton>(
-                find.widgetWithText(FilledButton, 'Publish Offer'))
+                find.widgetWithText(FilledButton, 'Publish offer'))
             .onPressed,
         isNull);
-    await _tap(tester, 'Save as Draft');
+    await _tap(tester, 'Save as draft');
     final sent = requests.singleWhere((r) => r.method == 'POST');
     expect(sent.data['status'], 'DRAFT');
     expect(sent.data['title'], 'Weekend savings');
@@ -431,18 +564,18 @@ void main() {
             }
           },
         ]);
+    await _tap(tester, 'Search & filter');
     await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Draft'));
     await tester.tap(find.widgetWithText(ChoiceChip, 'Draft'));
     await tester.pumpAndSettle();
-    await _tap(tester, 'Edit');
-    await _tap(tester, 'Cashback');
+    await _tap(tester, 'Edit draft');
+    await _selectType(tester, 'Cashback');
     final reward = find.byKey(const ValueKey('reward_value'));
     await tester.ensureVisible(reward);
     await tester.enterText(reward, '65');
-    await _tap(tester, 'Next');
-    await _tap(tester, 'Preview');
-    expect(find.text('Shoes only'), findsOneWidget);
-    await _tap(tester, 'Publish Offer');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Shoes only'), findsWidgets);
+    await _tap(tester, 'Publish offer');
     final sent = requests.singleWhere((r) => r.method == 'POST');
     expect(sent.data['id'], 'voucher');
     expect(sent.data['status'], 'LIVE');
@@ -469,9 +602,9 @@ void main() {
             'terms': {'reward_value': 10}
           },
         ]);
-    await _tap(tester, 'Use for Today’s Coupon');
+    await _tap(tester, 'Use as daily coupon');
     await tester.enterText(find.byKey(const ValueKey('batch-count')), '12');
-    await _tap(tester, 'Publish for Today');
+    await _tap(tester, 'Publish coupon');
     final sent = requests.singleWhere((r) => r.method == 'POST');
     expect(sent.data['offerId'], 'o1');
     expect(sent.data['claimLimit'], 12);
@@ -503,16 +636,17 @@ void main() {
             'available': 11
           },
         ]);
-    await _tap(tester, 'Pause claiming');
+    await tester.tap(find.byKey(const ValueKey('batch-switch-b2')));
+    await tester.pumpAndSettle();
     expect(requests.singleWhere((r) => r.method == 'PATCH').data,
         {'paused': true});
-    await _tap(tester, 'Create Today’s Coupon');
-    await _tap(tester, 'Flat Off');
+    await _tap(tester, 'Create daily coupon');
+    await _selectType(tester, 'Fixed discount (₹)');
     await tester.enterText(
         find.byKey(const ValueKey('reward_value')), '123.50');
     await tester.enterText(find.byKey(const ValueKey('min_spend_inr')), '500');
     await tester.enterText(find.byKey(const ValueKey('batch-count')), '100');
-    await _tap(tester, 'Publish for Today');
+    await _tap(tester, 'Publish coupon');
     final sent = requests.singleWhere((r) => r.method == 'POST');
     expect(sent.data['scenarioType'], 'flat_amount');
     expect(sent.data['terms'],
@@ -527,11 +661,13 @@ void main() {
     final requests = await _open(tester,
         ShopOffersScreen(business: _shop, initialTab: 2), _catalogue('STARTER'),
         width: 768);
+    await _tap(tester, 'History');
+    await _tap(tester, 'More filters');
     await _tap(tester, 'Expired');
     expect(find.text('Lunch'), findsNothing);
     await _tap(tester, 'Claimed');
     await _tap(tester, '% Off');
-    await _tap(tester, 'Mark Redeemed');
+    await _tap(tester, 'Redeem coupon');
     expect(requests.where((r) => r.method == 'POST'), isEmpty);
     await _tap(tester, 'Mark Redeemed');
     final sent = requests.singleWhere((r) => r.method == 'POST');
@@ -558,7 +694,7 @@ void main() {
     expect(find.text('Lunch'), findsNothing);
     await tester.enterText(find.byType(TextField), '1234');
     await tester.pumpAndSettle();
-    await _tap(tester, 'Cancel Coupon');
+    await _tap(tester, 'Cancel');
     expect(find.text('The customer will receive a refund of 2 coins.'),
         findsOneWidget);
     expect(find.text('Reason (optional)'), findsOneWidget);
@@ -578,7 +714,7 @@ void main() {
         tester,
         ShopOffersScreen(business: _shop, initialTab: 2),
         _catalogue('STARTER'));
-    await _tap(tester, 'Cancel Coupon');
+    await _tap(tester, 'Cancel');
     await _tap(tester, 'Confirm cancellation');
     final sent = requests.singleWhere((r) => r.method == 'POST');
     expect(sent.path, '/businesses/unit/offer-claims/claim/cancel');

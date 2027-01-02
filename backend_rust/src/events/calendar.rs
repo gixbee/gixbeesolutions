@@ -8,11 +8,15 @@ use super::calendar_history;
 #[path = "calendar_makeup.rs"]
 mod makeup;
 
+#[path = "calendar_photography.rs"]
+mod photo;
+
 pub(super) const UNAVAILABLE_TITLE: &str = "Unavailable";
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .merge(makeup::routes())
+        .merge(photo::routes())
         .route("/vendor/calendar/{business}", get(entries).post(add))
         .route("/vendor/calendar/{business}/overview", get(overview))
         .route(
@@ -40,6 +44,8 @@ struct EntryInput {
 #[derive(Deserialize, Default)]
 struct OverviewQuery {
     service: Option<String>,
+    #[serde(default)]
+    studio: bool,
 }
 
 // Keep past booking audit records accessible to authorized users after expiry.
@@ -74,18 +80,21 @@ async fn entries(
 ) -> AppResult<Json<Vec<Value>>> {
     let mut conn = state.db.acquire().await?;
     require_outside_calendar(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
-    let data = sqlx::query_scalar(
+    let mut data: Vec<Value> = sqlx::query_scalar(
         r#"SELECT to_jsonb(e) FROM event_vendor_calendar e WHERE "businessId"=$1
+           AND e.details->>'removedSession' IS DISTINCT FROM 'true'
+           AND (e."cancelledAt" IS NOT NULL OR e.details->>'bookingState' IS DISTINCT FROM 'hold'
+                OR (e.details->>'holdUntil')::timestamptz>NOW())
            AND e.title <> 'Unavailable'
            ORDER BY (e."endAt">NOW() AND e."cancelledAt" IS NULL) DESC, e."startAt" DESC LIMIT 200"#,
     )
     .bind(business).fetch_all(&mut *conn).await?;
+    photo::redact(&mut data);
     Ok(Json(data))
 }
 
 /// Read-only schedule for the assigned business, including Gixbee bookings
 /// and manually entered outside shoots.
-/// No new SQL schema is required; booking rows are projected from event_quotes.
 async fn overview(
     State(state): State<AppState>,
     user: AuthUser,
@@ -99,8 +108,19 @@ async fn overview(
         .unwrap_or("PHOTOGRAPHY");
     super::catalogues::validate_service(service)?;
     let mut conn = state.db.acquire().await?;
-    require_outside_calendar(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
-    Ok(Json(schedule(&mut conn, business, service, None).await?))
+    let actor = Uuid::parse_str(&user.user_id)?;
+    require_outside_calendar(&mut conn, business, actor, false).await?;
+    if query.studio {
+        if service != "PHOTOGRAPHY" {
+            return Err(AppError::BadRequest(
+                "Select photography for the studio calendar".into(),
+            ));
+        }
+        photo::require_studio(&mut conn, business, actor).await?;
+    }
+    Ok(Json(
+        schedule(&mut conn, business, service, None, query.studio).await?,
+    ))
 }
 
 /// A month request is bounded by IST dates. Never drop early bookings from a
@@ -110,14 +130,20 @@ async fn schedule(
     business: Uuid,
     service: &str,
     range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    studio: bool,
 ) -> AppResult<Vec<Value>> {
     let (from, until) = range.unzip();
-    let limit = range.is_none().then_some(500_i64);
+    let limit = (range.is_none() && !studio).then_some(500_i64);
     let mut rows: Vec<Value> = sqlx::query_scalar(
-        r#"SELECT to_jsonb(e) || jsonb_build_object('source','offline')
+        r#"SELECT to_jsonb(e) || jsonb_build_object('source','offline','cancelledAt',COALESCE(e."cancelledAt",
+              CASE WHEN e.details->>'bookingState'='hold' AND (e.details->>'holdUntil')::timestamptz<=NOW()
+                   THEN (e.details->>'holdUntil')::timestamptz END))
            FROM event_vendor_calendar e
-           WHERE e."businessId"=$1 AND e."cancelledAt" IS NULL
-             AND (e.title <> 'Unavailable' OR $2::timestamptz IS NOT NULL)
+           WHERE e."businessId"=$1 AND e.details->>'removedSession' IS DISTINCT FROM 'true'
+             AND (($5 AND e.details->>'service'='PHOTOGRAPHY' AND e.title<>'Unavailable')
+                  OR (e."cancelledAt" IS NULL AND (e.details->>'bookingState' IS DISTINCT FROM 'hold'
+                    OR (e.details->>'holdUntil')::timestamptz>NOW())))
+             AND (e.title <> 'Unavailable' OR $2::timestamptz IS NOT NULL OR $5)
              AND ($2::timestamptz IS NULL OR (e."endAt">$2 AND e."startAt"<$3))
            ORDER BY e."startAt" DESC LIMIT $4"#,
     )
@@ -125,8 +151,12 @@ async fn schedule(
     .bind(from)
     .bind(until)
     .bind(limit)
+    .bind(studio)
     .fetch_all(&mut *conn)
     .await?;
+    if !studio {
+        photo::redact(&mut rows);
+    }
     let booked: Vec<Value> = sqlx::query_scalar(
         r#"SELECT jsonb_build_object(
             'id', q.id, 'source', 'gixbee',
@@ -238,6 +268,11 @@ async fn edit(
     let actor = Uuid::parse_str(&user.user_id)?;
     require_outside_calendar(&mut tx, business, actor, true).await?;
     let previous = outside_booking_for_update(&mut tx, business, entry).await?;
+    if previous["details"]["service"] == "PHOTOGRAPHY" {
+        return Err(AppError::BadRequest(
+            "Edit this booking in the photography calendar".into(),
+        ));
+    }
     if previous["details"]["service"] == "MAKEUP" {
         return Err(AppError::BadRequest(
             "Edit this booking in the makeup calendar".into(),
@@ -305,7 +340,9 @@ async fn cancel(
     let actor = Uuid::parse_str(&user.user_id)?;
     require_outside_calendar(&mut tx, business, actor, true).await?;
     let previous = outside_booking_for_update(&mut tx, business, entry).await?;
-    if previous["cancelledAt"].is_null() {
+    if previous["details"]["service"] == "PHOTOGRAPHY" && previous["cancelledAt"].is_null() {
+        photo::cancel_booking(&mut tx, business, actor, &previous).await?;
+    } else if previous["cancelledAt"].is_null() {
         let current: Value = sqlx::query_scalar(
             r#"UPDATE event_vendor_calendar e SET "cancelledAt"=NOW()
                WHERE id=$1 AND "businessId"=$2 RETURNING to_jsonb(e)"#,
@@ -364,11 +401,31 @@ pub(super) async fn check_service_slot(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> AppResult<()> {
-    check_overlap(conn, business, start, end).await?;
+    if service == "PHOTOGRAPHY" {
+        // A studio can explicitly offer parallel coverage. Legacy untyped
+        // reservations and other services still block the whole business.
+        let blocked: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS (
+            SELECT FROM event_active_vendor_calendar
+            WHERE "businessId"=$1 AND "startAt"<$3 AND "endAt">$2
+              AND (title='Unavailable' OR details->>'service' IS DISTINCT FROM 'PHOTOGRAPHY'))"#,
+        )
+        .bind(business)
+        .bind(start)
+        .bind(end)
+        .fetch_one(&mut *conn)
+        .await?;
+        if blocked {
+            return Err(AppError::Conflict("This time is unavailable".into()));
+        }
+    } else {
+        check_overlap(conn, business, start, end).await?;
+    }
     super::catalogues::check_daily_limit(conn, business, service, plan, start, end).await?;
     let conflict: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
            WHERE q."businessId"=$1 AND q."planId"<>$4 AND q."serviceType"<>'HALL'
+             AND ($5<>'PHOTOGRAPHY' OR q."serviceType"<>'PHOTOGRAPHY')
              AND q.status IN ('CONFIRMED','CANCEL_REQUESTED') AND p."cancelledAt" IS NULL
              AND COALESCE(q."intervalStart",p."startTime")<$3
              AND COALESCE(q."intervalEnd",p."endTime")>$2)"#,
@@ -377,6 +434,7 @@ pub(super) async fn check_service_slot(
     .bind(start)
     .bind(end)
     .bind(plan)
+    .bind(service)
     .fetch_one(conn)
     .await?;
     if conflict {
@@ -425,7 +483,7 @@ async fn check_overlap_except(
     makeup: bool,
 ) -> AppResult<()> {
     let conflict: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM event_vendor_calendar WHERE "businessId"=$1
+        r#"SELECT EXISTS(SELECT 1 FROM event_active_vendor_calendar WHERE "businessId"=$1
            AND "cancelledAt" IS NULL AND "startAt"<$3 AND "endAt">$2
            AND ($4::uuid IS NULL OR id<>$4)
            AND (NOT $5 OR details->>'service' IS DISTINCT FROM 'MAKEUP'))"#,

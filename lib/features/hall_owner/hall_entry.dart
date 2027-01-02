@@ -7,10 +7,9 @@ import 'hall_access.dart';
 import 'hall_business_home_screen.dart';
 import 'hall_setup_screen.dart';
 
-final _venueReadyProvider =
-    FutureProvider.autoDispose.family<bool, String>((ref, businessId) async {
-  final venue = await ref.watch(hallRepositoryProvider).getVenue(businessId);
-  return venue['hallSetupComplete'] == true;
+final _venueReadyProvider = FutureProvider.autoDispose
+    .family<Map<String, dynamic>, String>((ref, businessId) async {
+  return ref.watch(hallRepositoryProvider).getVenue(businessId);
 });
 
 /// Even the first venue lookup can initialize settings. Check access first.
@@ -32,8 +31,9 @@ class HallEntry extends HallAccessScreen {
                     onRetry: () => ref.invalidate(ready),
                   ),
                 ),
-                data: (complete) => complete
-                    ? HallBusinessHomeScreen(business: current)
+                data: (venue) => venue['hallSetupComplete'] == true
+                    ? HallBusinessHomeScreen(
+                        business: current, initialVenue: venue)
                     : HallSetupScreen(business: current),
               );
         },

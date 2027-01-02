@@ -1,23 +1,16 @@
 part of 'shop_offers_screen.dart';
 
 enum _Reward {
-  percent('flat_percent', 'Flat percentage off', '% Off', 'Flat 50% off',
-      Icons.percent),
-  amount('flat_amount', 'Flat rupee discount', 'Flat Off', '₹500 off',
-      Icons.currency_rupee),
-  voucher('spend_gift_voucher', 'Spend & get gift voucher', 'Gift Voucher',
-      'Spend ₹5,000 and get a ₹500 voucher', Icons.card_giftcard),
-  cashback('cashback', 'Cashback', 'Cashback', '₹200 cashback on ₹1,000+',
-      Icons.savings_outlined),
-  custom('custom', 'Custom offer', 'Custom',
-      'Buy 1 Get 1 or free eye test with frames', Icons.auto_awesome_outlined);
+  percent('flat_percent', 'Percentage discount (%)', '% Off'),
+  amount('flat_amount', 'Fixed discount (₹)', 'Flat Off'),
+  voucher('spend_gift_voucher', 'Gift voucher', 'Gift Voucher'),
+  cashback('cashback', 'Cashback', 'Cashback'),
+  custom('custom', 'Custom offer', 'Custom');
 
-  const _Reward(this.id, this.label, this.short, this.example, this.icon);
+  const _Reward(this.id, this.label, this.short);
   final String id;
   final String label;
   final String short;
-  final String example;
-  final IconData icon;
 
   static _Reward? parse(Object? value) =>
       values.where((reward) => reward.id == value).firstOrNull;
@@ -66,6 +59,12 @@ String _exclusionExample(String? category) => switch (category) {
       _ => 'Products or services excluded from this offer',
     };
 
+String _normalizedOfferText(String text) => text
+    .trim()
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .replaceFirst(RegExp(r'[.!;]+$'), '')
+    .toLowerCase();
+
 // Keep only the fields belonging to the current scenario. Never send a
 // previously entered discount when the owner switches to a custom offer.
 class _Terms {
@@ -107,10 +106,54 @@ class _Terms {
   String value(String key) => fields[key]?.trim() ?? '';
   num? number(String key) => num.tryParse(value(key));
 
+  // Remove only whole clauses which repeat the separately displayed terms.
+  String get benefit {
+    if (reward != _Reward.custom) return summary;
+    final note = _normalizedOfferText(value('exclusion_note'));
+    final text = value('custom_summary');
+    if (note.isEmpty) return text;
+    return text
+        .split(RegExp(r'\s*·\s*|[\r\n]+'))
+        .where((clause) => _normalizedOfferText(clause) != note)
+        .join(' · ')
+        .trim();
+  }
+
+  String? amountError(String key) {
+    final text = value(key);
+    if (text.isEmpty && key != 'reward_value' && reward != _Reward.voucher) {
+      return null;
+    }
+    final amount = number(key);
+    if (amount == null ||
+        amount <= 0 ||
+        !RegExp(r'^\d{1,9}(\.\d{1,2})?$').hasMatch(text)) {
+      return 'Enter a positive number with up to two decimal places.';
+    }
+    if (reward == _Reward.percent &&
+        key == 'reward_value' &&
+        (amount < 1 || amount > 90)) {
+      return 'Enter a discount between 1% and 90%.';
+    }
+    return null;
+  }
+
+  bool get valid {
+    if (reward == null) return false;
+    if (reward == _Reward.custom) {
+      return value('custom_headline').isNotEmpty && benefit.isNotEmpty;
+    }
+    return amountError('reward_value') == null &&
+        amountError(reward == _Reward.percent
+                ? 'max_discount_inr'
+                : 'min_spend_inr') ==
+            null;
+  }
+
   _Record get payload => {
         if (reward == _Reward.custom) ...{
           'custom_headline': value('custom_headline'),
-          'custom_summary': value('custom_summary'),
+          'custom_summary': benefit,
         } else ...{
           'reward_value': number('reward_value'),
           if (reward == _Reward.percent && number('max_discount_inr') != null)
@@ -134,7 +177,7 @@ class _Terms {
       _Reward.amount => '$amount off$threshold',
       _Reward.voucher => 'Spend $min and get a $amount gift voucher',
       _Reward.cashback => '$amount cashback$threshold',
-      _Reward.custom => [value('custom_headline'), value('custom_summary')]
+      _Reward.custom => [value('custom_headline'), benefit]
           .where((text) => text.isNotEmpty)
           .join(' · '),
       null => '',
@@ -156,6 +199,11 @@ extension _CouponEntitlement on ShopSubscription {
 }
 
 String _offerSummary(_Record row) {
+  if (row['scenarioType'] == 'custom' &&
+      row['terms']?['custom_summary'] != null &&
+      row['terms']?['custom_headline'] == row['title']) {
+    return (_Terms()..load(row)).benefit;
+  }
   final summary = '${row['discount'] ?? ''}'.trim();
   if (summary.isNotEmpty || row['scenarioType'] == null) return summary;
   return (_Terms()..load(row)).summary;
@@ -165,6 +213,7 @@ int _used(_Record row) =>
     (row['claimed'] as int? ?? 0) + (row['redeemed'] as int? ?? 0);
 
 String? _countError(String? value, int maximum, {int used = 0}) {
+  if (maximum < 1) return 'Your plan does not include daily coupons.';
   final count = int.tryParse(value?.trim() ?? '');
   if (count == null || count < 1 || count > maximum) {
     return 'Enter a whole number between 1 and $maximum.';

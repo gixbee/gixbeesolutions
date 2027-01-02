@@ -136,6 +136,28 @@ class BusinessRepository {
     return Business.fromJson(res.data);
   }
 
+  Future<Map<String, dynamic>> discoverShops({
+    String? businessId,
+    String? districtId,
+    String? locationId,
+    String? cityId,
+    bool hasPin = false,
+  }) async {
+    final result =
+        await _dio.get('/businesses/shop-discovery', queryParameters: {
+      if (businessId != null) 'businessId': businessId,
+      if (districtId != null)
+        'districtId': districtId
+      else if (locationId != null)
+        'locationId': locationId
+      else if (cityId != null)
+        'cityId': cityId
+      else if (hasPin)
+        'hasPin': true,
+    });
+    return Map<String, dynamic>.from(result.data as Map);
+  }
+
   Future<List<Map<String, dynamic>>> shopDirectory(String category) async {
     final res = await _dio.get('/businesses/shop-directory',
         queryParameters: {'category': category});

@@ -39,8 +39,8 @@ class HomeScreen extends ConsumerWidget {
               _browseHelp(context),
               _servicesQuad(context, ref),
               _businessButton(context),
-              _secRow(context, "Today's Offers",
-                  onTap: () => _go(context, const TodaysOffersScreen())),
+              _secRow(context, 'Offers Near You',
+                  onTap: () => openNearbyOffers(context), tappableTitle: true),
               const DealsStrip(),
               const EventPackagesStrip(),
               _secRow(context, 'Popular Events',
@@ -364,18 +364,24 @@ class HomeScreen extends ConsumerWidget {
   }
 
   Widget _secRow(BuildContext context, String title,
-      {required VoidCallback onTap}) {
+      {required VoidCallback onTap, bool tappableTitle = false}) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 10, 4),
       child: Row(children: [
         Expanded(
           child: Semantics(
               header: true,
-              child: Text(title,
-                  style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: context.gx.ink))),
+              child: InkWell(
+                onTap: tappableTitle ? onTap : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(title,
+                      style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: context.gx.ink)),
+                ),
+              )),
         ),
         TextButton(
           onPressed: onTap,

@@ -83,6 +83,7 @@ class _Api {
               'reservations': []
             },
           '/businesses/venue/hall-enquiries' => [],
+          '/businesses/venue/offline-bookings' => [],
           _ => null,
         };
         if (data != null) {
@@ -165,8 +166,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Requests'));
     await tester.pumpAndSettle();
-    expect(find.text('Hall enquiries'), findsOneWidget);
-    expect(api.requests.last.path, '/businesses/venue/hall-enquiries');
+    expect(find.text('All bookings'), findsOneWidget);
+    expect(
+        api.requests.map((r) => r.path),
+        containsAll([
+          '/businesses/venue/hall-enquiries',
+          '/businesses/venue/offline-bookings',
+        ]));
   });
 
   for (final status in ['REJECTED', 'NEEDS_CHANGES']) {

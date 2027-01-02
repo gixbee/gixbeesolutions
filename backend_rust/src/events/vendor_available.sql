@@ -10,15 +10,16 @@
   ))
   AND (
     SELECT NOT COALESCE(bool_or(blocked),false)
-       AND count(*) < COALESCE((c.catalogue->>'maxBookingsPerDay')::int, CASE WHEN c."serviceType"='MAKEUP' THEN 3 ELSE 1 END)
+       AND count(DISTINCT booking) < COALESCE((c.catalogue->>'maxBookingsPerDay')::int, CASE WHEN c."serviceType"='MAKEUP' THEN 3 ELSE 1 END)
     FROM (
-      SELECT e.title = 'Unavailable' AS blocked
-      FROM event_vendor_calendar e
+      SELECT e.title = 'Unavailable' AS blocked,
+             COALESCE(e.details->>'bookingId',e.id::text) AS booking
+      FROM event_active_vendor_calendar e
       WHERE e."businessId"=c."businessId" AND e."cancelledAt" IS NULL
         AND e."startAt" < ((requested.day + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
         AND e."endAt" > (requested.day::timestamp AT TIME ZONE 'Asia/Kolkata')
       UNION ALL
-      SELECT false
+      SELECT false, q.id::text
       FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
       WHERE q."businessId"=c."businessId" AND q."serviceType"=c."serviceType"
         AND q.status IN ('CONFIRMED','CANCEL_REQUESTED','COMPLETED')

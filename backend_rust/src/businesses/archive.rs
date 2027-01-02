@@ -131,7 +131,7 @@ async fn change_status(
                 r#"SELECT EXISTS(SELECT FROM business_ownership_transfers
                      WHERE "businessId"=$1 AND status IN ('PENDING_OTP','PENDING_ACCEPTANCE','HOLD')
                        AND "expiresAt">now())
-                   OR EXISTS(SELECT FROM event_vendor_calendar WHERE "businessId"=$1
+                   OR EXISTS(SELECT FROM event_active_vendor_calendar WHERE "businessId"=$1
                      AND "cancelledAt" IS NULL AND title<>'Unavailable' AND "endAt">now())
                    OR EXISTS(SELECT FROM event_quotes q JOIN event_plans p ON p.id=q."planId"
                      WHERE q."businessId"=$1 AND q.status='OFFERED' AND q."expiresAt">now()

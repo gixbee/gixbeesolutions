@@ -36,15 +36,18 @@ pub(super) async fn list(
     Path((business, entry)): Path<(Uuid, Uuid)>,
 ) -> AppResult<Json<Value>> {
     let mut conn = state.db.acquire().await?;
-    require_outside_access(&mut conn, business, Uuid::parse_str(&user.user_id)?, false).await?;
+    let actor = Uuid::parse_str(&user.user_id)?;
+    require_outside_access(&mut conn, business, actor, false).await?;
     let data: Option<Value> = sqlx::query_scalar(
         r#"SELECT COALESCE((
              SELECT jsonb_agg(jsonb_build_object('action',h.action,'actorName',h."actorName",
                       'createdAt',h."createdAt",'previous',h.previous,'current',h.current) ORDER BY h.id DESC)
              FROM event_vendor_calendar_history h WHERE h."entryId"=e.id
            ), '[]'::jsonb)
-           FROM event_vendor_calendar e WHERE e."businessId"=$1 AND e.id=$2 AND e.title<>'Unavailable'"#,
-    ).bind(business).bind(entry).fetch_optional(&mut *conn).await?;
+           FROM event_vendor_calendar e WHERE e."businessId"=$1 AND e.id=$2 AND e.title<>'Unavailable'
+           AND (e.details->>'service' IS DISTINCT FROM 'PHOTOGRAPHY'
+                OR EXISTS (SELECT FROM businesses WHERE id=$1 AND "ownerId"=$3))"#,
+    ).bind(business).bind(entry).bind(actor).fetch_optional(&mut *conn).await?;
     let value = data.ok_or_else(|| AppError::NotFound("Outside booking not found".into()))?;
     Ok(Json(value))
 }

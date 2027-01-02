@@ -45,12 +45,16 @@ class _EventVendorCalendarScreenState
   void initState() {
     super.initState();
     ref.listenManual(serviceCalendarRevisionProvider(widget.businessId), (_, __) {
-      if (mounted) setState(() => _entries = _load());
+      if (mounted) _reload();
     });
   }
 
   Future<List<Map<String, dynamic>>> _load() =>
       ref.read(eventsRepositoryProvider).vendorCalendar(widget.businessId);
+
+  void _reload() => setState(() {
+        _entries = _load();
+      });
 
   Future<void> _add() async {
     if (_saving) return;
@@ -58,7 +62,7 @@ class _EventVendorCalendarScreenState
     try {
       final added = await EventVendorCalendarScreen.addForDay(
           context, ref, widget.businessId);
-      if (mounted && added) setState(() => _entries = _load());
+      if (mounted && added) _reload();
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -81,7 +85,7 @@ class _EventVendorCalendarScreenState
     setState(() => _saving = true);
     try {
       await submit();
-      if (mounted) setState(() => _entries = _load());
+      if (mounted) _reload();
     } catch (error) {
       if (mounted) showGxSnack(context, eventError(error));
     } finally {
@@ -92,7 +96,8 @@ class _EventVendorCalendarScreenState
   Widget _entryCard(Map<String, dynamic> entry) {
     final entryId = entry['id'] as String;
     final title = entry['title']?.toString() ?? 'Booking';
-    final editable = entry['cancelledAt'] == null &&
+    final readOnly = entry['readOnly'] == true;
+    final editable = !readOnly && entry['cancelledAt'] == null &&
         (DateTime.tryParse('${entry['endAt']}')?.isAfter(DateTime.now()) ?? false);
     return Card(
       child: ListTile(
@@ -102,7 +107,9 @@ class _EventVendorCalendarScreenState
           '${entry['cancelledAt'] == null ? '' : '\nCancelled'}',
         ),
         onTap: editable ? () => _edit(entry) : null,
-        trailing: PopupMenuButton<String>(
+        trailing: readOnly
+            ? const Icon(Icons.lock_outline, semanticLabel: 'Reserved by studio')
+            : PopupMenuButton<String>(
           enabled: !_saving,
           tooltip: 'Booking actions',
           onSelected: (action) {
@@ -143,7 +150,7 @@ class _EventVendorCalendarScreenState
               return GxNetworkError(
                 error: snapshot.error,
                 title: 'Calendar bookings unavailable',
-                onRetry: () => setState(() => _entries = _load()),
+                onRetry: _reload,
               );
             }
             final entries = snapshot.data ?? [];

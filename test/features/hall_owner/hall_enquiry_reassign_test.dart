@@ -26,6 +26,10 @@ void main() {
     final dio = Dio();
     dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
       if (options.method == 'GET' &&
+          options.path == '/businesses/$businessId/offline-bookings') {
+        return handler.resolve(Response(requestOptions: options, data: []));
+      }
+      if (options.method == 'GET' &&
           options.path == '/businesses/$businessId/hall-enquiries') {
         return handler.resolve(Response(requestOptions: options, data: [
           {
@@ -37,8 +41,8 @@ void main() {
             'requestedHallId': hallId,
             'hallName': 'sunadra',
             'requestedHallName': 'sunadra',
-            'startTime': '2026-12-15T03:30:00.000Z',
-            'endTime': '2026-12-15T08:30:00.000Z',
+            'startTime': '2099-12-15T03:30:00.000Z',
+            'endTime': '2099-12-15T08:30:00.000Z',
             'guestCount': 100,
             'venueTimezone': 'Asia/Kolkata',
             'readOnly': false,
@@ -93,8 +97,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Hall assigned'), findsOneWidget);
-    expect(find.textContaining('2026-12-15T'), findsNothing);
+    expect(find.textContaining('2099-12-15T'), findsNothing);
 
+    await tester.ensureVisible(find.text('Reassign hall'));
     await tester.tap(find.text('Reassign hall'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'sunadra'));

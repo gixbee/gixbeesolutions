@@ -163,11 +163,100 @@ pub(crate) async fn requested_slot(
         ));
     }
     check_slot(conn, business, hall, &package, interval).await?;
-    Ok(
-        json!({"kind":"HALL","hallId":hall,"hallName":details["hallName"],"slot":offer["label"],
-        "withAc":with_ac,"estimate":estimate,"payment":package["payment"],
-        "cancelRules":package["cancelRules"],"rescheduleRules":package["rescheduleRules"]}),
-    )
+    // Capture only the published terms of this selection. Booking history must
+    // not change when the owner edits a package or removes the hall later.
+    let mut selection = json!({
+        "kind": "HALL", "hallId": hall, "hallName": details["hallName"],
+        "spaceType": details["spaceType"], "slot": offer["label"], "slotId": offer["id"],
+        "withAc": with_ac, "estimate": estimate, "payment": package["payment"],
+        "deductionBasis": package["deductionBasis"],
+        "cancelRules": package["cancelRules"], "rescheduleRules": package["rescheduleRules"],
+        "cancelPolicyNote": package["cancelPolicyNote"].as_str(),
+        "reschedulePolicyNote": package["reschedulePolicyNote"].as_str(),
+        "venueSnapshot": {
+            "seat": package["capacity"]["seat"], "dine": package["capacity"]["dine"],
+            "amenities": package["facilities"],
+        },
+    });
+    if with_ac {
+        for key in ["acUsage", "acHours", "acTiming", "acFrom", "acTo"] {
+            if let Some(value) = offer.get(key) {
+                selection[key] = value.clone();
+            }
+        }
+    }
+    Ok(selection)
+}
+
+/// A request checks the current listing and availability without moving or
+/// holding either date. All package choices come from the original booking.
+pub(crate) async fn check_reschedule(
+    conn: &mut PgConnection,
+    plan: &sqlx::postgres::PgRow,
+    business: Uuid,
+    hall: Uuid,
+    request: &Value,
+    day: NaiveDate,
+) -> AppResult<()> {
+    let start: DateTime<Utc> = plan.get("startTime");
+    let end: DateTime<Utc> = plan.get("endTime");
+    let original = start
+        .with_timezone(&FixedOffset::east_opt(19800).unwrap())
+        .date_naive();
+    if day == original {
+        return Err(AppError::BadRequest("Choose a different event date".into()));
+    }
+    let (details, package) = listed_hall(conn, hall).await?;
+    let event_key = |event: &str| match event.trim().to_lowercase().as_str() {
+        "corporate event" => "corporate".to_string(),
+        "religious function" => "religious".to_string(),
+        other => other.to_string(),
+    };
+    let event = event_key(plan.get("eventType"));
+    if details["businessId"] != json!(business)
+        || details["cityId"] != json!(plan.get::<Option<Uuid>, _>("cityId"))
+        || (!request["spaceType"].is_null() && request["spaceType"] != details["spaceType"])
+        || package["capacity"]["seat"]
+            .as_i64()
+            .is_some_and(|seat| seat > 0 && seat < i64::from(plan.get::<i32, _>("guestCount")))
+        || !package["events"].as_array().is_some_and(|events| {
+            events
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|v| event_key(v) == event)
+        })
+    {
+        return Err(AppError::Conflict(
+            "The hall no longer matches this event".into(),
+        ));
+    }
+    let with_ac = request["withAc"]
+        .as_bool()
+        .ok_or_else(|| AppError::Conflict("The original hall package is unavailable".into()))?;
+    let interval = package["slotOffers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|offer| {
+            // Older saved requests only have the slot name and exact interval.
+            let same_slot = if request["slotId"].is_null() {
+                offer["label"] == request["slot"]
+            } else {
+                offer["id"] == request["slotId"]
+            };
+            same_slot
+                && rent(offer, with_ac).is_some()
+                && slot_interval(offer, original).is_some_and(|i| i.start == start && i.end == end)
+                && (!with_ac
+                    || ["acUsage", "acHours", "acTiming", "acFrom", "acTo"]
+                        .iter()
+                        .all(|&key| request[key].is_null() || offer[key] == request[key]))
+        })
+        .and_then(|offer| slot_interval(offer, day))
+        .ok_or_else(|| {
+            AppError::Conflict("The same hall slot and package are unavailable".into())
+        })?;
+    check_slot(conn, business, hall, &package, interval).await
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-/// Shop and offer categories from the v147 Plan an Event and Today's Offers
+/// Shop and offer categories from the v147 Plan an Event and Offers Near You
 /// screens. [id] is the stored category. [chip] is the home-tab label.
 class OfferCategory {
   const OfferCategory(this.id, this.chip, this.kind);
@@ -23,6 +23,7 @@ const offerCategories = <OfferCategory>[
   OfferCategory('Opticals', '👓 Opticals', 'offers'),
   OfferCategory('Fitness', '🏋 Fitness', 'gym'),
   OfferCategory('Dental', '🦷 Dental', 'clinic'),
+  OfferCategory('Hospitals', '🏥 Hospitals', 'clinic'),
   OfferCategory('Medical', '💊 Medical', 'shops'),
   OfferCategory('Paint', '🎨 Paint', 'shops'),
   OfferCategory('Hardware', '🔧 Hardware', 'shops'),
@@ -47,3 +48,20 @@ bool matchesOfferCategory(String? category, String chip) {
   if (selected == null || selected.isDirectory) return false;
   return (category ?? '').trim().toLowerCase() == selected.id.toLowerCase();
 }
+
+// Keep the owner's stored category when preparing an enquiry. Customer labels
+// can be more descriptive than the IDs used at registration.
+OfferCategory shopCategory(String category) =>
+    offerCategoryByChip(category) ?? OfferCategory(category, category, 'shops');
+
+String shopCategoryLabel(String category) => switch (category) {
+      'Fitness' => 'Fitness & Gym',
+      'Dental' => 'Dental Clinics',
+      'Labs' => 'Diagnostic Clinics',
+      'Textiles' => 'Textiles & Boutiques',
+      'Medical' => 'Medical & Surgical',
+      'Hardware' => 'Hardware & Sanitary',
+      'Paint' => 'Paint Shops',
+      'Auto' => 'Car & Bike Accessories',
+      _ => category,
+    };

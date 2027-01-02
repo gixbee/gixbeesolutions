@@ -10,6 +10,47 @@ class HallRepository {
   HallRepository(this._dio);
   final Dio _dio;
 
+  Future<List<Map<String, dynamic>>> listOfflineBookings(String businessId,
+      {String? hallId}) async {
+    final res = await _dio.get('/businesses/$businessId/offline-bookings',
+        queryParameters: {if (hallId != null) 'hallId': hallId});
+    return (res.data as List)
+        .map((x) => Map<String, dynamic>.from(x as Map))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> createOfflineBooking(
+      String businessId, String hallId, Map<String, dynamic> data) async {
+    final res = await _dio.post(
+        '/businesses/$businessId/halls/$hallId/offline-bookings',
+        data: data);
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  Future<Map<String, dynamic>> updateOfflineBooking(String businessId,
+      String hallId, String bookingId, Map<String, dynamic> data) async {
+    final res = await _dio.put(
+        '/businesses/$businessId/halls/$hallId/offline-bookings/$bookingId',
+        data: data);
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  Future<void> cancelOfflineBooking(String businessId, String hallId,
+      String bookingId, String reason, String updatedAt) async {
+    await _dio.post(
+        '/businesses/$businessId/halls/$hallId/offline-bookings/$bookingId/cancel',
+        data: {'reason': reason, 'updatedAt': updatedAt});
+  }
+
+  Future<List<Map<String, dynamic>>> activity(String businessId,
+      {String? hallId}) async {
+    final res = await _dio.get('/businesses/$businessId/hall-activity',
+        queryParameters: {if (hallId != null) 'hallId': hallId});
+    return (res.data as List)
+        .map((x) => Map<String, dynamic>.from(x as Map))
+        .toList();
+  }
+
   Future<Map<String, dynamic>> getVenue(String businessId) async {
     final res = await _dio.get('/businesses/$businessId/venue');
     return Map<String, dynamic>.from(res.data as Map);
@@ -61,8 +102,7 @@ class HallRepository {
     String businessId,
     String hallId,
   ) async {
-    final res =
-        await _dio.get('/businesses/$businessId/halls/$hallId/package');
+    final res = await _dio.get('/businesses/$businessId/halls/$hallId/package');
     return Map<String, dynamic>.from(res.data as Map);
   }
 

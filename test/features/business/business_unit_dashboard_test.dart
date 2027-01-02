@@ -47,7 +47,7 @@ void main() {
                 name: 'Equipment Rentals',
                 type: 'RENTAL',
                 ownerId: 'owner',
-                status: 'PENDING',
+                status: 'VERIFIED',
               ),
             ]),
         hasUnreadNotificationsProvider.overrideWith((ref) async => false),
@@ -66,11 +66,11 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Hire Employee Status'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Items'), 180,
+    await tester.scrollUntilVisible(find.text('Dashboard'), 180,
         scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('Items'), findsOneWidget);
+    expect(find.text('Dashboard'), findsOneWidget);
     expect(find.text('Requests'), findsOneWidget);
     expect(find.text('Add Business'), findsOneWidget);
   });

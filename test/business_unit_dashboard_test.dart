@@ -55,7 +55,7 @@ void main() {
         (tester) async {
       await tester.pumpWidget(_host(() async => [
             _biz('bz_0001', 'Sharma Plumbing', 'HIRING', 'VERIFIED'),
-            _biz('bz_0002', 'Grand Banquet Hall', 'RENTAL', 'PENDING'),
+            _biz('bz_0002', 'Grand Banquet Hall', 'RENTAL', 'VERIFIED'),
           ]));
       await tester.pump(); // loading
       await tester.pump(); // provider resolves → data branch
@@ -73,7 +73,7 @@ void main() {
       expect(find.text('Hire Employee'), findsOneWidget);
       expect(find.text('Hire Employee Status'), findsOneWidget);
       expect(find.text('Operators'), findsOneWidget);
-      expect(find.text('Items'), findsOneWidget);
+      expect(find.text('Dashboard'), findsOneWidget);
       expect(find.text('Requests'), findsOneWidget);
       expect(find.text('Manage'), findsOneWidget);
       // No empty state when there is data.
@@ -114,6 +114,9 @@ void main() {
 
       expect(find.text('Verified'), findsOneWidget);
       expect(find.text('PENDING'), findsOneWidget);
+      expect(find.textContaining('Your rental business is under review.'), findsOneWidget);
+      expect(find.text('Dashboard'), findsNothing);
+      expect(find.text('Requests'), findsNothing);
     });
 
     testWidgets('no activity opens the existing Add Business categories',

@@ -38,6 +38,26 @@ CREATE INDEX IF NOT EXISTS event_vendor_calendar_active_range
 -- Structured outside booking details are private to the business calendar.
 ALTER TABLE event_vendor_calendar ADD COLUMN IF NOT EXISTS details jsonb;
 
+-- One row per session, one booking across all dates. An expired hold must
+-- free its capacity immediately, even before anyone reopens the calendar.
+CREATE INDEX IF NOT EXISTS photo_calendar_booking
+  ON event_vendor_calendar ("businessId", (details->>'bookingId'))
+  WHERE details->>'service'='PHOTOGRAPHY';
+CREATE OR REPLACE VIEW event_active_vendor_calendar AS
+  SELECT * FROM event_vendor_calendar
+  WHERE "cancelledAt" IS NULL AND
+    CASE WHEN details->>'service'='PHOTOGRAPHY' AND details->>'bookingState'='hold'
+      THEN (details->>'holdUntil')::timestamptz > now()
+      ELSE true END;
+
+CREATE TABLE IF NOT EXISTS event_photography_declines (
+  "businessId" uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  "planId" uuid NOT NULL REFERENCES event_plans(id) ON DELETE CASCADE,
+  "actorId" uuid REFERENCES users(id) ON DELETE SET NULL,
+  "createdAt" timestamptz NOT NULL DEFAULT NOW(),
+  PRIMARY KEY ("businessId","planId")
+);
+
 -- Makeup day flags control online availability without consuming a booking.
 CREATE TABLE IF NOT EXISTS event_makeup_days (
   "businessId" uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,

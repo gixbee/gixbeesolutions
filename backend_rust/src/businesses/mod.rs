@@ -28,6 +28,7 @@ pub(crate) mod verification;
 pub(crate) mod service_plans;
 mod service_schedule;
 mod shop_claims;
+mod shop_discovery;
 mod shop_flow;
 mod shop_plans;
 mod shop_profile;
@@ -152,6 +153,7 @@ pub fn routes() -> Router<AppState> {
         .route("/{id}/admin-hiring", get(hiring_admin::list))
         .route("/my-operator-access", get(operators::my_access))
         .route("/shop-directory", get(shop_directory))
+        .route("/shop-discovery", get(shop_discovery::list))
         .route("/shop-offers", get(list_shop_offers))
         .route("/shop-offers/{id}/claim", post(shop_claims::claim))
         .route("/shop-offer-claims", get(shop_claims::mine))
@@ -380,6 +382,11 @@ async fn create(
         crate::plans::lock_account(&mut tx, uid).await?;
         check_service_capacity(&mut tx, uid).await?;
     }
+    let opening_hours = if biz_type == "SHOP" {
+        shop_profile::registration(&mut tx, uid, name, phone.as_deref(), &body).await?
+    } else {
+        None
+    };
     let rental_profile = if biz_type == "RENTAL" {
         rental_details::registration(&body, name, phone.as_deref(), document_url)?
     } else {
@@ -387,9 +394,9 @@ async fn create(
     };
     sqlx::query(
         r#"INSERT INTO businesses (id, "ownerId", name, type, location, status,
-           "serviceType", "cityId", description, "documentUrl",phone,"eventServices","hiringProfile","locationId","pinLat","pinLng",specialty,rental_profile)
+           "serviceType", "cityId", description, "documentUrl",phone,"eventServices","hiringProfile","locationId","pinLat","pinLng",specialty,rental_profile,shop_opening_hours)
            VALUES ($1, $2, $3, $4::businesses_type_enum, $5, 'PENDING',
-           $6::businesses_servicetype_enum, $7, $8, $9,$10,$11,$12,$13,$14,$15,$16,$17)"#,
+           $6::businesses_servicetype_enum, $7, $8, $9,$10,$11,$12,$13,$14,$15,$16,$17,$18)"#,
     )
     .bind(id)
     .bind(uid)
@@ -410,6 +417,7 @@ async fn create(
     .bind(place).bind(lat).bind(lng)
     .bind(body.get("specialty").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
     .bind(rental_profile)
+    .bind(opening_hours)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1169,6 +1177,7 @@ async fn overlay_offline_days<'e>(
 }
 
 const SHOP_CATEGORIES: &[&str] = &[
+    "Hospitals",
     "Jewellery",
     "Textiles",
     "Beauty",
@@ -1666,7 +1675,7 @@ async fn list_shop_offers(
     Query(q): Query<ShopCategoryQuery>,
 ) -> AppResult<Json<Vec<Value>>> {
     let rows = sqlx::query(
-        r#"SELECT o.id, o.title, o.code,
+        r#"SELECT o.id, o.title, o.code, b.id AS business_id,
                   nullif(concat_ws(' · ', o.discount, nullif(o.terms->>'exclusion_note','')),'') AS discount,
                   o.category, o.kind, o."endsAt", o."claimMode", b.name,
                   LEAST(o."endsAt", CASE WHEN s.status='ACTIVE' THEN s.expires_at END) AS refresh_at
@@ -1700,6 +1709,7 @@ async fn list_shop_offers(
                 "discount": row.get::<Option<String>, _>("discount"),
                 "category": row.get::<String, _>("category"),
                 "kind": row.get::<String, _>("kind"),
+                "businessId": row.get::<Uuid, _>("business_id"),
                 "businessName": row.get::<String, _>("name"),
                 "endsAt": crate::common::pg::date_json(row, "endsAt"),
                 "refreshAt": crate::common::pg::date_json(row, "refresh_at"),

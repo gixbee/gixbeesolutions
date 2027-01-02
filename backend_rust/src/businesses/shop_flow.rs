@@ -1,8 +1,8 @@
 //! Shop workspace. Serialize every mutation with plan changes, operator
 //! revocation, claims and ownership transfers on the same business row.
 use super::{
-    business_changed, json, operators, shop_plans, AppError, AppResult, AppState,
-    AuthUser, Deserialize, Json, Path, Row, State, Uuid, Value,
+    business_changed, json, operators, shop_plans, AppError, AppResult, AppState, AuthUser,
+    Deserialize, Json, Path, Row, State, Uuid, Value,
 };
 use chrono::NaiveDate;
 use sqlx::PgConnection;
@@ -462,6 +462,8 @@ pub(super) async fn list(
         'planEligible',visible,'isActive',visible AND NOT paused,'canEnd',usable,'claimMode',"claimMode",'claimLimit',"claimLimit",
         'endsAt',"endsAt",'scenarioType',scenario_type,'terms',terms,'validFrom',valid_from,'validUntil',valid_until,
         'offerId',source_offer_id,'usableToday',visible AND NOT paused AND kind<>'PACKAGE',
+        'repeatFromId',repeated_from,
+        'canRenew',o."isActive" AND NOT draft AND kind<>'PACKAGE' AND "claimMode"='DISPLAY' AND NOT usable,
         'serviceDate',CASE WHEN "claimMode"='CLAIM' THEN day END,'paused',paused,
         'status',CASE WHEN NOT o."isActive" THEN 'ENDED' WHEN draft THEN 'DRAFT' WHEN NOT usable THEN 'ENDED'
           WHEN paused THEN 'PAUSED' WHEN NOT visible AND (valid_from IS NULL OR valid_from<=

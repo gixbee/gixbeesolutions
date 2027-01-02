@@ -19,7 +19,8 @@ Future<void> _open(WidgetTester tester, Object Function(RequestOptions) respond,
   final dio = Dio();
   dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
     if (request.path == '/businesses/venue/service-subscription') {
-      return handler.resolve(Response(requestOptions: request,
+      return handler.resolve(Response(
+          requestOptions: request,
           data: servicePlanFixture('STARTER')..remove('expiresAt')));
     }
     if (request.path == '/businesses/my-operator-access') {
@@ -126,6 +127,8 @@ void main() {
               status: 'VERIFIED'),
           hallId: 'first',
         ));
+    expect(find.text('Current operators'), findsOneWidget);
+    expect(find.text('Add operator'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), 'Alex');
     await tester.pumpAndSettle();
     expect(searched, 'Alex');
@@ -187,6 +190,10 @@ void main() {
     await _open(tester, (request) {
       expect(request.method, 'GET');
       if (request.path == '$_hall/calendar') return {'blocks': []};
+      if (request.path == '/businesses/venue/offline-bookings') {
+        expect(request.queryParameters['hallId'], 'first');
+        return [];
+      }
       expect(request.path, '$_hall/enquiries');
       if (revoked) return 403;
       return [

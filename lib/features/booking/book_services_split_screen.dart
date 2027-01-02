@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../repositories/advertisement_repository.dart';
 import '../../theme.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../events/event_plan_create_screen.dart';
 import '../events/event_plans_screen.dart';
 import '../events/event_service_browser.dart';
+import '../events/event_service_art.dart';
+import '../events/hall_customer_search_screen.dart';
+import '../events/hall_customer_ui.dart';
 import '../../repositories/events_repository.dart';
 import '../../shared/widgets/dribbble_background.dart';
 import '../../shared/widgets/gx_action_grid.dart';
 import '../../shared/widgets/gx_pressable.dart';
 import '../../shared/widgets/gx_calendar.dart';
+import '../home/advertisement_card.dart';
 import '../home/offer_categories.dart';
 import '../home/shop_directory_screen.dart';
 import '../home/todays_offers_screen.dart';
@@ -25,7 +32,7 @@ const eventTypes = [
   (label: 'Other', icon: Icons.celebration_rounded),
 ];
 
-class BookServicesSplitScreen extends StatefulWidget {
+class BookServicesSplitScreen extends StatelessWidget {
   const BookServicesSplitScreen(
       {super.key, this.initialEventType, this.initialService});
 
@@ -35,11 +42,360 @@ class BookServicesSplitScreen extends StatefulWidget {
   final String? initialService;
 
   @override
-  State<BookServicesSplitScreen> createState() =>
-      _BookServicesSplitScreenState();
+  Widget build(BuildContext context) {
+    if (initialService == 'Hall') return _hallSearch(initialEventType);
+    // Popular Events and non-hall package shortcuts already carry a selection.
+    if (initialEventType != null || initialService != null) {
+      return _EventPlanner(
+          initialEventType: initialEventType, initialService: initialService);
+    }
+    return const HallPage(
+      title: 'Plan an Event',
+      actions: [HallBookingsButton()],
+      body: _EventHub(),
+    );
+  }
 }
 
-class _BookServicesSplitScreenState extends State<BookServicesSplitScreen> {
+HallCustomerSearchScreen _hallSearch(String? eventType) =>
+    HallCustomerSearchScreen(
+      eventType: eventType ?? 'Baptism',
+      date: DateTime.now().add(const Duration(days: 7)),
+      guests: 200,
+    );
+
+class _EventHub extends StatelessWidget {
+  const _EventHub();
+
+  @override
+  Widget build(BuildContext context) => ListView(
+        padding: const EdgeInsets.fromLTRB(15, 18, 15, 25),
+        children: [
+          Text('Event services',
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontSize: 23,
+                  letterSpacing: -.5,
+                  fontWeight: FontWeight.w800)),
+          const SizedBox(height: 4),
+          const Text('Choose a service for your next event.',
+              style: TextStyle(color: hallMuted, fontSize: 13)),
+          const SizedBox(height: 16),
+          const _FindHallCard(),
+          const SizedBox(height: 16),
+          const GxActionGrid(gap: 12, children: [
+            _ServiceCard(_Service.catering),
+            _ServiceCard(_Service.photography),
+            _ServiceCard(_Service.decoration),
+            _ServiceCard(_Service.makeup),
+          ]),
+          const SizedBox(height: 20),
+          Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                Text('Rental services',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleLarge
+                        ?.copyWith(fontSize: 19, fontWeight: FontWeight.bold)),
+                const Text('Coming soon',
+                    style: TextStyle(
+                        color: hallMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600)),
+              ]),
+          const SizedBox(height: 10),
+          const HallPanel(
+              padding: EdgeInsets.zero,
+              child: Column(children: [
+                _ServiceCard(_Service.equipment),
+                Divider(height: 1),
+                _ServiceCard(_Service.transport),
+              ])),
+          Consumer(builder: (context, ref, _) {
+            // Only display an actual, current campaign for this audience.
+            final ad = ref.watch(homeAdvertisementsProvider).firstOrNull;
+            if (ad == null) return const SizedBox.shrink();
+            return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 20),
+                  Text('Advertisements',
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontSize: 19, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 10),
+                  AdvertisementCard(
+                      key: ValueKey(ad.viewId),
+                      ad: ad,
+                      events: ref.watch(advertisementEventsProvider)),
+                ]);
+          }),
+          const SizedBox(height: 14),
+          TextButton.icon(
+            onPressed: () => Navigator.push(context,
+                MaterialPageRoute<void>(builder: (_) => const _EventPlanner())),
+            icon: const Icon(Icons.checklist_rounded),
+            label: const Text('Plan multiple services'),
+          ),
+        ],
+      );
+}
+
+class _FindHallCard extends StatelessWidget {
+  const _FindHallCard();
+
+  @override
+  Widget build(BuildContext context) {
+    const green = Color(0xFF075C32);
+    final white = context.gx.onAccent;
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 370;
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 21;
+    final copy = Padding(
+      padding: EdgeInsets.fromLTRB(compact ? 13 : 16, 15, 9, 15),
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 7,
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                  color: white.withValues(alpha: .1),
+                  border: Border.all(color: white.withValues(alpha: .16)),
+                  borderRadius: BorderRadius.circular(9)),
+              child:
+                  Icon(Icons.account_balance_outlined, color: white, size: 21),
+            ),
+            Text('Halls & Convention Centres',
+                style: TextStyle(
+                    color: white,
+                    fontSize: compact ? 17 : 19,
+                    height: 1.16,
+                    letterSpacing: -.4,
+                    fontWeight: FontWeight.w700)),
+            Text('Auditoriums, banquet halls & outdoor venues',
+                style: TextStyle(
+                    color: white.withValues(alpha: .9),
+                    fontSize: 12,
+                    height: 1.35)),
+            Container(
+              margin: const EdgeInsets.only(top: 5),
+              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
+              decoration: BoxDecoration(
+                  color: white, borderRadius: BorderRadius.circular(9)),
+              child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 5,
+                  children: [
+                    Flexible(
+                        child: Text('Find a hall',
+                            style: TextStyle(
+                                color: green,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800))),
+                    Icon(Icons.chevron_right_rounded, color: green, size: 16),
+                  ]),
+            ),
+          ]),
+    );
+    const photo = EventServiceArt('hall');
+    return Material(
+      color: green,
+      elevation: 4,
+      shadowColor: green.withValues(alpha: .25),
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.push(context,
+            MaterialPageRoute<void>(builder: (_) => _hallSearch(null))),
+        child: largeText
+            ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const SizedBox(height: 128, child: photo),
+                copy,
+              ])
+            : IntrinsicHeight(
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                    Expanded(flex: 58, child: copy),
+                    const Expanded(
+                        flex: 42, child: SizedBox(height: 174, child: photo)),
+                  ])),
+      ),
+    );
+  }
+}
+
+enum _Service {
+  catering('Catering', 'Menus & food service', 'catering',
+      ['Event menus', 'Buffet & table service', 'Guest-based packages']),
+  photography('Photography', 'Photo & video', 'photography', [
+    'Wedding photography',
+    'Event videography',
+    'Portrait & album packages'
+  ]),
+  decoration('Decoration', 'Stages & floral décor', 'decoration', [
+    'Stage & venue decoration',
+    'Floral arrangements',
+    'Lighting & event themes'
+  ]),
+  makeup('Makeup & Beauty', 'Bridal & event styling', 'makeup',
+      ['Bridal makeup', 'Hair styling', 'Event grooming']),
+  equipment('Event equipment', 'Chairs, tents, lighting & sound', 'rental',
+      ['Chairs & tables', 'Tents & stages', 'Lights & sound systems']),
+  transport('Event transport', 'Cars & traveller rentals', null,
+      ['Wedding cars', 'Guest transport', 'Traveller rentals']);
+
+  const _Service(this.title, this.subtitle, this.art, this.items);
+  final String title, subtitle;
+  final String? art;
+  final List<String> items;
+
+  Widget image(BuildContext context, {double size = 30}) => art != null
+      ? EventServiceArt(art!)
+      : ColoredBox(
+          color: context.gx.card2,
+          child: Icon(Icons.directions_car_outlined,
+              size: size, color: context.gxAccentInk));
+}
+
+class _ServiceCard extends StatelessWidget {
+  const _ServiceCard(this.service);
+  final _Service service;
+
+  @override
+  Widget build(BuildContext context) {
+    void open() => Navigator.push(context,
+        MaterialPageRoute<void>(builder: (_) => _ServicePreview(service)));
+    final title = Text(service.title,
+        style: const TextStyle(
+            fontSize: 15,
+            height: 1.25,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -.15));
+    final subtitle = Text(service.subtitle,
+        style: const TextStyle(fontSize: 12, height: 1.32, color: hallMuted));
+    if (service == _Service.equipment || service == _Service.transport) {
+      return InkWell(
+          onTap: open,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(spacing: 12, children: [
+              ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: SizedBox.square(
+                      dimension: 60, child: service.image(context))),
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 5,
+                      children: [title, subtitle])),
+              Icon(Icons.chevron_right_rounded,
+                  size: 20, color: context.gxAccentInk),
+            ]),
+          ));
+    }
+    return HallPanel(
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        onTap: open,
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SizedBox(height: 99, child: service.image(context)),
+          Padding(
+            padding: const EdgeInsets.all(11),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [
+                  title,
+                  subtitle,
+                  Row(children: [
+                    const Expanded(
+                        child: Text('Coming soon',
+                            style: TextStyle(
+                                color: hallMuted,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600))),
+                    Icon(Icons.chevron_right_rounded,
+                        size: 16, color: context.gxAccentInk),
+                  ]),
+                ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _ServicePreview extends StatelessWidget {
+  const _ServicePreview(this.service);
+  final _Service service;
+
+  @override
+  Widget build(BuildContext context) => HallPage(
+        title: service.title,
+        body: Builder(
+            builder: (context) =>
+                ListView(padding: const EdgeInsets.all(16), children: [
+                  ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: SizedBox(
+                          height: service.art == null ? 145 : 215,
+                          child: service.image(context, size: 68))),
+                  const SizedBox(height: 16),
+                  const Align(
+                      alignment: Alignment.centerLeft,
+                      child: HallBadge('Coming soon', muted: true)),
+                  Text(service.title,
+                      style: Theme.of(context)
+                          .textTheme
+                          .headlineSmall
+                          ?.copyWith(fontWeight: FontWeight.bold)),
+                  Text(service.subtitle,
+                      style: const TextStyle(color: hallMuted)),
+                  const SizedBox(height: 16),
+                  HallPanel(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 10,
+                          children: [
+                        Text('Services planned',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.bold)),
+                        for (final item in service.items)
+                          Row(spacing: 10, children: [
+                            Icon(Icons.check_rounded,
+                                size: 18, color: context.gxAccentInk),
+                            Expanded(child: Text(item)),
+                          ]),
+                      ])),
+                  const SizedBox(height: 16),
+                  const Text(
+                      'This category is a preview. Search, provider selection and booking will be added in its dedicated workflow.',
+                      style: TextStyle(color: hallMuted)),
+                ])),
+        footer: HallFooter(
+          onPressed: () => Navigator.pop(context),
+          label: 'Back to event services',
+        ),
+      );
+}
+
+class _EventPlanner extends StatefulWidget {
+  const _EventPlanner({this.initialEventType, this.initialService});
+  final String? initialEventType;
+  final String? initialService;
+
+  @override
+  State<_EventPlanner> createState() => _EventPlannerState();
+}
+
+class _EventPlannerState extends State<_EventPlanner> {
   int _eventTypeIndex = 0;
 
   @override
@@ -126,21 +482,25 @@ class _BookServicesSplitScreenState extends State<BookServicesSplitScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) =>
-            const ['HALL', 'PHOTOGRAPHY', 'CATERING', 'DECORATION', 'MAKEUP']
-                .contains(service)
-                ? EventServiceBrowser(
-                    service: service!,
-                    eventType: eventTypes[_eventTypeIndex].label,
-                    date: _eventDate!,
-                    guests: _guests,
-                  )
-                : EventPlanCreateScreen(
-                    eventType: eventTypes[_eventTypeIndex].label,
-                    date: _eventDate!,
-                    guests: _guests,
-                    services: services,
-                  ),
+        builder: (_) => const [
+          'HALL',
+          'PHOTOGRAPHY',
+          'CATERING',
+          'DECORATION',
+          'MAKEUP'
+        ].contains(service)
+            ? EventServiceBrowser(
+                service: service!,
+                eventType: eventTypes[_eventTypeIndex].label,
+                date: _eventDate!,
+                guests: _guests,
+              )
+            : EventPlanCreateScreen(
+                eventType: eventTypes[_eventTypeIndex].label,
+                date: _eventDate!,
+                guests: _guests,
+                services: services,
+              ),
       ),
     );
   }

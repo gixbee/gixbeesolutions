@@ -148,15 +148,16 @@ class _GxCalendarBodyState extends State<_GxCalendarBody> {
         // Month nav header.
         Row(
           children: [
-            Text(
-              '${_months[_visibleMonth.month - 1]} ${_visibleMonth.year}',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: context.gx.ink,
+            Expanded(
+              child: Text(
+                '${_months[_visibleMonth.month - 1]} ${_visibleMonth.year}',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: context.gx.ink,
+                ),
               ),
             ),
-            const Spacer(),
             _NavChevron(
               icon: Icons.chevron_left_rounded,
               enabled: _canGoPrev,
@@ -201,10 +202,11 @@ class _GxCalendarBodyState extends State<_GxCalendarBody> {
         ),
         if (hasBlocked) ...[
           const SizedBox(height: 12),
-          Row(
+          Wrap(
+            spacing: 16,
+            runSpacing: 6,
             children: [
               _LegendDot(color: widget.accent, label: 'Selected'),
-              const SizedBox(width: 16),
               _LegendDot(
                   color: const Color(0xFFE8173A), label: 'Unavailable'),
             ],

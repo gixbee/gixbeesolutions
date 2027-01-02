@@ -21,6 +21,36 @@ import UIKit
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ResumePreview") else {
       return
     }
+    let offers = FlutterMethodChannel(name: "gixbee/photography", binaryMessenger: registrar.messenger())
+    offers.setMethodCallHandler { call, result in
+      guard call.method == "shareOffer" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let pdf = call.arguments as? FlutterStandardTypedData, !pdf.data.isEmpty,
+            let host = registrar.viewController, host.presentedViewController == nil else {
+        result(FlutterError(code: "unavailable", message: "Could not share offer", details: nil))
+        return
+      }
+      let file = FileManager.default.temporaryDirectory
+        .appendingPathComponent("Gixbee-offer-\(UUID().uuidString).pdf")
+      do {
+        try pdf.data.write(to: file, options: [.atomic, .completeFileProtection])
+        let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+          popover.sourceView = host.view
+          popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
+          popover.permittedArrowDirections = []
+        }
+        sheet.completionWithItemsHandler = { _, _, _, _ in
+          try? FileManager.default.removeItem(at: file)
+        }
+        host.present(sheet, animated: true)
+        result(nil)
+      } catch {
+        result(FlutterError(code: "unavailable", message: "Could not prepare offer", details: nil))
+      }
+    }
     let channel = FlutterMethodChannel(name: "gixbee/resume", binaryMessenger: registrar.messenger())
     channel.setMethodCallHandler { call, result in
       guard call.method == "preview" else {

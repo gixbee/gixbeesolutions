@@ -60,7 +60,8 @@ void main() {
 
   testWidgets('offers are empty only after both sources succeed',
       (tester) async {
-    await tester.pumpWidget(_screen(const DealsStrip(), (_) => []));
+    await tester.pumpWidget(_screen(const DealsStrip(),
+        (path) => path == '/businesses/shop-discovery' ? {'shops': []} : []));
     await tester.pumpAndSettle();
     expect(find.text('No offers yet.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());

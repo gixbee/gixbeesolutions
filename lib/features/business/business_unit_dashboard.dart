@@ -19,6 +19,7 @@ import '../../shared/widgets/gx_skeleton.dart';
 import '../../shared/widgets/gx_snackbar.dart';
 import '../../theme.dart';
 import '../jobs/post_job_screen.dart';
+import '../home/offer_categories.dart';
 import '../billing/platform_plans_screen.dart';
 import '../rentals/owner_rentals_screen.dart';
 import '../events/decoration_dashboard.dart';
@@ -28,6 +29,7 @@ import '../events/makeup_requests.dart';
 import '../events/event_plans_screen.dart';
 import '../events/event_service_catalogue_screen.dart';
 import '../events/photography_owner_calendar_screen.dart';
+import '../events/photography_dashboard.dart';
 import '../events/service_areas_flow_screen.dart';
 import 'event_business_settings_screen.dart';
 import 'hiring_pipeline_screen.dart';
@@ -39,7 +41,9 @@ import 'hiring_requests_screen.dart';
 import 'recommended_candidates_screen.dart';
 import 'list_business_type_screen.dart';
 import 'list_business_details_screen.dart';
+import 'deleted_businesses_screen.dart';
 import 'shop_owner_dashboard.dart';
+import 'shop_profile_screen.dart';
 import 'shop_subscription_screen.dart';
 import 'service_subscription_screen.dart';
 import 'shop_gallery_screen.dart';
@@ -76,6 +80,13 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
 
   BusinessTab _tab = BusinessTab.all;
   final _responding = <String>{};
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   Future<void> _respond(String id, bool accept) async {
     if (_responding.contains(id)) return;
@@ -106,9 +117,19 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
       Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
 
   Future<void> _addBusiness() async {
-    await _open(
-        const AccessGuard(scope: 'business', child: ListBusinessTypeScreen()));
-    if (mounted) invalidateBusinessAccess(ref);
+    final addedShop = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute<bool>(
+        builder: (_) => const AccessGuard(
+            scope: 'business', child: ListBusinessTypeScreen()),
+      ),
+    );
+    if (!mounted) return;
+    if (addedShop == true) {
+      _search.clear();
+      setState(() => _tab = BusinessTab.all);
+    }
+    invalidateBusinessAccess(ref);
   }
 
   @override
@@ -151,6 +172,20 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
     final selection = _tab;
     final showOwned =
         selection != BusinessTab.operator && activity.owned.isNotEmpty;
+    final hasShops = !hiring && activity.owned.any((b) => b.type == 'SHOP');
+    final shopsOnly = hasShops &&
+        activity.owned.every((b) => b.type == 'SHOP') &&
+        activity.active.isEmpty &&
+        activity.pending.isEmpty;
+    final query = _search.text.trim().toLowerCase();
+    final owned = !hasShops || query.isEmpty
+        ? activity.owned
+        : activity.owned.where((business) {
+            final category = business.shopCategory ?? business.specialty ?? '';
+            return '${business.name} ${business.type} $category ${shopCategoryLabel(category)}'
+                .toLowerCase()
+                .contains(query);
+          }).toList();
     final canPop = Navigator.of(context).canPop();
 
     return Scaffold(
@@ -208,12 +243,15 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
               child: CustomScrollView(
                 key: ValueKey(selection),
                 physics: const AlwaysScrollableScrollPhysics(),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 slivers: [
-                  if (!hiring) const SliverToBoxAdapter(child: _BusinessHero()),
+                  if (!hiring && !shopsOnly)
+                    const SliverToBoxAdapter(child: _BusinessHero()),
                   SliverPadding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
                     sliver: SliverMainAxisGroup(slivers: [
-                      if (displayTabs)
+                      if (displayTabs && !shopsOnly)
                         SliverToBoxAdapter(
                           child: BusinessTabs(
                             activity: activity,
@@ -274,14 +312,52 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
                                 ),
                               ),
                             ),
+                          if (hasShops)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: TextField(
+                                  controller: _search,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: InputDecoration(
+                                    hintText: 'Search my businesses',
+                                    prefixIcon: const Icon(Icons.search_rounded),
+                                    suffixIcon: _search.text.isEmpty
+                                        ? null
+                                        : IconButton(
+                                            tooltip: 'Clear search',
+                                            icon: const Icon(Icons.close),
+                                            onPressed: () =>
+                                                setState(_search.clear),
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (owned.isEmpty)
+                            const SliverToBoxAdapter(
+                              child: Center(
+                                  child: Text('No matching businesses.')),
+                            ),
                           SliverList.builder(
-                            itemCount: activity.owned.length,
+                            itemCount: owned.length,
                             itemBuilder: (_, index) => _BusinessCard(
-                              key: ValueKey(activity.owned[index].id),
-                              business: activity.owned[index],
+                              key: ValueKey(owned[index].id),
+                              business: owned[index],
                               hiringOnly: hiring,
                             ),
                           ),
+                          if (hasShops)
+                            SliverToBoxAdapter(
+                              child: Center(
+                                child: TextButton.icon(
+                                  onPressed: () =>
+                                      _open(const DeletedBusinessesScreen()),
+                                  icon: const Icon(Icons.delete_outline_rounded),
+                                  label: const Text('Deleted businesses'),
+                                ),
+                              ),
+                            ),
                         ],
                         if (selection != BusinessTab.owned &&
                             activity.active.isNotEmpty) ...[
@@ -299,7 +375,7 @@ class _BusinessUnitDashboardState extends ConsumerState<BusinessUnitDashboard> {
                             ),
                           ),
                         ],
-                        if (showOwned && !hiring)
+                        if (showOwned && !hiring && !shopsOnly)
                           const SliverFillRemaining(
                             hasScrollBody: false,
                             child: Center(child: AddMoreBusinesses()),
@@ -417,7 +493,8 @@ class _BusinessCard extends ConsumerWidget {
         ('RENTAL', _) => (Icons.inventory_2_outlined, 'Rental Business'),
         ('SHOP', _) => (
             Icons.storefront_outlined,
-            business.shopCategory ?? 'Shop'
+            shopCategoryLabel(
+                business.shopCategory ?? business.specialty ?? 'Shop')
           ),
         (_, 'HALL') => (Icons.account_balance_outlined, 'Marriage Hall'),
         (_, 'CATERING') => (Icons.restaurant_outlined, 'Catering Service'),
@@ -434,9 +511,9 @@ class _BusinessCard extends ConsumerWidget {
 
   Future<void> _open(BuildContext context, WidgetRef ref, Widget page,
       {bool hiring = false}) async {
-    await Navigator.push<void>(
+    await Navigator.push<Object?>(
       context,
-      MaterialPageRoute(
+      MaterialPageRoute<Object?>(
           builder: (_) => AccessGuard(
               scope: hiring ? 'hire_service' : 'business',
               child: BusinessWorkspace(
@@ -457,9 +534,11 @@ class _BusinessCard extends ConsumerWidget {
     final specialty = RentalTrack.fromName(business.rentalTrack)?.label ??
         business.specialty?.trim() ?? '';
     final status = _StatusChip(
-      status: _isHiring && business.status == 'PENDING'
-          ? 'UNDER_REVIEW'
-          : business.status,
+      status: switch ((business.type, business.status)) {
+        ('SHOP', 'PENDING') => 'PENDING_VERIFICATION',
+        ('HIRING', 'PENDING') => 'UNDER_REVIEW',
+        _ => business.status,
+      },
     );
     final location = Tooltip(
       message: address,
@@ -521,9 +600,12 @@ class _BusinessCard extends ConsumerWidget {
     return LayoutBuilder(builder: (context, constraints) {
       // Keep the address alongside the photo when it has enough room.
       final inline = !hiringOnly && constraints.maxWidth >= 74 + 216 * scale;
+      final stackMetadata = business.type == 'SHOP'
+          ? constraints.maxWidth - (inline ? 74 : 0) < 360 * scale
+          : !inline && constraints.maxWidth < 300 * scale;
       final metadata = address.isEmpty
           ? status
-          : !inline && constraints.maxWidth < 300 * scale
+          : stackMetadata
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 6,
@@ -543,6 +625,8 @@ class _BusinessCard extends ConsumerWidget {
             children: [
               BusinessThumbnail(
                 coverImageUrl: hiringOnly ? null : business.coverImageUrl,
+                shopCategory:
+                    business.type == 'SHOP' ? business.shopCategory : null,
                 icon: icon,
                 size: inline ? 64 : 54,
               ),
@@ -582,6 +666,16 @@ class _BusinessCard extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _summary(context, menu),
+            if (business.type == 'SHOP') ...[
+              if (business.description?.trim().isNotEmpty == true) ...[
+                const SizedBox(height: 8),
+                Text(business.description!.trim()),
+              ],
+              if (business.status == 'PENDING') ...[
+                const SizedBox(height: 8),
+                const Text('Application submitted · awaiting verification.'),
+              ],
+            ],
             if (_hiringUnavailable) ...[
               const SizedBox(height: 10),
               const Text(directHiringNotice),
@@ -701,11 +795,17 @@ class _BusinessCard extends ConsumerWidget {
     ];
     final primaryDecoration = business.type == 'SERVICE' &&
         business.serviceType == 'DECORATION';
+    final primaryPhoto = business.type == 'SERVICE' &&
+        (business.serviceType == 'PHOTOGRAPHY' ||
+            (business.serviceType == null &&
+                business.eventServices.length == 1 && _offers('PHOTOGRAPHY')));
     final primaryMakeup = business.type == 'SERVICE' &&
         (business.serviceType == null || business.serviceType == 'MAKEUP') &&
         _offers('MAKEUP') && !business.offersHall;
     final manage = _action(Icons.settings_outlined, 'Manage', () {
-      if (primaryMakeup) {
+      if (primaryPhoto) {
+        open(PhotographyDashboard(business: business));
+      } else if (primaryMakeup) {
         open(MakeupDashboard(business: business));
       } else if (primaryDecoration) {
         open(DecorationDashboard(business: business));
@@ -785,15 +885,19 @@ class _BusinessCard extends ConsumerWidget {
           menu
         );
       case 'SHOP':
+        final dashboard = _action(Icons.dashboard_outlined, 'Dashboard',
+            () => open(ShopOwnerDashboard(business: business)));
         return (
           [
-            _action(Icons.workspace_premium_outlined, 'Shop plans',
+            _action(Icons.workspace_premium_outlined, 'Plans',
                 () => open(ShopSubscriptionScreen(business: business))),
             operators,
-            _action(Icons.dashboard_outlined, 'Dashboard',
-                () => open(ShopOwnerDashboard(business: business))),
+            dashboard,
           ],
           [
+            dashboard,
+            _action(Icons.storefront_outlined, 'Business Profile',
+                () => open(ShopProfileScreen(business: business))),
             _action(Icons.photo_library_outlined, 'Shop gallery',
                 () => open(ShopGalleryScreen(business: business))),
             ...menu,
@@ -835,6 +939,12 @@ class _BusinessCard extends ConsumerWidget {
       if (_offers('MAKEUP') && !primaryMakeup)
         _action(Icons.brush_outlined, 'Makeup & Beauty dashboard',
             () => open(MakeupDashboard(business: business))),
+      if (_offers('PHOTOGRAPHY') && !primaryPhoto)
+        _action(Icons.camera_alt_outlined, 'Photography dashboard',
+            () => open(PhotographyDashboard(business: business))),
+      if (primaryPhoto && business.eventServices.any((s) => s != 'PHOTOGRAPHY'))
+        _action(Icons.event_note_outlined, 'All event requests',
+            () => open(EventPlansScreen(business: business))),
       for (final service in const ['CATERING', 'PHOTOGRAPHY', 'DECORATION'])
         if (_offers(service)) ...[
           _action(
@@ -881,7 +991,9 @@ class _BusinessCard extends ConsumerWidget {
         _action(Icons.inbox_outlined, 'Requests',
             () => open(primaryMakeup
                 ? MakeupRequests(business: business)
-                : EventPlansScreen(business: business)),
+                : primaryPhoto
+                    ? PhotographyBookingsScreen(business: business)
+                    : EventPlansScreen(business: business)),
             count: pending),
         manage,
       ],
@@ -920,19 +1032,15 @@ class _BusinessCard extends ConsumerWidget {
         await _open(context, ref, HallEntry(business: business));
         return;
       }
-      final hall = halls.length == 1
-          ? halls.single
-          : await showGxSheet<Map<String, dynamic>>(
-              context,
-              title: 'Choose a hall',
-              child: ListView(shrinkWrap: true, children: [
-                for (final hall in halls)
-                  ListTile(
-                      title: Text(hall['name']?.toString() ?? 'Hall'),
-                      onTap: () => Navigator.pop(context, hall)),
-              ]),
-            );
-      if (!context.mounted || hall == null) return;
+      if (halls.length > 1 && halls.any((h) => h['packageSaved'] == true)) {
+        await _open(context, ref, HallCalendarScreen.all(business: business));
+        return;
+      }
+      if (halls.length > 1) {
+        await _open(context, ref, HallEntry(business: business));
+        return;
+      }
+      final hall = halls.single;
       final id = hall['id'];
       if (id is! String || id.isEmpty) return;
       if (hall['packageSaved'] != true) {
@@ -940,9 +1048,8 @@ class _BusinessCard extends ConsumerWidget {
             context, ref, HallManageScreen(business: business, hallId: id));
         return;
       }
-      await _open(
-          context, ref, ServiceCalendarGate(business: business,
-              child: HallCalendarScreen(business: business, hallId: id)));
+      await _open(context, ref,
+          HallCalendarScreen(business: business, hallId: id));
     } catch (_) {
       if (context.mounted) {
         showGxSnack(context, 'Could not open the hall calendar.',
@@ -992,6 +1099,7 @@ class _BusinessCard extends ConsumerWidget {
           child: switch (service) {
             'MAKEUP' => MakeupCalendarScreen(business: business),
             'CATERING' => CateringOwnerCalendarScreen(business: business),
+            'PHOTOGRAPHY' => studioCalendarPage(business),
             _ => PhotographyOwnerCalendarScreen(
                 business: business, service: service),
           },
@@ -1192,6 +1300,8 @@ class _StatusChip extends StatelessWidget {
       'VERIFIED' => (businessAccent(context), Icons.check_circle, 'Verified'),
       'REJECTED' => (red, Icons.cancel_outlined, 'REJECTED'),
       'UNDER_REVIEW' => (amber, Icons.schedule_rounded, 'UNDER REVIEW'),
+      'PENDING_VERIFICATION' =>
+        (amber, Icons.schedule_rounded, 'Pending verification'),
       'NEEDS_CHANGES' => (amber, Icons.edit_note_rounded, 'NEEDS CHANGES'),
       _ => (amber, Icons.schedule_rounded, 'PENDING'),
     };

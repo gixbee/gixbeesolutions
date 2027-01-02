@@ -152,6 +152,11 @@ void main() {
     expect(find.text('Studio'), findsNothing);
     expect(find.text('2 days left to restore'), findsOneWidget);
     expect(find.textContaining('7 coupon records'), findsOneWidget);
+    await _tap(tester, find.text('View history'));
+    expect(find.text('Business history'), findsOneWidget);
+    expect(find.text('Coupon records kept · 7'), findsOneWidget);
+    expect(sent.where((r) => r.method == 'POST'), isEmpty);
+    await _tap(tester, find.text('Close'));
     await _tap(tester, find.text('Restore Business'));
     expect(sent.singleWhere((r) => r.method == 'POST').path,
         '/businesses/shop/restore');
